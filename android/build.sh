@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+D="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$D/.." && pwd)"
+HCN="${HCN:-hcn}"
+HRT="${HRT:-$(dirname "$(command -v "$HCN")")/../hc/hrt.h}"
+NDK="${ANDROID_NDK:-$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/ndk/* | sort -V | tail -1)}"
+PKG="${GOOSE_GFX:-$HOME/.goose/pkg/github.com/aardappel/goose_gfx/v1}"
+C="${HV_BUILD:-$HOME/.cache/haven-helium-android}"
+DEPS="${ARM64_DEPS:-$C/arm64-deps/lib}"
+B="$C/arm64-95"
+OUT="$D/app/src/main/jniLibs/arm64-v8a"
+mkdir -p "$B/src" "$B/wrap" "$OUT"
+(cd "$ROOT/src" && "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
+cp -f "$C/mob95.c" "$B/src/haven.c"
+cp -f "$HRT" "$B/src/hrt.h"
+cat > "$B/wrap/CMakeLists.txt" <<EOW
+cmake_minimum_required(VERSION 3.20)
+project(haven_helium95 C CXX)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+add_subdirectory("$PKG" pkg EXCLUDE_FROM_ALL)
+add_library(main SHARED "$B/src/haven.c")
+target_include_directories(main PRIVATE "$B/src")
+target_compile_options(main PRIVATE -w -O2 -fwrapv -Dmain=SDL_main -DHR_ALIAS=1)
+target_link_options(main PRIVATE -Wl,-z,max-page-size=16384)
+target_link_libraries(main PRIVATE SDL3::SDL3-static "-Wl,--start-group" "$DEPS/libharfbuzz.a" "$DEPS/libfreetype.a" "$DEPS/libpng16.a" "-Wl,--end-group" "-Wl,--whole-archive" "$DEPS/libopus.a" "$DEPS/libspeexdsp.a" "$DEPS/libvpx.a" "-Wl,--no-whole-archive" z android log m dl OpenSLES)
+set_target_properties(main PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$OUT")
+EOW
+cmake -S "$B/wrap" -B "$B/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static > "$B/cmake.log" 2>&1
+cmake --build "$B/cmake" --target main -j"$(nproc)" >> "$B/cmake.log" 2>&1
+"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$OUT/libmain.so"
+! "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -Du "$OUT/libmain.so" | grep -qE 'opus_|speex_|vpx_'
+rm -rf "$D/app/src/main/assets/res/dist" "$D/app/src/main/assets/fonts/NotoColorEmoji.ttf"
+mkdir -p "$D/app/src/main/assets/fonts" "$D/app/src/main/assets/certs"
+cp -f "$ROOT/app/fonts/"* "$D/app/src/main/assets/fonts/"
+cp -f "$ROOT/app/certs/"* "$D/app/src/main/assets/certs/"
+echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > "$D/local.properties"
+rm -f "$D/app/build/outputs/apk/debug/app-debug.apk"
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis=arm64-v8a -Phv.code=90500 -Phv.ver=9.5.0 assembleDebug)
+APK="$D/app/build/outputs/apk/debug/app-debug.apk"
+BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
+"$BT/zipalign" -c -P 16 4 "$APK"
+echo "$APK"

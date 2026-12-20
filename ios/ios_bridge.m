@@ -1,0 +1,293 @@
+#import <UIKit/UIKit.h>
+#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <UserNotifications/UserNotifications.h>
+#import <stdint.h>
+#import <stdbool.h>
+#import <stdlib.h>
+#import <stdio.h>
+#import <string.h>
+#import <unistd.h>
+typedef struct { uint32_t type; uint32_t reserved; uint64_t timestamp; uint32_t windowID; float x; float y; const char *source; const char *data; } hv_drop_ev;
+extern bool SDL_AddEventWatch(bool (*filter)(void *, void *), void *userdata);
+static NSString *g_bdir = nil;
+static NSString *g_af_last = @"none";
+static UITextField *g_af_user = nil;
+static UITextField *g_af_pass = nil;
+static BOOL g_notif_asked = NO;
+static void hv_write_str(NSString *name, NSString *val) {
+	if (!g_bdir) return;
+	NSString *p = [g_bdir stringByAppendingPathComponent:name];
+	NSString *tmp = [p stringByAppendingString:@".tmp"];
+	[[val dataUsingEncoding:NSUTF8StringEncoding] writeToFile:tmp atomically:NO];
+	rename(tmp.UTF8String, p.UTF8String);
+}
+static UIWindow *hv_key_window(void) {
+	for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+		if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+		UIWindowScene *ws = (UIWindowScene *)sc;
+		for (UIWindow *w in ws.windows) { if (w.isKeyWindow) return w; }
+		if (ws.windows.count > 0) return ws.windows.firstObject;
+	}
+	return nil;
+}
+static UIViewController *hv_top_vc(void) {
+	UIWindow *w = hv_key_window();
+	UIViewController *vc = w.rootViewController;
+	while (vc.presentedViewController) vc = vc.presentedViewController;
+	return vc;
+}
+static NSString *hv_copy_url(NSURL *u, NSString *prefix) {
+	if (!u || !g_bdir) return @"";
+	BOOL sec = [u startAccessingSecurityScopedResource];
+	NSString *raw = u.lastPathComponent.length > 0 ? u.lastPathComponent : @"file";
+	NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet];
+	NSString *safe = [[raw componentsSeparatedByCharactersInSet:bad] componentsJoinedByString:@"_"];
+	if (safe.length == 0) safe = @"file";
+	NSString *dst = [g_bdir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@%@", prefix, safe]];
+	[[NSFileManager defaultManager] removeItemAtPath:dst error:nil];
+	NSError *err = nil;
+	BOOL ok = [[NSFileManager defaultManager] copyItemAtPath:u.path toPath:dst error:&err];
+	if (sec) [u stopAccessingSecurityScopedResource];
+	return ok ? dst : @"";
+}
+static bool hv_drop_watch(void *ud, void *evp) {
+	(void)ud;
+	hv_drop_ev *ev = (hv_drop_ev *)evp;
+	if (!ev || ev->type != 0x1000 || !ev->data || !ev->data[0]) return true;
+	NSString *s = [NSString stringWithUTF8String:ev->data];
+	if (!s) return true;
+	if ([s hasPrefix:@"haven://"] || [s hasPrefix:@"http://"] || [s hasPrefix:@"https://"]) hv_write_str(@"incoming-link.txt", s);
+	else hv_write_str(@"incoming-share.txt", [@"file\n" stringByAppendingString:s]);
+	return true;
+}
+@interface HvBridge : NSObject <UIDocumentPickerDelegate, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate, UNUserNotificationCenterDelegate>
+@property (nonatomic, assign) BOOL pickMany;
+@property (nonatomic, assign) BOOL pickDone;
+@end
+static HvBridge *g_bridge = nil;
+@implementation HvBridge
+- (void)finishPick:(NSString *)lines {
+	if (self.pickDone) return;
+	self.pickDone = YES;
+	hv_write_str(@"pick", lines ?: @"");
+	hv_write_str(@"pick.ok", @"1");
+}
+- (void)onKbChange:(NSNotification *)n {
+	CGRect endR = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+	UIWindow *w = hv_key_window();
+	if (!w) return;
+	CGRect inW = [w convertRect:endR fromWindow:nil];
+	CGFloat ov = CGRectGetHeight(w.bounds) - CGRectGetMinY(inW) - w.safeAreaInsets.bottom;
+	if (ov < 0.0) ov = 0.0;
+	char buf[32];
+	snprintf(buf, sizeof buf, "%.1f", (double)ov);
+	setenv("HN_KB", buf, 1);
+}
+- (void)onKbHide:(NSNotification *)n {
+	(void)n;
+	setenv("HN_KB", "0", 1);
+}
+- (void)onAfEdit:(UITextField *)tf {
+	(void)tf;
+	NSString *u = g_af_user.text ?: @"";
+	NSString *p = g_af_pass.text ?: @"";
+	if (u.length == 0 && p.length == 0) return;
+	NSString *bu = [[u dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+	NSString *bp = [[p dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+	hv_write_str(@"af-fill.txt", [NSString stringWithFormat:@"%@\n%@", bu, bp]);
+	g_af_user.text = @"";
+	g_af_pass.text = @"";
+}
+- (void)presentPicker:(BOOL)many {
+	UIViewController *vc = hv_top_vc();
+	if (!vc) { [self finishPick:@""]; return; }
+	self.pickMany = many;
+	self.pickDone = NO;
+	UIAlertController *ac = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+	[ac addAction:[UIAlertAction actionWithTitle:@"Photo Library" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		(void)a;
+		PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+		cfg.selectionLimit = many ? 5 : 1;
+		cfg.filter = [PHPickerFilter anyFilterMatchingSubfilters:@[[PHPickerFilter imagesFilter], [PHPickerFilter videosFilter]]];
+		PHPickerViewController *pp = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+		pp.delegate = self;
+		pp.presentationController.delegate = self;
+		[vc presentViewController:pp animated:YES completion:nil];
+	}]];
+	[ac addAction:[UIAlertAction actionWithTitle:@"Browse Files" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+		(void)a;
+		UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
+		dp.allowsMultipleSelection = many;
+		dp.delegate = self;
+		dp.presentationController.delegate = self;
+		[vc presentViewController:dp animated:YES completion:nil];
+	}]];
+	[ac addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+		(void)a;
+		[self finishPick:@""];
+	}]];
+	if (ac.popoverPresentationController) {
+		ac.popoverPresentationController.sourceView = vc.view;
+		ac.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMaxY(vc.view.bounds) - 48.0, 1.0, 1.0);
+	}
+	[vc presentViewController:ac animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+	(void)controller;
+	NSMutableString *sb = [NSMutableString string];
+	for (NSURL *u in urls) {
+		NSString *p = hv_copy_url(u, @"picked-");
+		if (p.length > 0) [sb appendFormat:@"%@\n", p];
+	}
+	[self finishPick:sb];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+	(void)controller;
+	[self finishPick:@""];
+}
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+	[picker dismissViewControllerAnimated:YES completion:nil];
+	if (results.count == 0) { [self finishPick:@""]; return; }
+	dispatch_group_t grp = dispatch_group_create();
+	NSMutableArray<NSString *> *paths = [NSMutableArray array];
+	for (PHPickerResult *r in results) {
+		NSItemProvider *ip = r.itemProvider;
+		NSString *tid = ip.registeredTypeIdentifiers.firstObject ?: UTTypeImage.identifier;
+		dispatch_group_enter(grp);
+		[ip loadFileRepresentationForTypeIdentifier:tid completionHandler:^(NSURL *url, NSError *err) {
+			(void)err;
+			if (url) {
+				NSString *p = hv_copy_url(url, @"picked-");
+				if (p.length > 0) @synchronized(paths) { [paths addObject:p]; }
+			}
+			dispatch_group_leave(grp);
+		}];
+	}
+	dispatch_group_notify(grp, dispatch_get_main_queue(), ^{
+		[self finishPick:[paths componentsJoinedByString:@"\n"]];
+	});
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)pc {
+	(void)pc;
+	[self finishPick:@""];
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)notification withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+	(void)center; (void)notification;
+	completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound);
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))completionHandler {
+	(void)center;
+	NSString *code = response.notification.request.content.userInfo[@"code"];
+	if (code.length > 0) hv_write_str(@"incoming-link.txt", [@"haven://channel/" stringByAppendingString:code]);
+	completionHandler();
+}
+@end
+static void hv_ensure_af(void) {
+	UIWindow *w = hv_key_window();
+	if (!w || g_af_user) return;
+	g_af_user = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 1, 1)];
+	g_af_pass = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 1, 1)];
+	g_af_user.alpha = 0.01; g_af_pass.alpha = 0.01;
+	g_af_user.userInteractionEnabled = NO; g_af_pass.userInteractionEnabled = NO;
+	g_af_user.textContentType = UITextContentTypeUsername;
+	g_af_pass.textContentType = UITextContentTypePassword;
+	g_af_pass.secureTextEntry = YES;
+	[g_af_user addTarget:g_bridge action:@selector(onAfEdit:) forControlEvents:UIControlEventEditingChanged];
+	[g_af_pass addTarget:g_bridge action:@selector(onAfEdit:) forControlEvents:UIControlEventEditingChanged];
+	[w addSubview:g_af_user];
+	[w addSubview:g_af_pass];
+}
+void ios_bridge_start(const char *dir) {
+	if (!dir || !dir[0]) return;
+	g_bdir = [NSString stringWithUTF8String:dir];
+	setenv("HN_KB", "0", 1);
+	dispatch_async(dispatch_get_main_queue(), ^{
+		g_bridge = [[HvBridge alloc] init];
+		NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+		[nc addObserver:g_bridge selector:@selector(onKbChange:) name:UIKeyboardWillChangeFrameNotification object:nil];
+		[nc addObserver:g_bridge selector:@selector(onKbHide:) name:UIKeyboardWillHideNotification object:nil];
+		UNUserNotificationCenter.currentNotificationCenter.delegate = g_bridge;
+		SDL_AddEventWatch(hv_drop_watch, NULL);
+	});
+}
+void ios_bridge_poll(void) {
+	if (!g_bdir) return;
+	NSFileManager *fm = [NSFileManager defaultManager];
+	NSString *oup = [g_bdir stringByAppendingPathComponent:@"open-url"];
+	if ([fm fileExistsAtPath:oup]) {
+		NSString *u = [[NSString stringWithContentsOfFile:oup encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		[fm removeItemAtPath:oup error:nil];
+		if ([u hasPrefix:@"http://"] || [u hasPrefix:@"https://"]) {
+			dispatch_async(dispatch_get_main_queue(), ^{
+				NSURL *url = [NSURL URLWithString:u];
+				if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+			});
+		}
+	}
+	NSString *prp = [g_bdir stringByAppendingPathComponent:@"pick-req"];
+	if ([fm fileExistsAtPath:prp]) {
+		NSString *m = [[NSString stringWithContentsOfFile:prp encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		[fm removeItemAtPath:prp error:nil];
+		BOOL many = [m isEqualToString:@"many"];
+		dispatch_async(dispatch_get_main_queue(), ^{ [g_bridge presentPicker:many]; });
+	}
+	NSString *afp = [g_bdir stringByAppendingPathComponent:@"af-state.txt"];
+	if ([fm fileExistsAtPath:afp]) {
+		NSString *s = [NSString stringWithContentsOfFile:afp encoding:NSUTF8StringEncoding error:nil];
+		[fm removeItemAtPath:afp error:nil];
+		NSArray<NSString *> *ls = [s componentsSeparatedByString:@"\n"];
+		if (ls.count >= 5) {
+			NSString *kind = [ls[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+			CGFloat sc = UIScreen.mainScreen.scale; if (sc < 1.0) sc = 1.0;
+			CGRect r = CGRectMake(ls[1].doubleValue / sc, ls[2].doubleValue / sc, fmax(1.0, ls[3].doubleValue / sc), fmax(1.0, ls[4].doubleValue / sc));
+			dispatch_async(dispatch_get_main_queue(), ^{
+				hv_ensure_af();
+				if (!g_af_user || !g_af_pass) return;
+				g_af_last = kind;
+				if ([kind isEqualToString:@"user"] || [kind isEqualToString:@"email"]) g_af_user.frame = r;
+				else if ([kind isEqualToString:@"pass"] || [kind isEqualToString:@"vpass"]) g_af_pass.frame = r;
+			});
+		}
+	}
+	NSString *acp = [g_bdir stringByAppendingPathComponent:@"af-commit"];
+	if ([fm fileExistsAtPath:acp]) {
+		[fm removeItemAtPath:acp error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (g_af_user) g_af_user.text = @"";
+			if (g_af_pass) g_af_pass.text = @"";
+		});
+	}
+	NSString *hp = [g_bdir stringByAppendingPathComponent:@"haptic-req"];
+	if ([fm fileExistsAtPath:hp]) {
+		[fm removeItemAtPath:hp error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+			[gen prepare];
+			[gen impactOccurred];
+		});
+	}
+	NSString *np = [g_bdir stringByAppendingPathComponent:@"notify-req"];
+	if ([fm fileExistsAtPath:np]) {
+		NSString *s = [NSString stringWithContentsOfFile:np encoding:NSUTF8StringEncoding error:nil];
+		[fm removeItemAtPath:np error:nil];
+		NSArray<NSString *> *ls = [s componentsSeparatedByString:@"\n"];
+		NSString *title = ls.count > 0 ? ls[0] : @"Haven";
+		NSString *body = ls.count > 1 ? ls[1] : @"";
+		NSString *code = ls.count > 2 ? ls[2] : @"";
+		dispatch_async(dispatch_get_main_queue(), ^{
+			UNUserNotificationCenter *uc = UNUserNotificationCenter.currentNotificationCenter;
+			if (!g_notif_asked) {
+				g_notif_asked = YES;
+				[uc requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge) completionHandler:^(BOOL g, NSError *e) { (void)g; (void)e; }];
+			}
+			UNMutableNotificationContent *ct = [[UNMutableNotificationContent alloc] init];
+			ct.title = title.length > 0 ? title : @"Haven";
+			ct.body = body;
+			ct.sound = UNNotificationSound.defaultSound;
+			if (code.length > 0) ct.userInfo = @{ @"code": code };
+			UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:ct trigger:nil];
+			[uc addNotificationRequest:req withCompletionHandler:nil];
+		});
+	}
+}
