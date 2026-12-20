@@ -1,4 +1,7 @@
 #import <UIKit/UIKit.h>
+#import <AVKit/AVKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
@@ -214,6 +217,81 @@ void ios_bridge_start(const char *dir) {
 void ios_bridge_poll(void) {
 	if (!g_bdir) return;
 	NSFileManager *fm = [NSFileManager defaultManager];
+	NSString *pvp = [g_bdir stringByAppendingPathComponent:@"play-video"];
+	if ([fm fileExistsAtPath:pvp]) {
+		NSString *u = [[NSString stringWithContentsOfFile:pvp encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		[fm removeItemAtPath:pvp error:nil];
+		if ([u hasPrefix:@"http://"] || [u hasPrefix:@"https://"]) {
+			dispatch_async(dispatch_get_main_queue(), ^{
+				UIViewController *vc = hv_top_vc();
+				NSURL *url = [NSURL URLWithString:u];
+				if (!vc || !url) return;
+				AVPlayerViewController *pc = [[AVPlayerViewController alloc] init];
+				pc.player = [AVPlayer playerWithURL:url];
+				pc.allowsPictureInPicturePlayback = YES;
+				[vc presentViewController:pc animated:YES completion:^{ [pc.player play]; }];
+			});
+		}
+	}
+	NSString *pipp = [g_bdir stringByAppendingPathComponent:@"pip-req"];
+	if ([fm fileExistsAtPath:pipp]) [fm removeItemAtPath:pipp error:nil];
+	NSString *aup = [g_bdir stringByAppendingPathComponent:@"auth-req"];
+	if ([fm fileExistsAtPath:aup]) {
+		[fm removeItemAtPath:aup error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			LAContext *ctx = [[LAContext alloc] init];
+			NSError *err = nil;
+			if ([ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&err]) {
+				[ctx evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:@"Unlock Haven" reply:^(BOOL ok, NSError *e) {
+					(void)e;
+					hv_write_str(@"auth-res", ok ? @"ok" : @"cancel");
+				}];
+			} else { hv_write_str(@"auth-res", @"ok"); }
+		});
+	}
+	NSString *clp = [g_bdir stringByAppendingPathComponent:@"clip-img-req"];
+	if ([fm fileExistsAtPath:clp]) {
+		[fm removeItemAtPath:clp error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			UIImage *img = UIPasteboard.generalPasteboard.image;
+			NSString *out = @"";
+			if (img) {
+				NSData *png = UIImagePNGRepresentation(img);
+				if (png.length > 0) {
+					NSString *dst = [g_bdir stringByAppendingPathComponent:@"clip-paste.png"];
+					if ([png writeToFile:dst atomically:YES]) out = [dst stringByAppendingString:@"\n"];
+				}
+			}
+			hv_write_str(@"pick", out);
+			hv_write_str(@"pick.ok", @"1");
+		});
+	}
+	NSString *sip = [g_bdir stringByAppendingPathComponent:@"save-img-req"];
+	if ([fm fileExistsAtPath:sip]) {
+		NSString *u = [[NSString stringWithContentsOfFile:sip encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		[fm removeItemAtPath:sip error:nil];
+		if ([u hasPrefix:@"http://"] || [u hasPrefix:@"https://"]) {
+			NSURL *url = [NSURL URLWithString:u];
+			if (url) {
+				[[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+					(void)r; (void)e;
+					if (d.length == 0) return;
+					UIImage *im = [UIImage imageWithData:d];
+					if (im) dispatch_async(dispatch_get_main_queue(), ^{ UIImageWriteToSavedPhotosAlbum(im, nil, nil, nil); });
+				}] resume];
+			}
+		}
+	}
+	NSString *icp = [g_bdir stringByAppendingPathComponent:@"icon-req"];
+	if ([fm fileExistsAtPath:icp]) {
+		NSString *k = [[NSString stringWithContentsOfFile:icp encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		[fm removeItemAtPath:icp error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (!UIApplication.sharedApplication.supportsAlternateIcons) return;
+			NSString *nm = (k.length == 0 || [k isEqualToString:@"haven"]) ? nil : [NSString stringWithFormat:@"HavenIcon%@", k.capitalizedString];
+			[UIApplication.sharedApplication setAlternateIconName:nm completionHandler:nil];
+		});
+	}
 	NSString *oup = [g_bdir stringByAppendingPathComponent:@"open-url"];
 	if ([fm fileExistsAtPath:oup]) {
 		NSString *u = [[NSString stringWithContentsOfFile:oup encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];

@@ -1,25 +1,43 @@
 package com.havenapp.helium;
 import android.Manifest;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
 import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.FileObserver;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.util.DisplayMetrics;
+import android.util.Rational;
 import android.util.SparseArray;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
@@ -40,11 +58,16 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.util.Base64;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
@@ -55,6 +78,16 @@ public class HavenActivity extends SDLActivity {
     private boolean afPending;
     private static final int REQ_PICK = 7071;
     private static final int REQ_PERM = 7072;
+    private static final int REQ_AUTH = 7073;
+    private static final int REQ_SCR = 7074;
+    private static final String[] ICON_KEYS = new String[] { "haven", "matrix", "ffx", "tron", "nord", "braid", "gospel", "midnight" };
+    private static final String[] ICON_CLS = new String[] { "com.havenapp.helium.HavenIconDefault", "com.havenapp.helium.HavenIconMatrix", "com.havenapp.helium.HavenIconFfx", "com.havenapp.helium.HavenIconTron", "com.havenapp.helium.HavenIconNord", "com.havenapp.helium.HavenIconBraid", "com.havenapp.helium.HavenIconGospel", "com.havenapp.helium.HavenIconMidnight" };
+    private MediaProjection scrProj;
+    private VirtualDisplay scrDisp;
+    private ImageReader scrReader;
+    private HandlerThread scrThread;
+    private File scrDir;
+    private long scrLastMs;
     private int notifSeq = 1;
     private String afLastKind = "none";
     private String copyUri(Uri uri, String prefix) {
@@ -154,7 +187,88 @@ public class HavenActivity extends SDLActivity {
             writeText(new File(dir, "pick.ok"), "1");
             return;
         }
+        if (req == REQ_AUTH) {
+            writeText(new File(getFilesDir(), "auth-res"), res == RESULT_OK ? "ok" : "cancel");
+            return;
+        }
+        if (req == REQ_SCR) {
+            if (res == RESULT_OK && data != null) startScreenCapture(res, data);
+            else stopScreenShare();
+            return;
+        }
         super.onActivityResult(req, res, data);
+    }
+    private void startScreenCapture(int res, Intent data) {
+        stopScreenShare();
+        try {
+            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            if (mpm == null) return;
+            scrProj = mpm.getMediaProjection(res, data);
+            if (scrProj == null) return;
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int sw = Math.max(320, dm.widthPixels);
+            int sh = Math.max(320, dm.heightPixels);
+            if (sw > 720) { sh = (sh * 720) / sw; sw = 720; }
+            sw &= ~1; sh &= ~1;
+            scrThread = new HandlerThread("hv-scr");
+            scrThread.start();
+            Handler h = new Handler(scrThread.getLooper());
+            scrReader = ImageReader.newInstance(sw, sh, PixelFormat.RGBA_8888, 2);
+            final int fw = sw, fh = sh;
+            scrReader.setOnImageAvailableListener(reader -> {
+                Image img = null;
+                try {
+                    img = reader.acquireLatestImage();
+                    if (img == null) return;
+                    long now = System.currentTimeMillis();
+                    if (now - scrLastMs < 180L) return;
+                    scrLastMs = now;
+                    Image.Plane pl = img.getPlanes()[0];
+                    ByteBuffer buf = pl.getBuffer();
+                    int ps = pl.getPixelStride();
+                    int rs = pl.getRowStride();
+                    int bw = fw + (rs - ps * fw) / Math.max(1, ps);
+                    Bitmap raw = Bitmap.createBitmap(bw, fh, Bitmap.Config.ARGB_8888);
+                    raw.copyPixelsFromBuffer(buf);
+                    Bitmap bm = bw == fw ? raw : Bitmap.createBitmap(raw, 0, 0, fw, fh);
+                    if (bm != raw) raw.recycle();
+                    File outDir = scrDir != null ? scrDir : getFilesDir();
+                    outDir.mkdirs();
+                    File tmp = new File(outDir, "shot.tmp.jpg");
+                    File dst = new File(outDir, "shot.jpg");
+                    try (FileOutputStream fos = new FileOutputStream(tmp)) { bm.compress(Bitmap.CompressFormat.JPEG, 75, fos); }
+                    bm.recycle();
+                    tmp.renameTo(dst);
+                } catch (Throwable ignored) {} finally { if (img != null) img.close(); }
+            }, h);
+            scrProj.registerCallback(new MediaProjection.Callback() {
+                @Override public void onStop() { runOnUiThread(() -> stopScreenShare()); }
+            }, h);
+            scrDisp = scrProj.createVirtualDisplay("HavenScreen", sw, sh, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, scrReader.getSurface(), null, h);
+        } catch (Throwable e) { e.printStackTrace(); stopScreenShare(); }
+    }
+    private void stopScreenShare() {
+        try { if (scrDisp != null) scrDisp.release(); } catch (Throwable ignored) {}
+        try { if (scrReader != null) scrReader.close(); } catch (Throwable ignored) {}
+        try { if (scrProj != null) scrProj.stop(); } catch (Throwable ignored) {}
+        try { if (scrThread != null) scrThread.quitSafely(); } catch (Throwable ignored) {}
+        scrDisp = null; scrReader = null; scrProj = null; scrThread = null;
+        try {
+            Intent si = new Intent(this, VoiceKeepAliveService.class);
+            si.putExtra("mode", "screen");
+            si.putExtra("stop", true);
+            startService(si);
+        } catch (Throwable ignored) {}
+    }
+    private void switchLauncherIcon(String key) {
+        int idx = 0;
+        for (int i = 0; i < ICON_KEYS.length; i++) if (ICON_KEYS[i].equals(key)) { idx = i; break; }
+        PackageManager pm = getPackageManager();
+        pm.setComponentEnabledSetting(new ComponentName(this, ICON_CLS[idx]), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+        for (int i = 0; i < ICON_CLS.length; i++) {
+            if (i == idx) continue;
+            pm.setComponentEnabledSetting(new ComponentName(this, ICON_CLS[i]), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        }
     }
     private boolean handleBackPress() {
         boolean grab = false;
@@ -277,6 +391,176 @@ public class HavenActivity extends SDLActivity {
                 Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, "haven_msg") : new Notification.Builder(this);
                 nb.setSmallIcon(android.R.drawable.sym_action_chat).setContentTitle(ft).setContentText(fb).setAutoCancel(true).setContentIntent(pi);
                 nm.notify(7100 + (notifSeq++ % 50), nb.build());
+            });
+            return;
+        }
+        if (name.equals("play-video")) {
+            File vf = new File(dir, "play-video");
+            String url = "";
+            try (BufferedReader br = new BufferedReader(new FileReader(vf))) { String l = br.readLine(); if (l != null) url = l.trim(); } catch (Throwable ignored) {}
+            vf.delete();
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                final String fu = url;
+                runOnUiThread(() -> {
+                    try {
+                        Intent vi = new Intent(this, VideoViewerActivity.class);
+                        vi.putExtra("url", fu);
+                        startActivity(vi);
+                    } catch (Throwable ignored) {}
+                });
+            }
+            return;
+        }
+        if (name.equals("pip-req")) {
+            new File(dir, "pip-req").delete();
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    try { enterPictureInPictureMode(new PictureInPictureParams.Builder().setAspectRatio(new Rational(16, 9)).build()); } catch (Throwable ignored) {}
+                }
+            });
+            return;
+        }
+        if (name.equals("voice-svc")) {
+            File vf = new File(dir, "voice-svc");
+            String val = "0";
+            try (BufferedReader br = new BufferedReader(new FileReader(vf))) { String l = br.readLine(); if (l != null) val = l.trim(); } catch (Throwable ignored) {}
+            vf.delete();
+            final boolean on = "1".equals(val);
+            runOnUiThread(() -> {
+                try {
+                    Intent si = new Intent(this, VoiceKeepAliveService.class);
+                    si.putExtra("mode", "voice");
+                    si.putExtra("stop", !on);
+                    if (on && Build.VERSION.SDK_INT >= 26) startForegroundService(si);
+                    else startService(si);
+                } catch (Throwable ignored) {}
+            });
+            return;
+        }
+        if (name.equals("auth-req")) {
+            new File(dir, "auth-req").delete();
+            runOnUiThread(() -> {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km == null || !km.isDeviceSecure()) { writeText(new File(dir, "auth-res"), "ok"); return; }
+                Intent ai = km.createConfirmDeviceCredentialIntent("Unlock Haven", "Confirm device PIN, pattern, or biometrics");
+                if (ai != null) { try { startActivityForResult(ai, REQ_AUTH); return; } catch (Throwable ignored) {} }
+                writeText(new File(dir, "auth-res"), "cancel");
+            });
+            return;
+        }
+        if (name.equals("clip-img-req")) {
+            new File(dir, "clip-img-req").delete();
+            runOnUiThread(() -> {
+                String path = "";
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    ClipData cd = cm != null ? cm.getPrimaryClip() : null;
+                    if (cd != null && cd.getItemCount() > 0) {
+                        Uri u = cd.getItemAt(0).getUri();
+                        if (u != null) path = copyUri(u, "clip-");
+                    }
+                } catch (Throwable ignored) {}
+                writeText(new File(dir, "pick"), path.isEmpty() ? "" : (path + "\n"));
+                writeText(new File(dir, "pick.ok"), "1");
+            });
+            return;
+        }
+        if (name.equals("save-img-req")) {
+            File sf = new File(dir, "save-img-req");
+            String url = "";
+            try (BufferedReader br = new BufferedReader(new FileReader(sf))) { String l = br.readLine(); if (l != null) url = l.trim(); } catch (Throwable ignored) {}
+            sf.delete();
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                final String fu = url;
+                new Thread(() -> {
+                    try {
+                        HttpURLConnection cn = (HttpURLConnection) new URL(fu).openConnection();
+                        cn.setConnectTimeout(8000);
+                        cn.setReadTimeout(12000);
+                        String mime = cn.getContentType();
+                        if (mime == null || !mime.startsWith("image/")) mime = "image/jpeg";
+                        String ext = mime.contains("png") ? ".png" : (mime.contains("webp") ? ".webp" : ".jpg");
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.Images.Media.DISPLAY_NAME, "haven_" + System.currentTimeMillis() + ext);
+                        cv.put(MediaStore.Images.Media.MIME_TYPE, mime);
+                        if (Build.VERSION.SDK_INT >= 29) cv.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Haven");
+                        Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                        if (uri != null) {
+                            try (InputStream in = cn.getInputStream(); OutputStream out = getContentResolver().openOutputStream(uri)) {
+                                if (out != null) {
+                                    byte[] buf = new byte[16384];
+                                    int n;
+                                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                                }
+                            }
+                        }
+                        cn.disconnect();
+                    } catch (Throwable ignored) {}
+                }).start();
+            }
+            return;
+        }
+        if (name.equals("icon-req")) {
+            File icf = new File(dir, "icon-req");
+            String key = "haven";
+            try (BufferedReader br = new BufferedReader(new FileReader(icf))) { String l = br.readLine(); if (l != null && !l.trim().isEmpty()) key = l.trim(); } catch (Throwable ignored) {}
+            icf.delete();
+            final String fk = key;
+            runOnUiThread(() -> { try { switchLauncherIcon(fk); } catch (Throwable ignored) {} });
+            return;
+        }
+        if (name.equals("scr-req")) {
+            File scf = new File(dir, "scr-req");
+            String l1 = "0", l2 = "";
+            try (BufferedReader br = new BufferedReader(new FileReader(scf))) {
+                String a = br.readLine(), b = br.readLine();
+                if (a != null) l1 = a.trim();
+                if (b != null) l2 = b.trim();
+            } catch (Throwable ignored) {}
+            scf.delete();
+            final boolean on = "1".equals(l1);
+            final String sd = l2;
+            runOnUiThread(() -> {
+                if (!on) { stopScreenShare(); return; }
+                scrDir = sd.isEmpty() ? getFilesDir() : new File(sd);
+                try {
+                    Intent si = new Intent(this, VoiceKeepAliveService.class);
+                    si.putExtra("mode", "screen");
+                    si.putExtra("stop", false);
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(si);
+                    else startService(si);
+                    MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+                    if (mpm != null) startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCR);
+                } catch (Throwable ignored) {}
+            });
+            return;
+        }
+        if (name.equals("up-req")) {
+            File uf = new File(dir, "up-req");
+            String base = "", tok = "";
+            try (BufferedReader br = new BufferedReader(new FileReader(uf))) {
+                String a = br.readLine(), b = br.readLine();
+                if (a != null) base = a.trim();
+                if (b != null) tok = b.trim();
+            } catch (Throwable ignored) {}
+            uf.delete();
+            writeText(new File(dir, "up-server.txt"), base + "\n" + tok + "\n");
+            runOnUiThread(() -> {
+                try {
+                    Intent probe = new Intent("org.unifiedpush.android.distributor.REGISTER");
+                    List<ResolveInfo> list = getPackageManager().queryBroadcastReceivers(probe, 0);
+                    if (list == null || list.isEmpty()) {
+                        writeText(new File(dir, "up-status.txt"), "No UP distributor (install ntfy)");
+                        return;
+                    }
+                    String pkg = list.get(0).activityInfo.packageName;
+                    Intent reg = new Intent("org.unifiedpush.android.distributor.REGISTER");
+                    reg.setPackage(pkg);
+                    reg.putExtra("application", getPackageName());
+                    reg.putExtra("token", "haven-default");
+                    sendBroadcast(reg);
+                    writeText(new File(dir, "up-status.txt"), "Registering via " + pkg);
+                } catch (Throwable e) { writeText(new File(dir, "up-status.txt"), "UnifiedPush error"); }
             });
             return;
         }
@@ -474,6 +758,7 @@ public class HavenActivity extends SDLActivity {
         handleIntent(getIntent());
     }
     @Override protected void onDestroy() {
+        stopScreenShare();
         if (afObs != null) { afObs.stopWatching(); afObs = null; }
         super.onDestroy();
     }

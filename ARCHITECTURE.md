@@ -6,18 +6,21 @@ This document maps the complete source structure, compilation pipeline, runtime 
 
 ```mermaid
 flowchart TD
-    subgraph Core["Self-Contained Helium Core (src/ · 25 modules · 7,773 lines)"]
-        MM["mob_main.he\nUI, Gestures, Navigation, 23 Sheets"]
-        ML["mob_look.he\n51 Themes, Density, Scale, 21 Prefs"]
-        MI["mob_icons.he\n53 Vector TTF Glyphs + Hex-H"]
+    subgraph Core["Self-Contained Helium Core (src/ · 28 modules · 9,076 lines)"]
+        MM["mob_main.he\nUI, Gestures, Forum, Navigation, 28 Sheets"]
+        ML["mob_look.he\n51 Themes, Density, Scale, 40 Prefs"]
+        MI["mob_icons.he\n68 Vector TTF Glyphs + Hex-H"]
         MF["mob_fx.he\nTheme Ambient & Particle FX"]
         MX["mob_xlat.he\nAuto-Translate Queue & Toggle"]
+        ME["mob_extra.he\nLinkGuard, EmoteWords, EasyBot, GIF/Stickers, App Lock, UnifiedPush"]
+        MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
+        MG["mob_games.he\n13 Playable Offline Mini-Games + High Scores"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
         SH["sheet.he + defs.he\n69 Dynamic Server/Admin/Mod Panels"]
         MD["md.he + vfmt.he + emo.he + gif.he\nMarkdown, Emoji Atlas, Animated GIF"]
         E2E["e2e.he + grp.he + dsa.he\nX25519 + ML-KEM + ML-DSA + Group Epochs"]
         RTC["rtc.he + dtls.he + vpx.he + cam.he + gnm.he + snd.he\nNative Opus / SpeexDSP / VP8 / DTLS WebRTC"]
-        MM --> ML & MI & MF & MX & CR & SH & MD
+        MM --> ML & MI & MF & MX & ME & MU & MG & CR & SH & MD
         CR --> E2E & RTC
     end
 
@@ -26,17 +29,17 @@ flowchart TD
 
     subgraph Android["Android Target (arm64-v8a · API 26–36)"]
         ANDC["CMake + NDK Clang -O2\n-Wl,-z,max-page-size=16384"]
-        ANDSO["libmain.so (~6.3 MB)\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
-        ANDJAVA["android/.../HavenActivity.java\nSDLActivity + File-IPC Bridge"]
-        APK["app-debug.apk (~8.0 MB)\nzipalign -P 16 verified"]
+        ANDSO["libmain.so (6.51 MB)\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
+        ANDJAVA["HavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
+        APK["app-debug.apk (8.22 MB)\nzipalign -P 16 verified"]
         HCN --> ANDC --> ANDSO --> APK
         ANDJAVA --> APK
     end
 
     subgraph iOS["iOS Target (arm64 · iOS 16+)"]
         IOSXG["XcodeGen + Clang -O2"]
-        IOSBR["ios/ios_main.c + ios/ios_bridge.m\nUIKit + CoreText AppleColorEmoji\nPHPicker + UNUserNotificationCenter"]
-        IOSAPP["HavenHelium.app (~7.5 MB)"]
+        IOSBR["ios_main.c + ios_bridge.m\nUIKit + CoreText AppleColorEmoji\nAVKit PiP + LocalAuthentication + PHPicker + UNNotifications"]
+        IOSAPP["HavenHelium.app (7.8 MB)"]
         HCN --> IOSXG --> IOSAPP
         IOSBR --> IOSAPP
     end
@@ -51,12 +54,12 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    SRV["Haven Server\nHTTPS REST + Socket.IO\n/api/health · /api/translate"]
-    CORE["core.he + mob_xlat.he\nNon-Blocking HTTP/WS Pump"]
+    SRV["Haven Server\nHTTPS REST + Socket.IO\n/api/health · /api/translate · /api/gif/* · /api/stickers"]
+    CORE["core.he + mob_xlat.he + mob_extra.he\nNon-Blocking HTTP/WS Pump"]
     E2["e2e.he / grp.he / dsa.he\nSeal & Unseal DM / Group Payloads"]
-    UI["mob_main.he Frame Loop\nSDL3 GPU + Nuklear Immediate UI"]
-    DISK["Private App Storage\nservers.json · friends.json · prefs-*\ne2e-* · emoji-cache/ · certs/ · fonts/"]
-    BR["Native Platform Bridge\nHavenActivity.java / ios_bridge.m"]
+    UI["mob_main.he + mob_games.he + mob_utils.he\nSDL3 GPU + Nuklear Immediate UI"]
+    DISK["Private App Storage\nservers.json · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · game_scores.json\nprefs-* · e2e-* · emoji-cache/ · certs/ · fonts/"]
+    BR["Native Platform Bridge\nAndroid 4 Java Components / iOS ios_bridge.m"]
 
     SRV <-->|"TLS + JWT + Socket.IO"| CORE
     CORE <--> E2
@@ -69,48 +72,59 @@ flowchart LR
 
 To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coupling inside `.he` files, mobile OS integrations use atomic file IPC inside the app's private data directory (`HN_DIR` / `--haven-dir`):
 
-| File | Direction | Android (`HavenActivity.java`) | iOS (`ios_bridge.m` / `ios_main.c`) |
+| File | Direction | Android (`HavenActivity.java` + Services) | iOS (`ios_bridge.m` / `ios_main.c`) |
 |---|---|---|---|
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
 | `haptic-req` | Core → OS | `performHapticFeedback(LONG_PRESS)` | `UIImpactFeedbackGenerator(Medium)` |
 | `emoji-req` / `emoji-cache/*.rgba` | Bidirectional | Background `Canvas+Paint` color emoji rasterizer (`32×32 RGBA`) | `kqueue` angel rendering `AppleColorEmoji` via CoreText |
-| `pick-req` / `pick` + `pick.ok` | Bidirectional | `ACTION_GET_CONTENT` multi-file picker | ActionSheet → `PHPickerViewController` + `UIDocumentPickerViewController` |
-| `open-url` | Core → OS | `ACTION_VIEW` intent (validates `http://` / `https://`) | `UIApplication.openURL` |
+| `pick-req` / `pick` + `pick.ok` | Bidirectional | `ACTION_OPEN_DOCUMENT` single/multi-file picker | ActionSheet → `PHPickerViewController` + `UIDocumentPickerViewController` |
+| `clip-img-req` → `pick` | Bidirectional | `ClipboardManager` image URI copy → `pick`/`pick.ok` | `UIPasteboard.generalPasteboard.image` PNG export → `pick`/`pick.ok` |
+| `save-img-req` | Core → OS | Downloads image to `MediaStore.Images` (`Pictures/Haven`) | Downloads image via `NSURLSession` → `UIImageWriteToSavedPhotosAlbum` |
+| `open-url` | Core → OS | `ACTION_VIEW` intent (after `LinkGuard` verdict) | `UIApplication.openURL` (after `LinkGuard` verdict) |
+| `play-video` | Core → OS | Native `VideoViewerActivity` (`VideoView` + `MediaController` + PiP) | Native `AVPlayerViewController` (`allowsPictureInPicturePlayback = YES`) |
+| `pip-req` | Core → OS | `enterPictureInPictureMode` (`16:9` `PictureInPictureParams`) | Native PiP via `AVPlayerViewController` |
+| `voice-svc` | Core → OS | Starts/stops `VoiceKeepAliveService` (`FOREGROUND_SERVICE_MICROPHONE` + WakeLock) | Handled via iOS audio session |
+| `scr-req` → `shot.jpg` | Bidirectional | `VoiceKeepAliveService` (`mediaProjection`) + `MediaProjectionManager` + `ImageReader` → JPEG stream for `cam.he` | Desktop/Android VP8 capture path |
+| `auth-req` / `auth-res` | Bidirectional | `KeyguardManager.createConfirmDeviceCredentialIntent` → `ok`/`cancel` | `LAContext` (`LAPolicyDeviceOwnerAuthentication` Face ID / Touch ID / Passcode) → `ok`/`cancel` |
+| `icon-req` | Core → OS | Toggles `8` `<activity-alias>` components (`DONT_KILL_APP`, `HavenActivity` stays enabled) | `UIApplication.setAlternateIconName` |
+| `up-req` / `up-endpoint.txt` / `up-status.txt` | Bidirectional | Zero-Google `UnifiedPushReceiver` (`NEW_ENDPOINT`, `MESSAGE`, `UNREGISTERED`, `REGISTRATION_FAILED`) + server `/api/push/unifiedpush` | Local `UNUserNotificationCenter` |
 | `notify-req` | Core → OS | `NotificationManager` (`NotificationChannel("haven_msg")`) | `UNUserNotificationCenter` local notification |
-| `af-state.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` / `ViewStructure` credential bridge | Hidden `UITextField` (`username` / `password` contentType) |
-| `back-grab` / `back-press` / `bg-task` | Bidirectional | `OnBackInvokedCallback` (API 33+) + `dispatchKeyEvent` → pop overlay or `moveTaskToBack` | Not applicable (iOS edge swipe gestures) |
-| `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled automatically by AVFoundation / Info.plist usage strings |
-| `incoming-link.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
-| `incoming-share.txt` | OS → Core | `ACTION_SEND` shared text or files | `SDL_EVENT_DROP_FILE` shared payloads |
+| `af-state.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` credential bridge | Hidden `UITextField` (`username` / `password` contentType) |
+| `back-grab` / `back-press` / `bg-task` | Bidirectional | `OnBackInvokedCallback` (API 33+) + `dispatchKeyEvent` → pop overlay or `moveTaskToBack` | Native iOS edge swipe gestures |
+| `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
+| `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
 
-## 4. Transitive Helium Module Map (`src/`)
+## 4. Transitive Helium Module Map (`src/` · `28` Modules)
 
 | Module | Lines | Dependencies | Responsibility |
 |---|---:|---|---|
-| `mob_main.he` | 2,465 | `core`, `mob_look`, `mob_icons`, `mob_fx`, `mob_xlat`, `prefs`, `md`, `emo`, `sheet`, `defs`, `snd`, `lang`, `langs`, `gif` | Main frame loop, responsive layouts (`Original` / `Amniview` / `3-Pane`), touch/hold/swipe gestures, `25` draw functions, `23` modal sheets, Friends persistence, media/emoji caches |
+| `mob_main.he` | 2,781 | `core`, `mob_look`, `mob_icons`, `mob_fx`, `mob_xlat`, `mob_extra`, `mob_utils`, `mob_games`, `prefs`, `md`, `emo`, `sheet`, `defs`, `snd`, `lang`, `langs`, `gif` | Main frame loop, responsive layouts (`Original` / `Amniview` / `3-Pane`), Forum view, touch/hold/swipe gestures, `28` modal sheets, Friends persistence, media/emoji caches |
 | `core.he` | 1,461 | `lang`, `prefs`, `vfmt`, `e2e`, `grp`, `dsa`, `rtc` | Multi-server state, Socket.IO (`52` emitted events), `6`-mode REST auth, channels, messages, threads, pins, polls, uploads, receipts, music |
 | `vfmt.he` | 702 | `core`, `tstamp`, `lang` | Rich text formatting, embeds, timestamps |
 | `rtc.he` | 585 | `dtls`, `vpx`, `cam`, `gnm` | Native WebRTC signaling, ICE/SRTP, Opus/SpeexDSP/VP8 media engine |
+| `mob_games.he` | 581 | `mob_look`, `json`, `os`, `ui`, `gfx`, `math` | All `13` playable offline mini-games (`2048` through `Tower Defense`) + `game_scores.json` |
 | `defs.he` | 330 | — | Declarative catalog for all `69` Server, Member, Moderation, Role, Channel, Content, Account & Integration panels |
 | `sheet.he` | 303 | `lang`, `core` | Generic responsive table/form/action renderer for `defs.he` |
 | `gnm.he` | 268 | — | ICE / STUN / TURN NAT traversal |
+| `mob_extra.he` | 204 | `core`, `mob_look`, `mob_icons`, `json`, `os`, `ui`, `gfx`, `math`, `net.http` | LinkGuard, EmoteWords, EasyBot script engine, GIF/Sticker API clients, NSFW/video helpers, UnifiedPush state, App Lock PIN/biometrics UI |
+| `mob_utils.he` | 187 | `mob_look`, `mob_icons`, `json`, `os`, `ui`, `gfx`, `math`, `gfx.codec_png` | Calculator, Quick Notes (`quick_notes.json`), Scribblepad with RGBA→PNG export & upload, Stopwatch & Countdown Timer |
 | `dsa.he` | 181 | — | Post-quantum ML-DSA signatures |
 | `dtls.he` | 171 | — | DTLS 1.2 & SRTP key exchange |
+| `mob_look.he` | 163 | `prefs`, `core`, `ui`, `math` | `51` theme presets, animated `RGB`, Braid corners, accent override, contrast boost, `40` persisted `mob.*` preferences |
 | `mob_fx.he` | 156 | `mob_look` | Procedural theme effects (Christmas snow/lights, FFX pyreflies, embers, matrix rain, ambient glow) |
-| `mob_look.he` | 153 | `prefs`, `core` | `51` theme presets, animated `RGB` generator, accent override, contrast boost, `21` persisted `mob.*` preferences |
 | `tstamp.he` | 132 | — | Timestamp & `<t:...>` tag rendering |
 | `md.he` | 121 | `core` | Markdown span parser & wrapped line layout |
 | `e2e.he` | 107 | — | Hybrid X25519 + ML-KEM DM encryption & key backup |
 | `grp.he` | 107 | `e2e`, `dsa` | Private group epoch ratcheting & key rewrapping |
 | `mob_xlat.he` | 107 | `core`, `prefs` | Server `/api/translate` queue, cache, and per-message Original/Translated toggle |
-| `cam.he` | 77 | — | Video frame capture abstraction |
+| `cam.he` | 79 | — | Video frame capture abstraction (desktop camera/screen + Android `MediaProjection` `shot.jpg` bridge) |
 | `vpx.he` | 73 | — | VP8 video codec bindings |
 | `emo.he` | 72 | — | Dynamic RGBA color emoji texture atlas |
 | `gif.he` | 62 | — | Inline animated GIF decoder |
-| `mob_icons.he` | 54 | `mob_look` | `53`-icon table mapping to official Haven PUA TTF glyphs (`0xE000..0xE0C7`) + `ic_haven_menu` Hexagon-H vector |
+| `mob_icons.he` | 54 | `mob_look` | `68`-icon table mapping to official Haven PUA TTF glyphs (`0xE000..0xE0C7`) + `ic_haven_menu` Hexagon-H vector |
 | `prefs.he` | 37 | `core` | Key-value preference persistence |
 | `snd.he` | 25 | `rtc` | Notification audio chimes |
-| `lang.he` / `langs.he` | 24 | — | Localized UI strings |
+| `lang.he` / `langs.he` | 24 | — | Localized UI strings (`en`, `de`, `es`, `fr`, `pl`, `pt`, `ru`, `uk`) |
 
 ## 5. Private Data Persistence Layout
 
@@ -118,8 +132,13 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 |---|---|---|
 | `servers.json` | JSON Array | Saved servers: `url`, `name`, `icon` (auto-fetched via `/api/health`), `token`, `vols` |
 | `friends.json` | JSON Array | Saved Friend user IDs (merged with live `s.users` online/status state) |
-| `prefs-<hash>` | Key-Value | All `21` `mob.*` UI/accessibility/chat preferences + `xlat.*` translation prefs |
+| `easybots.json` | JSON Array | Local EasyBot rules (`trigger`, `reply`, `on`, `cd`) |
+| `trusted_hosts.json` | JSON Array | LinkGuard trusted external domains |
+| `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
+| `game_scores.json` | JSON Array | High scores for all `13` offline mini-games |
+| `prefs-<hash>` | Key-Value | All `40` `mob.*` UI/accessibility/chat/privacy/OS preferences + `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
+| `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
 | `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, and `haven_icons_{native,line,glyphs}.ttf` |
 | `emoji-cache/` | Raw RGBA | On-demand OS-rendered `32×32` color emoji bitmaps |
