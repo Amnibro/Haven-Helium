@@ -16,7 +16,7 @@ if [ -n "${MAC_HOST:-}" ]; then
 	scp "$HRT" "$MAC_HOST:$RSTAGE/src/hrt.h"
 	scp "$D/ios_main.c" "$D/ios_bridge.m" "$MAC_HOST:$RSTAGE/src/"
 	scp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$MAC_HOST:$RSTAGE/"
-	ssh "$MAC_HOST" "set -euo pipefail; cd $RSTAGE; xcodegen generate; xcodebuild -project HavenHelium.xcodeproj -scheme HavenHelium -sdk iphonesimulator -configuration Debug -destination \"$SIM_DEST\" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build"
+	ssh "$MAC_HOST" "set -euo pipefail; cd $RSTAGE; xcodegen generate; xcodebuild -project HavenHelium.xcodeproj -scheme HavenHelium -sdk iphonesimulator -configuration Debug -destination \"$SIM_DEST\" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=\"-\" build"
 else
 	mkdir -p "$STAGE/src"
 	cp -f "$C/mob95-ios.c" "$STAGE/src/haven.c"
@@ -25,5 +25,5 @@ else
 	cp -f "$D/project.yml" "$STAGE/project.yml"
 	rm -rf "$STAGE/certs" "$STAGE/fonts"
 	cp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$STAGE/"
-	(cd "$STAGE" && xcodegen generate && xcodebuild -project HavenHelium.xcodeproj -scheme HavenHelium -sdk iphonesimulator -configuration Debug -destination "$SIM_DEST" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build)
+	(cd "$STAGE" && xcodegen generate && xcodebuild -project HavenHelium.xcodeproj -scheme HavenHelium -sdk iphonesimulator -configuration Debug -destination "$SIM_DEST" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" build)
 fi

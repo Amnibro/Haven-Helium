@@ -6,13 +6,14 @@ This document maps the complete source structure, compilation pipeline, runtime 
 
 ```mermaid
 flowchart TD
-    subgraph Core["Self-Contained Helium Core (src/ · 28 modules · 9,076 lines)"]
+    subgraph Core["Self-Contained Helium Core (src/ · 29 modules · 9,353 lines)"]
         MM["mob_main.he\nUI, Gestures, Forum, Navigation, 28 Sheets"]
-        ML["mob_look.he\n51 Themes, Density, Scale, 40 Prefs"]
+        ML["mob_look.he\n51 Themes, Density, Scale, 41 Prefs"]
         MI["mob_icons.he\n68 Vector TTF Glyphs + Hex-H"]
         MF["mob_fx.he\nTheme Ambient & Particle FX"]
         MX["mob_xlat.he\nAuto-Translate Queue & Toggle"]
         ME["mob_extra.he\nLinkGuard, EmoteWords, EasyBot, GIF/Stickers, App Lock, UnifiedPush"]
+        SV["sec_vault.he\nAES-256-GCM Token Vault, PBKDF2 PIN, Strict HTTPS, SPKI TOFU Pinning"]
         MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
         MG["mob_games.he\n13 Playable Offline Mini-Games + High Scores"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
@@ -20,8 +21,8 @@ flowchart TD
         MD["md.he + vfmt.he + emo.he + gif.he\nMarkdown, Emoji Atlas, Animated GIF"]
         E2E["e2e.he + grp.he + dsa.he\nX25519 + ML-KEM + ML-DSA + Group Epochs"]
         RTC["rtc.he + dtls.he + vpx.he + cam.he + gnm.he + snd.he\nNative Opus / SpeexDSP / VP8 / DTLS WebRTC"]
-        MM --> ML & MI & MF & MX & ME & MU & MG & CR & SH & MD
-        CR --> E2E & RTC
+        MM --> ML & MI & MF & MX & ME & SV & MU & MG & CR & SH & MD
+        CR --> SV & E2E & RTC
     end
 
     HCN["Helium Compiler (hcn --c --static)"]
@@ -29,9 +30,9 @@ flowchart TD
 
     subgraph Android["Android Target (arm64-v8a · API 26–36)"]
         ANDC["CMake + NDK Clang -O2\n-Wl,-z,max-page-size=16384"]
-        ANDSO["libmain.so (6.51 MB)\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
+        ANDSO["libmain.so (6.54 MB)\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
         ANDJAVA["HavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
-        APK["app-debug.apk (8.22 MB)\nzipalign -P 16 verified"]
+        APK["app-debug.apk (8.26 MB)\nzipalign -P 16 verified"]
         HCN --> ANDC --> ANDSO --> APK
         ANDJAVA --> APK
     end
@@ -58,7 +59,7 @@ flowchart LR
     CORE["core.he + mob_xlat.he + mob_extra.he\nNon-Blocking HTTP/WS Pump"]
     E2["e2e.he / grp.he / dsa.he\nSeal & Unseal DM / Group Payloads"]
     UI["mob_main.he + mob_games.he + mob_utils.he\nSDL3 GPU + Nuklear Immediate UI"]
-    DISK["Private App Storage\nservers.json · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · game_scores.json\nprefs-* · e2e-* · emoji-cache/ · certs/ · fonts/"]
+    DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · game_scores.json\nprefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
     BR["Native Platform Bridge\nAndroid 4 Java Components / iOS ios_bridge.m"]
 
     SRV <-->|"TLS + JWT + Socket.IO"| CORE
@@ -87,36 +88,37 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `scr-req` → `shot.jpg` | Bidirectional | `VoiceKeepAliveService` (`mediaProjection`) + `MediaProjectionManager` + `ImageReader` → JPEG stream for `cam.he` | Desktop/Android VP8 capture path |
 | `auth-req` / `auth-res` | Bidirectional | `KeyguardManager.createConfirmDeviceCredentialIntent` → `ok`/`cancel` | `LAContext` (`LAPolicyDeviceOwnerAuthentication` Face ID / Touch ID / Passcode) → `ok`/`cancel` |
 | `icon-req` | Core → OS | Toggles `8` `<activity-alias>` components (`DONT_KILL_APP`, `HavenActivity` stays enabled) | `UIApplication.setAlternateIconName` |
-| `up-req` / `up-endpoint.txt` / `up-status.txt` | Bidirectional | Zero-Google `UnifiedPushReceiver` (`NEW_ENDPOINT`, `MESSAGE`, `UNREGISTERED`, `REGISTRATION_FAILED`) + server `/api/push/unifiedpush` | Local `UNUserNotificationCenter` |
+| `up-req` / `up-endpoint.txt` / `up-status.txt` | Bidirectional | Zero-Google `UnifiedPushReceiver` saves endpoint only (no JWT on disk); Helium `mob_extra::up_sync` registers `/api/push/unifiedpush` from RAM | Local `UNUserNotificationCenter` |
 | `notify-req` | Core → OS | `NotificationManager` (`NotificationChannel("haven_msg")`) | `UNUserNotificationCenter` local notification |
 | `af-state.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` credential bridge | Hidden `UITextField` (`username` / `password` contentType) |
 | `back-grab` / `back-press` / `bg-task` | Bidirectional | `OnBackInvokedCallback` (API 33+) + `dispatchKeyEvent` → pop overlay or `moveTaskToBack` | Native iOS edge swipe gestures |
 | `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
 | `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
 
-## 4. Transitive Helium Module Map (`src/` · `28` Modules)
+## 4. Transitive Helium Module Map (`src/` · `29` Modules)
 
 | Module | Lines | Dependencies | Responsibility |
 |---|---:|---|---|
-| `mob_main.he` | 2,781 | `core`, `mob_look`, `mob_icons`, `mob_fx`, `mob_xlat`, `mob_extra`, `mob_utils`, `mob_games`, `prefs`, `md`, `emo`, `sheet`, `defs`, `snd`, `lang`, `langs`, `gif` | Main frame loop, responsive layouts (`Original` / `Amniview` / `3-Pane`), Forum view, touch/hold/swipe gestures, `28` modal sheets, Friends persistence, media/emoji caches |
-| `core.he` | 1,461 | `lang`, `prefs`, `vfmt`, `e2e`, `grp`, `dsa`, `rtc` | Multi-server state, Socket.IO (`52` emitted events), `6`-mode REST auth, channels, messages, threads, pins, polls, uploads, receipts, music |
+| `mob_main.he` | 2,824 | `core`, `mob_look`, `mob_icons`, `mob_fx`, `mob_xlat`, `mob_extra`, `mob_utils`, `mob_games`, `sec_vault`, `prefs`, `md`, `emo`, `sheet`, `defs`, `snd`, `lang`, `langs`, `gif` | Main frame loop, responsive layouts (`Original` / `Amniview` / `3-Pane`), Forum view, touch/hold/swipe gestures, `28` modal sheets, encrypted server storage, Friends persistence, media/emoji caches |
+| `core.he` | 1,469 | `lang`, `prefs`, `sec_vault`, `vfmt`, `e2e`, `grp`, `dsa`, `rtc` | Multi-server state, Socket.IO (`52` emitted events), `6`-mode REST auth, channels, messages, threads, pins, polls, uploads, receipts, music |
 | `vfmt.he` | 702 | `core`, `tstamp`, `lang` | Rich text formatting, embeds, timestamps |
 | `rtc.he` | 585 | `dtls`, `vpx`, `cam`, `gnm` | Native WebRTC signaling, ICE/SRTP, Opus/SpeexDSP/VP8 media engine |
 | `mob_games.he` | 581 | `mob_look`, `json`, `os`, `ui`, `gfx`, `math` | All `13` playable offline mini-games (`2048` through `Tower Defense`) + `game_scores.json` |
 | `defs.he` | 330 | — | Declarative catalog for all `69` Server, Member, Moderation, Role, Channel, Content, Account & Integration panels |
 | `sheet.he` | 303 | `lang`, `core` | Generic responsive table/form/action renderer for `defs.he` |
 | `gnm.he` | 268 | — | ICE / STUN / TURN NAT traversal |
-| `mob_extra.he` | 204 | `core`, `mob_look`, `mob_icons`, `json`, `os`, `ui`, `gfx`, `math`, `net.http` | LinkGuard, EmoteWords, EasyBot script engine, GIF/Sticker API clients, NSFW/video helpers, UnifiedPush state, App Lock PIN/biometrics UI |
+| `mob_extra.he` | 217 | `core`, `mob_look`, `mob_icons`, `sec_vault`, `json`, `os`, `ui`, `gfx`, `math`, `net.http` | LinkGuard, EmoteWords, EasyBot script engine, GIF/Sticker API clients, NSFW/video helpers, in-RAM UnifiedPush sync, PBKDF2 App Lock PIN/biometrics UI |
+| `sec_vault.he` | 211 | `os`, `ffi`, `json`, `base64`, `crypto.hash`, `crypto.aead`, `crypto.rand`, `net.tls`, `net.http`, `net.sio` | Hardware-backed AES-256-GCM JWT vault (one-shot pipe FD / `HN_VAULT_KEY` + `unsetenv`), salted PBKDF2-HMAC-SHA256 PINs, strict HTTPS + LAN-only cleartext enforcement, per-host TOFU/SPKI certificate pinning |
 | `mob_utils.he` | 187 | `mob_look`, `mob_icons`, `json`, `os`, `ui`, `gfx`, `math`, `gfx.codec_png` | Calculator, Quick Notes (`quick_notes.json`), Scribblepad with RGBA→PNG export & upload, Stopwatch & Countdown Timer |
 | `dsa.he` | 181 | — | Post-quantum ML-DSA signatures |
 | `dtls.he` | 171 | — | DTLS 1.2 & SRTP key exchange |
-| `mob_look.he` | 163 | `prefs`, `core`, `ui`, `math` | `51` theme presets, animated `RGB`, Braid corners, accent override, contrast boost, `40` persisted `mob.*` preferences |
+| `mob_look.he` | 167 | `prefs`, `core`, `ui`, `sec_vault`, `math` | `51` theme presets, animated `RGB`, Braid corners, accent override, contrast boost, `41` persisted `mob.*` preferences |
 | `mob_fx.he` | 156 | `mob_look` | Procedural theme effects (Christmas snow/lights, FFX pyreflies, embers, matrix rain, ambient glow) |
 | `tstamp.he` | 132 | — | Timestamp & `<t:...>` tag rendering |
 | `md.he` | 121 | `core` | Markdown span parser & wrapped line layout |
 | `e2e.he` | 107 | — | Hybrid X25519 + ML-KEM DM encryption & key backup |
 | `grp.he` | 107 | `e2e`, `dsa` | Private group epoch ratcheting & key rewrapping |
-| `mob_xlat.he` | 107 | `core`, `prefs` | Server `/api/translate` queue, cache, and per-message Original/Translated toggle |
+| `mob_xlat.he` | 108 | `core`, `prefs`, `sec_vault` | Server `/api/translate` queue, cache, and per-message Original/Translated toggle |
 | `cam.he` | 79 | — | Video frame capture abstraction (desktop camera/screen + Android `MediaProjection` `shot.jpg` bridge) |
 | `vpx.he` | 73 | — | VP8 video codec bindings |
 | `emo.he` | 72 | — | Dynamic RGBA color emoji texture atlas |
@@ -130,13 +132,15 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 
 | Path | Format | Contents |
 |---|---|---|
-| `servers.json` | JSON Array | Saved servers: `url`, `name`, `icon` (auto-fetched via `/api/health`), `token`, `vols` |
+| `servers.json` | JSON Array | Saved servers: `url`, `name`, `icon` (auto-fetched via `/api/health`), AES-256-GCM encrypted `token` (`enc1:...`), `vols` |
+| `vault.key` | Binary (`0600`, Android) | `AndroidKeyStore` AES-256-GCM wrapped 32-byte vault master key (iOS stores the master key directly in hardware Keychain) |
+| `cert_pins.json` | JSON Object | Per-host SPKI SHA-256 TLS certificate pins (`TOFU`, enforced before any HTTP/Socket.IO data) |
 | `friends.json` | JSON Array | Saved Friend user IDs (merged with live `s.users` online/status state) |
 | `easybots.json` | JSON Array | Local EasyBot rules (`trigger`, `reply`, `on`, `cd`) |
 | `trusted_hosts.json` | JSON Array | LinkGuard trusted external domains |
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
 | `game_scores.json` | JSON Array | High scores for all `13` offline mini-games |
-| `prefs-<hash>` | Key-Value | All `40` `mob.*` UI/accessibility/chat/privacy/OS preferences + `xlat.*` translation prefs |
+| `prefs-<hash>` | Key-Value | All `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |

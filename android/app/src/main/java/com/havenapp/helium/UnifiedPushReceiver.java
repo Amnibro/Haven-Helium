@@ -7,13 +7,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 public class UnifiedPushReceiver extends BroadcastReceiver {
@@ -24,33 +19,6 @@ public class UnifiedPushReceiver extends BroadcastReceiver {
             tmp.renameTo(f);
         } catch (Throwable ignored) {}
     }
-    private static void postEndpoint(File dir, String ep) {
-        File sf = new File(dir, "up-server.txt");
-        if (!sf.exists()) return;
-        new Thread(() -> {
-            try {
-                String base = "", tok = "";
-                try (BufferedReader br = new BufferedReader(new FileReader(sf))) {
-                    String l1 = br.readLine(), l2 = br.readLine();
-                    if (l1 != null) base = l1.trim();
-                    if (l2 != null) tok = l2.trim();
-                }
-                if (base.isEmpty() || tok.isEmpty()) return;
-                HttpURLConnection cn = (HttpURLConnection) new URL(base + "/api/push/unifiedpush").openConnection();
-                cn.setRequestMethod("POST");
-                cn.setConnectTimeout(8000);
-                cn.setReadTimeout(8000);
-                cn.setDoOutput(true);
-                cn.setRequestProperty("Authorization", "Bearer " + tok);
-                cn.setRequestProperty("Content-Type", "application/json");
-                byte[] body = new JSONObject().put("endpoint", ep).toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = cn.getOutputStream()) { os.write(body); }
-                int code = cn.getResponseCode();
-                cn.disconnect();
-                save(new File(dir, "up-status.txt"), code >= 200 && code < 300 ? "Registered" : ("Endpoint ready (" + code + ")"));
-            } catch (Throwable e) { save(new File(dir, "up-status.txt"), "Endpoint ready"); }
-        }).start();
-    }
     @Override public void onReceive(Context ctx, Intent in) {
         if (ctx == null || in == null || in.getAction() == null) return;
         String act = in.getAction();
@@ -58,9 +26,9 @@ public class UnifiedPushReceiver extends BroadcastReceiver {
         if ("org.unifiedpush.android.connector.NEW_ENDPOINT".equals(act)) {
             String ep = in.getStringExtra("endpoint");
             if (ep != null && !ep.isEmpty()) {
+                new File(dir, "up-server.txt").delete();
                 save(new File(dir, "up-endpoint.txt"), ep);
-                save(new File(dir, "up-status.txt"), "Registered");
-                postEndpoint(dir, ep);
+                save(new File(dir, "up-status.txt"), "Endpoint ready");
             }
         } else if ("org.unifiedpush.android.connector.UNREGISTERED".equals(act)) {
             new File(dir, "up-endpoint.txt").delete();

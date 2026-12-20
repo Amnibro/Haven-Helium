@@ -13,6 +13,7 @@ extern int SDL_main(int argc, char **argv);
 extern int SDL_RunApp(int argc, char **argv, int (*fn)(int, char **), void *reserved);
 extern void ios_bridge_start(const char *dir);
 extern void ios_bridge_poll(void);
+extern void ios_vault_init(void);
 static char g_dir[1024];
 static void render_cp(CTFontRef font, CGColorSpaceRef cs, int cp) {
 	if (cp < 128 || cp > 0x10FFFF) return;
@@ -114,5 +115,6 @@ int main(int argc, char **argv) {
 	}
 	if (u) CFRelease(u);
 	setenv("HN_NO_CHMOD", "1", 1); setenv("HN_NO_FC", "1", 1); setenv("HN_MOBILE", "1", 1);
+	ios_vault_init();
 	return SDL_RunApp(argc, argv, SDL_main, NULL);
 }

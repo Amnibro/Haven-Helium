@@ -33,8 +33,11 @@ import android.os.Bundle;
 import android.os.FileObserver;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.Rational;
@@ -55,20 +58,28 @@ import android.system.OsConstants;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.security.cert.Certificate;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
 public class HavenActivity extends SDLActivity {
@@ -80,6 +91,7 @@ public class HavenActivity extends SDLActivity {
     private static final int REQ_PERM = 7072;
     private static final int REQ_AUTH = 7073;
     private static final int REQ_SCR = 7074;
+    private static final String VAULT_ALIAS = "haven_helium_vault_v1";
     private static final String[] ICON_KEYS = new String[] { "haven", "matrix", "ffx", "tron", "nord", "braid", "gospel", "midnight" };
     private static final String[] ICON_CLS = new String[] { "com.havenapp.helium.HavenIconDefault", "com.havenapp.helium.HavenIconMatrix", "com.havenapp.helium.HavenIconFfx", "com.havenapp.helium.HavenIconTron", "com.havenapp.helium.HavenIconNord", "com.havenapp.helium.HavenIconBraid", "com.havenapp.helium.HavenIconGospel", "com.havenapp.helium.HavenIconMidnight" };
     private MediaProjection scrProj;
@@ -89,6 +101,7 @@ public class HavenActivity extends SDLActivity {
     private File scrDir;
     private long scrLastMs;
     private int notifSeq = 1;
+    private int vaultFd = -1;
     private String afLastKind = "none";
     private String copyUri(Uri uri, String prefix) {
         String name = "file";
@@ -108,6 +121,97 @@ public class HavenActivity extends SDLActivity {
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             return dst.getPath();
         } catch (Throwable e) { return ""; }
+    }
+    private static boolean isLocalHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(Locale.US);
+        if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
+        if (h.equals("localhost") || h.equals("::1") || h.endsWith(".local")) return true;
+        if ((h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) && h.indexOf(':') >= 0) return true;
+        String[] p = h.split("\\.", -1);
+        if (p.length != 4) return false;
+        int[] v = new int[4];
+        for (int i = 0; i < 4; i++) {
+            try { v[i] = Integer.parseInt(p[i]); } catch (Throwable e) { return false; }
+            if (v[i] < 0 || v[i] > 255) return false;
+        }
+        return v[0] == 127 || v[0] == 10 || (v[0] == 192 && v[1] == 168) || (v[0] == 172 && v[1] >= 16 && v[1] <= 31) || (v[0] == 100 && v[1] >= 64 && v[1] <= 127);
+    }
+    private static boolean isAllowedMediaUrl(String u) {
+        if (u == null) return false;
+        if (u.startsWith("https://")) return true;
+        if (!u.startsWith("http://")) return false;
+        try { return isLocalHost(URI.create(u).getHost()); } catch (Throwable e) { return false; }
+    }
+    private void writeBytes(File f, byte[] data) throws Exception {
+        File tmp = new File(f.getPath() + ".tmp");
+        FileDescriptor fd = Os.open(tmp.getPath(), OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC, 0600);
+        try (FileOutputStream os = new FileOutputStream(fd)) { os.write(data); }
+        tmp.renameTo(f);
+    }
+    private void initVaultKey(File dir) {
+        try { new File(dir, "up-server.txt").delete(); } catch (Throwable ignored) {}
+        byte[] key = null;
+        char[] hex = null;
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            SecretKey mk = ks.containsAlias(VAULT_ALIAS) ? (SecretKey) ks.getKey(VAULT_ALIAS, null) : null;
+            if (mk == null) {
+                KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+                kg.init(new KeyGenParameterSpec.Builder(VAULT_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build());
+                mk = kg.generateKey();
+            }
+            File vf = new File(dir, "vault.key");
+            if (vf.exists() && vf.length() >= 28 && vf.length() <= 128) {
+                byte[] raw = new byte[(int) vf.length()];
+                try (FileInputStream in = new FileInputStream(vf)) {
+                    int off = 0, n;
+                    while (off < raw.length && (n = in.read(raw, off, raw.length - off)) > 0) off += n;
+                }
+                try {
+                    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                    c.init(Cipher.DECRYPT_MODE, mk, new GCMParameterSpec(128, raw, 0, 12));
+                    byte[] dec = c.doFinal(raw, 12, raw.length - 12);
+                    if (dec.length == 32) key = dec;
+                } catch (Throwable ignored) {}
+            }
+            if (key == null) {
+                key = new byte[32];
+                new SecureRandom().nextBytes(key);
+                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.ENCRYPT_MODE, mk);
+                byte[] iv = c.getIV();
+                byte[] ct = c.doFinal(key);
+                byte[] blob = new byte[iv.length + ct.length];
+                System.arraycopy(iv, 0, blob, 0, iv.length);
+                System.arraycopy(ct, 0, blob, iv.length, ct.length);
+                writeBytes(vf, blob);
+            }
+            char[] dg = "0123456789abcdef".toCharArray();
+            hex = new char[64];
+            for (int i = 0; i < 32; i++) {
+                int v = key[i] & 255;
+                hex[i * 2] = dg[(v >> 4) & 15];
+                hex[i * 2 + 1] = dg[v & 15];
+            }
+            if (vaultFd >= 0) {
+                try { ParcelFileDescriptor.adoptFd(vaultFd).close(); } catch (Throwable ignored) {}
+                vaultFd = -1;
+            }
+            byte[] hb = new byte[64];
+            for (int i = 0; i < 64; i++) hb[i] = (byte) hex[i];
+            ParcelFileDescriptor[] pp = ParcelFileDescriptor.createPipe();
+            try (FileOutputStream pos = new FileOutputStream(pp[1].getFileDescriptor())) { pos.write(hb); } finally {
+                Arrays.fill(hb, (byte) 0);
+                try { pp[1].close(); } catch (Throwable ignored) {}
+            }
+            vaultFd = pp[0].detachFd();
+        } catch (Throwable e) { e.printStackTrace(); }
+        finally {
+            if (key != null) Arrays.fill(key, (byte) 0);
+            if (hex != null) Arrays.fill(hex, '\0');
+        }
     }
     private void writeText(File f, String s) {
         try {
@@ -151,7 +255,9 @@ public class HavenActivity extends SDLActivity {
         float fs = getResources().getConfiguration().fontScale;
         if (fs < 0.6f) fs = 0.6f; else if (fs > 2.0f) fs = 2.0f;
         File emj = findEmojiFont(dir);
-        return new String[] { "--haven-dir", dir.getPath(), "--haven-fonts", new File(dir, "fonts").getPath(), "--haven-scale", String.format(Locale.US, "%.3f", d < 1f ? 1f : d), "--haven-fscale", String.format(Locale.US, "%.3f", fs), "--haven-emoji", emj.exists() ? emj.getPath() : "", "--haven-mobile" };
+        int vfd = vaultFd;
+        vaultFd = -1;
+        return new String[] { "--haven-dir", dir.getPath(), "--haven-fonts", new File(dir, "fonts").getPath(), "--haven-scale", String.format(Locale.US, "%.3f", d < 1f ? 1f : d), "--haven-fscale", String.format(Locale.US, "%.3f", fs), "--haven-emoji", emj.exists() ? emj.getPath() : "", "--haven-vfd", Integer.toString(vfd), "--haven-mobile" };
     }
     @Override public void onConfigurationChanged(Configuration nc) {
         super.onConfigurationChanged(nc);
@@ -399,7 +505,7 @@ public class HavenActivity extends SDLActivity {
             String url = "";
             try (BufferedReader br = new BufferedReader(new FileReader(vf))) { String l = br.readLine(); if (l != null) url = l.trim(); } catch (Throwable ignored) {}
             vf.delete();
-            if (url.startsWith("http://") || url.startsWith("https://")) {
+            if (isAllowedMediaUrl(url)) {
                 final String fu = url;
                 runOnUiThread(() -> {
                     try {
@@ -470,7 +576,7 @@ public class HavenActivity extends SDLActivity {
             String url = "";
             try (BufferedReader br = new BufferedReader(new FileReader(sf))) { String l = br.readLine(); if (l != null) url = l.trim(); } catch (Throwable ignored) {}
             sf.delete();
-            if (url.startsWith("http://") || url.startsWith("https://")) {
+            if (isAllowedMediaUrl(url)) {
                 final String fu = url;
                 new Thread(() -> {
                     try {
@@ -536,15 +642,8 @@ public class HavenActivity extends SDLActivity {
             return;
         }
         if (name.equals("up-req")) {
-            File uf = new File(dir, "up-req");
-            String base = "", tok = "";
-            try (BufferedReader br = new BufferedReader(new FileReader(uf))) {
-                String a = br.readLine(), b = br.readLine();
-                if (a != null) base = a.trim();
-                if (b != null) tok = b.trim();
-            } catch (Throwable ignored) {}
-            uf.delete();
-            writeText(new File(dir, "up-server.txt"), base + "\n" + tok + "\n");
+            new File(dir, "up-req").delete();
+            new File(dir, "up-server.txt").delete();
             runOnUiThread(() -> {
                 try {
                     Intent probe = new Intent("org.unifiedpush.android.distributor.REGISTER");
@@ -734,6 +833,7 @@ public class HavenActivity extends SDLActivity {
             if (!fnt.exists() || !djv.exists() || !icn.exists()) copyTree("fonts", new File(dir, "fonts"));
             File emj = findEmojiFont(dir);
             exportRoots(dir);
+            initVaultKey(dir);
             float d = getResources().getDisplayMetrics().density;
             float fs = getResources().getConfiguration().fontScale;
             if (fs < 0.6f) fs = 0.6f; else if (fs > 2.0f) fs = 2.0f;
@@ -759,6 +859,7 @@ public class HavenActivity extends SDLActivity {
     }
     @Override protected void onDestroy() {
         stopScreenShare();
+        if (vaultFd >= 0) { try { ParcelFileDescriptor.adoptFd(vaultFd).close(); } catch (Throwable ignored) {} vaultFd = -1; }
         if (afObs != null) { afObs.stopWatching(); afObs = null; }
         super.onDestroy();
     }

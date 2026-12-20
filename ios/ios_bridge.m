@@ -3,6 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <PhotosUI/PhotosUI.h>
+#import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 #import <stdint.h>
@@ -200,6 +201,53 @@ static void hv_ensure_af(void) {
 	[g_af_pass addTarget:g_bridge action:@selector(onAfEdit:) forControlEvents:UIControlEventEditingChanged];
 	[w addSubview:g_af_user];
 	[w addSubview:g_af_pass];
+}
+void ios_vault_init(void) {
+	NSString *svc = @"com.havenapp.helium.vault";
+	NSString *acc = @"master_key_v1";
+	NSDictionary *q = @{
+		(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+		(__bridge id)kSecAttrService: svc,
+		(__bridge id)kSecAttrAccount: acc,
+		(__bridge id)kSecReturnData: @YES,
+		(__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne
+	};
+	CFTypeRef out = NULL;
+	OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, &out);
+	unsigned char raw[32];
+	BOOL have = NO;
+	if (st == errSecSuccess && out != NULL) {
+		NSData *d = (__bridge_transfer NSData *)out;
+		if (d.length == 32) { memcpy(raw, d.bytes, 32); have = YES; }
+	}
+	if (!have) {
+		if (SecRandomCopyBytes(kSecRandomDefault, 32, raw) != errSecSuccess) return;
+		NSDictionary *del = @{
+			(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+			(__bridge id)kSecAttrService: svc,
+			(__bridge id)kSecAttrAccount: acc
+		};
+		SecItemDelete((__bridge CFDictionaryRef)del);
+		NSData *nd = [NSData dataWithBytes:raw length:32];
+		NSDictionary *add = @{
+			(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+			(__bridge id)kSecAttrService: svc,
+			(__bridge id)kSecAttrAccount: acc,
+			(__bridge id)kSecValueData: nd,
+			(__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+		};
+		if (SecItemAdd((__bridge CFDictionaryRef)add, NULL) != errSecSuccess) { memset_s(raw, 32, 0, 32); return; }
+	}
+	static const char dg[] = "0123456789abcdef";
+	char hex[65];
+	for (int i = 0; i < 32; i++) {
+		hex[i * 2] = dg[(raw[i] >> 4) & 15];
+		hex[i * 2 + 1] = dg[raw[i] & 15];
+	}
+	hex[64] = '\0';
+	setenv("HN_VAULT_KEY", hex, 1);
+	memset_s(raw, 32, 0, 32);
+	memset_s(hex, 65, 0, 65);
 }
 void ios_bridge_start(const char *dir) {
 	if (!dir || !dir[0]) return;

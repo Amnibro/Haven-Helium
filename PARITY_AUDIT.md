@@ -1,6 +1,6 @@
 # HavenHelium 9.5.0 vs Original Haven Android (`v9.4.2-alpha-mobile`) — Parity Audit
 
-Exhaustive source-to-source audit comparing **HavenHelium 9.5.0** (`28` Helium modules, `9,076` lines + Android/iOS native bridges) against original Android **Haven Mobile `v9.4.2-alpha-mobile`** (`200` live Kotlin files, `26` XML layouts). Every icon, layout, toggle, mini-game, utility, and OS bridge is accounted for.
+Exhaustive source-to-source audit comparing **HavenHelium 9.5.0** (`29` Helium modules, `9,353` lines + Android/iOS native bridges) against original Android **Haven Mobile `v9.4.2-alpha-mobile`** (`200` live Kotlin files, `26` XML layouts). Every icon, layout, toggle, mini-game, utility, security control, and OS bridge is accounted for.
 
 ---
 
@@ -42,7 +42,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 | `GuildPageActivity.kt` | `kind=23` Server Hub → `Docs` / `Guild Pages` & `Brackets` (`defs.he`) | ✅ Full Parity |
 | `item_channel.xml` / `item_category_header.xml` | `draw_chan_row` / `draw_chan_tree` (Full-bleed active + `3dp` accent bar, `#`/`🔒`, mute speakers, unread pills, voice count, collapsible categories, DMs sort) | ✅ Full Parity |
 | `item_member.xml` / `item_friend.xml` / `activity_friends.xml` | `draw_right_drawer` (`Members \| Friends`, search, online/offline groups, persisted `friends.json`, Profile Add/Remove Friend) | ✅ Full Parity |
-| `activity_settings.xml` / `AccessibilityActivity.kt` | `kind=12` Settings + `kind=9` Appearance + `kind=15` Accessibility + `kind=27` Chat, Privacy & OS Controls + `kind=10` Auto-Translate + `kind=14` Profile + `kind=16` Diagnostics + `kind=17` Servers | ✅ Full Parity (`40` prefs) |
+| `activity_settings.xml` / `AccessibilityActivity.kt` | `kind=12` Settings + `kind=9` Appearance + `kind=15` Accessibility + `kind=27` Chat, Privacy & OS Controls + `kind=10` Auto-Translate + `kind=14` Profile + `kind=16` Diagnostics + `kind=17` Servers | ✅ Full Parity (`41` prefs) |
 | `activity_search.xml` / `sheet_pinned.xml` / `sheet_thread*.xml` | `kind=7` Search, `kind=3` Pins, `kind=4` Threads list & reply composer, `core::jump` highlight | ✅ Full Parity |
 | `sheet_channel.xml` / `sheet_user_profile.xml` | `kind=2` Channel Info, `kind=21` Channel Long-Hold, `kind=22` Server Long-Hold, `kind=5` User Profile | ✅ Full Parity |
 | `item_voice_user.xml` | `kind=11` Voice & Video Call (per-user `0–200%` volume, talking rings, mute/deafen, camera, Mobile Screen Share, PiP, `VoiceKeepAliveService`) | ✅ Full Parity |
@@ -55,11 +55,11 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 
 ---
 
-## 3. Toggle & Preference Matrix (`40` Persisted `mob.*` Keys — `0` Placebos)
+## 3. Toggle & Preference Matrix (`41` Persisted `mob.*` Keys — `0` Placebos)
 
 - **Appearance (`kind=9`):** `mob.theme` (`51` presets + animated `RGB`), `mob.layout` (`Original` / `Amniview`), `mob.density` (`Compact` / `Cozy` / `Spacious`), `mob.icon_pack` (`Native` / `Line` / `Glyphs` / `Emoji`), `mob.accent` (`8` swatches + reset), `mob.fx` (`Theme Effects`), `mob.braid_form` (`Braid` cross-theme `1.35×` corners), `mob.lite` (`Lite Mode`), `mob.clear_edges` (`Clear Edges`), `mob.dms_first` (`DMs Above Channels`).
 - **Accessibility (`kind=15`):** `mob.ui_scale` (`80%–140%`), `mob.msg_scale` (`80%–160%`), `mob.line_sp` (`Normal` / `Relaxed` / `Loose`), `mob.readable` (`Atkinson Hyperlegible`), `mob.contrast` (`High Contrast`), `mob.underline` (`Underline Links`), `mob.large` (`Large Touch Targets` >= `48dp`), `mob.motion` (`Reduce Motion`).
-- **Chat, Privacy & OS Controls (`kind=12` + `kind=27`):** `mob.quiet` (`Quiet Mode`), `mob.hide_media` (`Hide Media Until Tap`), `mob.hide_embeds` (`Hide External Embeds`), `mob.swipe_dir` (`Swipe Left` / `Swipe Right` / `Off`), `mob.swipe_mode` (`reply` / `quote`), `mob.swipe_res` (`Easy` / `Normal` / `Firm`), `mob.quick_emoji` (`5` quick-react emojis), `mob.dtap_own` (`same` / `edit` / `reply` / `off`), `mob.gutter` (`0–28dp`), `mob.chat_bg` (custom wallpaper picker/reset), `mob.avatar_shape` (`circle` / `rounded` / `hex` / `diamond`), `mob.auto_scroll` (`hybrid` / `always` / `manual`), `mob.embed_size` (`full` / `medium` / `small`), `mob.previews_folded`, `mob.emote_words`, `mob.official_mode` & `mob.highlight_staff`, `mob.hide_nsfw`, `mob.read_rcpt` & `mob.chan_rcpt`, `mob.skip_anims`, `mob.activity` (custom "Playing…" status), `mob.app_lang` (`8` UI tables: `en/pt/es/fr/de/pl/ru/uk`), `mob.launcher_icon` (`8` dynamic adaptive launcher icons), `mob.app_lock` / `mob.lock_after` / `mob.lock_pin`, `mob.tutorial_done`, plus zero-Google **UnifiedPush** registration.
+- **Chat, Privacy & OS Controls (`kind=12` + `kind=27`):** `mob.quiet` (`Quiet Mode`), `mob.hide_media` (`Hide Media Until Tap`), `mob.hide_embeds` (`Hide External Embeds`), `mob.swipe_dir` (`Swipe Left` / `Swipe Right` / `Off`), `mob.swipe_mode` (`reply` / `quote`), `mob.swipe_res` (`Easy` / `Normal` / `Firm`), `mob.quick_emoji` (`5` quick-react emojis), `mob.dtap_own` (`same` / `edit` / `reply` / `off`), `mob.gutter` (`0–28dp`), `mob.chat_bg` (custom wallpaper picker/reset), `mob.avatar_shape` (`circle` / `rounded` / `hex` / `diamond`), `mob.auto_scroll` (`hybrid` / `always` / `manual`), `mob.embed_size` (`full` / `medium` / `small`), `mob.previews_folded`, `mob.emote_words`, `mob.official_mode` & `mob.highlight_staff`, `mob.hide_nsfw`, `mob.read_rcpt` & `mob.chan_rcpt`, `mob.skip_anims`, `mob.activity` (custom "Playing…" status), `mob.app_lang` (`8` UI tables: `en/pt/es/fr/de/pl/ru/uk`), `mob.launcher_icon` (`8` dynamic adaptive launcher icons), `mob.app_lock` / `mob.lock_after` / `mob.lock_pin` (salted PBKDF2-HMAC-SHA256), `mob.cert_pin` (TOFU / SPKI SHA-256 TLS pinning + Clear/Re-pin + Hardware Token Vault status), `mob.tutorial_done`, plus zero-Google in-RAM **UnifiedPush** registration.
 
 ---
 
