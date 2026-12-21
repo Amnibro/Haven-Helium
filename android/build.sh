@@ -11,7 +11,8 @@ DEPS="${ARM64_DEPS:-$C/arm64-deps/lib}"
 B="$C/arm64-95"
 OUT="$D/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$B/src" "$B/wrap" "$OUT"
-(cd "$ROOT/src" && "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
+(cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib")
+(cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
 cp -f "$C/mob95.c" "$B/src/haven.c"
 cp -f "$HRT" "$B/src/hrt.h"
 cat > "$B/wrap/CMakeLists.txt" <<EOW

@@ -1,6 +1,6 @@
 # HavenHelium (`9.5.0`)
 
-**[Helium](https://github.com/Amnibro/helium) powers Haven’s mobile client.** All [29 shared application modules](src/) are written in Helium through Gold. They handle chat, accounts, calls, rendering, games and settings for Android and iOS. The same application runs in the Linux SDL3 preview.
+**[Helium](https://github.com/Amnibro/helium) powers Haven’s mobile client.** The [shared application modules](src/) are written in Helium through Gold. They handle chat, accounts, calls, rendering, games and settings for Android and iOS. The same application runs in the Linux SDL3 preview.
 
 ### How to read the language breakdown
 
@@ -8,7 +8,7 @@ GitHub’s Languages panel omits both source extensions in this repository. Gold
 
 | Source | Files | Purpose |
 | --- | ---: | --- |
-| [Gold and Helium](src/) | 29 pairs | Shared application, about 790 KB of Gold source |
+| [Gold and Helium](src/) | 34 pairs | Shared application and local tests |
 | [Android bindings in Gold and Helium](android/bridge/android.gold) | 1 pair | Activity, push receiver, video player, foreground service and framework callbacks |
 | [Objective-C and C](ios/) | 2 | iOS integration and app entry point |
 | Shell | 2 | Local Android and iOS builds |
@@ -34,7 +34,7 @@ Zero WebView. Zero Firebase/Google Play Services. Zero ads.
 
 ```text
 Haven-Helium/
-├── src/                  # 29 self-contained Helium (.he) & Gold (.gold) modules
+├── src/                  # Shared Helium (.he) and Gold (.gold) modules and tests
 ├── app/
 │   ├── fonts/            # Archivo, Atkinson Hyperlegible, DejaVuSans, Haven icon TTFs + licenses
 │   └── certs/            # Bundled root CA bundle
@@ -55,6 +55,16 @@ Haven-Helium/
 ### Android (`arm64-v8a`, `16 KB` aligned)
 ```bash
 HCN=/path/to/hcn HRT=/path/to/hrt.h ./android/build.sh
+```
+
+The Android build stages a private copy of the Helium library in `$HV_BUILD/arm64-95/input-lib`. The [input adapter](android/input_runtime.gold) decodes JNI surrogate pairs before SDL text reaches the editor. [The editor](src/mob_entry.gold) applies keyboard events in order and keeps cursor movement and deletion on grapheme boundaries.
+
+Run the editor regression test after an Android build with the same compiler and build directory.
+
+```bash
+cd src
+HC_LIB="$HV_BUILD/arm64-95/input-lib" "$HCN" build t_entry.he -o "$HV_BUILD/t_entry"
+"$HV_BUILD/t_entry" android
 ```
 
 Use the VP8 archive built by the Android project. A cached archive with optional ARM instructions enabled and runtime CPU detection disabled can crash when the camera starts. Run the Gold verifier on the packaged APK to check its embedded libvpx configuration.

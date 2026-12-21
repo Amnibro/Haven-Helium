@@ -1,0 +1,65 @@
+use mob_entry
+use os
+use gfx
+use ui
+use ffi
+BUF byte[2048] ~= [0;2048]
+BL ~= 0
+check(ok bool, name const byte[:]):
+	print(if ok { "PASS " } else { "FAIL " },name)
+	if !ok: print(BUF[..BL]); exit(1)
+put(v const byte[:]):
+	e ~= gfx::Event{..}; e.kind = gfx::EVENT_TEXT
+	each_utf8(v) { e.codepoint = it as u32; gfx::EVS.push(e) }
+key(sc int, shift bool = false):
+	e ~= gfx::Event{..}; e.kind = gfx::EVENT_KEY; e.scancode = sc as i32; e.down = true
+	if shift: e.mods = gfx::MOD_SHIFT
+	gfx::EVS.push(e); e.down = false; gfx::EVS.push(e)
+shortcut(k int):
+	e ~= gfx::Event{..}; e.kind = gfx::EVENT_KEY; e.keycode = k as i32; e.mods = gfx::MOD_CTRL; e.down = true
+	gfx::EVS.push(e); e.down = false; gfx::EVS.push(e)
+draw(c ui::Context, secret bool = false):
+	entry::USED = false
+	ui::input_begin(c)
+	for e gfx::EVS:
+		if e.kind == gfx::EVENT_KEY: ui::input_gfx_key(c,e)
+		if e.kind == gfx::EVENT_TEXT: ui::input_unicode(c,e.codepoint)
+	ui::input_end(c)
+	if ui::begin(c,"test",ui::rect(0.0,0.0,400.0,120.0),ui::WINDOW_NO_SCROLLBAR as int):
+		ui::layout_row_dynamic(c,37.0,1); ui::edit_focus(c,ui::EDIT_FIELD as int)
+		entry::edit(c,ui::EDIT_FIELD as int,BUF[..],BL,ui::FILTER_DEFAULT as int,secret,true)
+	ui::end(c); ui::clear(c); gfx::EVS.clear()
+main():
+	entry::ANDROID = true
+	c := ui::create(15.0)
+	put("go thsi"); draw(c)
+	check(BUF[..BL] == "go thsi","input reaches active field")
+	for _ 4: key(42)
+	put("this "); draw(c)
+	check(BUF[..BL] == "go this ","four deletes and correction")
+	put("ab"); key(42); put("c"); draw(c)
+	check(BUF[..BL] == "go this ac","interleaved typing and erase")
+	for g ["👩🏽‍💻","é","🇺🇸","❤️","👨‍👩‍👧‍👦"]:
+		put(g); key(42); draw(c)
+		check(BUF[..BL] == "go this ac",str("delete ",g)[..])
+	put("🌷"); put("z"); key(80); key(80,true); put("🍀"); draw(c)
+	check(BUF[..BL] == "go this ac🍀z","replace selected emoji")
+	check(entry::ICONS.len == 1,"one composer sprite")
+	key(76); draw(c)
+	check(BUF[..BL] == "go this ac🍀","forward delete")
+	key(80,true); shortcut('x'); draw(c)
+	s,ok := ui::copied(c)
+	check(ok && s[..] == "🍀" && BUF[..BL] == "go this ac","cut uses UTF-8 byte offsets")
+	BL = 0; put("*é🐈"); draw(c,true); key(42); draw(c,true)
+	check(BUF[..BL] == "*é","masked field keeps star and accent")
+	shortcut('a'); shortcut('c'); draw(c,true); hidden,exposed := ui::copied(c)
+	check(!exposed && hidden.len == 0,"masked selection stays private")
+	BL = 0
+	for _ 300: put("a")
+	draw(c); check(BL == 300,"long IME commit")
+	check(entry::prefix("a👩🏽‍💻",7) == 1,"no partial cluster at capacity")
+	if args().len > 1:
+		raw byte[7] ~= [237,160,189,237,184,128,0]
+		gfx::text_events(ffi::ptr(raw[..]))
+		check(gfx::EVS.len == 1 && gfx::EVS[0].codepoint == 0x1f600,"Android JNI emoji")
+	ui::destroy(c)

@@ -1,0 +1,153 @@
+namespace entry
+use text.utf
+use gfx
+use ui
+glyph_key(e const byte[:]) int:
+	k ~= 0
+	for b e: k = (k * 131 + b as int) & 0x3fffffff
+	k + 0x110000
+prefix(v const byte[:], cap int) int:
+	if v.len <= cap: return v.len
+	i ~= 0
+	while i < v.len:
+		j := text::grapheme_end(v,i)
+		if j > cap: break
+		i = j
+	i
+offset(v const byte[:], count int) int:
+	i ~= 0
+	for _ count:
+		if i >= v.len: break
+		cp,n := text::utf8_next(v,i); i += n
+	i
+edge(v const byte[:], at int, prev bool) int:
+	i ~= 0
+	while i < at:
+		j := text::grapheme_end(v,i)
+		if j >= at: return if prev { i } else { j }
+		i = j
+	i
+replace_range(buf byte[:], bl int&, lo int, hi int, add const byte[:]) int:
+	n := prefix(add,buf.len - 1 - bl + hi - lo)
+	if n == 0 && add.len != 0: return -1
+	end := lo + n
+	if end > hi:
+		for j bl - hi: buf[bl - 1 - j + end - hi] = buf[bl - 1 - j]
+	else if end < hi:
+		for j bl - hi: buf[end + j] = buf[hi + j]
+	for j n: buf[lo + j] = add[j]
+	bl += end - hi; buf[bl] = 0
+	end
+ordered(d ui::Ed&, buf byte[:], bl int&, ev const gfx::Event[:], filter int, paste const byte[:], android bool, hide bool, clip byte[>..]&) bool:
+	cursor ~= offset(buf[..bl],d.cursor as int)
+	anchor ~= if d.sel_start == d.sel_end { cursor } else { offset(buf[..bl],d.sel_start as int) }
+	cursor = edge(buf[..bl],cursor,false); anchor = edge(buf[..bl],anchor,false)
+	i ~= 0; changed ~= false
+	while i < ev.len:
+		e := ev[i]; i += 1
+		cmd := e.mods & (gfx::MOD_CTRL | gfx::MOD_GUI) != 0 && e.mods & gfx::MOD_ALT == 0
+		shift := e.mods & gfx::MOD_SHIFT != 0
+		lo ~= min(cursor,anchor); hi ~= max(cursor,anchor)
+		add byte[>..] ~= []
+		if e.kind == gfx::EVENT_TEXT:
+			i -= 1
+			while i < ev.len && ev[i].kind == gfx::EVENT_TEXT:
+				cp := ev[i].codepoint as int; i += 1
+				if cp >= 32 && cp != 127 && ui::fbase(filter,cp): text::utf8_put(add,cp)
+			if add.len == 0: continue
+		else if e.kind == gfx::EVENT_KEY && e.down:
+			sc := e.scancode as int
+			if cmd && e.keycode == 'a': anchor = 0; cursor = bl; changed = true; continue
+			if cmd && (e.keycode == 'c' || e.keycode == 'x'):
+				if lo == hi || hide: continue
+				clip.clear(); clip.append(buf[lo..hi])
+				if e.keycode == 'c': continue
+			else if cmd && e.keycode == 'v':
+				each_utf8(paste) { if it >= 32 && it != 127 && ui::fbase(filter,it as int) { text::utf8_put(add,it as int) } }
+				if add.len == 0: continue
+			else if sc == 42 || sc == 76:
+				if lo == hi && sc == 42:
+					count ~= 1
+					if android:
+						while i < ev.len && ev[i].kind == gfx::EVENT_KEY && ev[i].scancode == 42:
+							if ev[i].down: count += 1
+							i += 1
+					for _ count:
+						if lo == 0: break
+						if count == 1: lo = edge(buf[..bl],lo,true)
+						else:
+							lo -= 1
+							while lo > 0 && (buf[lo] & 0xc0) == 0x80: lo -= 1
+					if count > 1 && lo > 0 && edge(buf[..bl],lo,false) != lo: lo = edge(buf[..bl],lo,true)
+				else if lo == hi && hi < bl: hi = text::grapheme_end(buf[..bl],hi)
+			else if !cmd && (sc == 80 || sc == 79):
+				cursor = if !shift && lo != hi { if sc == 80 { lo } else { hi } } else if sc == 80 { edge(buf[..bl],cursor,true) } else { text::grapheme_end(buf[..bl],cursor) }
+				if !shift: anchor = cursor
+				changed = true; continue
+			else: continue
+		else: continue
+		end := replace_range(buf,bl,lo,hi,add[..])
+		if end >= 0: cursor = edge(buf[..bl],end,false); anchor = cursor; changed = true
+	if changed:
+		d.cursor = ui::ed_ulen(buf,0,cursor) as i32; d.sel_start = ui::ed_ulen(buf,0,anchor) as i32; d.sel_end = d.cursor
+	changed
+USED ~= false
+ANDROID ~= false
+copy_selection(u ui::UC&, clip const byte[:]): u.copy.clear(); u.copy.append(clip); u.copied = true
+struct Icon { a int, b int, x f32, w f32 }
+ICONS Icon[>..] ~= []
+mapped(map const int[:], pos i32, restore bool) i32:
+	if restore: return map[clamp(pos as int,0,map.len - 1)] as i32
+	for i map.len: if map[i] >= pos as int: return i as i32
+	(map.len - 1) as i32
+translate(d ui::Ed&, map const int[:], restore bool):
+	d.cursor = mapped(map,d.cursor,restore); d.sel_start = mapped(map,d.sel_start,restore); d.sel_end = mapped(map,d.sel_end,restore)
+preview(c ui::Context, k int, fl int, buf const byte[:], filter int) int:
+	f := ui::font(c); w := ui::text_width(f,"W")
+	shown byte[>..] ~= []; map int[>..] ~= [0]
+	i ~= 0; from ~= 0; x ~= 0.0 as f32; total ~= 0
+	while i < buf.len:
+		cp,n := text::utf8_next(buf,i)
+		if (cp >= 0x1f000 && cp < 0x1fb00) || (cp >= 0x2600 && cp < 0x27c0) || (cp >= 0x2b00 && cp < 0x2c00):
+			end := text::grapheme_end(buf,i)
+			x += ui::text_width(f,buf[from..i])
+			ICONS.push(Icon{i,end,x,w}); shown.push('W'); x += w
+			total += ui::ed_ulen(buf,i,end - i); from = end; i = end
+		else: shown.append(buf[i..i + n]); total += 1; i += n
+		map.push(total)
+	if ICONS.len == 0: return -1
+	wi := ui::CT[k].current
+	if ui::CT[k].ws[wi].ed.active != 0 && ui::CT[k].ws[wi].ed.name == ui::CT[k].ws[wi].ed.seq: translate(ui::CT[k].ws[wi].ed,map[..],false)
+	n ~= shown.len; shown.push(0)
+	ev := ui::edit_string(c,fl,shown[..],n,filter)
+	if ev & ui::EDIT_ACTIVE != 0: translate(ui::CT[k].ws[wi].ed,map[..],true)
+	for j ICONS.len: ICONS[j].x -= ui::CT[k].te.sbx
+	ev
+edit(c ui::Context, fl int, buf byte[:], bl int&, filter int, hide bool = false, icons bool = false) int:
+	ICONS.clear()
+	k := ui::ctx_get(c,"entry")
+	if k < 0: return 0
+	let u .= ui::CT[k]
+	if u.current < 0: return 0
+	let d .= u.ws[u.current].ed
+	if !USED && d.active != 0 && d.name == d.seq && gfx::EVS.len > 0 && u.ps[ui::lpi(u)].flags & ui::WIN_ROM == 0:
+		USED = true
+		clip byte[>..] ~= []
+		if gfx::IME_TEXT.len == 0:
+			if ordered(d,buf,bl,gfx::EVS[..],filter,u.paste[..],ANDROID,hide,clip): u.inp.keys[ui::KEY_TEXT_INSERT_MODE].clicked = 2
+		else: u.inp.keys[ui::KEY_ENTER].clicked = 0
+		let inp .= u.inp
+		inp.tl = 0
+		for key [ui::KEY_DEL,ui::KEY_BACKSPACE,ui::KEY_LEFT,ui::KEY_RIGHT,ui::KEY_TEXT_SELECT_ALL,ui::KEY_PASTE,ui::KEY_COPY,ui::KEY_CUT]: inp.keys[key].clicked = 0
+		if clip.len > 0: copy_selection(u,clip[..])
+	if !hide && icons:
+		for i bl:
+			if buf[i] < 0xe2: continue
+			ev := preview(c,k,fl,buf[..bl],filter)
+			if ev >= 0: return ev
+			break
+	if !hide: return ui::edit_string(c,fl,buf,bl,filter)
+	n ~= ui::ed_ulen(buf,0,bl); mask byte[>..] ~= []
+	for i n: mask.push('*')
+	mask.push(0)
+	ui::edit_string(c,fl,mask[..],n,filter)

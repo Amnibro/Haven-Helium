@@ -1,0 +1,24 @@
+into input_runtime.he
+lang he
+use std, os
+```he
+use proc
+main():
+	a := args()
+	if a.len != 3 || a[1][..] == a[2][..] || !ends_with(a[2][..],"/input-lib"): exit(1)
+	src := str(a[1],"/.")
+	raw byte[>..] ~= []
+	if !read_file(str(a[1],"/gfx.he")[..],raw): exit(1)
+	begin := find(raw[..],"text_events(p uint):")
+	end := find(raw[..],"key_event(sc int,")
+	if begin < 0 || end <= begin || find(raw[begin..end],"s_step(") < 0: print("Check the Helium SDL input adapter"); exit(1)
+	pid := proc::spawn(["cp","-R",src[..],a[2][..]],"")
+	if pid <= 0: exit(1)
+	rc,ok := proc::wait(pid)
+	if !ok || rc != 0: exit(1)
+	decoder byte[>..] ~= []
+	if !read_file("jni_utf.he",decoder) || !write_file_atomic(str(a[2],"/jni_utf.he")[..],decoder[..]): exit(1)
+	body := "text_events(p uint):\n\tif p == 0: return\n\ts := ffi::cstr(p); i ~= 0\n\twhile i < s.len:\n\t\tcp,n := jni_utf::next(s[..],i); k := ev(2); EVS[k].codepoint = cp as u32; i += n\n"
+	out := str("use jni_utf\n",raw[..begin],body,raw[end..])
+	if !write_file_atomic(str(a[2],"/gfx.he")[..],out[..]): exit(1)
+```
