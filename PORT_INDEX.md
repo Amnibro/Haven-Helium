@@ -25,8 +25,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | --- | --- | --- | --- |
 | `A11y.kt` | `9547a7af8c38` | Open | — |
 | `AccessibilityActivity.kt` | `053475ab04b8` | Open | — |
-| `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_main` · locked overlay consumes touch. System authentication and recents behavior need separate checks |
-| `AppLockActivity.kt` | `6f5d92bf8f2b` | Open | — |
+| `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_lock` · credential-gated enrollment and removal, app-wide timeout, picker grace and private Recent Apps. Checked API 35 including direct overview. Older Android needs checks. |
+| `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |
 | `AvatarShaper.kt` | `3848e0f7325a` | Open | — |
 | `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
 | `BugReport.kt` | `f87efac8bbf6` | Open | — |

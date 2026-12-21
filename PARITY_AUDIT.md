@@ -78,6 +78,10 @@ The emulator copied the 17,735,256-byte picture with the local server offline. C
 
 `t_images` verifies duplicates, hidden items, gesture boundaries and authenticated direct and group media including failure cases. Physical pinch, accessibility actions and all formats still need separate checks.
 
+## Mobile device lock, December 21
+The previous switch could claim protection without requesting a credential. The Android bridge now uses a separate challenge for unlock, enrollment and removal. The Helium gate blocks content and read receipts until unlock. Loss of the device credential keeps the gate closed and asks for a screen lock. The phone-wide setting lives in the app’s private data.
+On the isolated API 35 emulator I tested cold start, cancel, retry, authenticated disable and the missing-credential warning. Opening Recent Apps directly exposed the live surface with Android’s task snapshot setting alone. Enabling FLAG_SECURE kept both the preview and the screen capture black. Screenshots and screen sharing of Haven are consequently hidden while App lock is on. The temporary emulator screen credential was removed after testing. The local lock test exercises timeouts, picker grace, stale responses and missing credentials. Other Android versions, fingerprint hardware and picture-in-picture need separate checks.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

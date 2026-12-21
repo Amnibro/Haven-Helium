@@ -1,4 +1,5 @@
 use core
+use mob_lock
 use mob_threads
 use mob_search
 use mob_activity
@@ -3233,6 +3234,7 @@ settings_save(c ui::Context, m Mob&):
 	if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].uid > 0: mob_look::save_pref(SERVERS[m.at])
 settings_do(c ui::Context, m Mob&, i int):
 	if !settings::available(i): toast(m, "Unavailable in this build"); return
+	if i == 53 && ANDROID: appguard::request(dir()[..],if appguard::ENABLED { 3 } else { 2 }); return
 	if i == 58 || i == 66: settings::choose(i); privacy::load_list(SERVERS[m.at],i); return
 	if (i == 63 || i == 64) && (!privacy::available(i) || privacy::REQUEST >= 0): return
 	if settings::toggle(i):
@@ -3263,6 +3265,9 @@ settings_select(c ui::Context, m Mob&, i int, k int):
 		if privacy::begin(i,k): return
 	else if i == 52:
 		if !settings::pick_color(SERVERS[m.at],k): toast(m,"Could not change your name color.")
+	else if i == 54:
+		if appguard::ENABLED && !appguard::save(dir()[..],true,appguard::seconds(k)): toast(m,"Could not save App lock.")
+		else if !ANDROID: mob_look::LOOK.lock_after = appguard::seconds(k); settings_save(c,m)
 	else if i == 17 && k == 0: pick_file(m,3)
 	else:
 		settings::apply(i,k)
@@ -3364,7 +3369,7 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 	fg u32 := if !avail { t.text_muted } else if i == 62 || i == 63 || i == 81 { t.danger } else { t.text_primary }
 	lw ~= w
 	if sw:
-		on := if i == 73 { m.admin_mode } else if i == 53 { mob_look::LOOK.app_lock } else { settings::on(i) }
+		on := if i == 73 { m.admin_mode } else if i == 53 { if ANDROID { appguard::ENABLED } else { mob_look::LOOK.app_lock } } else { settings::on(i) }
 		bx := x + w - 41.0; cy := y + h * 0.5
 		ui::fill_rect(c,ui::rect(bx,cy-7.0,31.0,14.0),7.0,mob_look::col_opaque(if on { mob_look::mix(bg,t.accent,0.44) } else { t.bg_tertiary }))
 		ui::fill_circle(c,ui::rect(bx+(if on { 14.0 } else { -3.0 }),cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted }))
@@ -4769,23 +4774,23 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		if hbtn(c, m, ui::rect(px, yy, pw, 44.0), "Publish Post", t.accent, on_acc, 10.0, true) && m.ex.f_tl > 0:
 			pb := str(bstr(m.ex.f_t[..], m.ex.f_tl), if m.ex.f_bl > 0 { "\n" } else { "" }, bstr(m.ex.f_b[..], m.ex.f_bl))
 			core::say(SERVERS[active], pb[..], 0); m.ex.f_tl = 0; m.ex.f_bl = 0; m.shkind = 0; toast(m, "Forum post published")
-draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
-	if SERVERS.len == 0: m.mode = 0; return
-	if m.at >= SERVERS.len: m.at = 0
-	active := m.at; t := mob_look::theme()
-	if !m.restored && SERVERS[active].uid > 0 && SERVERS[active].chans.len > 0 && envs("HN_DEMO")[..] != "1":
+restore_account(c ui::Context,m Mob&):
+	if m.mode != 2 || m.restored || m.at < 0 || m.at >= SERVERS.len: return
+	active := m.at
+	if SERVERS[active].uid > 0 && SERVERS[active].chans.len > 0 && envs("HN_DEMO")[..] != "1":
 		m.restored = true; m.admin_mode = prefs::get(SERVERS[active], "mob.admin", "0")[..] == "1"; mob_look::load_pref(SERVERS[active]); actions::account(SERVERS[active]); settings::tile_load(SERVERS[active]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { m.tab }); mob_xlat::reset(SERVERS[active]); mob_look::apply_ui(c)
 		if mob_look::LOOK.app_lang.len > 0: lang::load(langs::table(mob_look::LOOK.app_lang[..]))
 		lc := prefs::get(SERVERS[active], "last_channel", "")
 		if lc.len > 0 && core::find_chan(SERVERS[active], lc[..]) >= 0 && lc[..] != SERVERS[active].cur[..]: core::enter(SERVERS[active], lc[..])
+		if !appguard::ENABLED && mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4: m.ex.locked = true; m.ex.pin_in.clear(); m.ex.lock_err.clear()
+draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	if SERVERS.len == 0: m.mode = 0; return
+	if m.at >= SERVERS.len: m.at = 0
+	active := m.at; t := mob_look::theme()
 	chatdraft(m)
 	amni := mob_look::LOOK.layout[..] == "amniview"; wide := w >= 600.0
 	if !ui::begin(c, "HavenMob", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
 	ui::layout_space_begin(c, ui::STATIC as int, h, 28)
-	if m.ex.locked:
-		if privacy::STAGE > 0 || privacy::PROMPT: settings::choose(-1)
-		mob_extra::draw_lock(c,m.ex,x,y,w,h,m.f_r,m.f_sb,m.f_lg,dir()[..],CUR_SC,IS_MOB)
-		ui::layout_space_end(c); ui::end(c); return
 	if settings::OPEN:
 		if m.shkind != 9: settings_page(c,m,SERVERS[active],x,y,w,h)
 	else if amni && !wide && !m.at_chat:
@@ -4972,12 +4977,21 @@ main():
 		if m.ut.upload_path.len > 0 && SERVERS.len > 0 && m.at < SERVERS.len: attach(m, m.ut.upload_path[..]); m.ut.upload_path.clear()
 		if m.last_sc != scale(m) || m.last_fs != fscale() || m.last_rd != mob_look::LOOK.readable || m.last_ms != mob_look::LOOK.msg_scale || m.last_ip[..] != mob_look::LOOK.icon_pack[..]: build_fonts(m, c)
 		foc := gfx::focused()
-		if foc != m.last_foc && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; core::focus(SERVERS[m.at], foc)
+		locked := m.ex.locked; protected := appguard::ENABLED
+		restore_account(c,m); mob_extra::poll_lock(m.ex,dir()[..],foc,m.pick)
+		if appguard::NOTE.len > 0: toast(m,appguard::NOTE[..]); appguard::NOTE.clear(); awake = now+0.35
+		if protected != appguard::ENABLED: settings::WIDTH = 0.0; awake = now+0.35
+		if locked != m.ex.locked:
+			awake = now+0.35; m.p_down = false
+			if m.ex.locked:
+				if gfx::WIN != 0: s_tstop(gfx::WIN)
+				if privacy::STAGE > 0 || privacy::PROMPT: settings::choose(-1)
+		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; core::focus(SERVERS[m.at], foc && !m.ex.locked)
 		scope_media(m)
 		if envs("HN_DEMO")[..] != "1":
 			if privacy::signed_out(SERVERS): save_srv(m)
 			for i SERVERS.len:
-				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
+				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
 				core::pump(SERVERS[i])
 				activity::pump(SERVERS[i])
 				SERVERS[i].cues.clear()
@@ -5010,9 +5024,10 @@ main():
 			tok := core::gs(d, r, "token")
 			if st == 200 && tok.len > 0 && m.at < SERVERS.len: SERVERS[m.at].token = tok; SERVERS[m.at].st = core::S_OFF; save_srv(m); m.mode = 2; m.need_2fa = false
 			else: m.err = core::first(core::gs(d, r, "error"), str("Request failed"), str(""))
-		poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m); mob_extra::poll_lock(m.ex, dir()[..], foc); pump_health(m); arrived := pump_pics(m); pump_os_emoji(m)
+		if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m)
+		pump_health(m); arrived := pump_pics(m); pump_os_emoji(m)
 		if IS_MOB:
-			can := if settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.shkind != 0 || m.tools || m.sh.def >= 0 || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat) { 1 } else { 0 }
+			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.shkind != 0 || m.tools || m.sh.def >= 0 || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
 			if can != m.back_st: m.back_st = can; write_file_atomic(str(dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })
 		ev := gfx::events()
 		for i ev.len:
@@ -5029,11 +5044,11 @@ main():
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
 		if attention || arrived || rev != seen_rev: awake = now + (if media && !attention { 0.027 } else { 0.35 })
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
-		animate := foc && (m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || mob_look::active_fx().len > 0 || mob_look::LOOK.theme[..] == "rgb" || (live && SERVERS[m.at].typers.len > 0))
+		animate := foc && !m.ex.locked && (m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || mob_look::active_fx().len > 0 || mob_look::LOOK.theme[..] == "rgb" || (live && SERVERS[m.at].typers.len > 0))
 		if live && SERVERS[m.at].token.len > 0 && now >= NEXTSAVE: NEXTSAVE = now+2.0; save_srv(m)
 		if ANDROID && (!foc || !surface()): sleep_ms(if media { 7 } else { 31 }); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
-		movie := play_pics(m, last_frame, now)
+		movie := !m.ex.locked && play_pics(m, last_frame, now)
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || now <= awake,media,!foc):
 			sleep_ms(if media { 7 } else if foc { 17 } else { 70 }); continue
 		drawn = now; last_frame = m.fno
@@ -5052,7 +5067,13 @@ main():
 		if m.p_down && gfx::mouse_down(1) && (abs(mp0.x - m.p_x0) > 10.0 || abs(mp0.y - m.p_y0) > 10.0): m.p_at = clock() + 99.0
 		if !gfx::mouse_down(1): m.p_down = false
 		GLIDE.seen = false
-		if m.mode == 0: draw_connect(c, m, sx, sy, sw, sh)
+		if m.ex.locked:
+			if ui::begin(c,"HavenGate",ui::rect(sx,sy,sw,sh),(ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
+				ui::layout_space_begin(c,ui::STATIC as int,sh,1)
+				mob_extra::draw_lock(c,m.ex,sx,sy,sw,sh,m.f_r,m.f_sb,m.f_lg,dir()[..],CUR_SC,IS_MOB)
+				ui::layout_space_end(c)
+			ui::end(c)
+		else if m.mode == 0: draw_connect(c, m, sx, sy, sw, sh)
 		else if m.mode == 1: draw_login(c, m, sx, sy, sw, sh)
 		else if SERVERS.len > 0: draw_main(c, m, sx, sy, sw, sh)
 		if !GLIDE.seen && GLIDE.owner != 0: GLIDE = flow::Motion{}; m.mdrag = 0

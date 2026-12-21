@@ -1,0 +1,81 @@
+namespace appguard
+use os
+use math
+ENABLED ~= false
+AFTER ~= 0
+ASK ~= 0
+BACK ~= 0.0
+DIALOG ~= false
+PROMPT ~= false
+CODE byte[>..] ~= []
+CHECK ~= 0.0
+EXPIRE ~= 0.0
+NEED ~= false
+TICK ~= 0
+NOTE byte[>..] ~= []
+seconds(k int) int:
+	values := [0,60,300,900,1800]
+	if k >= 0 && k < values.len { values[k] } else { 0 }
+choice(delay int) int:
+	for k 5: if seconds(k) == delay: return k
+	0
+due(left real, now real, delay int, picking bool) bool: left > 0.0 && now-left >= max(delay,if picking { 120 } else { 0 }) as real
+init(dir const byte[:]):
+	ASK = 0; BACK = 0.0; NEED = false; AFTER = 0; CODE.clear(); NOTE.clear(); DIALOG = false
+	data byte[>..] ~= []
+	path := str(dir,"/device-lock")
+	ENABLED = file_exists(path[..]); PROMPT = ENABLED
+	if ENABLED && read_file(path[..],data):
+		value,ok := parse_int(trim(data[..]))
+		if ok: AFTER = seconds(choice(value as int))
+	for f ["auth-req","auth-res"]: delete_file(str(dir,"/",f)[..])
+save(dir const byte[:], on bool, delay int) bool:
+	path := str(dir,"/device-lock")
+	if on:
+		if !write_file_atomic(path[..],str(delay)[..]): return false
+	else:
+		delete_file(path[..])
+		if file_exists(path[..]): return false
+	ENABLED = on; AFTER = delay
+	write_file_atomic(str(dir,"/shield-req")[..],if on { "1" } else { "0" })
+	true
+request(dir const byte[:], action int):
+	if ASK != 0: return
+	TICK += 1; CODE = str("auth.",time(),".",clock(),".",TICK)
+	delete_file(str(dir,"/auth-res")[..])
+	if !write_file_atomic(str(dir,"/auth-req")[..],CODE[..]): NOTE = str("Unable to open device authentication."); return
+	PROMPT = false; ASK = action; CHECK = 0.0; EXPIRE = 0.0
+poll(dir const byte[:], focused bool, picking bool, locked bool&, now real):
+	if !focused:
+		if BACK == 0.0: BACK = now
+		EXPIRE = 0.0
+		if picking: DIALOG = true
+		return
+	if BACK > 0.0:
+		if ENABLED && due(BACK,now,AFTER,DIALOG):
+			locked = true; PROMPT = ASK == 0
+		BACK = 0.0; DIALOG = false
+	if ASK == 0:
+		if locked && PROMPT: request(dir,1)
+		return
+	if now < CHECK: return
+	CHECK = now+0.07
+	path := str(dir,"/auth-res"); reply byte[>..] ~= []
+	if EXPIRE == 0.0: EXPIRE = now+17.0
+	if !read_file(path[..],reply):
+		if now >= EXPIRE: ASK = 0; CODE.clear(); NOTE = str("Device authentication timed out. Try again.")
+		return
+	delete_file(path[..])
+	if reply[..] != CODE[..] && reply[..] != "cancel" && reply[..] != "missing": return
+	action := ASK; ASK = 0; PROMPT = false
+	valid := reply[..] == CODE[..]
+	CODE.clear()
+	if !valid:
+		if reply[..] == "missing":
+			NOTE = str("Set up a screen lock on this device first.")
+			if action == 1 && ENABLED: NEED = true
+		return
+	NEED = false
+	if action == 2 || action == 3:
+		if !save(dir,action == 2,AFTER): NOTE = str("Could not save App lock."); return
+	BACK = 0.0; DIALOG = false; locked = false

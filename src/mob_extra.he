@@ -1,20 +1,21 @@
 namespace mob_extra
 use core
+use mob_lock
 use mob_look
 use mob_icons
+use sec_vault
 use json
 use os
 use ui
 use gfx
 use math
 use net.http
-use sec_vault
 struct BotRule { trig byte[>..] = [], rep byte[>..] = [], on bool = true, cd int = 5, last real = 0.0 }
 struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg_host byte[>..] = [], lg_bad int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_gal bool = false, f_t byte[>..] = [], f_tl int = 0, f_b byte[>..] = [], f_bl int = 0, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [], up_sent byte[>..] = [], up_req net::Http[>..] = [] }
 init(e Extra&, dir const byte[:]):
 	e.b_tr.resize(96, 0); e.b_rp.resize(256, 0); e.g_q.resize(96, 0); e.f_t.resize(128, 0); e.f_b.resize(512, 0)
 	load_trust(e, dir); load_bots(e, dir); load_up(e, dir)
-	if mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4: e.locked = true
+	appguard::init(dir); e.locked = appguard::ENABLED || (mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4)
 low_s(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	for i s.len: c := s[i]; o.push(if c >= 'A' && c <= 'Z' { (c + 32) as! byte } else { c })
@@ -172,22 +173,31 @@ up_sync(e Extra&, s core::Srv&, dir const byte[:]):
 	if e.up_sent[..] == key[..]: return
 	e.up_sent = key; bd byte[>..] ~= []; bd.append("{\"endpoint\":"); json::format_string(bd, e.up_ep[..]); bd.append("}")
 	e.up_req.push(sec_vault::http_open("POST", str(s.base, "/api/push/unifiedpush")[..], str("Authorization: Bearer ", s.token, "\r\nContent-Type: application/json\r\n")[..], bd[..]))
-poll_lock(e Extra&, dir const byte[:], focused bool):
-	if !focused && e.bg_at == 0.0: e.bg_at = clock()
-	if focused && e.bg_at > 0.0:
-		el := clock() - e.bg_at; e.bg_at = 0.0
-		if mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4 && el >= (mob_look::LOOK.lock_after as real): e.locked = true; e.pin_in.clear(); e.lock_err.clear()
-	b byte[>..] ~= []
-	if e.locked && read_file(str(dir, "/auth-res")[..], b):
-		delete_file(str(dir, "/auth-res")[..])
-		if trim(b[..]) == "ok": e.locked = false; e.pin_in.clear(); e.lock_err.clear()
-		else: e.lock_err = str("Biometric unlock cancelled")
-	load_up(e, dir)
-req_bio(dir const byte[:]): write_file_atomic(str(dir, "/auth-req")[..], "1")
+NEXT_UP ~= 0.0
+poll_lock(e Extra&, dir const byte[:], focused bool, picking bool):
+	now := clock()
+	if !appguard::ENABLED && mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4:
+		if !focused && e.bg_at == 0.0: e.bg_at = now
+		if focused && e.bg_at > 0.0:
+			if appguard::due(e.bg_at,now,mob_look::LOOK.lock_after,picking): e.locked = true; e.pin_in.clear(); e.lock_err.clear()
+			e.bg_at = 0.0
+	appguard::poll(dir,focused,picking,e.locked,now)
+	if now >= NEXT_UP: NEXT_UP = now + 1.0; load_up(e,dir)
 draw_lock(c ui::Context, e Extra&, x f32, y f32, w f32, h f32, f_r ui::Font, f_sb ui::Font, f_lg ui::Font, dir const byte[:], sc f32, is_mob bool):
 	t := mob_look::theme(); mp0 := gfx::mouse_pos(); mp := float2{mp0.x / sc, mp0.y / sc}; rel := gfx::mouse_released(1)
 	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, mob_look::col_opaque(t.bg_primary))
 	cx := x + w * 0.5; yy ~= y + max(48.0, h * 0.14)
+	if appguard::ENABLED:
+		title := "Haven is locked"; tw := ui::text_width(f_lg,title); yy = y+h*0.5-47.0
+		ui::draw_text(c,ui::rect(cx-tw*0.5,yy,tw+12.0,28.0),title,f_lg,mob_look::col_opaque(t.bg_primary),mob_look::col_opaque(t.text_primary))
+		r := ui::rect(cx-57.0,yy+47.0,114.0,48.0); hit := mp.x >= r.x && mp.x < r.x+r.w && mp.y >= r.y && mp.y < r.y+r.h
+		ui::fill_rect(c,r,17.0,mob_look::col_opaque(t.accent))
+		uw := ui::text_width(f_sb,"Unlock"); ui::draw_text(c,ui::rect(cx-uw*0.5,r.y+14.0,uw+12.0,24.0),"Unlock",f_sb,mob_look::col_opaque(t.accent),mob_look::col_opaque(mob_look::on_accent(t)))
+		if appguard::NEED:
+			msg := "Set a device screen lock first."; mw := ui::text_width(f_sb,msg)
+			ui::draw_text(c,ui::rect(cx-mw*0.5,r.y+57.0,mw+12.0,31.0),msg,f_sb,mob_look::col_opaque(t.bg_primary),mob_look::col_opaque(t.text_primary))
+		if hit && rel: appguard::request(dir,1)
+		return
 	mob_icons::draw(c, 19, cx, yy + 22.0, 40.0, t.accent); yy += 56.0
 	tl := "Haven Locked"; tw := ui::text_width(f_lg, tl)
 	ui::draw_text(c, ui::rect(cx - tw * 0.5, yy, tw + 12.0, 28.0), tl, f_lg, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary)); yy += 40.0
@@ -209,7 +219,7 @@ draw_lock(c ui::Context, e Extra&, x f32, y f32, w f32, h f32, f_r ui::Font, f_s
 		kw := ui::text_width(f_sb, ks[ki])
 		ui::draw_text(c, ui::rect(rr.x + (rr.w - kw) * 0.5, rr.y + 17.0, kw + 8.0, 20.0), ks[ki], f_sb, mob_look::col_opaque(bg), mob_look::col_opaque(if ki == 9 { t.accent } else { t.text_primary }))
 		if rel && hov:
-			if ki == 9: if is_mob { req_bio(dir) } else { e.lock_err = str("Enter PIN on desktop") }
+			if ki == 9: if is_mob { appguard::request(dir,4) } else { e.lock_err = str("Enter PIN on desktop") }
 			else if ki == 11: if e.pin_in.len > 0 { e.pin_in.resize(e.pin_in.len - 1, 0) }
 			else if e.pin_in.len < 8:
 				e.pin_in.append(ks[ki]); e.lock_err.clear()
