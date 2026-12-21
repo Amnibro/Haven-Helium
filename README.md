@@ -21,6 +21,7 @@ Zero WebView. Zero Firebase/Google Play Services. Zero ads.
 
 ## Highlights
 
+- **Voice and video routing** The client checks the server’s ICE policy before joining or rejoining. A relay-only call requires a usable IPv4 TURN endpoint over UDP. The Android emulator exchanged encrypted audio and video with the desktop client through a local TURN server. TCP-only relay configurations display an error.
 - **Tiny native footprint:** `8.26 MB` Android APK (`16 KB` `LOAD 0x4000` + `zipalign -P 16`), `7.8 MB` iOS `.app`.
 - **Mobile UI and icon coverage (68 mapped icons)** Bundled official Haven `v9.4.2` vector icon TTFs across all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), `51` theme presets + live `RGB`, `Braid` cross-theme corners, `4` avatar shapes (`Circle`, `Rounded`, `Hex`, `Diamond`), custom chat wallpaper, `Original` side-drawer layout, `Amniview` 4-tab Focus layout, and automatic `3`-pane unfolded/tablet layout (`>= 600dp`).
 - **Exact Android `sp`/`dp` scaling & gestures:** Honors system `fontScale` live (`--haven-fscale` / `scale.txt`), single tap keeps messages calm, long hold (`>= 420ms` + native Android/iOS haptic) opens Message Actions, double-tap quick-reacts (configurable emoji & own-message action), swipe left/right replies or quotes (configurable sensitivity), and channel/server long-holds open their action sheets.
