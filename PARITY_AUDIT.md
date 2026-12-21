@@ -2,6 +2,14 @@
 
 This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Device behavior requires separate checks.
 
+## Live call and plugin verification, December 20
+
+The Android 15 phone and foldable tests used disposable accounts on a private server. The phone exercised microphone permission denial and grant, camera, screen sharing and plugin controls. The foldable ran the final ARM64 debug package under translation. The Linux peer received 889 end-to-end encrypted audio packets and decoded 125 portrait camera frames at 480 × 640. Closing the call released the camera and ended the foreground service.
+
+The Android camera reader respects plane strides and sensor angle. The build links Camera2 and Media NDK libraries and uses a baseline ARM64 VP8 build. The call bar reports whether end-to-end encryption is active. Switching accounts ends the old call. Auto-Translate and Message Timestamps follow the account. Translation tests used cached fixture data.
+
+These results cover the local media path and built-in plugins. Physical hardware, iOS, external relays, remote translation providers and arbitrary JavaScript plugins remain outside this test.
+
 ## December 20 follow-up
 
 Android 15 phone and foldable emulators ran the ARM64 debug APK through translation. With a disposable local account the phone returned to sign-in after a session-only login and the foldable reopened the active channel after a remembered login. A shared file remained in the original conversation until removed. Text drafts survived channel changes. Physical devices, iOS, calls, background notifications and the native file picker still need separate verification.
