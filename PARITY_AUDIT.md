@@ -4,11 +4,11 @@ This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alp
 
 ## Android input and scrolling, December 21
 
-The phone emulator used two isolated servers and a channel with 500 synthetic messages. Four swipes in each of two runs averaged 17.8 presented frames per second on c01b56b and 24.6 on the optimized ARM64 APK. SurfaceFlinger supplied the presentation times. The emulator used more CPU during swipes to draw the extra frames. A five-second idle sample dropped from 18 to 13 CPU ticks. The comparison includes the change in compiler optimization.
+The phone emulator used two isolated servers and a channel with 500 synthetic messages. Four swipes in each of two runs averaged 17.8 presented frames per second on c01b56b and 24.5 on the optimized ARM64 APK. SurfaceFlinger supplied the presentation times. The emulator used more CPU during swipes to draw the extra frames. A five-second idle sample dropped from 18 to 13 CPU ticks. The comparison includes the change in compiler optimization.
 
-The first visible message stayed at 458 through a density change and a resize from 1080 × 2400 to 1968 × 2184. The emulator accepted three consecutive typing bursts and preserved the text through Select All, Copy and Paste. Eight switches kept the same process alive and the draft stayed with its server.
+The first visible message stayed at 443 through a density change and a resize from 1080 × 2400 to 1968 × 2184. The emulator accepted three consecutive typing bursts and preserved the text through Select All, Copy and Paste. Eight switches kept the same process alive and the draft stayed with its server.
 
-The Galaxy Z Fold7 received an in-place debug update. Android reported a successful cold launch and the installed APK matched the local file. The scroll measurements above came from the emulator.
+The Galaxy Z Fold7 received an in-place debug update. Android reported a successful cold launch and the installed APK matched the local file. The scroll measurements above came from the emulator. The Fold7 process survived a Home and resume cycle that destroyed and recreated the Android window. The final emulator process survived eight more cycles.
 
 ## Rendering and motion, December 20
 

@@ -33,7 +33,15 @@ use net.sio
 use gfx.codec_png
 use gfx.codec_jpeg
 use gfx.codec_webp
+extern "libandroid.so?" {
+	win_hold(w uint) = "ANativeWindow_acquire";
+	win_drop(w uint) = "ANativeWindow_release";
+}
 extern "libSDL3.so.0" {
+	win_props(w uint) u32 = "SDL_GetWindowProperties";
+	lock_props(p u32) bool = "SDL_LockProperties";
+	unlock_props(p u32) = "SDL_UnlockProperties";
+	prop_ptr(p u32, k uint, d uint) uint = "SDL_GetPointerProperty";
 	s_pnew() u32 = "SDL_CreateProperties";
 	s_pdel(p u32) = "SDL_DestroyProperties";
 	s_pnum(p u32, n uint, v int) bool = "SDL_SetNumberProperty";
@@ -2938,6 +2946,25 @@ init_demo(m Mob&):
 	mob_xlat::ON = true; mob_xlat::AVAIL = 1; mob_xlat::LANG = str("en")
 	mob_xlat::put(101, "pt", "you can see it bestie\n💔", false, "dá pra ver amg\n💔")
 	mob_xlat::put(104, "pt", "got embarrassed", false, "passou vergonha")
+ANDROID ~= false
+NATIVE uint ~= 0
+WINKEY byte[>..] ~= []
+surface(first bool = false) bool:
+	if !ANDROID: return true
+	props u32 := win_props(gfx::WIN)
+	if props == 0 || !lock_props(props): return false
+	ptr uint := prop_ptr(props, ffi::ptr(WINKEY[..]), 0 as uint)
+	if ptr != NATIVE:
+		if ptr != 0: win_hold(ptr)
+		if NATIVE != 0:
+			gfx::submit(); gfx::s_unclaim(gfx::DEV, gfx::WIN); win_drop(NATIVE)
+		NATIVE = ptr
+		if ptr != 0 && !first && !gfx::s_claim(gfx::DEV, gfx::WIN): win_drop(ptr); NATIVE = 0
+	unlock_props(props)
+	NATIVE != 0
+next_frame() bool:
+	if ANDROID: gfx::submit()
+	gfx::frame()
 KEYS flow::Keys ~= flow::Keys{}
 input_frame(c ui::Context):
 	mask int[>..] ~= []
@@ -2973,6 +3000,8 @@ main():
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m)
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
+	ANDROID = gfx::platform()[..] == "Android"
+	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
 	sheet::load(m.sh, defs::text()[..])
 	em ~= if ARG_EMOJI.len > 0 { str(ARG_EMOJI[..]) } else { envs("HN_EMOJI") }
@@ -3002,7 +3031,7 @@ main():
 		if utok: m.ut.active = clamp(utv, 0, 3)
 	if envs("HN_LOCK")[..] == "1": m.ex.locked = true
 	last ~= clock(); awake ~= last + 0.5; drawn ~= 0.0; seen_rev ~= -1; seen_mode ~= -1; seen_at ~= -1; seen_focus ~= false; last_frame ~= -1
-	while gfx::frame() && (maxf == 0 || m.fno < maxf):
+	while next_frame() && (maxf == 0 || m.fno < maxf):
 		now := clock(); dt := clamp(((now - last) * 1000.0) as f32, 1.0, 50.0); last = now; m.fno += 1; m.dt_ms = dt
 		if !mob_look::LOOK.reduce_motion: m.t_anim += dt * 0.001
 		if m.shkind != 0: m.sh_vis = m.shkind
@@ -3064,6 +3093,7 @@ main():
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
 		animate := foc && (m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || mob_look::active_fx().len > 0 || mob_look::LOOK.theme[..] == "rgb" || (live && SERVERS[m.at].typers.len > 0))
 		if live && SERVERS[m.at].token.len > 0 && m.fno % 120 == 0: save_srv(m)
+		if ANDROID && (!foc || !surface()): sleep_ms(if media { 7 } else { 31 }); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
 		movie := play_pics(m, last_frame, now)
 		if maxf == 0 && !media && !animate && !movie && now > awake && now - drawn < (if foc { 0.35 } else { 1.0 }):
@@ -3099,7 +3129,7 @@ main():
 		if gfx::mouse_released(1): m.tdrag = false; DID_DRAG = false
 		ui::render(c, gfx::screen())
 		emo::rest(m.em)
-		if IS_MOB && foc && maxf == 0 && gfx::WIN != 0: gfx::present(); gfx::submit()
+		if IS_MOB && foc && maxf == 0 && gfx::WIN != 0 && surface(): gfx::present(); gfx::submit()
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		budget := if !foc { 40 } else if media { 7 } else if ev.len > 0 || swiping || gfx::mouse_down(1) || m.gm.active >= 0 { 17 } else { 33 }
 		delay := budget - ((clock() - now) * 1000.0) as int
@@ -3107,3 +3137,4 @@ main():
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
 	clear_feeds(m, 0)
 	gfx::close()
+	if NATIVE != 0: win_drop(NATIVE); NATIVE = 0
