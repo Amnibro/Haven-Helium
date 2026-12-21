@@ -4,7 +4,9 @@ This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alp
 
 ## December 20 follow-up
 
-The Linux preview rendered Original chat and Amniview direct messages with the Christmas theme. The Android ARM64 debug package passed signature and 16 KB alignment checks. Android and iOS device behavior, including picker cancellation, account switching, calls and background notifications, still needs verification.
+Android 15 phone and foldable emulators ran the ARM64 debug APK through translation. With a disposable local account the phone returned to sign-in after a session-only login and the foldable reopened the active channel after a remembered login. A shared file remained in the original conversation until removed. Text drafts survived channel changes. Physical devices, iOS, calls, background notifications and the native file picker still need separate verification.
+
+The emulator caught an Android packaging error that prevented font extraction. The translations under `android/app/src/main/assets/res/i18n/` must be packaged alongside the fonts. A clean install should show distinct search, message, pin, call and people icons.
 
 The mobile client now reads the server's account-specific Friends preference. The previous unscoped `friends.json` stays on disk. It lacks the server and account that owned each ID, so automatically sharing its contents could add unrelated people. Drafts stay in memory by server, user and channel. Image, emoji and sticker state resets across accounts.
 

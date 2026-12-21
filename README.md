@@ -1,13 +1,26 @@
 # HavenHelium (`9.5.0`)
 
-Cross-platform native mobile client for self-hosted [Haven](https://github.com/Amnibro/Haven) servers, written in **Helium / Gold** (`29` modules, `9,353` lines) targeting **Android** (`arm64-v8a`, `16 KB` page-aligned) and **iOS** (`iOS 16+`) with a Linux SDL3 preview target.
+**[Helium](https://github.com/Amnibro/helium) powers Haven’s mobile client.** All [29 shared application modules](src/) are written in Helium through Gold. They handle chat, accounts, calls, rendering, games and settings for Android and iOS. The same application runs in the Linux SDL3 preview.
+
+### How to read the language breakdown
+
+GitHub’s Languages panel omits both source extensions in this repository. Gold produces a matching `.he` file for each `.gold` module. Counting both would count the same logic twice.
+
+| Source | Files | Purpose |
+| --- | ---: | --- |
+| [Gold and Helium](src/) | 29 pairs | Shared application, about 790 KB of Gold source |
+| [Java](android/app/src/main/java/com/havenapp/helium/) | 4 | Android lifecycle, file picker, video, notifications and foreground calls |
+| [Objective-C and C](ios/) | 2 | iOS integration and app entry point |
+| Shell | 2 | Local Android and iOS builds |
+
+The [Linguist contribution guide](https://github.com/github-linguist/linguist/blob/main/CONTRIBUTING.md#adding-a-language) describes how GitHub adds languages to its registry. The repository declares its extensions in [.gitattributes](.gitattributes).
 
 Zero WebView. Zero Firebase/Google Play Services. Zero ads.
 
 ## Highlights
 
 - **Tiny native footprint:** `8.26 MB` Android APK (`16 KB` `LOAD 0x4000` + `zipalign -P 16`), `7.8 MB` iOS `.app`.
-- **Full `v9.4.2` UI & icon parity (`68/68` icons):** Bundled official Haven `v9.4.2` vector icon TTFs across all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), `51` theme presets + live `RGB`, `Braid` cross-theme corners, `4` avatar shapes (`Circle`, `Rounded`, `Hex`, `Diamond`), custom chat wallpaper, `Original` side-drawer layout, `Amniview` 4-tab Focus layout, and automatic `3`-pane unfolded/tablet layout (`>= 600dp`).
+- **Mobile UI and icon coverage (68 mapped icons)** Bundled official Haven `v9.4.2` vector icon TTFs across all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), `51` theme presets + live `RGB`, `Braid` cross-theme corners, `4` avatar shapes (`Circle`, `Rounded`, `Hex`, `Diamond`), custom chat wallpaper, `Original` side-drawer layout, `Amniview` 4-tab Focus layout, and automatic `3`-pane unfolded/tablet layout (`>= 600dp`).
 - **Exact Android `sp`/`dp` scaling & gestures:** Honors system `fontScale` live (`--haven-fscale` / `scale.txt`), single tap keeps messages calm, long hold (`>= 420ms` + native Android/iOS haptic) opens Message Actions, double-tap quick-reacts (configurable emoji & own-message action), swipe left/right replies or quotes (configurable sensitivity), and channel/server long-holds open their action sheets.
 - **Complete Haven protocol & rich features:** `6` auth modes (login, register, guest, 2FA/TOTP, recovery key, forced password change), live `/api/health` server icon & name discovery, Forum Card/Gallery view + New Post composer, Guild Pages/Docs, Markdown + spoilers + polls + bot buttons + threads + search + pins + read/channel receipts, GIF search (`/api/gif/trending`, `/api/gif/search`), Sticker picker (`/api/stickers`), EmoteWords auto-wrap, local EasyBot script engine, LinkGuard phishing guard, 4-step Walkthrough, Lightbox zoom/pan/save, **native Opus/SpeexDSP/VP8/DTLS WebRTC**, **hybrid X25519 + ML-KEM/ML-DSA E2E encryption**, **server-assisted Auto-Translate** (`10` languages), **Friends**, **`69` live Server/Admin/Mod/Account panels**, and **`41` persisted preferences**.
 - **Hardened mobile security (`sec_vault.he`):** Hardware-backed JWT token vault (`AndroidKeyStore` AES-256-GCM delivered over a one-shot anonymous kernel pipe FD / iOS Keychain `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` scrubbed via `unsetenv` & `memset_s`) encrypting tokens at rest in `servers.json` (`enc1:` AES-256-GCM bound to server URL as AAD, with silent legacy migration), salted PBKDF2-HMAC-SHA256 App Lock PIN (`hvpin1$`, 10,000 iters, constant-time verify), HTTPS-by-default with LAN-only cleartext enforcement (`usesCleartextTraffic="false"` + `network_security_config.xml` + iOS ATS + Helium socket-level guard), per-server optional TOFU / SPKI SHA-256 TLS certificate pinning (`cert_pins.json`, enforced via TLS `t.want` before any request), and zero-disk-token in-RAM UnifiedPush registration.
