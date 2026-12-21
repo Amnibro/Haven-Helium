@@ -1,0 +1,257 @@
+namespace serversync
+use core
+use vfmt
+use e2e
+use sec_vault
+use os
+use json
+use net.http
+use net.tls
+use crypto.hash
+use crypto.aead
+use crypto.rand
+struct Entry { url byte[>..] = [], here int = -1, there int = -1, gone int = 0, at int = 0, kept int = 0, remote_kept int = 0, machine bool = false }
+struct ListJob { serial int = 0, base byte[>..] = [], secret byte[>..] = [], blob byte[>..] = [], local byte[>..] = [], marks byte[>..] = [], now int = 0 }
+struct ListResult { serial int = 0, ok bool = false, push bool = false, marks byte[>..] = [], add byte[>..] = [], drop byte[>..] = [], payload byte[>..] = [] }
+norm(raw const byte[:]) byte[>..]:
+	u := trim(raw); stop ~= u.len
+	while stop > 0 && u[stop-1] == '/': stop -= 1
+	if stop < 8 || stop > 4095: return str("")
+	b := find(u[..stop],"://")
+	if b < 0 || b+3 >= stop: return str("")
+	end ~= b+3
+	while end < stop && u[end] != '/': end += 1
+	for c u[..stop]: if c <= 32 || c == 127 || c == '@' || c == '\\' || c == '?' || c == '#': return str("")
+	v := str(vfmt::lower(u[..end]),u[end..stop])
+	if !starts_with(v[..],"https://") && !starts_with(v[..],"http://"): return str("")
+	addr,ok := net::url_parse(v[..])
+	if ok && addr.host.len > 0 { v } else { str("") }
+machine(url const byte[:]) bool:
+	addr,ok := net::url_parse(url)
+	if !ok: return true
+	h := addr.host[..]
+	h == "localhost" || ends_with(h,".localhost") || h == "::1" || h == "0:0:0:0:0:0:0:1" || starts_with(h,"127.")
+slot(entries Entry[>..]&, u const byte[:]) int:
+	for i entries.len: if entries[i].url[..] == u: return i
+	entries.push(Entry{url:str(u),machine:machine(u)})
+	entries.len-1
+read(rows Entry[>..]&, d json::Doc&, raw const byte[:], source int) bool:
+	r,e := json::parse(raw,d)
+	if r < 0 || json::kind(d,r) != json::K_ARR: return false
+	n ~= core::kids(d,r)
+	while n >= 0:
+		address := core::gs(d,n,"url"); gone := core::gs(d,n,"removed")
+		u := norm(if address.len > 0 { address[..] } else { gone[..] })
+		if u.len == 0:
+			if source == 1: return false
+			n = d.nodes[n].next; continue
+		i := slot(rows,u[..])
+		if i >= 4095: return false
+		if source == 0: rows[i].here = n
+		else if source == 1:
+			if address.len > 0:
+				k := core::gi(d,n,"keptAt")
+				if rows[i].there < 0 || k > rows[i].remote_kept: rows[i].there = n; rows[i].remote_kept = k
+				rows[i].kept = max(rows[i].kept,k)
+			else: rows[i].gone = max(rows[i].gone,core::gi(d,n,"at"))
+		else:
+			rows[i].at = max(rows[i].at,core::gi(d,n,"at"))
+			rows[i].kept = max(rows[i].kept,core::gi(d,n,"keptAt"))
+		n = d.nodes[n].next
+	true
+item(dst byte[>..]&, value const byte[:]):
+	if dst.len > 1: dst.push(',')
+	dst.append(value)
+state(rows Entry[>..]&) byte[>..]:
+	out := str("[")
+	for row rows:
+		if row.at > 0 || row.kept > 0: item(out,str("{\"url\":",core::jq(row.url[..]),",\"at\":",row.at,",\"keptAt\":",row.kept,"}")[..])
+	out.push(']'); out
+stamp(raw const byte[:], base const byte[:], now int, keep bool) byte[>..]:
+	rows Entry[>..] ~= []; d json::Doc ~= json::Doc{}
+	u := norm(base)
+	if u.len == 0 || !read(rows,d,raw,2): return str(raw)
+	i := slot(rows,u[..])
+	if keep && rows[i].at == 0: return str(raw)
+	if keep: rows[i].kept = max(now,rows[i].at+1); rows[i].at = 0
+	else: rows[i].at = max(now,rows[i].kept+1)
+	state(rows)
+description(d json::Doc&, n int, u const byte[:], kept int) byte[>..]:
+	out := str("{\"url\":",core::jq(u))
+	label := core::gs(d,n,"name")
+	out.append(str(",\"name\":",core::jq(if label.len > 0 { label[..] } else { u }))[..])
+	for field ["icon","iconData","customName","customIcon","addedAt","editedAt"]:
+		k := json::member(d,n,field)
+		if k >= 0: out.append(str(",\"",field,"\":",core::node(d,k))[..])
+	if kept > 0: out.append(str(",\"keptAt\":",kept)[..])
+	out.push('}'); out
+struct Removed { url byte[>..], at int }
+merge(j ListJob&, plain const byte[:]) ListResult:
+	ret ~= ListResult{serial:j.serial}
+	rows Entry[>..] ~= []; local json::Doc ~= json::Doc{}; remote json::Doc ~= json::Doc{}; marks json::Doc ~= json::Doc{}
+	active := norm(j.base[..])
+	if active.len == 0 || !read(rows,local,j.local[..],0) || !read(rows,marks,j.marks[..],2) || !read(rows,remote,plain,1): return ret
+	h := slot(rows,active[..])
+	if rows[h].here < 0: return ret
+	ret.push = j.blob.len == 0
+	if rows[h].at > 0 || rows[h].gone >= rows[h].kept && rows[h].gone > 0:
+		rows[h].kept = max(j.now,max(rows[h].gone,rows[h].at)+1); rows[h].at = 0; ret.push = true
+	ret.drop = str("["); ret.add = str("["); ret.payload = str("[")
+	removed Removed[>..] ~= []
+	for i rows.len:
+		if rows[i].machine:
+			if rows[i].there >= 0 || rows[i].gone > 0: ret.push = true
+			continue
+		if i != h && rows[i].gone > 0 && rows[i].gone >= rows[i].kept: rows[i].at = max(rows[i].at,rows[i].gone)
+		if rows[i].at > 0 && rows[i].remote_kept > rows[i].at: rows[i].at = 0
+		if rows[i].at > 0 && rows[i].at >= rows[i].kept:
+			if rows[i].here >= 0: item(ret.drop,core::jq(rows[i].url[..])[..]); ret.push = true
+			if rows[i].there >= 0 || rows[i].gone != rows[i].at: ret.push = true
+			removed.push(Removed{copy(rows[i].url),rows[i].at})
+			continue
+		if rows[i].there >= 0:
+			entry := description(remote,rows[i].there,rows[i].url[..],rows[i].kept)
+			if rows[i].here < 0: item(ret.add,entry[..])
+			if rows[i].gone > 0 || rows[i].kept > rows[i].remote_kept: ret.push = true
+			item(ret.payload,entry[..])
+		else if rows[i].here >= 0:
+			item(ret.payload,description(local,rows[i].here,rows[i].url[..],rows[i].kept)[..]); ret.push = true
+	if removed.len > 1: sort(removed[..]) { a,b => a.at > b.at }
+	for i min(removed.len,200): item(ret.payload,str("{\"removed\":",core::jq(removed[i].url[..]),",\"at\":",removed[i].at,"}")[..])
+	ret.marks = state(rows); ret.drop.push(']'); ret.add.push(']'); ret.payload.push(']'); ret.ok = true
+	ret
+unwrap(secret const byte[:], blob const byte[:]) byte[>..]:
+	if secret.len != 32 || blob.len < 60 || blob.len > 65536: return str("")
+	raw := e2e::unb(blob)
+	if raw.len < 46: return str("")
+	for pass 2:
+		material byte[>..] ~= []
+		for b secret:
+			if pass == 0 || b < 128: material.push(b)
+			else:
+				material.push(239); material.push((190+((b as int-128)>>6)) as byte); material.push((128 | ((b as int) & 63)) as byte)
+		key,ok := crypto::pbkdf2(crypto::SHA256,material[..],raw[..16],100000,32)
+		if ok:
+			plain,valid := crypto::aead_open(crypto::AES_GCM,key[..],raw[16..28],"",raw[28..])
+			if valid: return plain
+	str("")
+wrap(secret const byte[:], plain const byte[:]) byte[>..]:
+	if secret.len != 32: return str("")
+	salt := crypto::random_bytes(16); iv := crypto::random_bytes(12)
+	if salt.len != 16 || iv.len != 12: return str("")
+	key,ok := crypto::pbkdf2(crypto::SHA256,secret,salt[..],100000,32)
+	if !ok: return str("")
+	ct,good := crypto::aead_seal(crypto::AES_GCM,key[..],iv[..],"",plain)
+	if !good: return str("")
+	raw := str(salt,iv,ct)
+	e2e::b64(raw[..])
+work(j ListJob&) ListResult:
+	wk,valid := sec_vault::from_hex(j.secret[..])
+	if !valid || wk.len != 32: return ListResult{serial:j.serial}
+	plain := if j.blob.len > 0 { unwrap(wk[..],j.blob[..]) } else { str("[]") }
+	if plain.len == 0: return ListResult{serial:j.serial}
+	ret ~= merge(j,plain[..])
+	if ret.ok && ret.push:
+		blob := wrap(wk[..],ret.payload[..])
+		if blob.len == 0 || blob.len > 65536: ret.push = false; ret.payload.clear(); return ret
+		ret.payload = str("{\"blob\":",core::jq(blob[..]),"}")
+	else: ret.payload.clear()
+	ret
+WORKER ~= -1
+thread_fn run(job ListJob):
+	if job.serial > 0:
+		answer := work(job)
+		qput(answer)
+send(job ListJob&) bool:
+	if WORKER >= 0 || job.serial <= 0: return false
+	WORKER = thread_spawn(run,job)
+	WORKER >= 0
+receive(wait bool = false) ListResult:
+	if WORKER < 0: return ListResult{}
+	if wait: thread_wait(WORKER); WORKER = -1
+	result,ok := qpoll<ListResult>()
+	if !ok: return ListResult{}
+	if WORKER >= 0: thread_wait(WORKER); WORKER = -1
+	result
+struct Sync { phase int = 0, sequence int = 0, owner int = 0, base byte[>..] = [], session byte[>..] = [], req net::Http[>..] = [], until real = 0.0, next real = 0.0, rev int = 1, sent int = 0, linked int = 0 }
+markfile(folder const byte[:]) byte[>..]: str(folder,"/server-marks.json")
+readmarks(folder const byte[:]) byte[>..]:
+	raw byte[>..] ~= []
+	f := markfile(folder)
+	if !file_exists(f[..]): return str("[]")
+	read_file(f[..],raw); raw
+changed(sync Sync&, folder const byte[:], url const byte[:], keep bool):
+	u := norm(url)
+	if u.len == 0 || machine(u[..]): return
+	marks := readmarks(folder)
+	new := stamp(marks[..],u[..],time() as int*1000,keep)
+	if new[..] != marks[..] && write_file_atomic(markfile(folder)[..],new[..]): sync.rev += 1
+request(sync Sync&, s core::Srv&, method const byte[:], body const byte[:]):
+	hd := str("Authorization: Bearer ",s.token,"\r\n",if method == "PUT" { "Content-Type: application/json\r\n" } else { "" })
+	sync.req.push(sec_vault::http_open(method,str(s.base,"/api/auth/user-servers")[..],hd[..],body))
+	sync.until = clock()+35.0
+stop(sync Sync&):
+	if sync.req.len > 0 && sync.req[0].c.fd >= 0: net::tls_close(sync.req[0].c)
+	sync.req.clear()
+	if sync.phase == 2: receive(true)
+	sync.phase = 0
+	for i sync.session.len: sync.session[i] = 0
+	sync.session.clear()
+blobof(body const byte[:]) byte[>..], bool:
+	d json::Doc ~= json::Doc{}
+	r,e := json::parse(body,d)
+	if !core::obj(d,r): return str(""),false
+	k := json::member(d,r,"blob")
+	if k < 0: return str(""),false
+	if json::kind(d,k) == json::K_NULL: return str(""),true
+	if json::kind(d,k) != json::K_STR: return str(""),false
+	v := core::gs(d,r,"blob")
+	return v,v.len > 0 && v.len <= 65536
+local_entries(list core::Srv[>..]&, icons byte[>..][>..]&) byte[>..]:
+	out := str("[")
+	for i list.len:
+		u := norm(list[i].base[..])
+		if u.len == 0: continue
+		o := str("{\"url\":",core::jq(u[..]),",\"name\":",core::jq(list[i].alias[..]))
+		if i < icons.len && starts_with(icons[i][..],str(u,"/")[..]) && find(icons[i][..],"?") < 0: o.append(str(",\"icon\":",core::jq(icons[i][..]))[..])
+		o.push('}'); item(out,o[..])
+	out.push(']'); out
+tick(sync Sync&, list core::Srv[>..]&, active int, icons byte[>..][>..]&, folder const byte[:]) ListResult:
+	none ~= ListResult{}
+	if active < 0 || active >= list.len:
+		if sync.phase != 0 || sync.session.len > 0: stop(sync)
+		return none
+	let s .= list[active]
+	good := s.st == core::S_LIVE && s.uid > 0 && s.wrap.len == 64 && s.token.len > 0
+	same := sync.base[..] == s.base[..] && sync.owner == s.uid && sync.linked == sync.rev && sync.session[..] == s.token[..]
+	if sync.phase == 0:
+		if !good:
+			if sync.session.len > 0: stop(sync)
+			return none
+		if same && (sync.sent == sync.rev || clock() < sync.next): return none
+		if norm(s.base[..]).len == 0: return none
+		sync.sequence += 1; sync.owner = s.uid; sync.base = copy(s.base); sync.session = copy(s.token); sync.linked = sync.rev
+		sync.sent = 0; sync.phase = 1; sync.next = clock()+77.0
+		request(sync,s,"GET",""); return none
+	if sync.phase == 2:
+		ret := receive()
+		if ret.serial == 0: return none
+		sync.phase = 0
+		if !good || !same || ret.serial != sync.sequence: stop(sync); return none
+		if !ret.ok: sync.sent = sync.rev; core::note(s,"Could not read your saved server list. No changes were sent.",true); return none
+		if !write_file_atomic(markfile(folder)[..],ret.marks[..]): return none
+		if ret.push: request(sync,s,"PUT",ret.payload[..]); sync.phase = 3
+		else: sync.sent = sync.rev
+		return ret
+	if !good || !same || clock() > sync.until || sync.req.len == 0 || sync.req[0].body.len > 98304: stop(sync); return none
+	if net::http_pump(sync.req[0]) == net::HTTP_PENDING: return none
+	status := sync.req[0].status; body := copy(sync.req[0].body); sync.req.clear()
+	put := sync.phase == 3; sync.phase = 0
+	if status != 200: return none
+	if put: sync.sent = sync.rev; return none
+	blob,ok := blobof(body[..])
+	if !ok: return none
+	base := copy(s.base); secret := copy(s.wrap)
+	job ~= ListJob{serial:sync.sequence,base:base,secret:secret,blob:blob,local:local_entries(list,icons),marks:readmarks(folder),now:time() as int*1000}
+	if send(job): sync.phase = 2
+	none

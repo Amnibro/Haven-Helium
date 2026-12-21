@@ -1,0 +1,93 @@
+use mob_servers
+use core
+use e2e
+use sec_vault
+use json
+use net.http
+use os
+check(ok bool, text const byte[:]):
+	if !ok: print("FAIL ",text); exit(1)
+	print("PASS ",text)
+fixture(k const byte[:]) byte[>..]:
+	b byte[>..] ~= []
+	env(k,b); b
+roundtrip(sync serversync::Sync&, rows core::Srv[>..]&, folder const byte[:]) serversync::ListResult:
+	icons byte[>..][>..] ~= []
+	out ~= serversync::ListResult{}
+	deadline := clock()+17.0
+	while clock() < deadline:
+		ret := serversync::tick(sync,rows,0,icons,folder)
+		if ret.ok: out = ret
+		if sync.phase == 0 && sync.sent == sync.rev: return out
+		sleep_ms(3)
+	serversync::stop(sync)
+	check(false,"server sync time limit"); out
+live():
+	base := fixture("HN_URL"); folder := fixture("HN_DIR"); pass := fixture("HN_PASS")
+	check(base[..] == "http://127.0.0.1:39789" && fixture("HOME")[..] == "/tmp/amber" && folder[..] == "/tmp/amber/native" && fixture("HN_USER")[..] == "amber" && pass.len > 0,"isolated account")
+	reply := net::http_fetch("POST",str(base,"/api/auth/login")[..],"Content-Type: application/json\r\n",str("{\"username\":\"amber\",\"password\":",core::jq(pass[..]),",\"ageVerified\":true,\"eulaVersion\":\"2.0\"}")[..],7000)
+	d json::Doc ~= json::Doc{}; r,e := json::parse(reply.body[..],d)
+	token := core::gs(d,r,"token")
+	check(reply.status == 200 && token.len > 0,"test sign-in")
+	url := str(base,"/api/auth/user-servers"); hd := str("Authorization: Bearer ",token,"\r\n")
+	secret := e2e::secret(pass[..]); wk,good := sec_vault::from_hex(secret[..])
+	seed := serversync::wrap(wk[..],"[{\"url\":\"https://alpha.example.test\",\"customName\":\"First\"},{\"removed\":\"https://old.example.test\",\"at\":777}]")
+	write := net::http_fetch("PUT",url[..],str(hd,"Content-Type: application/json\r\n")[..],str("{\"blob\":",core::jq(seed[..]),"}")[..],7000)
+	check(good && seed.len > 0 && write.status == 200,"seed remote account")
+	rows core::Srv[>..] ~= []
+	rows.push(core::Srv{base:copy(base),token:copy(token),st:core::S_LIVE})
+	rows[0].uid = 1; rows[0].wrap = copy(secret)
+	rows.push(core::Srv{base:str("https://beta.example.test")}); rows[1].alias = str("Second")
+	rows.push(core::Srv{base:str("https://old.example.test")})
+	sync ~= serversync::Sync{}
+	ret := roundtrip(sync,rows,folder[..])
+	check(ret.ok && ret.push && find(ret.add[..],"First") >= 0 && ret.drop[..] == "[\"https://old.example.test\"]","live pull, merge and push")
+	got := net::http_fetch("GET",url[..],hd[..],"",7000)
+	blob,ok := serversync::blobof(got.body[..])
+	p := serversync::unwrap(wk[..],blob[..])
+	check(ok && blob[..] != seed[..] && find(p[..],"First") >= 0 && find(p[..],"Second") >= 0 && find(p[..],"\"at\":777") > 0 && find(p[..],"127.0.0.1") < 0 && find(p[..],token[..]) < 0,"read encrypted result from server")
+	rows[0].wrap = e2e::secret("wrong fixture")
+	sync.rev += 1
+	bad := roundtrip(sync,rows,folder[..])
+	after := net::http_fetch("GET",url[..],hd[..],"",7000)
+	check(!bad.ok && after.body[..] == got.body[..],"different key leaves server bytes intact")
+	sync.rev += 1; rows[0].wrap = copy(secret)
+	icons byte[>..][>..] ~= []
+	serversync::tick(sync,rows,0,icons,folder[..])
+	check(sync.phase == 1,"started pending pull")
+	serversync::tick(sync,rows,1,icons,folder[..])
+	check(sync.phase == 0 && sync.session.len == 0,"switch cancels pending pull")
+	serversync::stop(sync)
+main():
+	if arg_count() == 2: live(); return
+	a := "https://a.example"; b := "https://b.example"; c := "https://c.example"
+	check(serversync::norm(" HTTPS://A.Example/Path/ ")[..] == "https://a.example/Path","normalize authority without folding paths")
+	for url ["file:///tmp/a","https://a@b.example","https://a.example\nX","http://","https://a.example#token"]:
+		check(serversync::norm(url).len == 0,"reject invalid origin")
+	for url ["http://localhost:3000","https://chat.localhost","https://127.0.0.7","http://[::1]:8080"]:
+		check(serversync::machine(url),"machine-only address")
+	j ~= serversync::ListJob{serial:7,base:str(a),secret:e2e::secret("isolated fixture"),blob:str("exists"),local:str("[{\"url\":\"https://a.example\",\"name\":\"Local\",\"token\":\"LOCALONLY\"},{\"url\":\"https://B.example/\"},{\"url\":\"http://localhost:3000\"}]"),marks:str("[]"),now:5000}
+	first := serversync::merge(j,"[{\"url\":\"https://a.example\",\"name\":\"Remote\",\"customName\":\"Nick\"},{\"removed\":\"https://b.example\",\"at\":100},{\"removed\":\"https://c.example\",\"at\":200}]")
+	check(first.ok && first.push && first.drop[..] == "[\"https://b.example\"]" && first.add[..] == "[]" && find(first.payload[..],"\"customName\":\"Nick\"") > 0,"remote removal and custom metadata")
+	check(find(first.payload[..],"localhost") < 0 && find(first.payload[..],"LOCALONLY") < 0 && find(first.payload[..],"c.example") < find(first.payload[..],"b.example"),"never copy credentials or loopback and newest markers first")
+	j.local = str("[{\"url\":\"https://a.example\",\"token\":\"LOCALONLY\"}]"); j.marks = copy(first.marks)
+	second := serversync::merge(j,"[{\"url\":\"https://B.example/\",\"keptAt\":99},{\"url\":\"https://c.example\",\"keptAt\":201},{\"url\":\"http://localhost\"}]")
+	check(second.ok && second.push && find(second.add[..],c) >= 0 && find(second.add[..],b) < 0 && find(second.payload[..],"LOCALONLY") < 0,"only a newer explicit addition wins")
+	j.marks = serversync::stamp(first.marks[..],a,4000,false)
+	third := serversync::merge(j,"[{\"removed\":\"https://a.example\",\"at\":3900}]")
+	check(third.ok && third.drop[..] == "[]" && find(third.payload[..],"\"keptAt\":5000") > 0,"active server retained after rejoining")
+	j.marks = str("[]"); j.blob.clear()
+	check(serversync::work(j).ok,"standalone encryption")
+	check(serversync::send(j),"background encryption")
+	out := serversync::receive(true)
+	check(out.ok && out.push && find(out.payload[..],"LOCALONLY") < 0 && find(out.payload[..],"a.example") < 0,"account payload encrypted")
+	d json::Doc ~= json::Doc{}; r,e := json::parse(out.payload[..],d)
+	j.blob = core::gs(d,r,"blob")
+	check(serversync::send(j),"background decryption")
+	reply := serversync::receive(true)
+	check(reply.ok && !reply.push && reply.add[..] == "[]" && reply.drop[..] == "[]","unchanged account round trip")
+	j.secret = e2e::secret("other fixture")
+	wrong := serversync::work(j)
+	check(!wrong.ok && !wrong.push && wrong.payload.len == 0,"unable to authenticate existing list stops sync")
+	bad := serversync::merge(j,"{}")
+	check(!bad.ok && !bad.push,"bad list cannot be overwritten")

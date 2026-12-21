@@ -154,7 +154,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ReconnectPolicy.kt` | `fab0642b5596` | Partial | `core.connection_end`, `check_delivery`, `t_delivery` · terminal auth checks and bounded list retries. Transport retry cycles differ |
 | `main/RoleInk.kt` | `925eb9613dc4` | Open | — |
 | `main/SearchMedia.kt` | `fc7cbbd8da2d` | Open | — |
-| `main/ServerStripController.kt` | `a41c0b8a8ac5` | Partial | `mob_main` shows the Focus server sheet, add, reorder and notification controls. Original layout in-place edit badges, trust and removal propagation need verification. |
+| `main/ServerStripController.kt` | `a41c0b8a8ac5` | Partial | `mob_main` implements inline badges on classic long press, the Focus sheet, removal, movement and mute preferences queued for reconnect. Tested classic on the narrow emulator and Focus on the wide emulator. |
 | `main/SocketEventRouter.kt` | `e2756801623b` | Partial | `core.on_event`, `t_delivery`, `t_compose` · read state, sign-out, errors, favorites and thread event handling. |
 | `main/SwipeReply.kt` | `dfba1532c5fe` | Partial | `mob_main` · separate velocity and hold clocks. Test gesture conflicts on a physical device |
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
@@ -178,7 +178,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `network/NetWatch.kt` | `b6c72459a291` | Open | — |
 | `network/Outbox.kt` | `2c77e400a3cf` | Open | — |
 | `network/ServerOrigin.kt` | `6c457afd095b` | Open | — |
-| `network/ServerSyncManager.kt` | `8898ac9eab7e` | Open | — |
+| `network/ServerSyncManager.kt` | `8898ac9eab7e` | Partial | `serversync` runs GET, worker decrypt and PUT after password sign-in. Isolated test verifies merge, wrong key preservation and switch cancellation. Signed-in destinations stay local when remotely removed. |
 | `network/ServerTrust.kt` | `74634ea97ef3` | Open | — |
 | `network/SocketEventBus.kt` | `96d1482f9e2b` | Open | — |
 | `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `core`, `delivery`, `mob_group` and `mob_settings` · channel watch, member lists, name color, reply push state, account events and active thread recovery. See protocol candidates above |
@@ -322,7 +322,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/RoleCopy.kt` | `f0f0ce61e326` | Open | — |
 | `rules/RoleMenuDisplay.kt` | `4b03dc177ba0` | Open | — |
 | `rules/SearchPreview.kt` | `9d104d5cd69e` | Open | — |
-| `rules/ServerListSync.kt` | `69c18dcf38be` | Open | — |
+| `rules/ServerListSync.kt` | `69c18dcf38be` | Partial | `mob_servers` combines normalized addresses, active re-additions, removal clocks and newest 200 tombstones. `t_servers` covers merge and encrypted round trips. |
 | `rules/SignInErrors.kt` | `9317b1c3bf24` | Open | — |
 | `rules/StreamPick.kt` | `59732000a03f` | Open | — |
 | `rules/Subtext.kt` | `8a45f41a9744` | Open | — |

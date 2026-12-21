@@ -919,10 +919,19 @@ server_level(s Srv&) int:
 	s.srvlevel
 server_mute(s Srv&, value const byte[:], send bool = false):
 	s.srvlevel = if value == "mentions" { 1 } else if value == "all" { 2 } else { 0 }
-	if s.uid > 0 && s.kdir.len > 0: prefs::set(s,"server_mute",if s.srvlevel == 0 { "off" } else { value })
+	if s.kdir.len > 0:
+		patch ~= prefs::Batch{}
+		prefs::put(patch,"server_mute",if s.srvlevel == 0 { "off" } else { value })
+		prefs::put(patch,"server_mute_pending",if send { value } else { "" })
+		prefs::commit(s,patch)
 	if !send || s.st != S_LIVE || s.ss.len == 0: return
 	if s.srvlevel == 0: net::sio_emit(s.ss[0],"delete-preference","{\"key\":\"server_mute\"}")
 	else: net::sio_emit(s.ss[0],"set-preference",str("{\"key\":\"server_mute\",\"value\":",jq(value),"}")[..])
+mute_preferences(s Srv&, raw const byte[:]):
+	pending := if s.kdir.len > 0 { prefs::get(s,"server_mute_pending","") } else { str("") }
+	active := if raw == "all" || raw == "mentions" { raw } else { "off" }
+	if pending.len == 0 || pending[..] == active: server_mute(s,active)
+	else: server_mute(s,pending[..],true)
 alert(s Srv&, k int, m Msg&, mention bool):
 	if m.uid == s.uid || k < 0 || k >= s.chans.len || blocked_user(s,m.uid): return
 	if !s.chans[k].dm && server_level(s) > (if mention { 1 } else { 0 }): return
@@ -1339,7 +1348,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "preferences":
 		bag := json::member(d,n,"preferences"); data := if obj(d,bag) { bag } else { n }
 		if !obj(d,data): return
-		readfriends(s,gs(d,data,"friends")[..]); s.pref = node(d,data); server_mute(s,gs(d,data,"server_mute")[..])
+		readfriends(s,gs(d,data,"friends")[..]); s.pref = node(d,data); mute_preferences(s,gs(d,data,"server_mute")[..])
 		present := json::member(d,data,"emoji_favorites") >= 0
 		if present || !s.fav.ready:
 			raw := if present { gs(d,data,"emoji_favorites") } else if s.uid > 0 && s.kdir.len > 0 && file_exists(prefs::path(s)[..]) { prefs::get(s,"emoji_favorites","[]") } else { str("[]") }

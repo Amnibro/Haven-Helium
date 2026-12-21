@@ -64,6 +64,12 @@ The mobile upload queue now strips location metadata from its memory copy before
 
 The isolated `t_location` run used the original eight media fixtures. It checked source preservation, PNG alpha, rotation, WebP chunk size, movie location fields, blocked extensions, a missing key and a thread upload after navigation. The test inspected request bytes before transmission. Phone content providers, upload cancellation, tags and transcoding still need comparison.
 
+## Saved servers and image idle time, December 21
+
+The isolated loopback server accepted a synthetic account list, returned a named server and removal, and accepted the merged encrypted result. Re-reading with the wrong wrapping key left the account bytes unchanged. Switching away canceled a pending read. The mobile client keeps the wrapping secret in memory after password login. Restored sessions need a fresh password login to sync.
+
+The old image worker polled when given a negative timeout. An explicit blocking receive dropped idle thread use from 99% to below 1% in the local worker benchmark. On the same emulator at 2208 × 1768 with two pictures loaded, four top samples measured 339 process CPU ticks before and 13 after. The optimized APK digest begins `0a1ecd01b273`. These are synthetic measurements.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.
