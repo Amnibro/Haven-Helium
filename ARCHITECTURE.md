@@ -6,7 +6,7 @@ This document maps the complete source structure, compilation pipeline, runtime 
 
 ```mermaid
 flowchart TD
-    subgraph Core["Self-Contained Helium Core (src/ · 29 modules · 9,353 lines)"]
+    subgraph Core["Self-Contained Helium Core (src/ · 29 modules)"]
         MM["mob_main.he\nUI, Gestures, Forum, Navigation, 28 Sheets"]
         ML["mob_look.he\n51 Themes, Density, Scale, 41 Prefs"]
         MI["mob_icons.he\n68 Vector TTF Glyphs + Hex-H"]
@@ -31,10 +31,10 @@ flowchart TD
     subgraph Android["Android Target (arm64-v8a · API 26–36)"]
         ANDC["CMake + NDK Clang -O2\n-Wl,-z,max-page-size=16384"]
         ANDSO["libmain.so (6.54 MB)\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
-        ANDJAVA["HavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
+        ANDHOST["android.gold → android.he → JVM classes\nHavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
         APK["app-debug.apk (8.26 MB)\nzipalign -P 16 verified"]
         HCN --> ANDC --> ANDSO --> APK
-        ANDJAVA --> APK
+        ANDHOST --> APK
     end
 
     subgraph iOS["iOS Target (arm64 · iOS 16+)"]
@@ -51,6 +51,9 @@ flowchart TD
     end
 ```
 
+### Android component build
+The application has two Helium entry points. The NDK builds the shared UI from `src/mob_main.he`. On the build machine, Gradle uses `HCN` to compile `android/bridge/android.he` into a host executable. That program writes JVM class files for the components declared in the manifest and their callback types. Gradle packages those files into `haven-android.jar` and D8 converts them to DEX. SDLActivity and SDLSurface come from the external SDL dependency.
+Edit the component definitions in `android/bridge/android.gold` and run `gold build android.gold` in that directory. The class writer resolves Android and JDK type names, method descriptors, field references, branches, and exception tables. Verify changes on Android because a successful host build alone cannot validate framework method signatures.
 ## 2. Runtime Data, Crypto & Platform Bridge Flow
 
 ```mermaid
@@ -60,7 +63,7 @@ flowchart LR
     E2["e2e.he / grp.he / dsa.he\nSeal & Unseal DM / Group Payloads"]
     UI["mob_main.he + mob_games.he + mob_utils.he\nSDL3 GPU + Nuklear Immediate UI"]
     DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · game_scores.json\nprefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
-    BR["Native Platform Bridge\nAndroid 4 Java Components / iOS ios_bridge.m"]
+    BR["Native Platform Bridge\nAndroid Helium bindings / iOS ios_bridge.m"]
 
     SRV <-->|"TLS + JWT + Socket.IO"| CORE
     CORE <--> E2
@@ -73,7 +76,7 @@ flowchart LR
 
 To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coupling inside `.he` files, mobile OS integrations use atomic file IPC inside the app's private data directory (`HN_DIR` / `--haven-dir`):
 
-| File | Direction | Android (`HavenActivity.java` + Services) | iOS (`ios_bridge.m` / `ios_main.c`) |
+| File | Direction | Android (`android/bridge/android.gold` + Services) | iOS (`ios_bridge.m` / `ios_main.c`) |
 |---|---|---|---|
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
 | `haptic-req` | Core → OS | `performHapticFeedback(LONG_PRESS)` | `UIImpactFeedbackGenerator(Medium)` |

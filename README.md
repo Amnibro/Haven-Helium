@@ -9,9 +9,11 @@ GitHub’s Languages panel omits both source extensions in this repository. Gold
 | Source | Files | Purpose |
 | --- | ---: | --- |
 | [Gold and Helium](src/) | 29 pairs | Shared application, about 790 KB of Gold source |
-| [Java](android/app/src/main/java/com/havenapp/helium/) | 4 | Android lifecycle, file picker, video, notifications and foreground calls |
+| [Android bindings in Gold and Helium](android/bridge/android.gold) | 1 pair | Activity, push receiver, video player, foreground service and framework callbacks |
 | [Objective-C and C](ios/) | 2 | iOS integration and app entry point |
 | Shell | 2 | Local Android and iOS builds |
+
+Android builds the shared UI into `libmain.so`. A Helium program emits the Android component classes directly. The repository contains no Haven Java source. Gradle still compiles the upstream SDL Android runtime from the external SDK.
 
 The [Linguist contribution guide](https://github.com/github-linguist/linguist/blob/main/CONTRIBUTING.md#adding-a-language) describes how GitHub adds languages to its registry. The repository declares its extensions in [.gitattributes](.gitattributes).
 
@@ -35,7 +37,7 @@ Haven-Helium/
 ├── app/
 │   ├── fonts/            # Archivo, Atkinson Hyperlegible, DejaVuSans, Haven icon TTFs + licenses
 │   └── certs/            # Bundled root CA bundle
-├── android/              # Android Gradle wrapper, 4 Java bridges, 8 adaptive launcher icons, 16 KB build.sh
+├── android/              # Android Gradle wrapper, Helium Android bindings, 8 adaptive launcher icons, 16 KB build.sh
 ├── ios/                  # XcodeGen project.yml, ios_main.c, ios_bridge.m, build.sh
 ├── ARCHITECTURE.md       # Full architecture diagrams, module map, IPC protocol & storage schema
 ├── PARITY_AUDIT.md       # Complete item-by-item audit vs Haven Android v9.4.2-alpha-mobile
@@ -46,7 +48,7 @@ Haven-Helium/
 
 ### Prerequisites
 - Helium compiler (`hcn`) and runtime header (`hrt.h`)
-- For Android: Android SDK (API 36), NDK r27+, CMake, Ninja, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`, `vpx`).
+- For Android: JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`, `vpx`).
 - For iOS: macOS with Xcode 16+, `xcodegen`, and `arm64` static libraries.
 
 ### Android (`arm64-v8a`, `16 KB` aligned)

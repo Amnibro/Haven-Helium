@@ -16,3 +16,21 @@ android {
     packaging { jniLibs { useLegacyPackaging = false } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+val bridgeDir = layout.buildDirectory.dir("helium")
+val compileBridge by tasks.registering(Exec::class) {
+    workingDir("../bridge")
+    inputs.file("../bridge/android.he")
+    outputs.file(bridgeDir.map { it.file("android-host") })
+    commandLine(System.getenv("HCN") ?: "hcn", "build", "android.he", "-o", bridgeDir.get().file("android-host").asFile)
+}
+val emitBridge by tasks.registering(Exec::class) {
+    dependsOn(compileBridge)
+    inputs.files(compileBridge)
+    outputs.dir(bridgeDir.map { it.dir("classes") })
+    commandLine(bridgeDir.get().file("android-host").asFile, bridgeDir.get().dir("classes").asFile)
+}
+val bridgeJar by tasks.registering(Jar::class) {
+    archiveFileName.set("haven-android.jar")
+    from(emitBridge)
+}
+dependencies { implementation(files(bridgeJar)) }

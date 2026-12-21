@@ -1,0 +1,528 @@
+into android.he
+lang he
+use std, os
+
+```he
+pool byte[>..] ~= []
+keys byte[>..][>..] ~= []
+fields byte[>..] ~= []
+methods byte[>..] ~= []
+interfaces byte[>..] ~= []
+code byte[>..] ~= []
+handlers byte[>..] ~= []
+owner byte[>..] ~= []
+parent byte[>..] ~= []
+nf ~= 0
+nm ~= 0
+fnName ~= 0
+fnType ~= 0
+flags ~= 0
+folder byte[>..] ~= []
+u2(b byte[>..]&, v int):
+	b.push((v >> 8) as! byte); b.push(v as! byte)
+u4(b byte[>..]&, v int):
+	u2(b, v >> 16); u2(b, v)
+constant(tag int, a int, b int = 0, raw const byte[:] = "") int:
+	k := str(tag, ":", a, ":", b, ":", raw)
+	for i keys.len: if keys[i][..] == k[..]: return i + 1
+	keys.push(k); pool.push(tag as byte)
+	if tag == 1: u2(pool, raw.len); pool.append(raw)
+	else if tag == 3 || tag == 4: u4(pool, a)
+	else:
+		u2(pool, a)
+		if tag >= 9: u2(pool, b)
+	return keys.len
+utf(t const byte[:]) int:
+	constant(1, 0, 0, t)
+path(t const byte[:]) byte[>..]:
+	if t == "@": return str(owner)
+	if t == "^": return str(parent)
+	if find(t, "/") >= 0: return str(t)
+	for line ["java/lang Object String System CharSequence Math Thread Runnable StringBuilder Integer Float Class Character Throwable", "java/io File InputStream OutputStream FileOutputStream FileDescriptor", "java/nio/file Files Path CopyOption OpenOption StandardCopyOption", "android/app Activity Service Notification NotificationChannel NotificationManager PendingIntent KeyguardManager PictureInPictureParams", "android/os Bundle IBinder Build PowerManager ParcelFileDescriptor Handler HandlerThread Looper FileObserver Parcelable", "android/content Context Intent ComponentName ContentResolver ContentValues ClipboardManager ClipData BroadcastReceiver", "android/view View ViewGroup WindowInsets KeyEvent MotionEvent Surface", "android/widget VideoView MediaController EditText RelativeLayout FrameLayout", "android/media MediaPlayer Image ImageReader", "android/graphics Bitmap Canvas Paint Insets", "android/view/autofill AutofillManager AutofillValue", "android/media/projection MediaProjection MediaProjectionManager", "android/util DisplayMetrics Rational Base64", "android/net Uri", "android/content/res Resources Configuration AssetManager", "android/content/pm PackageManager ResolveInfo ActivityInfo", "org/libsdl/app SDLActivity SDLSurface", "java/security KeyStore Key SecureRandom", "javax/crypto Cipher SecretKey KeyGenerator"]:
+		a := find(line, " "); z := find(t, "$")
+		if find(str(line, " ")[..], str(" ", t[..if z < 0 { t.len } else { z }], " ")[..]) >= 0: return str(line[..a], "/", t)
+	return str("com/havenapp/helium/", t)
+cls(t const byte[:]) int:
+	constant(7, utf(path(t)[..]))
+typ(t const byte[:]) byte[>..]:
+	p ~= 0
+	while p < t.len && t[p] == '[': p += 1
+	if t.len == p + 1: return str(t)
+	return str(t[..p], "L", path(t[p..])[..], ";")
+sig(args const byte[:], out const byte[:]) byte[>..]:
+	b ~= str("(")
+	p ~= 0
+	for i args.len + 1:
+		if i == args.len || args[i] == ' ':
+			if i > p: b.append(typ(args[p..i])[..])
+			p = i + 1
+	b.push(')'); b.append(typ(out)[..]); b
+begin(name const byte[:], base const byte[:] = "Object"):
+	pool.clear(); keys.clear(); fields.clear(); methods.clear(); interfaces.clear(); nf = 0; nm = 0
+	owner = path(name); parent = path(base)
+implement(name const byte[:]):
+	u2(interfaces, cls(name))
+field(name const byte[:], t const byte[:], access int = 1):
+	u2(fields, access); u2(fields, utf(name)); u2(fields, utf(typ(t)[..])); u2(fields, 0); nf += 1
+method(name const byte[:], args const byte[:] = "", out const byte[:] = "V", access int = 1):
+	fnName = utf(name); fnType = utf(sig(args, out)[..]); flags = access; code.clear(); handlers.clear()
+finish(ret int = 177):
+	if ret > 0: code.push(ret as byte)
+	u2(methods, flags); u2(methods, fnName); u2(methods, fnType); u2(methods, 1); u2(methods, utf("Code"))
+	u4(methods, 12 + code.len + handlers.len); u2(methods, 37); u2(methods, 37); u4(methods, code.len); methods.append(code[..]); u2(methods, handlers.len / 8); methods.append(handlers[..]); u2(methods, 0); nm += 1
+emit():
+	id := cls("@"); sup := cls("^")
+	b byte[>..] ~= []
+	u4(b, 0xcafebabe); u4(b, 49); u2(b, keys.len + 1); b.append(pool[..]); u2(b, 33); u2(b, id); u2(b, sup); u2(b, interfaces.len / 2); b.append(interfaces[..]); u2(b, nf); b.append(fields[..]); u2(b, nm); b.append(methods[..]); u2(b, 0)
+	if !write_file(str(folder, "/", owner, ".class")[..], b[..]): print("Failed to emit ", owner); exit(1)
+op(v int):
+	code.push(v as byte)
+refop(v int, index int):
+	op(v); u2(code, index)
+num(v int):
+	if v >= -1 && v <= 5: op(v + 3)
+	else if v >= -32768 && v <= 32767: refop(17, v)
+	else: refop(19, constant(3, v))
+realbits(v int):
+	refop(19, constant(4, v))
+lit(s const byte[:]):
+	refop(19, constant(8, utf(s)))
+klass(t const byte[:]):
+	refop(19, cls(t))
+obj(i int = 0):
+	op(25); op(i)
+save(i int):
+	op(58); op(i)
+loadi(i int):
+	op(21); op(i)
+storei(i int):
+	op(54); op(i)
+dup():
+	op(89)
+drop():
+	op(87)
+nil():
+	op(1)
+castto(t const byte[:]):
+	refop(192, cls(t))
+alloc(t const byte[:]):
+	refop(187, cls(t)); dup()
+array(t const byte[:]):
+	refop(189, cls(t))
+get(name const byte[:], t const byte[:], base const byte[:] = "@", action int = 180):
+	refop(action, constant(9, cls(base), constant(12, utf(name), utf(typ(t)[..]))))
+put(name const byte[:], t const byte[:], base const byte[:] = "@"):
+	get(name, t, base, 181)
+globalval(base const byte[:], name const byte[:], t const byte[:]):
+	get(name, t, base, 178)
+own(name const byte[:], t const byte[:]):
+	obj(); get(name, t)
+call(base const byte[:], name const byte[:], args const byte[:] = "", out const byte[:] = "V", action int = 182):
+	refop(action, constant(if action == 185 { 11 } else { 10 }, cls(base), constant(12, utf(name), utf(sig(args, out)[..]))))
+	if action == 185:
+		n ~= if args.len > 0 { 2 } else { 1 }
+		for i args.len: if args[i] == ' ': n += 1
+		op(n); op(0)
+staticfn(base const byte[:], name const byte[:], args const byte[:] = "", out const byte[:] = "V"):
+	call(base, name, args, out, 184)
+init(t const byte[:], args const byte[:] = ""):
+	call(t, "<init>", args, "V", 183)
+ctor():
+	method("<init>"); obj(); init("^"); finish()
+jump(action int = 167) int:
+	p := code.len; refop(action, 0); p
+target(p int, dest int):
+	code[p + 1] = ((dest - p) >> 8) as! byte; code[p + 2] = (dest - p) as! byte
+here(p int):
+	target(p, code.len)
+again(p int):
+	target(jump(), p)
+rescue(start int):
+	u2(handlers, start); u2(handlers, code.len); u2(handlers, code.len); u2(handlers, 0); drop()
+equals(s const byte[:]):
+	lit(s); op(95); call("String", "equals", "Object", "Z")
+asText():
+	call("Object", "toString", "", "String")
+catstr():
+	call("String", "concat", "String", "String")
+service(name const byte[:], t const byte[:]):
+	lit(name); call("Context", "getSystemService", "String", "Object"); castto(t)
+sdk(v int) int:
+	globalval("Build$VERSION", "SDK_INT", "I"); num(v); jump(161)
+single():
+	num(1); array("String"); dup(); num(0)
+baseIntent(t const byte[:], ctx int = 0):
+	alloc("Intent"); obj(ctx); klass(t); init("Intent", "Context Class")
+extra(name const byte[:], i int = 1):
+	obj(i); lit(name); call("Intent", "getStringExtra", "String", "String")
+putExtra(t const byte[:] = "String"):
+	call("Intent", "putExtra", str("String ", t)[..], "Intent"); drop()
+pip():
+	obj(); alloc("PictureInPictureParams$Builder"); init("PictureInPictureParams$Builder"); alloc("Rational"); num(16); num(9); init("Rational", "I I"); call("PictureInPictureParams$Builder", "setAspectRatio", "Rational", "PictureInPictureParams$Builder"); call("PictureInPictureParams$Builder", "build", "", "PictureInPictureParams"); call("Activity", "enterPictureInPictureMode", "PictureInPictureParams", "Z"); drop()
+video():
+	begin("VideoViewerActivity", "Activity"); ctor(); field("player", "VideoView")
+	for kind ["Prepared", "Error", "Completion"]: implement(str("MediaPlayer$On", kind, "Listener")[..])
+	method("onCreate", "Bundle"); obj(); obj(1); call("^", "onCreate", "Bundle", "V", 183)
+	obj(); call("Activity", "getIntent", "", "Intent"); save(2); extra("url", 2); save(3); obj(3); staticfn("HavenActivity", "media", "String", "Z"); ok := jump(154); obj(); call("Activity", "finish"); op(177); here(ok)
+	alloc("FrameLayout"); obj(); init("FrameLayout", "Context"); save(4); obj(4); num(-16777216); call("View", "setBackgroundColor", "I")
+	obj(); alloc("VideoView"); obj(); init("VideoView", "Context"); put("player", "VideoView")
+	alloc("FrameLayout$LayoutParams"); num(-1); num(-1); num(17); init("FrameLayout$LayoutParams", "I I I"); save(5)
+	obj(4); own("player", "VideoView"); obj(5); call("ViewGroup", "addView", "View ViewGroup$LayoutParams"); obj(); obj(4); call("Activity", "setContentView", "View")
+	alloc("MediaController"); obj(); init("MediaController", "Context"); save(5); obj(5); own("player", "VideoView"); call("MediaController", "setAnchorView", "View")
+	own("player", "VideoView"); obj(5); call("VideoView", "setMediaController", "MediaController")
+	for kind ["Prepared", "Error", "Completion"]:
+		own("player", "VideoView"); obj(); call("VideoView", str("setOn", kind, "Listener")[..], str("MediaPlayer$On", kind, "Listener")[..])
+	own("player", "VideoView"); obj(3); staticfn("Uri", "parse", "String", "Uri"); call("VideoView", "setVideoURI", "Uri"); finish()
+	method("onPrepared", "MediaPlayer"); own("player", "VideoView"); call("VideoView", "start"); finish()
+	method("onError", "MediaPlayer I I", "Z"); obj(); call("Activity", "finish"); num(1); finish(172)
+	method("onCompletion", "MediaPlayer"); obj(); call("Activity", "finish"); finish()
+	method("onUserLeaveHint"); obj(); call("^", "onUserLeaveHint", "", "V", 183); start := code.len; own("player", "VideoView"); call("VideoView", "isPlaying", "", "Z"); skip := jump(153); pip(); op(177); rescue(start); here(skip); finish(); emit()
+notification(voice bool):
+	channel := if voice { "haven_voice" } else { "haven_msg" }
+	obj(); service("notification", "NotificationManager"); save(7)
+	obj(7); alloc("NotificationChannel"); lit(channel); lit(if voice { "Haven Voice & Screen Share" } else { "Haven Messages" }); num(if voice { 2 } else { 4 }); init("NotificationChannel", "String CharSequence I"); call("NotificationManager", "createNotificationChannel", "NotificationChannel")
+	baseIntent("HavenActivity"); save(8); obj(8); num(0x24000000); call("Intent", "addFlags", "I", "Intent"); drop()
+	if !voice:
+		obj(3); call("String", "isEmpty", "", "Z"); blank := jump(154)
+		obj(8); lit("haven://channel/"); obj(3); catstr(); staticfn("Uri", "parse", "String", "Uri"); call("Intent", "setData", "Uri", "Intent"); drop()
+		obj(8); lit("android.intent.action.VIEW"); call("Intent", "setAction", "String", "Intent"); drop(); here(blank)
+	alloc("Notification$Builder"); obj(); lit(channel); init("Notification$Builder", "Context String")
+	num(if voice { 17301635 } else { 17301646 }); call("Notification$Builder", "setSmallIcon", "I", "Notification$Builder")
+	if voice: lit("Haven")
+	else: obj(1)
+	call("Notification$Builder", "setContentTitle", "CharSequence", "Notification$Builder"); obj(if voice { 5 } else { 2 }); call("Notification$Builder", "setContentText", "CharSequence", "Notification$Builder")
+	num(1); call("Notification$Builder", if voice { "setOngoing" } else { "setAutoCancel" }, "Z", "Notification$Builder")
+	obj()
+	if voice: num(7202)
+	else: loadi(4)
+	obj(8); num(0x0c000000); staticfn("PendingIntent", "getActivity", "Context I Intent I", "PendingIntent"); call("Notification$Builder", "setContentIntent", "PendingIntent", "Notification$Builder"); call("Notification$Builder", "build", "", "Notification"); save(9)
+voiceService():
+	begin("VoiceKeepAliveService", "Service"); ctor(); field("lock", "PowerManager$WakeLock"); field("mask", "I")
+	method("onBind", "Intent", "IBinder"); nil(); finish(176)
+	method("onStartCommand", "Intent I I", "I"); obj(1); valid := jump(199); num(2); op(172); here(valid)
+	extra("mode"); equals("screen"); isMic := jump(153); num(32); selected := jump(); here(isMic); num(128); here(selected); storei(4)
+	obj(); own("mask", "I"); obj(1); lit("stop"); num(0); call("Intent", "getBooleanExtra", "String Z", "Z"); adding := jump(153); loadi(4); num(-1); op(130); op(126); changed := jump(); here(adding); loadi(4); op(128); here(changed); put("mask", "I")
+	own("mask", "I"); active := jump(154); obj(); call("Service", "stopSelf"); num(2); op(172); here(active)
+	start := code.len
+	own("lock", "PowerManager$WakeLock"); locked := jump(199); obj(); obj(); service("power", "PowerManager"); num(1); lit("haven:voice"); call("PowerManager", "newWakeLock", "I String", "PowerManager$WakeLock"); put("lock", "PowerManager$WakeLock")
+	own("lock", "PowerManager$WakeLock"); num(14400000); op(133); call("PowerManager$WakeLock", "acquire", "J"); here(locked)
+	lit("Voice call & screen share active"); save(5)
+	for i 2:
+		own("mask", "I"); num(if i == 0 { 128 } else { 32 }); other := jump(160); lit(if i == 0 { "Voice call active · Tap to return" } else { "Screen share active" }); save(5); here(other)
+	notification(true)
+	old := sdk(30); obj(); num(7201); obj(9); own("mask", "I"); call("Service", "startForeground", "I Notification I"); done := jump(); here(old); obj(); num(7201); obj(9); call("Service", "startForeground", "I Notification"); here(done)
+	obj(1); lit("capture"); call("Intent", "getParcelableExtra", "String", "Parcelable"); castto("Intent"); save(10); obj(10); empty := jump(198); obj(10); staticfn("HavenActivity", "project", "Intent"); here(empty); num(2); op(172)
+	rescue(start); obj(); call("Service", "stopSelf"); num(2); finish(172)
+	method("onDestroy"); own("lock", "PowerManager$WakeLock"); none := jump(198); own("lock", "PowerManager$WakeLock"); call("PowerManager$WakeLock", "isHeld", "", "Z"); expired := jump(153); own("lock", "PowerManager$WakeLock"); call("PowerManager$WakeLock", "release"); here(expired); here(none); obj(); num(1); call("Service", "stopForeground", "Z"); obj(); call("^", "onDestroy", "", "V", 183); finish(); emit()
+fileAt(name const byte[:], context int = 0):
+	alloc("File"); obj(context); call("Context", "getFilesDir", "", "File"); lit(name); init("File", "File String")
+filePath():
+	call("File", "toPath", "", "Path")
+readBytes():
+	filePath(); staticfn("Files", "readAllBytes", "Path", "[B")
+bytesOf():
+	lit("UTF-8"); call("String", "getBytes", "String", "[B")
+writeText():
+	bytesOf(); staticfn("HavenActivity", "atomic", "File [B")
+erase():
+	call("File", "delete", "", "Z"); drop()
+pushReceiver():
+	begin("UnifiedPushReceiver", "BroadcastReceiver"); ctor()
+	method("onReceive", "Context Intent")
+	obj(2); call("Intent", "getAction", "", "String"); save(3)
+	for action ["NEW_ENDPOINT", "UNREGISTERED", "REGISTRATION_FAILED", "MESSAGE"]:
+		obj(3); equals(str("org.unifiedpush.android.connector.", action)[..]); skip := jump(153)
+		if action == "NEW_ENDPOINT":
+			extra("endpoint", 2); save(4); obj(4); absent := jump(198); obj(4); lit("https://"); call("String", "startsWith", "String", "Z"); bad := jump(153)
+			fileAt("up-server.txt", 1); erase(); fileAt("up-endpoint.txt", 1); obj(4); writeText(); fileAt("up-status.txt", 1); lit("Endpoint ready"); writeText(); here(absent); here(bad)
+		else if action == "UNREGISTERED":
+			fileAt("up-endpoint.txt", 1); erase(); fileAt("up-status.txt", 1); lit("Unregistered"); writeText()
+		else if action == "REGISTRATION_FAILED":
+			fileAt("up-status.txt", 1); lit("Registration failed"); writeText()
+		else:
+			extra("message", 2); save(4); obj(2); lit("bytesMessage"); call("Intent", "getByteArrayExtra", "String", "[B"); save(5); obj(5); absent := jump(198); alloc("String"); obj(5); lit("UTF-8"); init("String", "[B String"); save(4); here(absent)
+			obj(4); good := jump(199); lit("New Haven message"); save(4); here(good); lit("Haven"); save(5)
+			start := code.len; alloc("org/json/JSONObject"); obj(4); init("org/json/JSONObject", "String"); save(7)
+			for i 2:
+				obj(7); lit(if i == 0 { "title" } else { "body" }); obj(5 - i); call("org/json/JSONObject", "optString", "String String", "String"); save(5 - i)
+			parsed := jump(); rescue(start); here(parsed); obj(1); obj(5); obj(4); lit(""); staticfn("HavenActivity", "notifyUser", "Context String String String")
+		op(177); here(skip)
+	op(177); rescue(0); finish(); emit()
+newFile(dir int, name const byte[:]):
+	alloc("File"); obj(dir); lit(name); init("File", "File String")
+appendText():
+	call("StringBuilder", "append", "String", "StringBuilder")
+ownPath(name const byte[:]):
+	fileAt(name); call("File", "getPath", "", "String")
+storeEnv(key const byte[:]):
+	lit(key); op(95); num(1); staticfn("android/system/Os", "setenv", "String String Z")
+files():
+	method("atomic", "File [B", "V", 9)
+	alloc("File"); obj(); call("File", "getPath", "", "String"); lit(".tmp"); catstr(); init("File", "String"); save(2)
+	obj(2); filePath(); obj(1); num(0); array("OpenOption"); staticfn("Files", "write", "Path [B [OpenOption", "Path"); drop()
+	obj(2); obj(); call("File", "renameTo", "File", "Z"); ok := jump(154); alloc("java/io/IOException"); init("java/io/IOException"); op(191); here(ok); finish()
+	method("stream", "InputStream File", "V", 9)
+	obj(); obj(1); filePath(); num(1); array("CopyOption"); dup(); num(0); globalval("StandardCopyOption", "REPLACE_EXISTING", "StandardCopyOption"); op(83)
+	staticfn("Files", "copy", "InputStream Path [CopyOption", "J"); op(88); obj(); call("InputStream", "close"); op(177); u2(handlers, 0); u2(handlers, code.len); u2(handlers, code.len); u2(handlers, 0); obj(); call("InputStream", "close"); finish(191)
+	method("tree", "String File"); obj(); call("Context", "getAssets", "", "AssetManager"); save(3); obj(3); obj(1); call("AssetManager", "list", "String", "[String"); save(4); obj(4); op(190); branch := jump(154)
+	obj(3); obj(1); call("AssetManager", "open", "String", "InputStream"); obj(2); staticfn("@", "stream", "InputStream File"); op(177); here(branch)
+	obj(2); call("File", "mkdirs", "", "Z"); drop(); num(0); storei(5); repeatAt := code.len; loadi(5); obj(4); op(190); end := jump(162)
+	obj(4); loadi(5); op(50); save(7); obj(); obj(1); lit("/"); catstr(); obj(7); catstr(); alloc("File"); obj(2); obj(7); init("File", "File String"); call("@", "tree", "String File"); op(132); op(5); op(1); again(repeatAt); here(end); finish()
+	method("roots"); fileAt("certs"); call("File", "mkdirs", "", "Z"); drop()
+	lit("AndroidCAStore"); staticfn("KeyStore", "getInstance", "String", "KeyStore"); save(1); obj(1); nil(); nil(); call("KeyStore", "load", "InputStream [C")
+	alloc("StringBuilder"); init("StringBuilder"); save(2); obj(1); call("KeyStore", "aliases", "", "java/util/Enumeration"); save(3)
+	first := code.len; obj(3); call("java/util/Enumeration", "hasMoreElements", "", "Z", 185); done := jump(153); obj(1); obj(3); call("java/util/Enumeration", "nextElement", "", "Object", 185); castto("String"); call("KeyStore", "getCertificate", "String", "java/security/cert/Certificate"); save(4); obj(4); target(jump(198), first)
+	obj(2); lit("-----BEGIN CERTIFICATE-----\n"); appendText(); obj(4); call("java/security/cert/Certificate", "getEncoded", "", "[B"); num(0); staticfn("Base64", "encodeToString", "[B I", "String"); appendText(); lit("-----END CERTIFICATE-----\n"); appendText(); drop(); again(first); here(done)
+	fileAt("certs/android-roots.pem"); obj(2); asText(); writeText(); op(177); rescue(0); finish()
+	method("notifyUser", "Context String String String", "V", 9)
+	staticfn("System", "currentTimeMillis", "", "J"); op(136); num(0x7fffffff); op(126); num(50); op(112); num(7100); op(96); storei(4); notification(false); obj(7); loadi(4); obj(9); call("NotificationManager", "notify", "I Notification"); op(177); rescue(0); finish()
+	method("media", "String", "Z", 9); obj(); bad := jump(198); obj(); staticfn("java/net/URI", "create", "String", "java/net/URI"); call("java/net/URI", "getHost", "", "String"); save(1); obj(1); missing := jump(198); obj(); lit("https://"); call("String", "startsWith", "String", "Z"); good := jump(154); obj(); lit("http://"); call("String", "startsWith", "String", "Z"); deny := jump(153)
+	obj(1); lit("(?i)localhost|127[.]0[.]0[.]1"); call("String", "matches", "String", "Z"); op(172); here(good); num(1); op(172); rescue(0); here(bad); here(deny); here(missing); num(0); finish(172)
+vault():
+	alias := "haven_helium_vault_v1"
+	builder := "android/security/keystore/KeyGenParameterSpec$Builder"
+	method("vault", "", "I")
+	fileAt("up-server.txt"); erase(); nil(); save(5); nil(); save(8); nil(); save(9)
+	start := code.len
+	lit("AndroidKeyStore"); staticfn("KeyStore", "getInstance", "String", "KeyStore"); save(1); obj(1); nil(); nil(); call("KeyStore", "load", "InputStream [C")
+	obj(1); lit(alias); nil(); call("KeyStore", "getKey", "String [C", "Key"); save(2); obj(2); loaded := jump(199)
+	lit("AES"); lit("AndroidKeyStore"); staticfn("KeyGenerator", "getInstance", "String String", "KeyGenerator"); save(3); obj(3); alloc(builder); lit(alias); num(3); init(builder, "String I")
+	for cmd ["setBlockModes", "setEncryptionPaddings"]:
+		single(); lit(if cmd == "setBlockModes" { "GCM" } else { "NoPadding" }); op(83); call(builder, cmd, "[String", builder)
+	num(256); call(builder, "setKeySize", "I", builder); call(builder, "build", "", "android/security/keystore/KeyGenParameterSpec"); call("KeyGenerator", "init", "java/security/spec/AlgorithmParameterSpec"); obj(3); call("KeyGenerator", "generateKey", "", "SecretKey"); save(2); here(loaded)
+	fileAt("vault.key"); save(3); lit("AES/GCM/NoPadding"); staticfn("Cipher", "getInstance", "String", "Cipher"); save(4); obj(3); call("File", "exists", "", "Z"); create := jump(153)
+	obj(3); readBytes(); save(7); obj(4); num(2); obj(2); alloc("javax/crypto/spec/GCMParameterSpec"); num(128); obj(7); num(0); num(12); init("javax/crypto/spec/GCMParameterSpec", "I [B I I"); call("Cipher", "init", "I Key java/security/spec/AlgorithmParameterSpec")
+	obj(4); obj(7); num(12); obj(7); op(190); num(12); op(100); call("Cipher", "doFinal", "[B I I", "[B"); save(5); ready := jump()
+	here(create); num(32); op(188); op(8); save(5); alloc("SecureRandom"); init("SecureRandom"); obj(5); call("SecureRandom", "nextBytes", "[B")
+	obj(4); num(1); obj(2); call("Cipher", "init", "I Key"); alloc("java/io/ByteArrayOutputStream"); init("java/io/ByteArrayOutputStream"); save(7)
+	obj(7); obj(4); call("Cipher", "getIV", "", "[B"); call("OutputStream", "write", "[B"); obj(7); obj(4); obj(5); call("Cipher", "doFinal", "[B", "[B"); call("OutputStream", "write", "[B")
+	obj(3); obj(7); call("java/io/ByteArrayOutputStream", "toByteArray", "", "[B"); staticfn("@", "atomic", "File [B"); here(ready)
+	obj(5); op(190); num(32); malformed := jump(160); num(64); op(188); op(8); save(8); num(0); storei(10); repeatAt := code.len
+	obj(8); loadi(10); lit("0123456789abcdef"); obj(5); loadi(10); num(1); op(122); op(51); loadi(10); num(1); op(130); num(1); op(126); num(2); op(120); op(124); num(15); op(126); call("String", "charAt", "I", "C"); op(84); op(132); op(10); op(1); loadi(10); num(64); target(jump(161), repeatAt)
+	staticfn("ParcelFileDescriptor", "createPipe", "", "[ParcelFileDescriptor"); save(9); alloc("ParcelFileDescriptor$AutoCloseOutputStream"); obj(9); num(1); op(50); init("ParcelFileDescriptor$AutoCloseOutputStream", "ParcelFileDescriptor"); dup(); obj(8); call("OutputStream", "write", "[B"); call("OutputStream", "close")
+	obj(9); num(0); op(50); call("ParcelFileDescriptor", "detachFd", "", "I"); storei(11); done := jump(); rescue(start); here(malformed); num(-1); storei(11); here(done)
+	for v [5, 8]:
+		obj(v); absent := jump(198); obj(v); num(0); staticfn("java/util/Arrays", "fill", "[B B"); here(absent)
+	loadi(11); finish(172)
+	method("emoji", "", "String")
+	fileAt("fonts/NotoColorEmoji.ttf"); save(1)
+	for name ["SamsungColorEmoji.ttf", "NotoColorEmojiLegacy.ttf", "NotoColorEmoji.ttf"]:
+		obj(1); call("File", "canRead", "", "Z"); miss := jump(153); obj(1); asText(); op(176); here(miss); alloc("File"); lit(str("/system/fonts/", name)[..]); init("File", "String"); save(1)
+	obj(1); asText(); finish(176)
+scale():
+	method("scale", "Z", "String"); obj(); call("Context", "getResources", "", "Resources"); loadi(1); density := jump(153); call("Resources", "getConfiguration", "", "Configuration"); get("fontScale", "F", "Configuration"); realbits(0x3f19999a); staticfn("Math", "max", "F F", "F"); op(13); staticfn("Math", "min", "F F", "F"); ready := jump(); here(density); call("Resources", "getDisplayMetrics", "", "DisplayMetrics"); get("density", "F", "DisplayMetrics"); op(12); staticfn("Math", "max", "F F", "F"); here(ready); staticfn("Float", "toString", "F", "String"); finish(176)
+	method("updateScale")
+	for i 2:
+		obj(); num(i); call("@", "scale", "Z", "String"); dup(); save(i + 1); storeEnv(if i == 0 { "HN_SCALE" } else { "HN_FSCALE" })
+	fileAt("scale.txt"); obj(1); lit("\n"); catstr(); obj(2); catstr(); writeText(); op(177); rescue(0); finish()
+	method("onConfigurationChanged", "Configuration"); obj(); obj(1); call("^", "onConfigurationChanged", "Configuration", "V", 183); obj(); call("@", "updateScale"); finish()
+	method("getArguments", "", "[String"); num(13); array("String")
+	i ~= 0
+	for key ["dir", "fonts", "scale", "fscale", "emoji", "vfd"]:
+		dup(); num(i); lit(str("--haven-", key)[..]); op(83); dup(); num(i + 1)
+		if i == 0: obj(); call("Context", "getFilesDir", "", "File"); asText()
+		else if i == 2: ownPath("fonts")
+		else if i == 4 || i == 6: obj(); num(if i == 4 { 0 } else { 1 }); call("@", "scale", "Z", "String")
+		else if i == 8: obj(); call("@", "emoji", "", "String")
+		else: own("vaultFd", "I"); staticfn("Integer", "toString", "I", "String"); obj(); num(-1); put("vaultFd", "I")
+		op(83); i += 2
+	dup(); num(12); lit("--haven-mobile"); op(83); finish(176)
+	method("getLibraries", "", "[String"); single(); lit("main"); op(83); finish(176)
+readText():
+	alloc("String"); op(93); op(88); readBytes(); lit("UTF-8"); init("String", "[B String")
+readName(name const byte[:]):
+	fileAt(name); readText()
+filePicker():
+	method("copyUri", "Uri String", "String")
+	obj(1); call("Uri", "getScheme", "", "String"); equals("content"); unsafe := jump(153)
+	obj(); call("Context", "getContentResolver", "", "ContentResolver"); save(3)
+	lit("file"); save(4); obj(3); obj(1); nil(); nil(); nil(); nil(); call("ContentResolver", "query", "Uri [String String [String String", "android/database/Cursor"); save(5); obj(5); absent := jump(198)
+	obj(5); call("android/database/Cursor", "moveToFirst", "", "Z", 185); empty := jump(153); obj(5); lit("_display_name"); call("android/database/Cursor", "getColumnIndex", "String", "I", 185); storei(7); loadi(7); missing := jump(155)
+	obj(5); loadi(7); call("android/database/Cursor", "getString", "I", "String", 185); save(8); obj(8); blank := jump(198); obj(8); lit("[^A-Za-z0-9._-]"); lit("_"); call("String", "replaceAll", "String String", "String"); save(4); here(blank); here(empty); here(missing); obj(5); call("android/database/Cursor", "close", "", "V", 185); here(absent)
+	obj(4); lit("[.]*"); call("String", "matches", "String", "Z"); validName := jump(153); lit("file"); save(4); here(validName)
+	obj(); call("Context", "getCacheDir", "", "File"); filePath(); obj(2); num(0); array("java/nio/file/attribute/FileAttribute"); staticfn("Files", "createTempDirectory", "Path String [java/nio/file/attribute/FileAttribute", "Path"); call("Path", "toFile", "", "File", 185); save(9)
+	alloc("File"); obj(9); obj(4); init("File", "File String"); save(5); copying := code.len
+	obj(3); obj(1); call("ContentResolver", "openInputStream", "Uri", "InputStream"); obj(5); staticfn("@", "stream", "InputStream File"); obj(5); asText(); op(176); rescue(copying); obj(5); erase(); obj(9); erase(); lit(""); op(176); rescue(0); here(unsafe); lit(""); finish(176)
+	method("incoming", "Intent"); obj(1); nullIntent := jump(198); obj(1); call("Intent", "getAction", "", "String"); save(2)
+	obj(2); equals("android.intent.action.VIEW"); send := jump(153); obj(1); call("Intent", "getData", "", "Uri"); save(3); obj(3); nullData := jump(198); fileAt("incoming-link.txt"); obj(3); asText(); writeText(); op(177); here(send)
+	obj(2); equals("android.intent.action.SEND"); other := jump(153); obj(1); lit("android.intent.extra.STREAM"); call("Intent", "getParcelableExtra", "String", "Parcelable"); castto("Uri"); save(3); obj(3); plain := jump(198)
+	obj(); obj(3); lit("shared-"); call("@", "copyUri", "Uri String", "String"); save(4); obj(4); call("String", "isEmpty", "", "Z"); failed := jump(154); fileAt("incoming-share.txt"); lit("file\n"); obj(4); catstr(); writeText(); op(177); here(plain)
+	obj(1); lit("android.intent.extra.TEXT"); call("Intent", "getCharSequenceExtra", "String", "CharSequence"); save(3); obj(3); noText := jump(198); fileAt("incoming-share.txt"); lit("text\n"); obj(3); asText(); catstr(); writeText(); op(177); rescue(0); here(nullIntent); here(nullData); here(other); here(failed); here(noText); finish()
+	method("onNewIntent", "Intent"); obj(); obj(1); call("^", "onNewIntent", "Intent", "V", 183); obj(); obj(1); call("Activity", "setIntent", "Intent"); obj(); obj(1); call("@", "incoming", "Intent"); finish()
+	method("picked", "String"); fileAt("pick"); obj(1); writeText(); fileAt("pick.ok"); lit("1"); writeText(); finish()
+	method("clip", "ClipData", "String"); alloc("StringBuilder"); init("StringBuilder"); save(2); num(0); storei(3); obj(1); emptyClip := jump(198); nextItem := code.len; loadi(3); obj(1); call("ClipData", "getItemCount", "", "I"); last := jump(162); obj(1); loadi(3); call("ClipData", "getItemAt", "I", "ClipData$Item"); call("ClipData$Item", "getUri", "", "Uri"); save(4); obj(4); skip := jump(198); obj(2); obj(); obj(4); lit("picked-"); call("@", "copyUri", "Uri String", "String"); appendText(); lit("\n"); appendText(); drop(); here(skip); op(132); op(3); op(1); again(nextItem); here(last); here(emptyClip); obj(2); asText(); finish(176)
+	method("onActivityResult", "I I Intent"); loadi(1); num(7071); auth := jump(160); lit(""); save(4); loadi(2); num(-1); canceled := jump(160); obj(3); nothing := jump(198); obj(3); call("Intent", "getClipData", "", "ClipData"); save(5); obj(5); simple := jump(198); obj(); obj(5); call("@", "clip", "ClipData", "String"); save(4); ready := jump(); here(simple); obj(); obj(3); call("Intent", "getData", "", "Uri"); lit("picked-"); call("@", "copyUri", "Uri String", "String"); save(4); here(ready); here(nothing); here(canceled); obj(); obj(4); call("@", "picked", "String"); op(177)
+	here(auth); loadi(1); num(7073); screen := jump(160); fileAt("auth-res"); loadi(2); num(-1); denied := jump(160); lit("ok"); valid := jump(); here(denied); lit("cancel"); here(valid); writeText(); op(177)
+	here(screen); loadi(1); num(7074); fallback := jump(160); loadi(2); num(-1); rejected := jump(160); obj(3); noCapture := jump(198); obj(); lit("screen"); num(1); obj(3); call("@", "foreground", "String Z Intent"); here(rejected); here(noCapture); op(177)
+	here(fallback); obj(); loadi(1); loadi(2); obj(3); call("^", "onActivityResult", "I I Intent", "V", 183); finish()
+back():
+	method("back", "", "Z"); readName("back-grab"); call("String", "trim", "", "String"); equals("1"); move := jump(153); fileAt("back-press"); lit("1"); writeText(); num(1); op(172); rescue(0); here(move); obj(); num(1); call("Activity", "moveTaskToBack", "Z", "Z"); drop(); num(1); finish(172)
+	method("dispatchKeyEvent", "KeyEvent", "Z"); obj(1); call("KeyEvent", "getKeyCode", "", "I"); num(4); other := jump(160); obj(1); call("KeyEvent", "getAction", "", "I"); up := jump(154); obj(); call("@", "back", "", "Z"); op(172); here(up); num(1); op(172); here(other); obj(); obj(1); call("^", "dispatchKeyEvent", "KeyEvent", "Z", 183); finish(172)
+	method("onKeyDown", "I KeyEvent", "Z"); loadi(1); num(4); normal := jump(160); obj(); call("@", "back", "", "Z"); op(172); here(normal); obj(); loadi(1); obj(2); call("^", "onKeyDown", "I KeyEvent", "Z", 183); finish(172)
+wrap(name const byte[:], base const byte[:], it const byte[:] = ""):
+	begin(name, base); field("host", "HavenActivity")
+	if it.len > 0: implement(it)
+	method("<init>", "HavenActivity"); obj()
+	if base == "EditText": obj(1); init("^", "Context")
+	else if base == "FileObserver": obj(1); call("Context", "getFilesDir", "", "File"); asText(); num(136); init("^", "String I")
+	else: init("^")
+	obj(); obj(1); put("host", "HavenActivity"); finish()
+linked(t const byte[:], i int = 0):
+	alloc(t); obj(i); init(t, "HavenActivity")
+surface():
+	wrap("Back", "Object", "android/window/OnBackInvokedCallback"); method("onBackInvoked"); own("host", "HavenActivity"); call("HavenActivity", "back", "", "Z"); drop(); finish(); emit()
+	begin("SafeSurface", "SDLSurface"); method("<init>", "Context"); obj(); obj(1); init("^", "Context"); obj(); num(0); call("View", "setDefaultFocusHighlightEnabled", "Z"); finish()
+	method("onApplyWindowInsets", "View WindowInsets", "WindowInsets"); obj(); obj(1); obj(2); call("^", "onApplyWindowInsets", "View WindowInsets", "WindowInsets", 183); save(3)
+	old := sdk(30); obj(2); staticfn("WindowInsets$Type", "systemBars", "", "I"); staticfn("WindowInsets$Type", "displayCutout", "", "I"); op(128); call("WindowInsets", "getInsets", "I", "Insets"); save(4)
+	for side ["left", "right", "top", "bottom"]: obj(4); get(side, "I", "Insets")
+	obj(2); staticfn("WindowInsets$Type", "ime", "", "I"); call("WindowInsets", "getInsets", "I", "Insets"); get("bottom", "I", "Insets"); staticfn("Math", "max", "I I", "I"); staticfn("SDLActivity", "onNativeInsetsChanged", "I I I I"); here(old); obj(3); finish(176); emit()
+foreground():
+	method("foreground", "String Z Intent"); baseIntent("VoiceKeepAliveService"); save(4); obj(4); lit("mode"); obj(1); putExtra(); obj(4); lit("stop"); loadi(2); num(1); op(130); putExtra("Z"); obj(3); none := jump(198); obj(4); lit("capture"); obj(3); putExtra("Parcelable"); here(none)
+	obj(); obj(4); loadi(2); stop := jump(153); call("Context", "startForegroundService", "Intent", "ComponentName"); done := jump(); here(stop); call("Context", "startService", "Intent", "ComponentName"); here(done); drop(); op(177); rescue(0); finish()
+	field("activeHost", "HavenActivity", 9); field("projection", "MediaProjection"); field("display", "android/hardware/display/VirtualDisplay"); field("reader", "ImageReader"); field("thread", "HandlerThread"); field("shots", "File"); field("lastShot", "J")
+	method("project", "Intent", "V", 9); globalval("@", "activeHost", "HavenActivity"); save(1); obj(1); dead := jump(198); obj(1); obj(); call("@", "capture", "Intent"); here(dead); finish()
+	method("stopCapture")
+	for i 4:
+		key := if i == 0 { "display" } else if i == 1 { "reader" } else if i == 2 { "projection" } else { "thread" }
+		t := if i == 0 { "android/hardware/display/VirtualDisplay" } else if i == 1 { "ImageReader" } else if i == 2 { "MediaProjection" } else { "HandlerThread" }
+		start := code.len; own(key, t); save(1); obj(1); empty := jump(198); obj(); nil(); put(key, t); obj(1); call(t, if i == 0 { "release" } else if i == 1 { "close" } else if i == 2 { "stop" } else { "quitSafely" }, "", if i == 3 { "Z" } else { "V" }); if i == 3: drop()
+		skip := jump(); rescue(start); here(skip); here(empty)
+	obj(); lit("screen"); num(0); nil(); call("@", "foreground", "String Z Intent"); finish()
+	method("capture", "Intent"); obj(); obj(); service("media_projection", "MediaProjectionManager"); num(-1); obj(1); call("MediaProjectionManager", "getMediaProjection", "I Intent", "MediaProjection"); put("projection", "MediaProjection")
+	obj(); call("Context", "getResources", "", "Resources"); call("Resources", "getDisplayMetrics", "", "DisplayMetrics"); save(2)
+	for i 2:
+		obj(2); get(if i == 0 { "widthPixels" } else { "heightPixels" }, "I", "DisplayMetrics"); num(320); staticfn("Math", "max", "I I", "I"); storei(3 + i)
+	loadi(3); num(720); small := jump(164); loadi(4); num(720); op(104); loadi(3); op(108); storei(4); num(720); storei(3); here(small)
+	for i [3, 4]: loadi(i); num(-2); op(126); storei(i)
+	obj(); alloc("HandlerThread"); lit("hv-scr"); init("HandlerThread", "String"); put("thread", "HandlerThread"); own("thread", "HandlerThread"); call("Thread", "start")
+	alloc("Handler"); own("thread", "HandlerThread"); call("HandlerThread", "getLooper", "", "Looper"); init("Handler", "Looper"); save(5)
+	obj(); loadi(3); loadi(4); num(1); num(2); staticfn("ImageReader", "newInstance", "I I I I", "ImageReader"); put("reader", "ImageReader"); own("reader", "ImageReader"); obj(); obj(5); call("ImageReader", "setOnImageAvailableListener", "ImageReader$OnImageAvailableListener Handler")
+	own("projection", "MediaProjection"); linked("CaptureEnd"); nil(); call("MediaProjection", "registerCallback", "MediaProjection$Callback Handler")
+	obj(); own("projection", "MediaProjection"); lit("HavenScreen"); loadi(3); loadi(4); obj(2); get("densityDpi", "I", "DisplayMetrics"); num(16); own("reader", "ImageReader"); call("ImageReader", "getSurface", "", "Surface"); nil(); obj(5); call("MediaProjection", "createVirtualDisplay", "String I I I I Surface android/hardware/display/VirtualDisplay$Callback Handler", "android/hardware/display/VirtualDisplay"); put("display", "android/hardware/display/VirtualDisplay"); op(177); rescue(0); obj(); call("@", "stopCapture"); finish()
+	implement("ImageReader$OnImageAvailableListener"); method("onImageAvailable", "ImageReader"); obj(1); call("ImageReader", "acquireLatestImage", "", "Image"); save(2); obj(2); emptyImage := jump(198)
+	staticfn("System", "currentTimeMillis", "", "J"); own("lastShot", "J"); op(101); num(180); op(133); op(148); early := jump(155); obj(); staticfn("System", "currentTimeMillis", "", "J"); put("lastShot", "J")
+	obj(2); call("Image", "getPlanes", "", "[Image$Plane"); num(0); op(50); save(3); obj(3); call("Image$Plane", "getRowStride", "", "I"); obj(3); call("Image$Plane", "getPixelStride", "", "I"); op(108); obj(2); call("Image", "getHeight", "", "I"); bitmap(); save(4)
+	obj(4); obj(3); call("Image$Plane", "getBuffer", "", "java/nio/ByteBuffer"); call("Bitmap", "copyPixelsFromBuffer", "java/nio/Buffer"); obj(4); num(0); num(0); obj(2); call("Image", "getWidth", "", "I"); obj(2); call("Image", "getHeight", "", "I"); staticfn("Bitmap", "createBitmap", "Bitmap I I I I", "Bitmap"); save(5)
+	alloc("java/io/ByteArrayOutputStream"); init("java/io/ByteArrayOutputStream"); save(7); obj(5); globalval("Bitmap$CompressFormat", "JPEG", "Bitmap$CompressFormat"); num(75); obj(7); call("Bitmap", "compress", "Bitmap$CompressFormat I OutputStream", "Z"); drop()
+	own("shots", "File"); save(8); obj(8); call("File", "mkdirs", "", "Z"); drop(); newFile(8, "shot.jpg"); obj(7); call("java/io/ByteArrayOutputStream", "toByteArray", "", "[B"); staticfn("@", "atomic", "File [B"); obj(5); call("Bitmap", "recycle"); obj(4); call("Bitmap", "recycle"); here(early); obj(2); call("Image", "close"); op(177); rescue(0); obj(1); own("reader", "ImageReader"); stale := jump(166); obj(); call("@", "stopCapture"); here(stale); here(emptyImage); finish()
+bitmap():
+	globalval("Bitmap$Config", "ARGB_8888", "Bitmap$Config"); staticfn("Bitmap", "createBitmap", "I I Bitmap$Config", "Bitmap")
+onLine(i int):
+	obj(3); num(i); op(50)
+autofill():
+	field("username", "EditText"); field("password", "EditText"); field("focus", "String")
+	method("addFields")
+	for key ["username", "password"]:
+		obj(); linked("Input"); put(key, "EditText"); own(key, "EditText"); save(1)
+		obj(1); realbits(0x3c23d70a); call("View", "setAlpha", "F"); obj(1); nil(); call("View", "setBackground", "android/graphics/drawable/Drawable")
+		for action ["setClickable", "setLongClickable", "setFocusable", "setFocusableInTouchMode"]: obj(1); num(0); call("View", action, "Z")
+		obj(1); num(0); call("EditText", "setCursorVisible", "Z"); obj(1); num(0); call("EditText", "setTextColor", "I"); obj(1); num(if key == "username" { 524289 } else { 524417 }); call("EditText", "setInputType", "I")
+		obj(1); num(1); call("View", "setImportantForAutofill", "I"); obj(1); single(); lit(key); op(83); call("View", "setAutofillHints", "[String")
+		globalval("^", "mLayout", "ViewGroup"); obj(1); num(1); num(1); call("ViewGroup", "addView", "View I I")
+	finish()
+	method("fill")
+	for i 2:
+		own(if i == 0 { "username" } else { "password" }, "EditText"); call("EditText", "getText", "", "android/text/Editable"); asText(); bytesOf(); num(2); staticfn("Base64", "encodeToString", "[B I", "String"); save(i + 1)
+	obj(1); call("String", "isEmpty", "", "Z"); present := jump(153); obj(2); call("String", "isEmpty", "", "Z"); blank := jump(154); here(present); fileAt("af-fill.txt"); obj(1); lit("\n"); catstr(); obj(2); catstr(); writeText()
+	for key ["username", "password"]: own(key, "EditText"); lit(""); call("EditText", "setText", "CharSequence")
+	op(177); rescue(0); here(blank); finish()
+	method("adjust", "[String"); obj(1); save(3); onLine(0); own("focus", "String"); call("String", "equals", "Object", "Z"); storei(2); obj(); onLine(0); put("focus", "String")
+	onLine(0); lit("user|email"); call("String", "matches", "String", "Z"); pass := jump(153); own("username", "EditText"); selected := jump(); here(pass); onLine(0); lit("pass|vpass"); call("String", "matches", "String", "Z"); none := jump(153); own("password", "EditText"); here(selected); save(4)
+	alloc("RelativeLayout$LayoutParams")
+	for i [3, 4]: onLine(i); staticfn("Integer", "parseInt", "String", "I")
+	init("RelativeLayout$LayoutParams", "I I"); save(5)
+	for i [1, 2]: obj(5); onLine(i); staticfn("Integer", "parseInt", "String", "I"); put(if i == 1 { "leftMargin" } else { "topMargin" }, "I", "RelativeLayout$LayoutParams")
+	obj(4); obj(5); call("View", "setLayoutParams", "ViewGroup$LayoutParams"); loadi(2); same := jump(154); obj(); service("autofill", "AutofillManager"); obj(4); call("AutofillManager", "requestAutofill", "View"); here(same); here(none); finish()
+listeners():
+	wrap("CaptureEnd", "MediaProjection$Callback"); method("onStop"); own("host", "HavenActivity"); get("projection", "MediaProjection", "HavenActivity"); ended := jump(198); own("host", "HavenActivity"); call("HavenActivity", "stopCapture"); here(ended); finish(); emit()
+	wrap("Input", "EditText"); method("onTouchEvent", "MotionEvent", "Z"); num(0); finish(172); method("autofill", "AutofillValue"); obj(); obj(1); call("^", "autofill", "AutofillValue", "V", 183); obj(); own("host", "HavenActivity"); call("View", "post", "Runnable", "Z"); drop(); finish(); emit()
+	wrap("Requests", "FileObserver"); method("onEvent", "I String"); obj(2); absent := jump(198); obj(2); lit(".*-req|bg-task|play-video|voice-svc|open-url|af-commit|af-state[.]txt"); call("String", "matches", "String", "Z"); ignore := jump(153)
+	alloc("Dispatch"); own("host", "HavenActivity"); obj(2); init("Dispatch", "HavenActivity String"); save(3)
+	obj(2); lit("emoji-req|save-img-req"); call("String", "matches", "String", "Z"); ui := jump(153); alloc("Thread"); obj(3); init("Thread", "Runnable"); call("Thread", "start"); op(177); here(ui); own("host", "HavenActivity"); obj(3); call("Activity", "runOnUiThread", "Runnable"); here(ignore); here(absent); finish(); emit()
+	begin("Dispatch"); implement("Runnable"); field("host", "HavenActivity"); field("name", "String"); method("<init>", "HavenActivity String"); obj(); init("^"); obj(); obj(1); put("host", "HavenActivity"); obj(); obj(2); put("name", "String"); finish()
+	method("run"); own("host", "HavenActivity"); globalval("HavenActivity", "activeHost", "HavenActivity"); gone := jump(166); own("host", "HavenActivity"); own("name", "String"); call("HavenActivity", "dispatch", "String"); here(gone); finish(); emit()
+request(name const byte[:]) int:
+	obj(1); equals(name); jump(153)
+nextReq(p int):
+	op(177); here(p)
+launchFor(id int):
+	num(id); call("Activity", "startActivityForResult", "Intent I")
+dispatch():
+	method("permission", "String", "Z"); obj(); obj(1); call("Context", "checkSelfPermission", "String", "I"); got := jump(153); obj(); single(); obj(1); op(83); num(7072); call("Activity", "requestPermissions", "[String I"); num(0); op(172); here(got); num(1); finish(172)
+	method("dispatch", "String"); alloc("File"); obj(); call("Context", "getFilesDir", "", "File"); obj(1); init("File", "File String"); save(2); obj(2); readText(); save(4); obj(2); erase(); obj(4); lit("\n"); num(-1); call("String", "split", "String I", "[String"); save(3); onLine(0); call("String", "trim", "", "String"); save(4)
+	haptic := request("haptic-req"); globalval("^", "mSurface", "SDLSurface"); num(0); call("View", "performHapticFeedback", "I", "Z"); drop(); nextReq(haptic)
+	bg := request("bg-task"); obj(); num(1); call("Activity", "moveTaskToBack", "Z", "Z"); drop(); nextReq(bg)
+	videoReq := request("play-video"); obj(4); staticfn("@", "media", "String", "Z"); invalid := jump(153); baseIntent("VideoViewerActivity"); save(5); obj(5); lit("url"); obj(4); putExtra(); obj(); obj(5); call("Activity", "startActivity", "Intent"); here(invalid); nextReq(videoReq)
+	pipReq := request("pip-req"); pip(); nextReq(pipReq)
+	screen := request("scr-req"); obj(4); equals("1"); beginScreen := jump(154); obj(); call("@", "stopCapture"); op(177); here(beginScreen); own("projection", "MediaProjection"); busy := jump(199); obj(); obj(); call("Context", "getFilesDir", "", "File"); put("shots", "File"); obj(3); op(190); num(2); noDir := jump(161); onLine(1); call("String", "isEmpty", "", "Z"); root := jump(154); obj(); alloc("File"); onLine(1); init("File", "String"); put("shots", "File"); here(root); here(noDir); obj(); obj(); service("media_projection", "MediaProjectionManager"); call("MediaProjectionManager", "createScreenCaptureIntent", "", "Intent"); launchFor(7074); here(busy); nextReq(screen)
+	mic := request("voice-svc"); obj(); lit("voice"); obj(4); equals("1"); nil(); call("@", "foreground", "String Z Intent"); nextReq(mic)
+	auth := request("auth-req"); obj(); service("keyguard", "KeyguardManager"); save(5); obj(5); call("KeyguardManager", "isDeviceSecure", "", "Z"); insecure := jump(153); obj(); obj(5); lit("Unlock Haven"); lit("Confirm device PIN, pattern, or biometrics"); call("KeyguardManager", "createConfirmDeviceCredentialIntent", "CharSequence CharSequence", "Intent"); launchFor(7073); op(177); here(insecure); fileAt("auth-res"); lit("cancel"); writeText(); nextReq(auth)
+	clip := request("clip-img-req"); obj(); obj(); obj(); service("clipboard", "ClipboardManager"); call("ClipboardManager", "getPrimaryClip", "", "ClipData"); call("@", "clip", "ClipData", "String"); call("@", "picked", "String"); nextReq(clip)
+	picker := request("pick-req"); alloc("Intent"); lit("android.intent.action.OPEN_DOCUMENT"); init("Intent", "String"); save(5); obj(5); lit("android.intent.category.OPENABLE"); call("Intent", "addCategory", "String", "Intent"); lit("*/*"); call("Intent", "setType", "String", "Intent"); lit("android.intent.extra.ALLOW_MULTIPLE"); obj(4); equals("many"); putExtra("Z"); obj(); obj(5); launchFor(7071); nextReq(picker)
+	url := request("open-url"); obj(4); lit("https?://.+"); call("String", "matches", "String", "Z"); bad := jump(153); obj(); alloc("Intent"); lit("android.intent.action.VIEW"); obj(4); staticfn("Uri", "parse", "String", "Uri"); init("Intent", "String Uri"); call("Activity", "startActivity", "Intent"); here(bad); nextReq(url)
+	perm := request("perm-req"); obj(); obj(4); equals("cam"); audio := jump(153); lit("android.permission.CAMERA"); ready := jump(); here(audio); lit("android.permission.RECORD_AUDIO"); here(ready); call("@", "permission", "String", "Z"); drop(); nextReq(perm)
+	alert := request("notify-req"); old := sdk(33); obj(); lit("android.permission.POST_NOTIFICATIONS"); call("@", "permission", "String", "Z"); wait := jump(153); here(old); obj(); obj(4); onLine(1); onLine(2); staticfn("@", "notifyUser", "Context String String String"); here(wait); nextReq(alert)
+	af := request("af-commit"); obj(); service("autofill", "AutofillManager"); call("AutofillManager", "commit"); nextReq(af)
+	state := request("af-state.txt"); obj(); obj(3); call("@", "adjust", "[String"); nextReq(state)
+	register := request("up-req"); obj(); call("@", "registerPush"); nextReq(register)
+	icon := request("icon-req"); obj(); obj(4); call("@", "icons", "String"); nextReq(icon)
+	sv := request("save-img-req"); obj(); obj(4); call("@", "download", "String"); nextReq(sv)
+	em := request("emoji-req"); obj(); obj(3); call("@", "glyphs", "[String"); nextReq(em)
+	op(177); rescue(0)
+	obj(1); lit("pick-req|clip-img-req"); call("String", "matches", "String", "Z"); pass := jump(153); obj(); lit(""); call("@", "picked", "String"); op(177); here(pass)
+	denied := request("auth-req"); fileAt("auth-res"); lit("cancel"); writeText(); nextReq(denied)
+	up := request("up-req"); fileAt("up-status.txt"); lit("UnifiedPush error"); writeText(); here(up); finish()
+icons():
+	method("icons", "String"); obj(); call("Context", "getPackageManager", "", "PackageManager"); save(2); lit("Default"); save(3)
+	for key ["Matrix", "Ffx", "Tron", "Nord", "Braid", "Gospel", "Midnight"]:
+		obj(1); equals(lower(key)[..]); skip := jump(153); lit(key); save(3); here(skip)
+	for key ["", "Default", "Matrix", "Ffx", "Tron", "Nord", "Braid", "Gospel", "Midnight"]:
+		skip ~= -1
+		if key.len > 0: obj(3); equals(key); skip = jump(154)
+		obj(2); alloc("ComponentName"); obj(); lit("com.havenapp.helium.HavenIcon")
+		if key.len > 0: lit(key)
+		else: obj(3)
+		catstr(); init("ComponentName", "Context String"); num(if key.len > 0 { 2 } else { 1 }); num(1); call("PackageManager", "setComponentEnabledSetting", "ComponentName I I")
+		if skip >= 0: here(skip)
+	finish()
+	method("registerPush"); fileAt("up-server.txt"); erase(); alloc("Intent"); lit("org.unifiedpush.android.distributor.REGISTER"); init("Intent", "String"); save(1); obj(); call("Context", "getPackageManager", "", "PackageManager"); obj(1); num(0); call("PackageManager", "queryBroadcastReceivers", "Intent I", "java/util/List"); save(2); obj(2); call("java/util/List", "isEmpty", "", "Z", 185); found := jump(153); fileAt("up-status.txt"); lit("No UP distributor (install ntfy)"); writeText(); op(177); here(found)
+	obj(2); num(0); call("java/util/List", "get", "I", "Object", 185); castto("ResolveInfo"); get("activityInfo", "ActivityInfo", "ResolveInfo"); get("packageName", "String", "ActivityInfo"); save(3); obj(1); obj(3); call("Intent", "setPackage", "String", "Intent"); drop(); obj(1); lit("application"); obj(); call("Context", "getPackageName", "", "String"); putExtra(); obj(1); lit("token"); lit("haven-default"); putExtra(); fileAt("up-status.txt"); lit("Registering via "); obj(3); catstr(); writeText(); obj(); obj(1); call("Context", "sendBroadcast", "Intent"); finish()
+images():
+	method("download", "String"); obj(1); staticfn("@", "media", "String", "Z"); bad := jump(153); alloc("java/net/URL"); obj(1); init("java/net/URL", "String"); call("java/net/URL", "openConnection", "", "java/net/URLConnection"); save(2)
+	obj(2); num(8000); call("java/net/URLConnection", "setConnectTimeout", "I"); obj(2); num(12000); call("java/net/URLConnection", "setReadTimeout", "I"); obj(2); call("java/net/URLConnection", "getContentType", "", "String"); save(3); obj(3); lit("image/"); call("String", "startsWith", "String", "Z"); wrong := jump(153)
+	alloc("ContentValues"); init("ContentValues"); save(4); obj(4); lit("_display_name"); lit("haven_"); staticfn("System", "currentTimeMillis", "", "J"); staticfn("String", "valueOf", "J", "String"); catstr(); obj(3); staticfn("android/webkit/MimeTypeMap", "getSingleton", "", "android/webkit/MimeTypeMap"); op(95); call("android/webkit/MimeTypeMap", "getExtensionFromMimeType", "String", "String"); lit("."); op(95); catstr(); catstr(); call("ContentValues", "put", "String String")
+	obj(4); lit("mime_type"); obj(3); call("ContentValues", "put", "String String"); older := sdk(29); obj(4); lit("relative_path"); lit("Pictures/Haven"); call("ContentValues", "put", "String String"); here(older)
+	obj(); call("Context", "getContentResolver", "", "ContentResolver"); save(5); obj(5); globalval("android/provider/MediaStore$Images$Media", "EXTERNAL_CONTENT_URI", "Uri"); obj(4); call("ContentResolver", "insert", "Uri ContentValues", "Uri"); save(7); obj(7); failed := jump(198)
+	obj(2); call("java/net/URLConnection", "getInputStream", "", "InputStream"); save(8); obj(5); obj(7); call("ContentResolver", "openOutputStream", "Uri", "OutputStream"); save(9); num(16384); op(188); op(8); save(10); repeatAt := code.len; obj(8); obj(10); call("InputStream", "read", "[B", "I"); storei(11); loadi(11); end := jump(158); obj(9); obj(10); num(0); loadi(11); call("OutputStream", "write", "[B I I"); again(repeatAt); here(end); obj(9); call("OutputStream", "close"); obj(8); call("InputStream", "close"); here(failed); here(wrong); here(bad); finish()
+	method("glyphs", "[String"); fileAt("emoji-cache"); save(2); obj(2); call("File", "mkdirs", "", "Z"); drop()
+	alloc("Paint"); num(1); init("Paint", "I"); save(3); obj(3); realbits(0x41c80000); call("Paint", "setTextSize", "F"); obj(3); globalval("Paint$Align", "CENTER", "Paint$Align"); call("Paint", "setTextAlign", "Paint$Align"); num(0); storei(4)
+	top := code.len; loadi(4); obj(1); op(190); stop := jump(162); start := code.len; obj(1); loadi(4); op(50); staticfn("Integer", "parseInt", "String", "I"); storei(5); loadi(5); num(128); invalid := jump(161)
+	num(32); num(32); bitmap(); save(7); alloc("Canvas"); obj(7); init("Canvas", "Bitmap"); alloc("String"); loadi(5); staticfn("Character", "toChars", "I", "[C"); init("String", "[C"); loadi(5); num(65535); full := jump(163); lit("️"); catstr(); here(full)
+	realbits(0x41800000); dup(); obj(3); call("Paint", "ascent", "", "F"); obj(3); call("Paint", "descent", "", "F"); op(98); realbits(0x3f000000); op(106); op(102); obj(3); call("Canvas", "drawText", "String F F Paint")
+	num(1024); op(188); op(10); save(8); obj(7); obj(8); num(0); num(32); num(0); num(0); num(32); num(32); call("Bitmap", "getPixels", "[I I I I I I I"); obj(7); call("Bitmap", "recycle")
+	num(4096); staticfn("java/nio/ByteBuffer", "allocate", "I", "java/nio/ByteBuffer"); save(9); num(0); storei(10); pixels := code.len; obj(9); obj(8); loadi(10); op(46); num(8); staticfn("Integer", "rotateLeft", "I I", "I"); call("java/nio/ByteBuffer", "putInt", "I", "java/nio/ByteBuffer"); drop(); op(132); op(10); op(1); loadi(10); num(1024); target(jump(161), pixels)
+	alloc("File"); obj(2); loadi(5); staticfn("Integer", "toString", "I", "String"); lit(".rgba"); catstr(); init("File", "File String"); obj(9); call("java/nio/ByteBuffer", "array", "", "[B"); staticfn("@", "atomic", "File [B"); skip := jump(); rescue(start); here(invalid); here(skip); op(132); op(4); op(1); again(top); here(stop); finish()
+activity():
+	begin("HavenActivity", "SDLActivity"); ctor(); implement("Runnable"); field("watch", "Requests"); field("vaultFd", "I")
+	method("run"); obj(); call("@", "fill"); finish()
+	method("createSDLSurface", "Context", "SDLSurface"); alloc("SafeSurface"); obj(1); init("SafeSurface", "Context"); finish(176)
+	method("onCreate", "Bundle"); obj(); get("activeHost", "HavenActivity", "@", 179); obj(); obj(); call("@", "vault", "", "I"); put("vaultFd", "I")
+	for name ["res", "fonts"]:
+		start := code.len; obj(); lit(name); fileAt(name); call("@", "tree", "String File"); done := jump(); rescue(start); here(done)
+	obj(); call("@", "roots")
+	for key ["HAVEN_DATA", "HN_DIR", "HOME", "XDG_CACHE_HOME"]:
+		obj(); call("Context", if key == "XDG_CACHE_HOME" { "getCacheDir" } else { "getFilesDir" }, "", "File"); asText(); storeEnv(key)
+	ownPath("fonts"); storeEnv("HN_FONTS"); obj(); call("@", "emoji", "", "String"); storeEnv("HN_EMOJI")
+	for key ["HN_NO_CHMOD", "HN_NO_FC", "HN_MOBILE"]: lit("1"); storeEnv(key)
+	obj(); call("@", "updateScale"); obj(); obj(1); call("^", "onCreate", "Bundle", "V", 183)
+	old := sdk(33); obj(); call("Activity", "getOnBackInvokedDispatcher", "", "android/window/OnBackInvokedDispatcher"); num(0); linked("Back"); call("android/window/OnBackInvokedDispatcher", "registerOnBackInvokedCallback", "I android/window/OnBackInvokedCallback", "V", 185); here(old)
+	obj(); call("@", "addFields"); obj(); linked("Requests"); put("watch", "Requests"); own("watch", "Requests"); call("FileObserver", "startWatching")
+	obj(1); restore := jump(199); obj(); obj(); call("Activity", "getIntent", "", "Intent"); call("@", "incoming", "Intent"); here(restore); finish()
+	method("onDestroy"); nil(); get("activeHost", "HavenActivity", "@", 179); own("watch", "Requests"); absent := jump(198); own("watch", "Requests"); call("FileObserver", "stopWatching"); here(absent); own("projection", "MediaProjection"); noCapture := jump(198); obj(); call("@", "stopCapture"); here(noCapture)
+	own("vaultFd", "I"); detached := jump(155); own("vaultFd", "I"); staticfn("ParcelFileDescriptor", "adoptFd", "I", "ParcelFileDescriptor"); call("ParcelFileDescriptor", "close"); here(detached); obj(); call("^", "onDestroy", "", "V", 183); finish()
+	files(); vault(); scale(); filePicker(); back(); foreground(); autofill(); dispatch(); icons(); images(); emit()
+main():
+	arg(1, folder)
+	for sub ["/com", "/com/havenapp", "/com/havenapp/helium"]: make_dir(str(folder, sub)[..])
+	activity(); listeners(); surface(); pushReceiver(); voiceService(); video()
+```
