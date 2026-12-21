@@ -1,6 +1,12 @@
 # HavenHelium 9.5.0 vs Original Haven Android (`v9.4.2-alpha-mobile`) — Parity Audit
 
-Exhaustive source-to-source audit comparing **HavenHelium 9.5.0** (`29` Helium modules, `9,353` lines + Android/iOS native bridges) against original Android **Haven Mobile `v9.4.2-alpha-mobile`** (`200` live Kotlin files, `26` XML layouts). Every icon, layout, toggle, mini-game, utility, security control, and OS bridge is accounted for.
+This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Device behavior requires separate checks.
+
+## December 20 follow-up
+
+The Linux preview rendered Original chat and Amniview direct messages with the Christmas theme. The Android ARM64 debug package passed signature and 16 KB alignment checks. Android and iOS device behavior, including picker cancellation, account switching, calls and background notifications, still needs verification.
+
+The mobile client now reads the server's account-specific Friends preference. The previous unscoped `friends.json` stays on disk. It lacks the server and account that owned each ID, so automatically sharing its contents could add unrelated people. Drafts stay in memory by server, user and channel. Image, emoji and sticker state resets across accounts.
 
 ---
 
@@ -29,7 +35,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 
 ---
 
-## 2. Layout & Screen Matrix (`100%` Parity + Exceeds)
+## 2. Layout & Screen Matrix
 
 | Original `v9.4.2` Screen / XML | HavenHelium `9.5.0` Equivalent | Status |
 |---|---|---|
@@ -41,7 +47,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 | `ForumAdapter.kt` / Forum View | `draw_msgs` Forum List/Gallery Card View + `kind=28` New Forum Post sheet | ✅ Full Parity |
 | `GuildPageActivity.kt` | `kind=23` Server Hub → `Docs` / `Guild Pages` & `Brackets` (`defs.he`) | ✅ Full Parity |
 | `item_channel.xml` / `item_category_header.xml` | `draw_chan_row` / `draw_chan_tree` (Full-bleed active + `3dp` accent bar, `#`/`🔒`, mute speakers, unread pills, voice count, collapsible categories, DMs sort) | ✅ Full Parity |
-| `item_member.xml` / `item_friend.xml` / `activity_friends.xml` | `draw_right_drawer` (`Members \| Friends`, search, online/offline groups, persisted `friends.json`, Profile Add/Remove Friend) | ✅ Full Parity |
+| `item_member.xml` / `item_friend.xml` / `activity_friends.xml` | `draw_right_drawer` (member search, scrollable Friends list, online/offline groups, server preference, profile add/remove) | Shared preference logic tested offline |
 | `activity_settings.xml` / `AccessibilityActivity.kt` | `kind=12` Settings + `kind=9` Appearance + `kind=15` Accessibility + `kind=27` Chat, Privacy & OS Controls + `kind=10` Auto-Translate + `kind=14` Profile + `kind=16` Diagnostics + `kind=17` Servers | ✅ Full Parity (`41` prefs) |
 | `activity_search.xml` / `sheet_pinned.xml` / `sheet_thread*.xml` | `kind=7` Search, `kind=3` Pins, `kind=4` Threads list & reply composer, `core::jump` highlight | ✅ Full Parity |
 | `sheet_channel.xml` / `sheet_user_profile.xml` | `kind=2` Channel Info, `kind=21` Channel Long-Hold, `kind=22` Server Long-Hold, `kind=5` User Profile | ✅ Full Parity |

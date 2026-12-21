@@ -135,7 +135,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `servers.json` | JSON Array | Saved servers: `url`, `name`, `icon` (auto-fetched via `/api/health`), AES-256-GCM encrypted `token` (`enc1:...`), `vols` |
 | `vault.key` | Binary (`0600`, Android) | `AndroidKeyStore` AES-256-GCM wrapped 32-byte vault master key (iOS stores the master key directly in hardware Keychain) |
 | `cert_pins.json` | JSON Object | Per-host SPKI SHA-256 TLS certificate pins (`TOFU`, enforced before any HTTP/Socket.IO data) |
-| `friends.json` | JSON Array | Saved Friend user IDs (merged with live `s.users` online/status state) |
+| `friends.json` | Legacy JSON array | Retained locally. The client now reads the account's `friends` preference for each server and combines the IDs with live member status. |
 | `easybots.json` | JSON Array | Local EasyBot rules (`trigger`, `reply`, `on`, `cd`) |
 | `trusted_hosts.json` | JSON Array | LinkGuard trusted external domains |
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
