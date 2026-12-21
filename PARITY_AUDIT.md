@@ -58,6 +58,12 @@ The same private fixture served a 3440 × 1440 PNG on three fresh launches of th
 
 The UI owns textures and matches replies by unique request number. Eviction and account switches cancel network requests. Account pin values travel with their requests. The worker idles on an empty queue and caps both outstanding work and individual transfer size. The Android linker retains the PNG reader already provided by libpng. The offline image test exercises queue slots, invalid content, alpha and unsafe URL rejection.
 
+## Upload privacy and destination checks, December 21
+
+The mobile upload queue now strips location metadata from its memory copy before the encrypted or ordinary multipart request. It checks the server extension list and refuses DM media when the recipient key is missing. JPEG and PNG EXIF are reduced to orientation when present. Other EXIF fields can be removed. WebP and ISO media keep their chunk lengths and offsets.
+
+The isolated `t_location` run used the original eight media fixtures. It checked source preservation, PNG alpha, rotation, WebP chunk size, movie location fields, blocked extensions, a missing key and a thread upload after navigation. The test inspected request bytes before transmission. Phone content providers, upload cancellation, tags and transcoding still need comparison.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

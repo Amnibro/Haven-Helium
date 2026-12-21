@@ -160,7 +160,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
 | `main/ThreadHub.kt` | `9e8de4a2910d` | Partial | `core` · channel queue, read and update events, filters and counts. Verify server-wide inbox notifications separately |
 | `main/UiHost.kt` | `218f6fef89d9` | Open | — |
-| `main/UploadController.kt` | `9b58d024989a` | Partial | `mob_main`, `android/bridge/android`, `t_share` · camera result, multi-file reader, Android document selection and spoiler staging. Check E2E transcoding and keyboard content. |
+| `main/UploadController.kt` | `9b58d024989a` | Partial | `mob_main`, `android/bridge/android`, `core`, `t_share`, `t_location` · camera, multi-file, document selection, spoiler and destination staging, location cleanup and preflight. Check E2E transcoding, tags and keyboard content. |
 | `main/VoiceVideoController.kt` | `96cbc07358b0` | Open | — |
 | `main/WhatsNewUi.kt` | `f036637d74cb` | Open | — |
 | `model/Models.kt` | `038e0e22dd00` | Open | — |
@@ -174,7 +174,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `network/GroupManager.kt` | `af06510919e0` | Open | — |
 | `network/HavenApi.kt` | `402a80fd2a31` | Open | — |
 | `network/KeyPins.kt` | `03644e0defdc` | Open | — |
-| `network/MediaPrivacy.kt` | `14aaf8c137cc` | Open | — |
+| `network/MediaPrivacy.kt` | `14aaf8c137cc` | Partial | `mob_location`, `core`, `t_location` · scrub the upload copy before encryption, retain orientation, reject malformed chunks. Verify Android content providers and extended metadata. |
 | `network/NetWatch.kt` | `b6c72459a291` | Open | — |
 | `network/Outbox.kt` | `2c77e400a3cf` | Open | — |
 | `network/ServerOrigin.kt` | `6c457afd095b` | Open | — |
@@ -303,7 +303,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/HideMedia.kt` | `32cf6699714c` | Open | — |
 | `rules/LinkRules.kt` | `5a312f9cf274` | Open | — |
 | `rules/MarkdownTable.kt` | `2106764006de` | Open | — |
-| `rules/MediaLocation.kt` | `b26c62fe129c` | Open | — |
+| `rules/MediaLocation.kt` | `b26c62fe129c` | Partial | `mob_location`, `t_location` · bounded ISO boxes, location keys, WebP flag clearing, preserved media offsets and original fixtures. |
 | `rules/MentionRank.kt` | `2cd014193176` | Partial | `mob_match.rank`, `t_compose` · exact, prefix, boundary, substring and display vs login. |
 | `rules/MentionsInbox.kt` | `89cab6d22e91` | Partial | `mob_search`, `t_search` · ID limit, merge, receipts, clear, reply and personal mention boundaries, legacy fallback. Check migration and muted channel changes |
 | `rules/MessageContent.kt` | `aaed731172cf` | Partial | `mob_compose.preview`, `t_compose` · spoilers, files, photos and protected file labels. |
@@ -332,7 +332,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/TimeCommand.kt` | `339d6d78a2e5` | Partial | `mob_share`, `t_share` · relative times, calendar values, style tokens, invalid dates and minute offsets. Check locale and DST transitions. |
 | `rules/TimeoutNotice.kt` | `7612e0c2db83` | Open | — |
 | `rules/UpdateReminder.kt` | `8fa6904da239` | Open | — |
-| `rules/UploadBlocklist.kt` | `e5ff73c10fb1` | Open | — |
+| `rules/UploadBlocklist.kt` | `e5ff73c10fb1` | Partial | `mob_blocklist`, `t_location` · normalized extension lists and suffix handling. `core` applies server exclusions before transport. Check the admin editor. |
 | `rules/VideoStart.kt` | `f8a981a47a93` | Partial | `delivery.video_start`, `core.call_video`, `t_delivery` · quoting, absent, empty and overlong stream IDs. Peer playback needs separate verification |
 | `rules/WelcomeLine.kt` | `ba1660def1ae` | Open | — |
 | `rules/WhatsNew.kt` | `8b3497f28857` | Open | — |

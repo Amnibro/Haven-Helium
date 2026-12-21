@@ -1,0 +1,81 @@
+use mob_location
+use mob_blocklist
+use core
+use os
+use gfx.codec_png
+use net.tls
+FAIL ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAIL += 1; print("FAIL ",name)
+	else: print("PASS ",name)
+policy():
+	n,ok := filetypes::normalize(" .EXE, bat;  *.dll\nexe ")
+	check(ok && n[..] == "exe,bat,dll" && filetypes::display(n[..])[..] == "exe, bat, dll","canonical server extension list")
+	for bad ["exe, ../etc","exe,<script>","two..dots"]:
+		value,good := filetypes::normalize(bad)
+		check(!good && value.len == 0,"reject invalid extension")
+	many byte[>..] ~= []
+	for i 100: many.append(str(" x",i)[..])
+	yes,a := filetypes::normalize(many[..]); many.append(" overflow"); no,b := filetypes::normalize(many[..])
+	check(a && !b,"extension limit")
+	check(filetypes::extension("dir.exe/file")[..] == "" && filetypes::extension("Setup.EXE. . ")[..] == "exe" && filetypes::extension("report.exe.pdf")[..] == "pdf" && filetypes::extension("README")[..] == "","final suffix only")
+	check(filetypes::blocked("bat",n[..]) && !filetypes::blocked("at",n[..]) && !filetypes::blocked("bat",""),"exact extension match")
+multipart(data const byte[:], clean const byte[:]):
+	f := "synthetic-haven-privacy.png"
+	if file_exists(f) || !write_file(f,data): check(false,"test fixture unavailable"); return
+	s ~= core::Srv{base:str("http://127.0.0.1:1"),st:core::S_LIVE,cur:str("synthetic"),sparent:27}
+	s.chans.push(core::Chan{code:str("synthetic")})
+	s.settings = str("{\"blocked_upload_extensions\":\"png\"}")
+	core::stage_att(s,f,1); core::flush_att(s,1); core::up_step(s)
+	check(s.up.len == 0 && find(s.note[..],"can't be uploaded") >= 0,"extension rule applied before upload")
+	s.settings.clear(); s.chans[0].dm = true; s.chans[0].peer = 11
+	core::stage_att(s,f); core::flush_att(s); core::up_step(s)
+	check(s.up.len == 0 && find(s.note[..],"Encryption") >= 0,"no plain DM upload without key")
+	s.chans[0].dm = false; s.chans[0].peer = 0
+	core::stage_att(s,f,1,true); core::flush_att(s,1); s.cur = str("other"); core::up_step(s)
+	check(s.up.len == 1 && s.upt == 27 && s.upspoiler && s.cur[..] == "other" && s.upc[..] == "synthetic" && find(s.up[0].req[..],clean) > 0 && find(s.up[0].req[..],"GPS") < 0,"thread multipart cleaned before transport")
+	if s.up.len > 0 && s.up[0].c.fd >= 0: net::tls_close(s.up[0].c)
+	after byte[>..] ~= []
+	check(read_file(f,after) && after[..] == data,"source file left intact")
+	delete_file(f)
+main():
+	policy()
+	other byte[>..] ~= []
+	for i 64: other.push(i as byte)
+	same := copy(other)
+	check(location::scrub(other[..]) == 0 && other[..] == same[..],"unrelated file intact")
+	ext byte[>..] ~= []
+	ext.append([0 as byte,0,0,1]); ext.append("loci"); ext.append([0 as byte,0,0,0,0,0,0,19]); ext.append("GPS")
+	sample byte[>..] ~= []; sample.append([0 as byte,0,0,27]); sample.append("moov"); sample.append(ext[..])
+	check(location::scrub(sample[..]) == 1 && sample[12..16] == "free" && sample[23] == 19 && sample[24] == 0 && sample.len == 27,"large-size box offsets retained")
+	sample[3] = 40
+	check(location::scrub(sample[..]) == -1,"invalid movie rejected")
+	rot := location::keep_rotation(7)
+	check(location::tiff(rot[..]) == 7,"TIFF orientation preserved")
+	jpg byte[>..] ~= []
+	jpg.append([255 as byte,216,255,225,0,37,69,120,105,102,0,0]); jpg.append(rot[..]); jpg.append("GPS"); jpg.append([255 as byte,217])
+	check(location::clean(jpg) == 1 && jpg.len == 40 && location::tiff(jpg[12..]) == 7 && find(jpg[..],"GPS") < 0,"JPEG private data removed with rotation intact")
+	img byte[>..] ~= []; codec_png::encode(1,1,4,[143 as byte,107,43,77][..],img)
+	tmp := str(img[..img.len-12]); pic ~= copy(tmp)
+	codec_png::put_chunk(pic,"iTXt","XML:com.adobe.xmp GPS")
+	codec_png::put_chunk(pic,"eXIf",rot[..]); pic.append(img[img.len-12..])
+	original := copy(pic)
+	check(location::clean(pic) == 1 && find(pic[..],"GPS") < 0 && find(pic[..],"eXIf") > 0,"PNG location fields removed")
+	check(location::clean(pic) == 0 && location::clean(jpg) == 0,"metadata cleaning is idempotent")
+	other = str("readfree content")
+	check(location::clean(other,"txt") == 0 && other[..] == "readfree content","unrelated free marker ignored")
+	pixels byte[>..] ~= []; w,h,good := codec_png::decode(pic[..],pixels)
+	check(good && w == 1 && h == 1 && pixels[3] == 77,"PNG transparency intact")
+	if arg_count() >= 2:
+		multipart(original[..],pic[..])
+		src byte[>..] ~= []; arg(1,src)
+		for file ["keys.mov","xyz.mov","loci.mp4","gps.webp","anim.webp","still-alpha.webp","still.png","still.jpg"]:
+			buf byte[>..] ~= []
+			if !read_file(str(src,"/",file)[..],buf): check(false,file); continue
+			n := buf.len; gps := file == "keys.mov" || file == "xyz.mov" || file == "loci.mp4" || file == "gps.webp"
+			idx := find(buf[..],"EXIF"); size := if idx > 0 { location::le(buf[..],idx+4) } else { 0 }
+			count := location::clean(buf,filetypes::extension(file)[..])
+			check(count == (if gps { 1 } else { 0 }) && buf.len == n && find(buf[..],"+40.7128") < 0 && location::scrub(buf[..]) == 0,file)
+			if file == "keys.mov": check(find(buf[..],"Apple") >= 0,"unrelated tags remain")
+			if file == "gps.webp": check(idx > 0 && size > 0 && location::le(buf[..],idx+4) == size && find(buf[..],"EXIF") < 0 && find(buf[..],"VP8") >= 0,"image content preserved")
+	if FAIL > 0: exit(1)

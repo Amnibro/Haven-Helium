@@ -13,6 +13,8 @@ use mob_emojis
 use mob_threads
 use mob_search
 use mob_activity
+use mob_location
+use mob_blocklist
 use os
 use json
 use net.tcp
@@ -1085,13 +1087,22 @@ up_run(s Srv&):
 		for kv split(rest[..], '\t'):
 			eq := find(kv, "=")
 			if eq > 0: x.append(str("\r\n--hvn7b\r\nContent-Disposition: form-data; name=\"", kv[0..eq], "\"\r\n\r\n", kv[eq + 1..kv.len])[..])
-	if !read_file(p[..], f): note(s, lang::t("Could not read that file")); return
-	discardpaste(s, p[..])
+	ext := filetypes::extension(p[..]); kf := find_chan(s, s.cur[..])
+	if s.upr.len == 0:
+		if kf < 0: note(s,"This conversation is unavailable. Nothing was uploaded.",true); return
+		if s.settings.len > 0:
+			config json::Doc ~= json::Doc{}; root, err := json::parse(s.settings[..],config)
+			if filetypes::blocked(ext[..],gs(config,root,"blocked_upload_extensions")[..]): note(s,str(".",ext," files can't be uploaded on this server")[..],true); return
+	if !read_file(p[..], f): note(s, lang::t("Could not read that file"),true); return
+	if location::clean(f,ext[..]) < 0: note(s,"Haven couldn't process this file. Please try again or upload a different file.",true); return
 	while i > 0 && p[i - 1] != '/': i -= 1
-	s.upn.clear(); s.upn.append(p[i..p.len]); pic := is_pic(p[..]); kind := if ends(p[..], ".png") { "image/png" } else if ends(p[..], ".gif") { "image/gif" } else if ends(p[..], ".webp") { "image/webp" } else if pic { "image/jpeg" } else if ends(p[..], ".mp3") { "audio/mpeg" } else if ends(p[..], ".ogg") { "audio/ogg" } else if ends(p[..], ".wav") { "audio/wav" } else if ends(p[..], ".m4a") { "audio/mp4" } else if ends(p[..], ".mp4") { "video/mp4" } else if ends(p[..], ".webm") && s.upr[..] == "/api/upload-sound" { "audio/webm" } else if ends(p[..], ".webm") { "video/webm" } else { "application/octet-stream" }
+	s.upn.clear(); s.upn.append(p[i..p.len]); pic := is_pic(p[..]); kind := if ends(p[..], ".png") { "image/png" } else if ends(p[..], ".gif") { "image/gif" } else if ends(p[..], ".webp") { "image/webp" } else if pic { "image/jpeg" } else if ends(p[..], ".mp3") { "audio/mpeg" } else if ends(p[..], ".ogg") { "audio/ogg" } else if ends(p[..], ".wav") { "audio/wav" } else if ends(p[..], ".m4a") { "audio/mp4" } else if ext[..] == "mov" { "video/quicktime" } else if ext[..] == "3gp" { "video/3gpp" } else if ext[..] == "3g2" { "video/3gpp2" } else if ext[..] == "mp4" || ext[..] == "m4v" { "video/mp4" } else if ends(p[..], ".webm") && s.upr[..] == "/api/upload-sound" { "audio/webm" } else if ends(p[..], ".webm") { "video/webm" } else { "application/octet-stream" }
 	for j s.upn.len { if s.upn[j] == '"' || s.upn[j] < 32 { s.upn[j] = '_' } }
-	kf := find_chan(s, s.cur[..]); pe := dm_peer(s); enc := s.upr.len == 0 && (is_grp(s, kf) || (pe >= 0 && s.peers[pe].pub.len > 0)); sl byte[>..] ~= []; fk byte[>..] ~= []; s.upe.clear()
+	enc := s.upr.len == 0 && (is_grp(s, kf) || (kf >= 0 && s.chans[kf].dm && s.chans[kf].peer > 0))
+	if enc && f.len > 25*1024*1024: note(s,"Encrypted files must be under 25 MB.",true); return
+	sl byte[>..] ~= []; fk byte[>..] ~= []; s.upe.clear()
 	if enc && !blob_seal(s, f[..], sl, fk): note(s, lang::t("Encryption is not ready here yet, so nothing was sent")); return
+	discardpaste(s,p[..])
 	if enc: ue := str(kind, "\n", f.len, "\n", fk); s.upe = ue
 	b.append("--hvn7b\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n"); b.append(if enc || (kf >= 0 && s.chans[kf].dm && s.upr.len == 0) { "dm" } else { "channel" }); b.append(x[..]); b.append("\r\n--hvn7b\r\nContent-Disposition: form-data; name=\""); b.append(if s.upr[..] == "/api/upload-role-icon" || s.upr[..] == "/api/upload-badge-icon" { "icon" } else if s.upr[..] == "/api/upload-persona-avatar" || s.upr[..] == "/api/upload-webhook-avatar" { "avatar" } else if s.upr.len > 12 { s.upr[12..s.upr.len] } else if pic && !enc { "image" } else { "file" }); b.append("\"; filename=\""); b.append(if !enc { s.upn[..] } else if pic { "e2e-image.enc" } else { "e2e-file.enc" }); b.append("\"\r\nContent-Type: "); b.append(if enc { "application/octet-stream" } else { kind }); b.append("\r\n\r\n"); b.append(if enc { sl[..] } else { f[..] }); b.append("\r\n--hvn7b--\r\n")
 	url := str(s.base, if s.upr.len > 0 { s.upr[..] } else if pic && !enc { "/api/upload" } else { "/api/upload-file" }); hd := str("Authorization: Bearer ", s.token, "\r\nContent-Type: multipart/form-data; boundary=hvn7b\r\n")
