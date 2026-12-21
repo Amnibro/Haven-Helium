@@ -8,16 +8,15 @@ Reference `v9.4.2-alpha-mobile` at `310fdc5eb0cb60ee4fdb60145a33e06f9a9e0e1b`. C
 
 ## Protocol candidates
 
-A scan of direct Kotlin socket calls found 224 distinct literal event names. 19 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
+A scan of direct Kotlin socket calls found 224 distinct literal event names. 15 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
 
 | Source | Check against the server before porting |
 | --- | --- |
-| `ThreadHub.kt` | `thread-read` |
 | `ThreadSheet.kt` | `message-nsfw`, `messages-unthreaded` |
 | `SocketEventRouter.kt` | `connect_error`, `untrusted-server` |
 | `BirchView.kt` | `set-game-activity` |
 | `ArcadeView.kt` | `set-game-activity` |
-| `SocketManager.kt` | `automod-refused`, `new-account-wait`, `force-logout`, `search-throttled`, `e2e-key-sync`, `search-upload-tags`, `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
+| `SocketManager.kt` | `e2e-key-sync`, `search-upload-tags`, `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
 
 ## Android Kotlin
 
@@ -153,11 +152,11 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/PollVotes.kt` | `a6ba3543f5e0` | Open | — |
 | `main/PromptQueue.kt` | `1ab526e41365` | Open | — |
 | `main/ReactorsSheet.kt` | `884600ccb134` | Open | — |
-| `main/ReconnectPolicy.kt` | `fab0642b5596` | Open | — |
+| `main/ReconnectPolicy.kt` | `fab0642b5596` | Partial | `core.connection_end`, `check_delivery`, `t_delivery` · terminal auth checks and bounded list retries. Transport retry cycles differ |
 | `main/RoleInk.kt` | `925eb9613dc4` | Open | — |
 | `main/SearchMedia.kt` | `fc7cbbd8da2d` | Open | — |
 | `main/ServerStripController.kt` | `a41c0b8a8ac5` | Open | — |
-| `main/SocketEventRouter.kt` | `e2756801623b` | Open | — |
+| `main/SocketEventRouter.kt` | `e2756801623b` | Partial | `core.on_event`, `t_delivery` · cross-device read state, forced sign-out routing and error events |
 | `main/SwipeReply.kt` | `dfba1532c5fe` | Partial | `mob_main` · separate velocity and hold clocks. Test gesture conflicts on a physical device |
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
 | `main/ThreadHub.kt` | `9e8de4a2910d` | Open | — |
@@ -183,7 +182,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `network/ServerSyncManager.kt` | `8898ac9eab7e` | Open | — |
 | `network/ServerTrust.kt` | `74634ea97ef3` | Open | — |
 | `network/SocketEventBus.kt` | `96d1482f9e2b` | Open | — |
-| `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `mob_group` and `mob_settings` · member lists and name color requests. See protocol candidates below |
+| `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `core`, `delivery`, `mob_group` and `mob_settings` · channel watch, member lists, name color, reply push state and account events. See protocol candidates above |
 | `network/SslHelper.kt` | `94d42384e205` | Open | — |
 | `network/UploadHandle.kt` | `80f8c8e8bea1` | Open | — |
 | `network/VoiceManager.kt` | `f52fc9644288` | Open | — |
@@ -285,7 +284,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
 | `rules/Captcha.kt` | `96f1e844090e` | Open | — |
 | `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `core` · t_menus checks muted, mentions and explicit override |
-| `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Open | — |
+| `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Partial | `delivery.Watch`, `core.check_delivery`, `t_delivery` · channel, visibility, traffic, retry and call guards |
 | `rules/ChannelLayout.kt` | `e63489a6b935` | Open | — |
 | `rules/ChannelMerge.kt` | `48332d4a7334` | Open | — |
 | `rules/ChannelTypes.kt` | `91ea8dff2475` | Open | — |
@@ -310,15 +309,15 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/MentionsInbox.kt` | `89cab6d22e91` | Open | — |
 | `rules/MessageContent.kt` | `aaed731172cf` | Open | — |
 | `rules/MoveTree.kt` | `f473970c014f` | Open | — |
-| `rules/NotifyKind.kt` | `ea7de55812c8` | Open | — |
+| `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `core.tagged`, `ping` and `rping` · avoid partial names and email addresses, match roles and names case-insensitively. Push classification remains open |
 | `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
 | `rules/Presence.kt` | `aee9980177f5` | Open | — |
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
 | `rules/ProfileLook.kt` | `51c8981b7671` | Open | — |
 | `rules/PushGate.kt` | `42ee8525e36f` | Open | — |
 | `rules/ReactionUsers.kt` | `eb2a80896093` | Open | — |
-| `rules/ReadSync.kt` | `0f07b082e765` | Open | — |
-| `rules/RefusedReconnect.kt` | `91ed8213ed75` | Open | — |
+| `rules/ReadSync.kt` | `0f07b082e765` | Partial | `delivery.read_clears`, `core.read_update`, `t_delivery` · newer arrivals survive stale reads, matching IDs clear unread and mentions |
+| `rules/RefusedReconnect.kt` | `91ed8213ed75` | Partial | `delivery.refusal`, `delay_ms`, `core.connection_end`, `t_delivery` · transient retries and jitter, additional terminal auth errors from ReconnectPolicy |
 | `rules/ReplyPing.kt` | `b691f61d23e4` | Open | — |
 | `rules/RetentionNotice.kt` | `23909f86d85f` | Open | — |
 | `rules/RoleCopy.kt` | `f0f0ce61e326` | Open | — |
@@ -335,6 +334,6 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/TimeoutNotice.kt` | `7612e0c2db83` | Open | — |
 | `rules/UpdateReminder.kt` | `8fa6904da239` | Open | — |
 | `rules/UploadBlocklist.kt` | `e5ff73c10fb1` | Open | — |
-| `rules/VideoStart.kt` | `f8a981a47a93` | Open | — |
+| `rules/VideoStart.kt` | `f8a981a47a93` | Partial | `delivery.video_start`, `core.call_video`, `t_delivery` · quoting, absent, empty and overlong stream IDs. Peer playback needs separate verification |
 | `rules/WelcomeLine.kt` | `ba1660def1ae` | Open | — |
 | `rules/WhatsNew.kt` | `8b3497f28857` | Open | — |
