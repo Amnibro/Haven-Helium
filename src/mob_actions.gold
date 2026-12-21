@@ -1,7 +1,7 @@
 into mob_actions.he
 lang he
 namespace actions
-use std, json
+use std, json, net.sio
 ```he
 use core
 use prefs
@@ -76,7 +76,7 @@ CHOSEN byte[>..] ~= []
 account(s core::Srv&):
 	INDEX_REV = -1; PEOPLE_REV = -1
 	ITEMS.clear(); SERVER = str(s.base[..]); LOADED = -1; REV = -1; SLOT = -1; QUICK.clear(); SELECT.clear(); CHOSEN.clear()
-	ADMIN_REV = -1; CREV = -1; DMREV = -1; A_TO_Z = prefs::get(s,"mob.dm_sort","")[..] == "name"; PINS = prefs::get(s,"mob.dm_pins",","); NEXT = 0.0
+	ADMIN_REV = -1; CREV = -1; DMREV = -1; load_dm(s); NEXT = 0.0
 	quick_load(s)
 struct Usage { em byte[>..], n int }
 usage(s core::Srv&, value const byte[:]) Usage[>..]:
@@ -254,8 +254,6 @@ people(s core::Srv&, query const byte[:]):
 		if s.users[i].on: ONLINE.push(i)
 		else: OFFLINE.push(i)
 DMREV ~= -1
-PINS byte[>..] ~= []
-A_TO_Z ~= false
 ch_label(i int, short bool = false) const byte[:]:
 	labels := ["Mark as Read","Notification Settings","Copy Channel Code","Copy Channel Link","Manage members","Merge into…","Set Topic","Leave Channel","Rename Channel","Delete Channel","Create Sub-Channel","Set Category","Set Slow Mode","Self-destruct timer","Toggle Media","Private channel","Move Up","Move Down","Add people","Leave group","Delete DM","Channel Type","Move to category…","Pin to top","Unpin","Manage channels"]
 	tiles := ["Read","Notify","Code","Link","Manage members","Merge","Topic","Leave","Rename","Delete","Subchannel","Category","Slow mode","Expiry","Media","Private","Move up","Move down","Invite","Leave","Delete","Type","Category","Pin","Unpin","Manage"]
@@ -268,33 +266,166 @@ ch_field(i int) const byte[:]:
 	labels[i]
 danger(i int) bool: i == 7 || i == 9 || i == 19 || i == 20
 dialog(i int) bool: danger(i) || i == 15
-pin(code const byte[:]) bool: find(PINS[..],str(",",code,",")[..]) >= 0
+struct DmTag { code byte[>..], name byte[>..] }
+struct DmRank { k int, pinned int, priority int, name byte[>..], code byte[>..] }
+struct DmRow { k int = -1, name byte[>..] = [], unread int = 0, closed bool = false }
+PINS byte[>..][>..] ~= []
+MANUAL byte[>..][>..] ~= []
+FOLDS byte[>..][>..] ~= []
+TAGS DmTag[>..] ~= []
+CATEGORIES byte[>..][>..] ~= []
+DMLIST DmRow[>..] ~= []
+DMMODE ~= 0
+DMSOURCE byte[>..] ~= []
+position_in(list const byte[>..][:], key const byte[:]) int:
+	for i list.len: if list[i][..] == key: return i
+	-1
+parse_list(list byte[>..][>..]&, raw const byte[:], cap int, empty bool = false):
+	list.clear()
+	d json::Doc ~= json::Doc{}; root,e := json::parse(raw,d)
+	if root < 0 || raw.len == 0 || raw[0] != '[': return
+	k ~= core::kids(d,root)
+	while k >= 0 && list.len < cap:
+		v,ok := json::as_string(d,k)
+		if ok && (empty || v.len > 0) && position_in(list[..],v[..]) < 0: list.push(v)
+		k = d.nodes[k].next
+encoded(list const byte[>..][:]) byte[>..]:
+	raw ~= str("[")
+	for i list.len:
+		if i > 0: raw.push(',')
+		json::format_string(raw,list[i][..])
+	raw.push(']'); raw
+mode(raw const byte[:]) int:
+	if raw == "alpha" || raw == "name" { 1 } else if raw == "manual" || (raw != "recent" && MANUAL.len > 0) { 2 } else { 0 }
+sort_title(i int) const byte[:]: if i == 1 { "Alphabetical" } else if i == 2 { "Manual order" } else { "Latest message" }
+load_dm(s core::Srv&):
+	DMSOURCE.clear(); TAGS.clear(); DMLIST.clear(); CATEGORIES.clear(); DMORDER.clear()
+	pins := prefs::get(s,"mob.dm_pins","[]")
+	parse_list(PINS,pins[..],50)
+	if pins.len > 0 && pins[0] == ',':
+		for cur split(pins[..],','): if cur.len > 0 && PINS.len < 50 && position_in(PINS[..],cur) < 0: PINS.push(str(cur))
+	parse_list(MANUAL,prefs::get(s,"mob.dm_order","[]")[..],500)
+	parse_list(FOLDS,prefs::get(s,"mob.dm_folds","[]")[..],500,true)
+	DMMODE = mode(prefs::get(s,"mob.dm_sort","")[..])
+	raw := prefs::get(s,"mob.dm_tags","{}"); d json::Doc ~= json::Doc{}; r,e := json::parse(raw[..],d)
+	k ~= core::kids(d,r)
+	while k >= 0:
+		v,ok := json::as_string(d,k)
+		if ok && v.len > 0: TAGS.push(DmTag{str(json::key_of(d,k)),v})
+		k = d.nodes[k].next
+	remote_dm(s)
+remote_dm(s core::Srv&):
+	if s.pref.len == 0 || s.pref[..] == DMSOURCE[..]: return
+	DMSOURCE = copy(s.pref)
+	d json::Doc ~= json::Doc{}; r,e := json::parse(DMSOURCE[..],d)
+	if !core::obj(d,r): return
+	mode_s := core::gs(d,r,"dm_sort"); manual := core::gs(d,r,"dm_order"); pins := core::gs(d,r,"pinned_dms")
+	b ~= prefs::Batch{}
+	parse_list(PINS,pins[..],50); prefs::put(b,"mob.dm_pins",encoded(PINS[..])[..])
+	if manual.len > 2 && manual[0] == '[':
+		parse_list(MANUAL,manual[..],500); prefs::put(b,"mob.dm_order",encoded(MANUAL[..])[..])
+	if mode_s[..] == "recent" || mode_s[..] == "alpha" || mode_s[..] == "manual":
+		DMMODE = mode(mode_s[..]); prefs::put(b,"mob.dm_sort",mode_s[..])
+	else if !prefs::has(s,"mob.dm_sort"): DMMODE = mode("")
+	prefs::commit(s,b)
+save_dm(s core::Srv&, field const byte[:], raw const byte[:]):
+	key := if field == "pinned_dms" { str("mob.dm_pins") } else { str("mob.",field) }; prefs::set(s,key[..],raw)
+	if s.st == core::S_LIVE && s.ss.len > 0:
+		if raw == "[]": net::sio_emit(s.ss[0],"delete-preference",str("{\"key\":",core::jq(field),"}")[..])
+		else: net::sio_emit(s.ss[0],"set-preference",str("{\"key\":",core::jq(field),",\"value\":",core::jq(raw),"}")[..])
+	s.rev += 1; DMREV = -1; CREV = -1
+category(code const byte[:]) const byte[:]:
+	for i TAGS.len: if TAGS[i].code[..] == code: return TAGS[i].name[..]
+	""
+categorize(s core::Srv&, code const byte[:], name const byte[:]):
+	for i TAGS.len: if TAGS[i].code[..] == code: remove_at(TAGS,i); break
+	if trim(name).len > 0: TAGS.push(DmTag{str(code),str(trim(name))})
+	o ~= str("{")
+	for i TAGS.len:
+		if i > 0: o.push(',')
+		json::format_string(o,TAGS[i].code[..]); o.push(':'); json::format_string(o,TAGS[i].name[..])
+	o.push('}'); prefs::set(s,"mob.dm_tags",o[..]); s.rev += 1; DMREV = -1
+fold_category(s core::Srv&, name const byte[:]):
+	i := position_in(FOLDS[..],name)
+	if i >= 0: remove_at(FOLDS,i)
+	else: FOLDS.push(str(name))
+	prefs::set(s,"mob.dm_folds",encoded(FOLDS[..])[..]); DMREV = -1
+pin(code const byte[:]) bool: position_in(PINS[..],code) >= 0
 before(a const byte[:], b const byte[:]) bool:
 	for j min(a.len,b.len):
 		x := if a[j] >= 'A' && a[j] <= 'Z' { a[j] as int + 32 } else { a[j] as int }
 		y := if b[j] >= 'A' && b[j] <= 'Z' { b[j] as int + 32 } else { b[j] as int }
 		if x != y: return x < y
 	a.len < b.len
+dm_before(a DmRank, b DmRank) bool:
+	if a.pinned != b.pinned: return a.pinned < b.pinned
+	if a.priority != b.priority: return a.priority < b.priority
+	if DMMODE == 2: return a.k < b.k
+	if before(a.name[..],b.name[..]): return true
+	if before(b.name[..],a.name[..]): return false
+	before(a.code[..],b.code[..])
 dm_order(s core::Srv&):
 	if DMREV == s.rev && SERVER[..] == s.base[..]: return
-	DMREV = s.rev; DMORDER.clear()
-	for phase 2:
-		for i s.chans.len:
-			if !s.chans[i].dm || pin(s.chans[i].code[..]) != (phase == 0): continue
-			DMORDER.push(i)
-			if !A_TO_Z: continue
-			at ~= DMORDER.len-1
-			while at > 0:
-				prev := DMORDER[at-1]
-				if pin(s.chans[prev].code[..]) != (phase == 0) || !before(s.chans[i].name[..],s.chans[prev].name[..]): break
-				DMORDER[at] = prev; at -= 1
-			DMORDER[at] = i
-toggle_pin(s core::Srv&, code const byte[:]):
-	raw ~= str(","); was := pin(code)
-	if !was: raw.append(code); raw.push(',')
-	for cur split(PINS[..],','):
-		if cur.len > 0 && cur != code: raw.append(cur); raw.push(',')
-	PINS = raw; prefs::set(s,"mob.dm_pins",PINS[..]); s.rev += 1; DMREV = -1; CREV = -1
+	DMREV = s.rev; DMORDER.clear(); DMLIST.clear(); CATEGORIES.clear(); remote_dm(s)
+	list DmRank[>..] ~= []
+	for i s.chans.len:
+		let ch .= s.chans[i]
+		if !ch.dm: continue
+		p := position_in(PINS[..],ch.code[..])
+		j := if DMMODE == 2 { position_in(MANUAL[..],ch.code[..]) } else { -1 }
+		list.push(DmRank{i,if p >= 0 { p } else { PINS.len },if DMMODE == 0 { 0-ch.latest } else if j >= 0 { j } else { MANUAL.len },copy(ch.name),copy(ch.code)})
+	sort(list[..]) { a,b => dm_before(a,b) }
+	for i TAGS.len:
+		if position_in(CATEGORIES[..],TAGS[i].name[..]) < 0: CATEGORIES.push(copy(TAGS[i].name))
+	sort(CATEGORIES[..]) { a,b => before(a[..],b[..]) }
+	groups Section[>..] ~= []
+	for i CATEGORIES.len: groups.push(Section{name:copy(CATEGORIES[i])})
+	groups.push(Section{})
+	for i list.len:
+		DMORDER.push(list[i].k)
+		if list[i].pinned < PINS.len: DMLIST.push(DmRow{k:list[i].k}); continue
+		j := position_in(CATEGORIES[..],category(list[i].code[..]))
+		groups[if j < 0 { CATEGORIES.len } else { j }].rows.push(list[i].k)
+	named ~= false
+	for i groups.len:
+		if groups[i].rows.len == 0: continue
+		if groups[i].name.len != 0: named = true
+		if named:
+			n ~= 0
+			for k groups[i].rows: n += s.chans[k].unread
+			fold := position_in(FOLDS[..],groups[i].name[..]) >= 0
+			DMLIST.push(DmRow{name:copy(groups[i].name),unread:n,closed:fold})
+			if fold: continue
+		for k groups[i].rows: DMLIST.push(DmRow{k:k})
+arrange(s core::Srv&):
+	MANUAL.clear()
+	for j min(500,DMORDER.len): MANUAL.push(copy(s.chans[DMORDER[j]].code))
+	save_dm(s,"dm_order",encoded(MANUAL[..])[..])
+choose_sort(s core::Srv&, i int):
+	dm_order(s)
+	if i == 2 && MANUAL.len == 0: arrange(s)
+	DMMODE = i; save_dm(s,"dm_sort",if i == 1 { "alpha" } else if i == 2 { "manual" } else { "recent" })
+movable(s core::Srv&, k int, dir int) int:
+	if DMMODE != 2 || pin(s.chans[k].code[..]): return -1
+	for j min(500,DMORDER.len):
+		if DMORDER[j] != k: continue
+		dst := j+dir
+		if dst >= 0 && dst < min(500,DMORDER.len) && !pin(s.chans[DMORDER[dst]].code[..]): return j
+		break
+	-1
+move_dm(s core::Srv&, k int, dir int):
+	dm_order(s); j := movable(s,k,dir)
+	if j < 0: return
+	DMORDER[j] = DMORDER[j+dir]; DMORDER[j+dir] = k; arrange(s)
+toggle_pin(s core::Srv&, code const byte[:]) bool:
+	was := pin(code); next byte[>..][>..] ~= []
+	for cur PINS:
+		if cur[..] == code: continue
+		i := core::find_chan(s,cur[..])
+		if i >= 0 && s.chans[i].dm: next.push(copy(cur))
+	if !was && next.len >= 50: return false
+	if !was: next.push(str(code))
+	PINS = next; save_dm(s,"pinned_dms",encoded(PINS[..])[..]); true
 channel(s core::Srv&, k int):
 	if CREV == s.rev && CODE[..] == s.chans[k].code[..]: return
 	CREV = s.rev; CODE = copy(s.chans[k].code); CHANNELS.clear()
@@ -304,7 +435,11 @@ channel(s core::Srv&, k int):
 	if s.chans[k].unread > 0: CHANNELS.push(0)
 	CHANNELS.push(1)
 	if s.chans[k].dm:
+		dm_order(s)
 		CHANNELS.push(if pin(CODE[..]) { 24 } else { 23 })
+		if movable(s,k,-1) >= 0: CHANNELS.push(16)
+		if movable(s,k,1) >= 0: CHANNELS.push(17)
+		CHANNELS.push(22)
 		if s.chans[k].group: CHANNELS.push(18); CHANNELS.push(19)
 		else: CHANNELS.push(20)
 		return

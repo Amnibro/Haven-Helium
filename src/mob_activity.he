@@ -1,0 +1,246 @@
+namespace activity
+use core
+use prefs
+use e2e
+use grp
+use mob_compose
+use mob_threads
+use json
+use net.sio
+MENTION := 1
+REPLY := 2
+THREAD := 3
+DM := 4
+CHANNEL := 5
+CALL := 6
+GROUP := 7
+LIVE := 0
+SEED := 1
+SYNC := 2
+struct Item { key byte[>..] = [], kind int = 0, who byte[>..] = [], body byte[>..] = [], at int = 0, code byte[>..] = [], id int = 0, root int = 0, by int = 0, count int = 1, read bool = false }
+struct Section { code byte[>..] = [], title byte[>..] = [], unread int = 0, rows int[>..] = [] }
+struct Store { items Item[>..] = [], uid int = -1, base byte[>..] = [], dirty bool = false, saved real = 0.0, viewed bool = false, chip int = 0, unread bool = false, folded byte[>..] = [], groups Section[>..] = [], rev int = 0, built int = -1, last real = -1.0, until real = 0.0, next real = 0.0, q int = 0, tokens int[>..] = [], pending byte[>..][>..] = [], waiting byte[>..][>..] = [], scroll int = 0, offset int = 0 }
+direct(kind int) bool: kind == DM || kind == GROUP
+key(kind int, code const byte[:], id int, root int, at int) byte[>..]:
+	if direct(kind) { str("dm:",code) } else if kind == THREAD { str("th:",code,":",root) } else if kind == CHANNEL { str("ch:",code) } else if kind == CALL { str("call:",code,":",at) } else { str("m:",code,":",id) }
+kind(dm bool, group bool, mention bool, reply bool, root int, follow bool) int:
+	if dm { if group { GROUP } else { DM } } else if mention { MENTION } else if reply { REPLY } else if root <= 0 { CHANNEL } else if follow { THREAD } else { 0 }
+index(b Store&, k const byte[:]) int:
+	for i b.items.len: if b.items[i].key[..] == k: return i
+	-1
+modified(b Store&): b.dirty = true; b.rev += 1
+record(b Store&, item Item, method int = 0):
+	if item.kind < MENTION || item.kind > GROUP || item.code.len == 0: return
+	if (item.kind == MENTION || item.kind == REPLY) && item.id <= 0 || item.kind == THREAD && item.root <= 0: return
+	v ~= Item{key:key(item.kind,item.code[..],item.id,item.root,item.at),kind:item.kind,who:copy(item.who),body:copy(item.body),at:item.at,code:copy(item.code),id:item.id,root:item.root,by:item.by,count:item.count,read:item.read}
+	i := index(b,v.key[..])
+	if i >= 0:
+		if method == SEED:
+			if b.items[i].body.len == 0 && v.body.len > 0: b.items[i].body = v.body; b.items[i].who = v.who; b.rev += 1
+			return
+		if method == SYNC:
+			if b.items[i].count == v.count && b.items[i].read == v.read: return
+			if b.items[i].count == v.count: v.at = b.items[i].at
+			if v.who.len == 0: v.who = copy(b.items[i].who)
+			if v.body.len == 0: v.body = copy(b.items[i].body)
+			if v.by == 0: v.by = b.items[i].by
+		else if !b.items[i].read && !v.read:
+			if v.id > 0 && b.items[i].id == v.id: return
+			v.count += b.items[i].count
+		remove_at(b.items,i)
+	else if method == SYNC && v.read: return
+	if b.items.len >= 147 && v.at < b.items[b.items.len-1].at: return
+	b.items.push(v)
+	if b.items.len > 1 && b.items[b.items.len-2].at < v.at: sort(b.items[..]) { a,c => a.at > c.at || (a.at == c.at && a.id > c.id) }
+	if b.items.len > 147: remove_at(b.items,147)
+	modified(b)
+mark(b Store&, code const byte[:] = "", root int = 0, through int = 0):
+	for i b.items.len:
+		if b.items[i].read || code.len > 0 && b.items[i].code[..] != code: continue
+		if code.len > 0 && (root > 0 && b.items[i].root != root || root == 0 && b.items[i].kind == THREAD): continue
+		if through > 0 && b.items[i].id > through: continue
+		b.items[i].read = true; modified(b)
+unread(b Store&) int:
+	count ~= 0
+	for i b.items.len: if !b.items[i].read: count += 1
+	count
+shown(b Store&, i int) bool:
+	if b.items[i].read && (b.unread || b.items[i].kind == CHANNEL): return false
+	b.chip <= 0 || b.chip == (if b.items[i].kind == GROUP { DM } else { b.items[i].kind })
+filter(b Store&, n int):
+	if n == 0: b.unread = !b.unread
+	else: b.chip = if b.chip == n { 0 } else { n }
+	b.scroll = 0; b.rev += 1
+cache(s core::Srv&) byte[>..]: str(s.kdir,"/activity-",s.uid,"-",hash(s.base[..]) as int)
+encode(b Store&) byte[>..]:
+	buf := str("[")
+	for i b.items.len:
+		let r .= b.items[i]
+		if i > 0: buf.push(',')
+		buf.append(str("{\"kind\":",r.kind,",\"at\":",r.at,",\"code\":",core::jq(r.code[..]),",\"id\":",r.id,",\"root\":",r.root,",\"by\":",r.by,",\"count\":",r.count,",\"read\":",if r.read { "true" } else { "false" },"}")[..])
+	buf.push(']'); buf
+save(s core::Srv&, force bool = false):
+	if !s.inbox_data.dirty || s.inbox_data.uid != s.uid || s.inbox_data.base[..] != s.base[..] || s.uid <= 0 || s.kdir.len == 0 || !force && clock() < s.inbox_data.saved: return
+	s.inbox_data.saved = clock()+1.0
+	buf := encode(s.inbox_data)
+	if write_file_atomic(cache(s)[..],buf[..]): s.inbox_data.dirty = false
+ensure(s core::Srv&):
+	if s.inbox_data.uid == s.uid && s.inbox_data.base[..] == s.base[..]: return
+	s.inbox_data.items.clear(); s.inbox_data.groups.clear(); s.inbox_data.pending.clear(); s.inbox_data.waiting.clear(); s.inbox_data.tokens.clear()
+	s.inbox_data.uid = s.uid; s.inbox_data.base = copy(s.base); s.inbox_data.folded = prefs::get(s,"activity.folded","")
+	s.inbox_data.chip = 0; s.inbox_data.rev += 1; s.inbox_data.built = -1; s.inbox_data.last = -1.0; s.inbox_data.q = 0
+	s.inbox_data.unread = false; s.inbox_data.dirty = false; s.inbox_data.saved = 0.0; s.inbox_data.scroll = 0; s.inbox_data.offset = 0
+	if s.uid <= 0 || s.kdir.len == 0: return
+	buf byte[>..] ~= []
+	if !read_file(cache(s)[..],buf) || buf.len > 1048576: return
+	d json::Doc ~= json::Doc{}; n,e := json::parse(buf[..],d)
+	if n < 0 || json::kind(d,n) != json::K_ARR: return
+	k ~= core::kids(d,n)
+	while k >= 0 && s.inbox_data.items.len < 147:
+		record(s.inbox_data,Item{kind:core::gi(d,k,"kind"),at:core::gi(d,k,"at"),code:core::gs(d,k,"code"),id:core::gi(d,k,"id"),root:core::gi(d,k,"root"),by:core::gi(d,k,"by"),count:max(1,core::gi(d,k,"count")),read:core::gb(d,k,"read")},SEED)
+		k = d.nodes[k].next
+	s.inbox_data.dirty = false
+tally(s core::Srv&):
+	ensure(s)
+	if s.chans.len == 0: return
+	for i s.inbox_data.items.len:
+		if s.inbox_data.items[i].read || s.inbox_data.items[i].kind == CALL: continue
+		if core::find_chan(s,s.inbox_data.items[i].code[..]) < 0: s.inbox_data.items[i].read = true; modified(s.inbox_data)
+	for i s.chans.len:
+		item := if s.chans[i].dm { if s.chans[i].group { GROUP } else { DM } } else { CHANNEL }
+		cd := copy(s.chans[i].code)
+		if s.chans[i].unread == 0 && index(s.inbox_data,key(item,cd[..],0,0,0)[..]) < 0: continue
+		count := if s.chans[i].unread <= 0 || !s.chans[i].dm && core::notification(s,cd[..],false,s.chans[i].deflevel,true) >= 2 { 0 } else { s.chans[i].unread }
+		if count == 0:
+			at := index(s.inbox_data,key(item,cd[..],0,0,0)[..])
+			if at >= 0 && !s.inbox_data.items[at].read: s.inbox_data.items[at].read = true; modified(s.inbox_data)
+		else:
+			who := if s.chans[i].dm { copy(s.chans[i].name) } else { str("") }
+			record(s.inbox_data,Item{kind:item,who:who,at:time() as int,code:cd,count:count},SYNC)
+	s.inbox_data.built = -1
+thread(s core::Srv&, i int):
+	if i < 0 || i >= s.feed.rows.len || !s.feed.rows[i].following: return
+	ensure(s)
+	row := s.feed.rows[i]
+	rec := Item{kind:THREAD,who:copy(row.name),body:preview(row.text[..],false),at:row.at,code:copy(row.code),root:row.id,by:row.by,count:row.unread,read:row.unread <= 0}
+	record(s.inbox_data,rec,SYNC)
+ring(s core::Srv&):
+	ensure(s)
+	rec := Item{kind:CALL,who:copy(s.rwho),body:str("Incoming call"),at:time() as int,code:copy(s.rcode)}
+	record(s.inbox_data,rec)
+preview(text const byte[:], hidden bool) byte[>..]:
+	if hidden || e2e::is_enc(text) || grp::is_env(text) || core::is_sealed(text): return str("Encrypted message")
+	if text.len == 0: return str("")
+	n ~= min(270,text.len)
+	while n < text.len && n > 0 && text[n] & 192 == 128: n -= 1
+	compose::preview(text[..n])
+message(s core::Srv&, k int, msg core::Msg&, mentioned bool, reply bool, root int = 0, seed int = 0):
+	if k < 0 || k >= s.chans.len || msg.uid <= 0 || msg.uid == s.uid || msg.burned || core::blocked_user(s,msg.uid): return
+	code := copy(s.chans[k].code); dm := s.chans[k].dm; group := s.chans[k].group
+	if seed > 0 && dm: return
+	ti := if root > 0 { inbox::locate(s.feed,code[..],root) } else { -1 }
+	type_id := kind(dm,group,mentioned,reply,root,ti >= 0 && s.feed.rows[ti].following)
+	if type_id == 0 || seed == 1 && type_id != MENTION && type_id != REPLY || seed == 2 && type_id != MENTION: return
+	if (seed > 0 || type_id == CHANNEL) && core::notification(s,code[..],dm,s.chans[k].deflevel,true) >= 2: return
+	ensure(s)
+	who := if dm { copy(s.chans[k].name) } else { copy(msg.user) }
+	body := if msg.sensitive { str("NSFW content hidden") } else { preview(msg.text[..],group) }
+	seen := seed == 2 || seed == 0 && (s.inbox_data.viewed && code[..] == s.cur[..] && (root <= 0 || s.sparent == root) || code[..] == s.pip[..])
+	rec := Item{kind:type_id,who:who,body:body,at:if msg.at > 0 { msg.at } else { time() as int },code:code,id:msg.id,root:root,by:msg.uid,read:seen}
+	record(s.inbox_data,rec,if seed > 0 { SEED } else { LIVE })
+rebuild(s core::Srv&):
+	if s.inbox_data.built == s.inbox_data.rev: return
+	s.inbox_data.groups.clear()
+	for i s.inbox_data.items.len:
+		if !shown(s.inbox_data,i) || core::blocked_user(s,s.inbox_data.items[i].by): continue
+		k := core::find_chan(s,s.inbox_data.items[i].code[..])
+		if k < 0: continue
+		dm := s.chans[k].dm
+		cd := if dm { str("") } else { copy(s.chans[k].code) }
+		at ~= -1
+		for j s.inbox_data.groups.len: if s.inbox_data.groups[j].code[..] == cd[..]: at = j; break
+		if at < 0:
+			at = s.inbox_data.groups.len
+			s.inbox_data.groups.push(Section{code:cd,title:if dm { str("Direct messages") } else { str("# ",s.chans[k].name) }})
+		if !s.inbox_data.items[i].read: s.inbox_data.groups[at].unread += 1
+		s.inbox_data.groups[at].rows.push(i)
+	sort(s.inbox_data.groups[..]) { a,b => a.unread > 0 && b.unread == 0 || (a.unread > 0) == (b.unread > 0) && a.rows[0] < b.rows[0] }
+	s.inbox_data.built = s.inbox_data.rev
+eligible(s core::Srv&, i int) bool:
+	i >= 0 && i < s.chans.len && !s.chans[i].dm && !s.chans[i].forum && !s.chans[i].enc && s.chans[i].text_ok && s.chans[i].unread > 0 && s.chans[i].code[..] != s.cur[..] && s.chans[i].code[..] != s.pip[..] && core::notification(s,s.chans[i].code[..],false,s.chans[i].deflevel,true) < 2
+start(s core::Srv&):
+	if s.uid <= 0 || s.st != core::S_LIVE || s.ss.len == 0 || s.chans.len == 0: return
+	ensure(s)
+	now := clock()
+	if s.inbox_data.last >= 0.0 && now-s.inbox_data.last < 17.0: return
+	s.inbox_data.last = now; s.inbox_data.until = now+7.0; s.inbox_data.next = now; s.inbox_data.q = 2
+	s.inbox_data.pending.clear(); s.inbox_data.tokens.clear(); s.inbox_data.waiting.clear()
+	tally(s)
+	for i s.chans.len: if eligible(s,i): s.inbox_data.pending.push(copy(s.chans[i].code))
+	all := s.feed.all
+	core::feed_begin(s,true); s.feed.all = all
+SEQ ~= 100000000
+pump(s core::Srv&):
+	if s.inbox_data.uid != s.uid || s.inbox_data.base[..] != s.base[..]: return
+	if s.inbox_data.dirty: save(s)
+	if s.inbox_data.q == 0 && s.inbox_data.pending.len == 0 && s.inbox_data.tokens.len == 0 && s.inbox_data.waiting.len == 0: return
+	now := clock()
+	if s.st != core::S_LIVE || s.ss.len == 0 || now >= s.inbox_data.until:
+		s.inbox_data.pending.clear(); s.inbox_data.waiting.clear(); s.inbox_data.tokens.clear(); s.inbox_data.q = 0; s.rev += 1; return
+	if s.inbox_data.q > 0 && now >= s.inbox_data.next && !s.pager.waiting:
+		q := if s.inbox_data.q == 2 { copy(s.me) } else { str("everyone") }
+		s.inbox_data.q -= 1; s.inbox_data.next = now+0.47
+		if q.len >= 3:
+			SEQ += 1
+			payload := str("{\"query\":",core::jq(q[..]),",\"page\":1,\"sort\":\"newest\",\"token\":",SEQ,"}")
+			if net::sio_emit(s.ss[0],"search-messages",payload[..]): s.inbox_data.tokens.push(SEQ)
+	while s.inbox_data.pending.len > 0 && s.inbox_data.waiting.len < 3:
+		i := s.inbox_data.pending.len-1; cd := copy(s.inbox_data.pending[i]); remove_at(s.inbox_data.pending,i)
+		k := core::find_chan(s,cd[..])
+		if eligible(s,k) && net::sio_emit(s.ss[0],"get-messages",core::arg(cd[..],str(",\"limit\":",min(50,s.chans[k].unread))[..])[..]): s.inbox_data.waiting.push(cd)
+seed(s core::Srv&, d json::Doc&, n int, mode int) bool:
+	if s.inbox_data.uid != s.uid || s.inbox_data.base[..] != s.base[..]: return false
+	accepted ~= false
+	cd := core::gs(d,n,"channelCode")
+	if mode == 1:
+		if json::member(d,n,"around") >= 0 || cd[..] == s.cur[..] || cd[..] == s.pip[..]: return false
+		for i s.inbox_data.waiting.len: if s.inbox_data.waiting[i][..] == cd[..]: remove_at(s.inbox_data.waiting,i); accepted = true; break
+		if !accepted || !eligible(s,core::find_chan(s,cd[..])): return false
+	else:
+		token := core::search_token(d,n)
+		for i s.inbox_data.tokens.len: if token == s.inbox_data.tokens[i]: remove_at(s.inbox_data.tokens,i); accepted = true; break
+		if !accepted: return false
+	arr := json::member(d,n,if mode == 1 { "messages" } else { "results" }); r ~= core::kids(d,arr)
+	while r >= 0:
+		k := if mode == 1 { core::find_chan(s,cd[..]) } else { core::find_chan(s,core::gs(d,r,"channel_code")[..]) }
+		if k >= 0 && !s.chans[k].dm && !s.chans[k].enc && !core::flagged(d,r,"is_system") && !core::flagged(d,r,"system"):
+			msg := core::msg_of(d,r,s.uid)
+			reply := s.uid > 0 && core::gi(d,json::member(d,r,"replyContext"),"user_id") == s.uid
+			message(s,k,msg,core::mentions(s,msg.text[..]) || core::ping(s,msg.text[..]) || core::rping(s,msg.text[..]),reply,core::gi(d,r,"thread_id"),mode)
+		r = d.nodes[r].next
+	s.rev += 1
+	true
+read_all(s core::Srv&) bool:
+	if s.st != core::S_LIVE || s.ss.len == 0 || !net::sio_emit(s.ss[0],"mark-all-read",""): return false
+	for i s.inbox_data.items.len:
+		if !s.inbox_data.items[i].read && s.inbox_data.items[i].kind == THREAD:
+			code := copy(s.inbox_data.items[i].code); root := s.inbox_data.items[i].root
+			core::feed_read(s,code[..],root,false,true)
+	mark(s.inbox_data); core::unseen_clear(s)
+	for i s.chans.len: s.chans[i].unread = 0; s.chans[i].ment = 0
+	s.rev += 1
+	true
+change(b Store&, code const byte[:], id int, edit bool = false, body const byte[:] = ""):
+	if code.len == 0 && id <= 0: return
+	i ~= b.items.len
+	while i > 0:
+		i -= 1
+		if code.len > 0 && b.items[i].code[..] != code || id > 0 && b.items[i].id != id && b.items[i].root != id: continue
+		if edit: b.items[i].body = preview(body,b.items[i].kind == GROUP)
+		else: remove_at(b.items,i)
+		modified(b)
+purge(s core::Srv&):
+	i ~= s.inbox_data.items.len
+	while i > 0:
+		i -= 1
+		if core::blocked_user(s,s.inbox_data.items[i].by): remove_at(s.inbox_data.items,i); modified(s.inbox_data)

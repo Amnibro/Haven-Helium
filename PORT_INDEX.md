@@ -30,7 +30,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `AvatarShaper.kt` | `3848e0f7325a` | Open | — |
 | `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
 | `BugReport.kt` | `f87efac8bbf6` | Open | — |
-| `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core` and `mob_actions` · member defaults, selected levels, timed mute expiration and DM exemptions. Background delivery needs device testing. |
+| `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core`, `mob_actions` and `t_menus` cover channel defaults, timed mute, personal levels and server mute with DM exemption. Background push needs comparison. |
 | `ChannelPrefsSync.kt` | `8aa500bdf67b` | Partial | `core` · explicit member choices from all and muted arrays, union on reconnect and updates per channel. Test changes on another signed-in client separately. |
 | `ClipboardImages.kt` | `39ad02dd3871` | Open | — |
 | `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
@@ -38,7 +38,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `DataListActivity.kt` | `b1d44c8f9486` | Partial | `mob_data` and `mob_main` · session and blocked lists, refresh and sign-out confirmation. No real session revocation or unblock performed |
 | `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Open | — |
 | `DebugReport.kt` | `5f62b2cba95b` | Open | — |
-| `DmPinList.kt` | `081be0e52b08` | Partial | `mob_actions` · local DM pins and order |
+| `DmPinList.kt` | `081be0e52b08` | Partial | `mob_actions` reads account sort, pins and manual order. Local categories and folded state are scoped by server and user. |
 | `E2EKeyStatusDialog.kt` | `70b122e7db9c` | Open | — |
 | `EasyBot.kt` | `fd236562269e` | Open | — |
 | `EasyBotActivity.kt` | `714ba01fa75e` | Open | — |
@@ -117,11 +117,11 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `games/SudokuView.kt` | `9ab92e165fad` | Open | — |
 | `games/TdFx.kt` | `b3842b15d6b0` | Open | — |
 | `games/TetrisView.kt` | `4d1cc6aca8c8` | Open | — |
-| `main/ActivityInbox.kt` | `64fa386777eb` | Open | — |
-| `main/ActivitySync.kt` | `82a3cceb9c0a` | Open | — |
+| `main/ActivityInbox.kt` | `64fa386777eb` | Partial | `mob_activity` and `t_activity` cover live entries, grouping, filters, read markers and bounded account storage. Text stays in memory. |
+| `main/ActivitySync.kt` | `82a3cceb9c0a` | Partial | `mob_activity` backfills earlier mentions, followed discussions and unread channels with separate request IDs. AVD verified two matching fixture mentions. |
 | `main/AdsController.kt` | `b549e4f7d270` | Open | — |
 | `main/AmniUi.kt` | `d3229362bffa` | Partial | `mob_main` · grouped You tiles and Focus sheets. Typography and spacing still differ |
-| `main/AmniviewController.kt` | `c9958cf07cd1` | Partial | `mob_main` and `mob_settings` · You destinations, swipe handling and chat spacing |
+| `main/AmniviewController.kt` | `c9958cf07cd1` | Partial | `mob_main`, `mob_settings`, `mob_share` and `mob_activity` cover Focus rail, header, tabs, channel sheet, attachment tray, server picker, DMs, Activity and You destinations. Multi-pane thread placement and gesture details remain. |
 | `main/AppUpdateController.kt` | `a8a1c4b16646` | Open | — |
 | `main/CalendarController.kt` | `8b1f674c373e` | Open | — |
 | `main/CallRingController.kt` | `d4fb495c08bd` | Open | — |
@@ -154,7 +154,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ReconnectPolicy.kt` | `fab0642b5596` | Partial | `core.connection_end`, `check_delivery`, `t_delivery` · terminal auth checks and bounded list retries. Transport retry cycles differ |
 | `main/RoleInk.kt` | `925eb9613dc4` | Open | — |
 | `main/SearchMedia.kt` | `fc7cbbd8da2d` | Open | — |
-| `main/ServerStripController.kt` | `a41c0b8a8ac5` | Open | — |
+| `main/ServerStripController.kt` | `a41c0b8a8ac5` | Partial | `mob_main` shows the Focus server sheet, add, reorder and notification controls. Original layout in-place edit badges, trust and removal propagation need verification. |
 | `main/SocketEventRouter.kt` | `e2756801623b` | Partial | `core.on_event`, `t_delivery`, `t_compose` · read state, sign-out, errors, favorites and thread event handling. |
 | `main/SwipeReply.kt` | `dfba1532c5fe` | Partial | `mob_main` · separate velocity and hold clocks. Test gesture conflicts on a physical device |
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
@@ -288,8 +288,8 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/ChannelMerge.kt` | `48332d4a7334` | Open | — |
 | `rules/ChannelTypes.kt` | `91ea8dff2475` | Open | — |
 | `rules/ColorText.kt` | `29e8341d3613` | Partial | `vfmt.tinted`, `t_compose` · hex and decimal markup in previews. |
-| `rules/DmPins.kt` | `f0b31b580395` | Partial | `mob_actions` · t_menus checks pinned priority |
-| `rules/DmSort.kt` | `35bb592a3a86` | Partial | `mob_actions` · pinned and alphabetical order. User-defined sections remain open |
+| `rules/DmPins.kt` | `f0b31b580395` | Partial | `mob_actions` normalizes pin order, skips stale entries on toggle, appends pins up to 50. `t_menus` covers stale and duplicate pins. |
+| `rules/DmSort.kt` | `35bb592a3a86` | Partial | `mob_actions` and `t_menus` cover Latest message, Alphabetical, Manual order, movement, groups and reload. Non-ASCII collation needs a comparison. |
 | `rules/EmojiSearch.kt` | `c4f8fb5306b7` | Partial | `mob_emojis.search`, `t_compose` · rank, aliases, flags, short tokens and repeat filtering. |
 | `rules/EmojiSearchData.kt` | `4e539ea0b114` | Partial | `mob_emojidata`, `t_compose` · 1,810 indexed entries. |
 | `rules/EmoteWords.kt` | `7474dfd6b9e0` | Open | — |
@@ -308,7 +308,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/MentionsInbox.kt` | `89cab6d22e91` | Partial | `mob_search`, `t_search` · ID limit, merge, receipts, clear, reply and personal mention boundaries, legacy fallback. Check migration and muted channel changes |
 | `rules/MessageContent.kt` | `aaed731172cf` | Partial | `mob_compose.preview`, `t_compose` · spoilers, files, photos and protected file labels. |
 | `rules/MoveTree.kt` | `f473970c014f` | Partial | `mob_actions` and `t_move` · category and subtag visibility, order, search and collapse. |
-| `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `core.tagged`, `ping` and `rping` · avoid partial names and email addresses, match roles and names case-insensitively. Push classification remains open |
+| `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `mob_activity.kind` and `core` classify direct messages, replies, mentions, threads, channels and missed calls. Device push remains open. |
 | `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
 | `rules/Presence.kt` | `aee9980177f5` | Partial | `mob_compose.presence`, `t_compose` · offline, invisible and active colors. |
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |

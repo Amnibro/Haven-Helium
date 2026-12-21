@@ -46,6 +46,12 @@ The speaker previously switched mute immediately. It now opens the original noti
 
 The offline tests in `t_move` exercise permission, destination and account checks, filtered hierarchy, limits, request payloads, rejection and confirmation. `t_menus` covers member defaults, mute expiry and personal choices. The emulator exercised navigation and cancellation. No destination, deletion or server default change was confirmed. Actual permission changes, offline reconciliation and separate topic-list behavior still need coverage.
 
+## Focus navigation, inbox and DMs, December 21
+
+The isolated Android reference and native clients each showed two older mentions in #general. In Helium the mentions filter, unread filter, group collapse, expand and jump opened the expected context. Checked the split view at 2208 × 1768. The phone checks at 1080 × 2400 included channel info, attachment actions, switching the sort to Alphabetical, creating and folding a category, reloading, opening the server list and long-pressing for notification choices. Local t_activity, t_share and t_menus cover event separation, mute rules, sort order, pin limits in implementation, tray variants and metadata retention. These observations cover the fixture and do not certify every account or device.
+
+The first fast text injection into the category prompt reordered characters. Two composer injections preserved order. Keep testing IME entry. The native client held a large PNG on its loading state through the last sample at 7.63 seconds on the unoptimized comparison build. Activity colors, typography and chat image sizing still differ from Android.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

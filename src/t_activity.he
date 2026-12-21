@@ -1,0 +1,50 @@
+use core
+use mob_activity
+use prefs
+use net.sio
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+main():
+	b ~= activity::Store{}
+	check(activity::kind(true,true,true,true,0,false) == 7 && activity::kind(false,false,true,true,0,false) == 1 && activity::kind(false,false,false,false,7,false) == 0,"group and mention priority and unfollowed threads")
+	activity::record(b,activity::Item{kind:4,who:str("first"),body:str("secret"),at:90,code:str("a"),id:1})
+	activity::record(b,activity::Item{kind:7,who:str("group"),body:str("secret"),at:91,code:str("a"),id:2})
+	check(b.items.len == 1 && b.items[0].count == 2 && b.items[0].key[..] == "dm:a","conversations merge across DM kinds")
+	activity::record(b,activity::Item{kind:7,at:97,code:str("a"),count:2,read:true},activity::SYNC)
+	check(b.items[0].at == 91 && b.items[0].body[..] == "secret" && b.items[0].read && find(activity::encode(b)[..],"secret") < 0,"read updates preserve preview but keep body off disk")
+	activity::record(b,activity::Item{kind:7,at:98,code:str("a")})
+	check(b.items[0].count == 1 && !b.items[0].read,"new messages reset a read count")
+	activity::record(b,activity::Item{kind:5,at:99,code:str("room"),read:true},activity::SYNC)
+	check(b.items.len == 1,"skip an absent read row")
+	activity::record(b,activity::Item{kind:5,at:99,code:str("room"),read:true})
+	check(b.items[0].kind == 5 && !activity::shown(b,0),"read channels are always hidden")
+	activity::filter(b,4); check(activity::shown(b,1),"DM chip includes groups")
+	activity::mark(b,"a"); activity::filter(b,0)
+	check(!activity::shown(b,1) && activity::unread(b) == 0,"unread excludes read conversations")
+	for i 170: activity::record(b,activity::Item{kind:1,at:100+i,code:str("room"),id:i+1})
+	check(b.items.len == 147 && b.items[0].id == 170 && b.items[146].id == 24,"keep newest 147")
+	s ~= core::Srv{uid:7,cur:str("room")}; s.me = str("amber"); s.base = str("https://test.invalid"); s.st = core::S_LIVE; s.ss.push(net::Sio{st:3,poll:true})
+	s.chans.push(core::Chan{name:str("General"),code:str("room")}); s.chans.push(core::Chan{name:str("Elsewhere"),code:str("new"),unread:2})
+	s.chans.push(core::Chan{code:str("direct"),dm:true,unread:1})
+	prefs::load(s); prefs::DATA.clear()
+	activity::start(s); activity::pump(s)
+	check(activity::unread(s.inbox_data) == 2 && s.inbox_data.waiting.len == 1 && s.inbox_data.waiting[0][..] == "new" && s.inbox_data.tokens.len == 1,"only request unread non-private channel history")
+	core::on_event(s,"message-history","[{\"channelCode\":\"new\",\"messages\":[{\"id\":17,\"user_id\":9,\"username\":\"n\",\"content\":\"reply\",\"replyContext\":{\"user_id\":7}},{\"id\":18,\"user_id\":7,\"content\":\"@amber\"}]}]")
+	check(s.inbox_data.items.len == 3 && activity::index(s.inbox_data,"m:new:17") >= 0 && s.msgs.len == 0,"unread reply and self exclusion without replacing current history")
+	tok := s.inbox_data.tokens[0]
+	s.pager.waiting = true; s.pager.token = 3
+	reply := str("[{\"token\":",tok,",\"results\":[{\"channel_code\":\"room\",\"user_id\":9,\"username\":\"nova\",\"id\":71,\"content\":\"hey @amber\",\"created_at\":\"2026-12-11T11:11:11Z\"},{\"channel_code\":\"direct\",\"user_id\":9,\"id\":72,\"content\":\"@amber\"}]}]")
+	core::on_event(s,"search-results",reply[..])
+	check(s.pager.waiting && s.hits.len == 0 && s.inbox_data.items.len == 4 && activity::index(s.inbox_data,"m:room:71") >= 0,"separate search tokens, no remote private hits")
+	activity::filter(s.inbox_data,1); activity::rebuild(s)
+	check(s.inbox_data.groups.len == 1 && s.inbox_data.groups[0].unread == 0,"past mentions seed as read")
+	core::on_event(s,"new-message","[{\"channelCode\":\"room\",\"message\":{\"user_id\":9,\"id\":72,\"username\":\"nova\",\"content\":\"hello @amber\"}}]")
+	check(activity::unread(s.inbox_data) == 4,"live mention increments the inbox")
+	core::on_event(s,"message-deleted","[{\"channelCode\":\"room\",\"messageId\":72}]")
+	check(activity::index(s.inbox_data,"m:room:72") < 0,"deleted preview removed")
+	core::on_event(s,"dm-call-ring","[{\"code\":\"direct\",\"callerName\":\"test\"}]")
+	check(activity::unread(s.inbox_data) == 4,"call entry")
+	check(activity::read_all(s) && activity::unread(s.inbox_data) == 0 && s.chans[1].unread == 0,"mark-all clears chips and channel counts")
+	s.uid = 9; activity::ensure(s)
+	check(s.inbox_data.items.len == 0 && s.inbox_data.tokens.len == 0,"account switch drops activity and outstanding tokens")
