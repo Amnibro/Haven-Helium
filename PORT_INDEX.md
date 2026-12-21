@@ -30,8 +30,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `AvatarShaper.kt` | `3848e0f7325a` | Open | — |
 | `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
 | `BugReport.kt` | `f87efac8bbf6` | Open | — |
-| `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `mob_actions` and `core` · local override and timeout. Check background delivery separately |
-| `ChannelPrefsSync.kt` | `8aa500bdf67b` | Open | — |
+| `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core` and `mob_actions` · member defaults, selected levels, timed mute expiration and DM exemptions. Background delivery needs device testing. |
+| `ChannelPrefsSync.kt` | `8aa500bdf67b` | Partial | `core` · explicit member choices from all and muted arrays, union on reconnect and updates per channel. Test changes on another signed-in client separately. |
 | `ClipboardImages.kt` | `39ad02dd3871` | Open | — |
 | `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
 | `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data`, `core`, `mob_profile` · permissions, age, blocked senders and account events. Verify export to Downloads separately |
@@ -90,7 +90,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `VideoViewerActivity.kt` | `117bfe626077` | Open | — |
 | `VoiceKeepAliveService.kt` | `0f058cd9e9f9` | Open | — |
 | `adapter/BotPartsUi.kt` | `1a6c61b19c2d` | Open | — |
-| `adapter/ChannelAdapter.kt` | `18f9f05a3708` | Open | — |
+| `adapter/ChannelAdapter.kt` | `18f9f05a3708` | Partial | `mob_actions`, `mob_main` and `t_move` · grouped tree, pin and mention badges, sorting, mute control and visual selection. Verify voice rows separately. |
 | `adapter/ForumAdapter.kt` | `1e345f3be7e2` | Open | — |
 | `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Open | — |
 | `adapter/MemberAdapter.kt` | `08772c30ec2a` | Open | — |
@@ -125,9 +125,9 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/AppUpdateController.kt` | `a8a1c4b16646` | Open | — |
 | `main/CalendarController.kt` | `8b1f674c373e` | Open | — |
 | `main/CallRingController.kt` | `d4fb495c08bd` | Open | — |
-| `main/ChannelActions.kt` | `3f0886081f6b` | Partial | `mob_actions`, `mob_main` and `mob_group` · channel and DM commands, notifications and group candidates. No invitations or destructive requests sent |
+| `main/ChannelActions.kt` | `3f0886081f6b` | Partial | `mob_actions`, `mob_group` and `mob_main` · channel and DM commands, group candidates, separate personal and member notification pickers. Compare admin actions by permission. |
 | `main/ChannelManager.kt` | `9bf5cd49bde3` | Open | — |
-| `main/ChannelPick.kt` | `8b4840b8cc03` | Open | — |
+| `main/ChannelPick.kt` | `8b4840b8cc03` | Partial | `mob_actions` and `mob_main` · long press, multi-row selection, highlighted rows, ticks and dismissal. Verify TalkBack separately. |
 | `main/ChannelTypeUi.kt` | `e1681e397676` | Open | — |
 | `main/ChatHost.kt` | `47fd3b863011` | Open | — |
 | `main/ComposerTransforms.kt` | `ac5c7c836dee` | Partial | `mob_actions` · quote with existing draft, t_menus. Check rich text and attachment combinations |
@@ -138,7 +138,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/FocusBar.kt` | `764fda28b0ef` | Partial | `mob_main` and `mob_settings` · editing, order and pinned tabs |
 | `main/FocusCards.kt` | `59f16bbf0955` | Open | — |
 | `main/ForumController.kt` | `fb603354eba4` | Open | — |
-| `main/ForumSelection.kt` | `c2ca5df4e88e` | Open | — |
+| `main/ForumSelection.kt` | `c2ca5df4e88e` | Partial | `mob_move` · bulk move and deletion with permission checks and acknowledgments. Forum UI still needs separate verification. |
 | `main/MembersSheet.kt` | `5c0fdb83accf` | Open | — |
 | `main/MentionAutocomplete.kt` | `bd179baa19d2` | Partial | `mob_match.people` and `draw_autocomplete` · include offline channel members. Tested a fixture member with different login and display names. Other fields and accessibility need review |
 | `main/MentionMatcher.kt` | `dd466fe5e686` | Partial | `mob_match`, `t_compose` · caret boundaries, roles, commands, channels and custom emoji. Full roster needs checking. |
@@ -146,7 +146,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/MessageActions.kt` | `d72edfe077ae` | Partial | `mob_actions` and `mob_main` · Original and Focus long press, ownership, selection, copy, reply, quote and delete confirmation. No delete sent |
 | `main/MessageWindow.kt` | `54e36ae4d1e7` | Open | — |
 | `main/ModerationController.kt` | `2abf23811299` | Open | — |
-| `main/MovePicker.kt` | `cb6c27407d6b` | Open | — |
+| `main/MovePicker.kt` | `cb6c27407d6b` | Partial | `mob_move` and `mob_main` · nested destinations, disabled current channel, filtering, fold state and recent roots. |
 | `main/OutboxController.kt` | `be399221d3e3` | Open | — |
 | `main/PollVotes.kt` | `a6ba3543f5e0` | Open | — |
 | `main/PromptQueue.kt` | `1ab526e41365` | Open | — |
@@ -242,7 +242,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `activity_video_viewer.xml` | `0d487375fe79` | Open | — |
 | `dialog_ad_consent.xml` | `a277c92969a8` | Open | — |
 | `item_category_header.xml` | `bfbee17f3692` | Open | — |
-| `item_channel.xml` | `d50aa6cf83c1` | Open | — |
+| `item_channel.xml` | `d50aa6cf83c1` | Partial | `draw_chan_row` · regular-density height, indentation, indicator, speaker, unread count and DM lock. |
 | `item_friend.xml` | `d54fb3a6b180` | Open | — |
 | `item_inline_player.xml` | `da4b49763c66` | Open | — |
 | `item_member.xml` | `e8785652f90f` | Open | — |
@@ -282,7 +282,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/BurnTimer.kt` | `769c3f32cbdc` | Open | — |
 | `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
 | `rules/Captcha.kt` | `96f1e844090e` | Open | — |
-| `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `core` · t_menus checks muted, mentions and explicit override |
+| `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `t_menus` · received channel defaults, preference precedence, explicit personal override and admin-only payload for regular channels. |
 | `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Partial | `delivery.Watch`, `core.check_delivery`, `t_delivery` · channel, visibility, traffic, retry and call guards |
 | `rules/ChannelLayout.kt` | `e63489a6b935` | Open | — |
 | `rules/ChannelMerge.kt` | `48332d4a7334` | Open | — |
@@ -307,7 +307,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/MentionRank.kt` | `2cd014193176` | Partial | `mob_match.rank`, `t_compose` · exact, prefix, boundary, substring and display vs login. |
 | `rules/MentionsInbox.kt` | `89cab6d22e91` | Partial | `mob_search`, `t_search` · ID limit, merge, receipts, clear, reply and personal mention boundaries, legacy fallback. Check migration and muted channel changes |
 | `rules/MessageContent.kt` | `aaed731172cf` | Partial | `mob_compose.preview`, `t_compose` · spoilers, files, photos and protected file labels. |
-| `rules/MoveTree.kt` | `f473970c014f` | Open | — |
+| `rules/MoveTree.kt` | `f473970c014f` | Partial | `mob_actions` and `t_move` · category and subtag visibility, order, search and collapse. |
 | `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `core.tagged`, `ping` and `rping` · avoid partial names and email addresses, match roles and names case-insensitively. Push classification remains open |
 | `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
 | `rules/Presence.kt` | `aee9980177f5` | Partial | `mob_compose.presence`, `t_compose` · offline, invisible and active colors. |

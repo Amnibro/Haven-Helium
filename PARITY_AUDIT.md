@@ -38,6 +38,14 @@ The drawer's channel dialog showed Join, Create and the encryption option. Empty
 
 Remaining differences include search result typography, video thumbnails, tag links, accessibility and drawer positioning after a width change.
 
+## Message selection and channel menus, December 21
+
+Compared the original Android app with Helium on the same isolated general channel at 1080 × 2400 and 2208 × 1768. Long press brought up the same ordered message actions. Move opened a category tree with a disabled current channel, search, collapse controls and a separate thread destination picker. Selecting two rows, filtering for a nested channel and backing out retained the selection. Helium adds Copy to the selection bar.
+
+The speaker previously switched mute immediately. It now opens the original notification choices. The administrator can open the separate three-level member default menu. Back returns to the drawer. The active choice, pin indicator, private lock, nested indentation, status text and badges use channel and account state.
+
+The offline tests in `t_move` exercise permission, destination and account checks, filtered hierarchy, limits, request payloads, rejection and confirmation. `t_menus` covers member defaults, mute expiry and personal choices. The emulator exercised navigation and cancellation. No destination, deletion or server default change was confirmed. Actual permission changes, offline reconciliation and separate topic-list behavior still need coverage.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

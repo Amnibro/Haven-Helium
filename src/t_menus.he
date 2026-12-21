@@ -6,6 +6,7 @@ use mob_look
 use core
 use prefs
 use os
+use json
 check(ok bool, name const byte[:]):
 	if !ok: print("FAIL ",name); exit(1)
 equal(a const int[:], b const int[:]) bool:
@@ -191,3 +192,28 @@ main():
 	core::alert(s,0,m,false)
 	check(s.cues.len == 1 && s.alerts.len == 3,"channel override")
 	print("PASS notification defaults and channel overrides")
+	v ~= core::Srv{base:str("https://notice.invalid"),uid:77}; v.lists.push(str("")); v.lists.push(str(""))
+	d json::Doc ~= json::Doc{}; n,e := json::parse("{\"code\":\"room\",\"default_notify\":\"muted\",\"is_nsfw\":1}",d)
+	v.chans.push(core::chan_of(d,n))
+	check(v.chans[0].deflevel == 2 && v.chans[0].mature,"member default and channel flag")
+	prefs::load(v); prefs::DATA.clear()
+	core::alert(v,0,m,true)
+	check(v.alerts.len == 0 && core::notification(v,"room",true,2) == 0,"default mute exempts private messages")
+	check(actions::default_request(v,0,0).len == 0,"member permission")
+	v.is_admin = true
+	check(actions::default_request(v,0,2)[..] == "{\"code\":\"room\",\"mode\":\"muted\"}","member default request")
+	v.chans[0].dm = true
+	check(actions::default_request(v,0,1).len == 0,"no member default in DM")
+	v.chans[0].dm = false
+	check(actions::set_level(v,"room",1) && core::notification(v,"room",false,2) == 1,"mentions overrides muted")
+	core::alert(v,0,m,false); core::alert(v,0,m,true)
+	check(v.alerts.len == 3,"only mention delivered")
+	q json::Doc ~= json::Doc{}; r,er := json::parse("{\"all\":[\"room\",\"also\",\"bad\\nkey\"]}",q)
+	core::bootstrap_levels(v,q,r)
+	check(core::notification(v,"room",false,2) == 1 && core::notification(v,"also",false,2) == 0 && !prefs::has(v,"mentions_only.bad"),"bootstrap retains local mention choice")
+	v.lists[0] = str("room\n")
+	prefs::set(v,"mute_until.room",str(time() as int+7200)[..])
+	check(core::notification(v,"room",false,2) == 3,"temporary mute")
+	prefs::set(v,"mute_until.room","1")
+	check(core::notification(v,"room",false,2) == 0,"mute expires without waiting for network")
+	print("PASS member defaults, personal levels, sync and expiry")

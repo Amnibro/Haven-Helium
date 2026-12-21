@@ -69,6 +69,7 @@ SERVER byte[>..] ~= []
 REV ~= -1
 SELECT int[>..] ~= []
 SELECTED byte[>..] ~= []
+SELUID ~= -1
 CHOSEN byte[>..] ~= []
 account(s core::Srv&):
 	INDEX_REV = -1; PEOPLE_REV = -1
@@ -130,12 +131,12 @@ quick_set(s core::Srv&, value const byte[:]):
 			raw.append(QUICK[i][..])
 		prefs::set(s,"qr_manual",raw[..])
 	SLOT = -1
-selecting(s core::Srv&) bool: SELECT.len > 0 && SELECTED[..] == s.cur[..] && SERVER[..] == s.base[..]
+selecting(s core::Srv&) bool: SELECT.len > 0 && SELUID == s.uid && SELECTED[..] == s.cur[..] && SERVER[..] == s.base[..]
 mark(s core::Srv&, id int):
-	if !selecting(s): SELECT.clear(); SELECTED = str(s.cur[..])
+	if !selecting(s): SELECT.clear(); SELECTED = str(s.cur[..]); SELUID = s.uid
 	for j SELECT.len:
 		if SELECT[j] == id: remove_at(SELECT,j); return
-	if id > 0: SELECT.push(id)
+	if id > 0 && SELECT.len < 200: SELECT.push(id)
 refresh(s core::Srv&, k int, xl bool):
 	if SERVER[..] != s.base[..] || QUICK.len == 0: account(s)
 	if LOADED == s.msgs[k].id && CHOSEN[..] == s.cur[..] && REV == s.rev: return
@@ -151,6 +152,67 @@ DMORDER int[>..] ~= []
 struct Section { name byte[>..] = [], rows int[>..] = [], all int[>..] = [] }
 SECTIONS Section[>..] ~= []
 CHILDREN Section[>..] ~= []
+struct Branch { k int = -1, depth int = 0, parent int = -1, section int = -1, label byte[>..] = [], key byte[>..] = [], subs bool = false, end int = 0 }
+struct Ranked { k int, pos int, name byte[>..] }
+TREE Branch[>..] ~= []
+order_rows(s core::Srv&, a int[>..]&):
+	if a.len < 2: return
+	list Ranked[>..] ~= []
+	for k a: list.push(Ranked{k,s.chans[k].pos,copy(s.chans[k].name)})
+	sort(list[..]) { a,b => a.pos < b.pos || (a.pos == b.pos && before(a.name[..],b.name[..])) }
+	for i list.len: a[i] = list[i].k
+recursive group_rows(s core::Srv&, rows const int[:], parent int, depth int, visited byte[>..]&):
+	if rows.len == 0 || depth > 27: return
+	groups Section[>..] ~= []; groups.push(Section{})
+	cat ~= dictionary<const byte[:],int>{}
+	for k rows:
+		if visited[k] != 0: continue
+		label := trim(s.chans[k].cat[..]); tag ~= 0
+		if label.len > 0 && vfmt::lower(label)[..] != "null":
+			tag = cat.get(label,-1)
+			if tag < 0: tag = groups.len; cat.insert(label,tag); groups.push(Section{name:str(label)})
+		groups[tag].rows.push(k)
+	for j groups.len:
+		section ~= -1
+		if j > 0:
+			section = TREE.len
+			key := if parent < 0 { copy(groups[j].name) } else { str(TREE[parent].key,"/",groups[j].name) }
+			TREE.push(Branch{depth:depth,parent:parent,label:copy(groups[j].name),key:key})
+		for k groups[j].rows:
+			if visited[k] != 0: continue
+			visited[k] = 1; idx := TREE.len
+			TREE.push(Branch{k:k,depth:depth+(if depth > 0 && j > 0 { 1 } else { 0 }),parent:parent,section:section,label:copy(s.chans[k].name),key:copy(s.chans[k].code)})
+			group_rows(s,CHILDREN[k].rows[..],idx,depth+1,visited)
+			TREE[idx].subs = TREE.len > idx+1; TREE[idx].end = TREE.len
+		if section >= 0: TREE[section].end = TREE.len
+tree(s core::Srv&):
+	TREE.clear()
+	flat int[>..] ~= []; visited byte[>..] ~= []; visited.resize(s.chans.len,0)
+	for i SECTIONS.len:
+		order_rows(s,SECTIONS[i].rows)
+		for k SECTIONS[i].rows: flat.push(k)
+	for i CHILDREN.len: order_rows(s,CHILDREN[i].rows)
+	group_rows(s,flat[..],-1,0,visited)
+flip(closed byte[>..]&, key const byte[:]):
+	v := str("|",key,"|"); at := find(closed[..],v[..])
+	if at < 0: closed.append(v[..])
+	else: next := str(closed[0..at],closed[at+v.len..closed.len]); closed = next
+visible_tree(raw const byte[:], closed const byte[:], show byte[>..]&):
+	show.clear(); show.resize(TREE.len,0); q := vfmt::lower(trim(raw))
+	i ~= 0
+	while i < TREE.len:
+		let r .= TREE[i]
+		if q.len == 0 && find(closed,str("|",r.key,"|")[..]) >= 0:
+			show[i] = 1
+			if r.section >= 0: show[r.section] = 1
+			i = max(r.end,i+1); continue
+		if r.k >= 0 && (q.len == 0 || find(vfmt::lower(r.label[..])[..],q[..]) >= 0):
+			cur ~= i
+			while cur >= 0 && show[cur] == 0:
+				show[cur] = 1
+				if TREE[cur].section >= 0: show[TREE[cur].section] = 1
+				cur = TREE[cur].parent
+		i += 1
 INDEX_REV ~= -1
 INDEX_SIZE ~= 0
 PEOPLE_REV ~= -1
@@ -174,13 +236,13 @@ directory(s core::Srv&):
 				k = SECTIONS.len; cats.insert(ch.cat[..],k)
 				SECTIONS.push(Section{name:str(ch.cat[..])})
 		SECTIONS[k].all.push(i)
-		if ch.parent == 0:
-			SECTIONS[k].rows.push(i)
-			parents.insert(ch.id,i)
+		if ch.parent == 0: SECTIONS[k].rows.push(i)
+		if ch.id > 0: parents.insert(ch.id,i)
 	for i s.chans.len:
 		if s.chans[i].parent <= 0 || s.chans[i].dm: continue
 		p := parents.get(s.chans[i].parent,-1)
 		if p >= 0: CHILDREN[p].rows.push(i)
+	tree(s)
 people(s core::Srv&, query const byte[:]):
 	if PEOPLE_REV == s.rev && PEOPLE_SIZE == s.users.len && QUERY[..] == query && SERVER[..] == s.base[..]: return
 	PEOPLE_REV = s.rev; PEOPLE_SIZE = s.users.len; QUERY = str(query)
@@ -257,10 +319,29 @@ channel(s core::Srv&, k int):
 	if manage: CHANNELS.push(21); CHANNELS.push(15); CHANNELS.push(25)
 	if admin && prefs::get(s,"mob.admin","0")[..] == "1":
 		for i [10,11,12,13,14,16,17]: CHANNELS.push(i)
-timeout_key(code const byte[:]) byte[>..]: str("mute_until.",code)
-mute(s core::Srv&, code const byte[:], on bool, hours int):
-	if core::coded(s,0,code) != on: core::codeflip(s,0,code)
-	prefs::set(s,timeout_key(code)[..],str(if on && hours > 0 { time() as int + hours*3600 } else { 0 })[..])
+set_level(s core::Srv&, code const byte[:], j int) bool:
+	if j < 0 || j > 5 || code.len == 0 || core::find_chan(s,code) < 0: return false
+	hours := [0,0,1,8,24,0]; seconds := hours[j]*3600
+	b ~= prefs::Batch{}
+	prefs::put(b,core::chosen(code)[..],if j == 1 { "1" } else { "0" })
+	prefs::put(b,core::deadline(code)[..],str(if seconds > 0 { time() as int+seconds } else { 0 })[..])
+	prefs::commit(s,b)
+	if core::coded(s,0,code) != (j > 1): core::codeflip(s,0,code) else: core::notify_pref(s,code,j > 1)
+	s.rev += 1
+	true
+default_request(s core::Srv&, k int, j int) byte[>..]:
+	if k < 0 || k >= s.chans.len || j < 0 || j > 2 || !s.is_admin || s.chans[k].dm: return str("")
+	modes := ["all","mentions","muted"]
+	str("{\"code\":",core::jq(s.chans[k].code[..]),",\"mode\":\"",modes[j],"\"}")
+level_text(j int) const byte[:]: if j == 1 { "Mentions Only" } else if j >= 2 { "Muted" } else { "All Messages" }
+level_name(s core::Srv&, k int) byte[>..]:
+	code := copy(s.chans[k].code)
+	j := core::notification(s,code[..],s.chans[k].dm,s.chans[k].deflevel,true)
+	if j < 2: return str(if j == 0 { "All messages" } else { "Mentions only" })
+	if j == 2: return str("Muted until you turn it off")
+	at,ok := parse_int(prefs::get(s,core::deadline(code[..])[..],"0")[..])
+	mins := max(1,(at-time() as int)/60)
+	str("Muted for ",if mins >= 60 { str(mins/60,"h") } else { str("") },if mins >= 60 && mins%60 != 0 { " " } else { "" },if mins%60 != 0 { str(mins%60,"m") } else { str("") })
 NEXT real ~= 0.0
 expire(s core::Srv&):
 	if clock() < NEXT: return
@@ -269,8 +350,8 @@ expire(s core::Srv&):
 	raw := copy(s.lists[0])
 	for cur split(raw[..],'\n'):
 		if cur.len == 0: continue
-		at,ok := parse_int(prefs::get(s,timeout_key(cur)[..],"0")[..])
-		if ok && at > 0 && at <= time() as int: mute(s,cur,false,0)
+		at,ok := parse_int(prefs::get(s,core::deadline(cur)[..],"0")[..])
+		if ok && at > 0 && at <= time() as int: set_level(s,cur,0)
 marked(id int) bool:
 	for i SELECT.len:
 		if SELECT[i] == id: return true
@@ -278,7 +359,7 @@ marked(id int) bool:
 selection(s core::Srv&) byte[>..]:
 	b byte[>..] ~= []
 	for i s.msgs.len:
-		if !marked(s.msgs[i].id): continue
+		if !marked(s.msgs[i].id) || core::blocked_user(s,s.msgs[i].uid) || s.msgs[i].burned: continue
 		if b.len > 0: b.push('\n')
 		b.append(s.msgs[i].text[..])
 	b

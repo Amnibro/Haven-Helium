@@ -1,0 +1,49 @@
+into t_move.he
+lang he
+use std, net.sio
+```he
+use core
+use mob_move
+use mob_actions
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+channel(s core::Srv&, id int, name const byte[:], cat const byte[:], parent int = 0, pos int = 0):
+	s.chans.push(core::Chan{id:id,name:str(name),code:str(name),cat:str(cat),parent:parent,pos:pos})
+show(s core::Srv&, q const byte[:]) byte[>..]:
+	transfer::P.len = q.len
+	for j q.len: transfer::P.query[j] = q[j]
+	transfer::update(s,transfer::P); value ~= str("")
+	for j transfer::P.shown.len:
+		if transfer::P.shown[j] == 0: continue
+		if value.len > 0: value.push('|')
+		value.append(actions::TREE[j].label[..])
+	value
+main():
+	s ~= core::Srv{uid:77,cur:str("help")}; s.st = core::S_LIVE; s.ss.push(net::Sio{st:3,poll:true})
+	channel(s,2,"alpha","",1); channel(s,1,"games",""); channel(s,4,"delta","TOPICS",1,2); channel(s,3,"gamma","TOPICS",1,1)
+	channel(s,5,"news","INFO",0,1); channel(s,7,"help","INFO",0,2); s.chans.push(core::Chan{code:str("private"),dm:true})
+	s.msgs.push(core::Msg{id:7,text:str("first")}); s.msgs.push(core::Msg{id:9,text:str("other")})
+	actions::account(s)
+	check(transfer::begin(s,7).len > 0,"permission required")
+	s.is_admin = true
+	check(transfer::begin(s,7).len == 0 && transfer::P.topics.len == 1 && transfer::P.topics[0].id == 9,"recent thread targets skip the selected root")
+	check(show(s,"")[..] == "games|alpha|TOPICS|gamma|delta|INFO|news|help","channel order and no private conversations")
+	check(actions::TREE[0].subs && !actions::TREE[1].subs && actions::TREE[3].depth == 2 && actions::TREE[1].depth == 1,"tree depth and branch indication")
+	transfer::toggle(transfer::P,"games")
+	check(show(s,"")[..] == "games|INFO|news|help","collapsed parent hides its subtag")
+	check(show(s,"DEL")[..] == "games|TOPICS|delta","child hits preserve parents and tags despite collapse")
+	check(show(s,"new")[..] == "INFO|news" && show(s,"zzz").len == 0,"suppress empty categories")
+	check(transfer::submit(s,transfer::P,"help",0).len > 0 && transfer::submit(s,transfer::P,"private",0).len > 0 && s.ss[0].outq.len == 0,"current and DM targets cannot send")
+	s.uid = 9; check(transfer::submit(s,transfer::P,"games",0).len > 0,"account switch invalidates the picker"); s.uid = 77
+	actions::mark(s,9); actions::mark(s,7)
+	check(transfer::begin(s,0).len == 0 && transfer::P.ids.len == 2,"multiple selection")
+	check(transfer::submit(s,transfer::P,"games",0).len == 0 && find(s.ss[0].outq[..],"\"move-messages\",{\"messageIds\":[7,9],\"fromChannel\":\"help\",\"toChannel\":\"games\"}") >= 0,"move payload and sorted IDs")
+	s.ss[0].ackid.push(transfer::P.request); s.ss[0].ackd.push(str("[{\"error\":\"Denied\"}]"))
+	check(transfer::poll(s,transfer::P)[..] == "Denied" && actions::SELECT.len == 2,"rejection keeps selection")
+	check(transfer::begin(s,0,true).len == 0 && transfer::submit(s,transfer::P,"",0).len == 0 && find(s.ss[0].outq[..],"\"delete-messages\"") >= 0,"confirmed bulk request")
+	s.ss[0].ackid.push(transfer::P.request); s.ss[0].ackd.push(str("[{\"success\":true,\"deleted\":2,\"skipped\":0}]"))
+	check(transfer::poll(s,transfer::P)[..] == "Deleted 2, skipped 0" && actions::SELECT.len == 0,"acknowledged selection clears")
+	for i 201: actions::mark(s,i+1)
+	check(actions::SELECT.len == 200,"server selection limit")
+```

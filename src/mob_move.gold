@@ -1,0 +1,102 @@
+into mob_move.he
+lang he
+namespace transfer
+use std, json, net.sio
+```he
+use core
+use mob_actions
+use mob_entry
+use vfmt
+struct Target { id int = 0, text byte[>..] = [], lines int[>..] = [] }
+struct Picker { width f32 = 0.0, fonts int = -1, owner byte[>..] = [], ids int[>..] = [], topics Target[>..] = [], mode int = 0, root int = 0, forum bool = false, multi bool = false, query byte[127] = [0;127], len int = 0, closed byte[>..] = [], shown byte[>..] = [], scroll int = 0, stamp int = -1, last byte[>..] = [], request int = -1, expiry real = 0.0, name byte[>..] = [] }
+P ~= Picker{}
+rights(s core::Srv&) bool, bool:
+	if s.is_admin: return true,true
+	d json::Doc ~= json::Doc{}; n,e := json::parse(s.info[..],d)
+	if n < 0: return false,false
+	return core::grants(d,n,"move_messages"),core::grants(d,n,"delete_message")
+valid(s core::Srv&, p Picker&) bool: p.ids.len > 0 && p.owner[..] == core::destination(s)[..]
+roots(s core::Srv&, p Picker&):
+	i ~= s.msgs.len
+	while i > 0 && p.topics.len < 27:
+		i -= 1; let m .= s.msgs[i]
+		if m.id <= 0 || m.id == p.ids[0] || m.burned || core::blocked_user(s,m.uid): continue
+		d json::Doc ~= json::Doc{}; n,e := json::parse(m.js[..],d)
+		if n >= 0 && (actions::flag(d,n,"system") || actions::flag(d,n,"is_system") || core::gi(d,n,"thread_id") > 0): continue
+		text := if m.sensitive { str("NSFW content hidden") } else { str(m.text[0..entry::prefix(m.text[..],77)]) }
+		for j text.len: if text[j] == '\n': text[j] = ' '
+		p.topics.push(Target{id:m.id,text:str(m.user,": ",text)})
+allowed(s core::Srv&, p Picker&, k int) bool: k >= 0 && k < s.chans.len && !s.chans[k].dm && s.chans[k].code[..] != s.cur[..] && (!p.forum || s.chans[k].forum)
+begin(s core::Srv&, single int, erase bool = false) byte[:]:
+	if P.request >= 0 && valid(s,P): return "Waiting for the server…"
+	k := core::find_chan(s,s.cur[..]); mv,del := rights(s)
+	if k < 0 || s.chans[k].dm || s.chans[k].enc || (if erase { !del } else { !mv }): return "Permission unavailable"
+	P = Picker{owner:core::destination(s),mode:if erase { 3 } else { 0 },forum:single == 0 && s.chans[k].forum,multi:single == 0}
+	if single > 0:
+		z := core::find_msg(s,single)
+		if z < 0: return "Message unavailable"
+		P.ids.push(single)
+		d json::Doc ~= json::Doc{}; n,e := json::parse(s.msgs[z].js[..],d)
+		P.root = core::gi(d,n,"thread_id")
+		if P.root > 0: P.mode = 2; P.name = copy(s.chans[k].name); return ""
+		if !s.chans[k].forum: roots(s,P)
+	else:
+		if !actions::selecting(s): return "Select messages"
+		P.ids = copy(actions::SELECT); sort(P.ids[..]) { a,b => a < b }
+	if erase || P.topics.len > 0: return ""
+	for i s.chans.len: if allowed(s,P,i): return ""
+	"No other channels available"
+toggle(p Picker&, key const byte[:]):
+	actions::flip(p.closed,key)
+	p.stamp = -1
+update(s core::Srv&, p Picker&):
+	actions::directory(s)
+	if p.stamp == s.rev && p.shown.len == actions::TREE.len && p.last[..] == p.query[0..p.len]: return
+	if p.last[..] != p.query[0..p.len]: p.scroll = 0
+	p.last = str(p.query[0..p.len]); p.stamp = s.rev
+	raw := copy(p.last); fold := copy(p.closed); actions::visible_tree(raw[..],fold[..],p.shown)
+submit(s core::Srv&, p Picker&, dest const byte[:], topic int) byte[:]:
+	if !valid(s,p) || p.request >= 0 || p.ids.len > 200: return "Selection changed"
+	if s.st != core::S_LIVE || s.ss.len == 0: return "Reconnecting to server…"
+	k := core::find_chan(s,s.cur[..]); mv,del := rights(s)
+	if k < 0 || s.chans[k].dm || s.chans[k].enc || (if p.mode == 3 { !del } else { !mv }): return "Permission unavailable"
+	b ~= str("{\"messageIds\":[")
+	for i p.ids.len:
+		if p.ids[i] < 1 || core::find_msg(s,p.ids[i]) < 0: return "Selection changed"
+		if i > 0: b.push(',')
+		b.append(str(p.ids[i])[..])
+	b.push(']')
+	if p.mode == 0:
+		z := core::find_chan(s,dest)
+		if !allowed(s,p,z): return "Channel unavailable"
+		p.name = copy(s.chans[z].name); b.append(str(",\"fromChannel\":",core::jq(s.cur[..]),",\"toChannel\":",core::jq(dest))[..])
+	else if p.mode == 1:
+		if topic <= 0 || p.multi || topic == p.ids[0] || core::find_msg(s,topic) < 0: return "Message unavailable"
+		b.append(str(",\"code\":",core::jq(s.cur[..]),",\"rootId\":",topic)[..])
+	else if p.mode == 2:
+		if p.root <= 0 || p.multi: return "Thread unavailable"
+		b.append(str(",\"parentId\":",p.root)[..])
+	else if p.mode == 3 && p.multi: b.append(str(",\"code\":",core::jq(s.cur[..]))[..])
+	else: return "Selection changed"
+	b.push('}')
+	p.request = net::sio_call(s.ss[0],["move-messages","move-messages-to-thread","move-messages-out-of-thread","delete-messages"][p.mode],b[..])
+	p.expiry = clock()+15.0
+	if p.request < 0 { "Could not send the request" } else { "" }
+poll(s core::Srv&, p Picker&) byte[>..]:
+	if p.request < 0: return str("")
+	if !valid(s,p): p.request = -1; return str("")
+	if s.st != core::S_LIVE || s.ss.len == 0 || clock() >= p.expiry: p.request = -1; return str("No response. Check the channel before retrying.")
+	b byte[>..] ~= []
+	if !net::sio_ack(s.ss[0],p.request,b): return str("")
+	p.request = -1
+	d json::Doc ~= json::Doc{}; r,e := json::parse(b[..],d)
+	n := if r >= 0 && json::kind(d,r) == json::K_ARR { json::element(d,r,0) } else { r }
+	err := core::gs(d,n,"error")
+	if err.len > 0: return err
+	if !core::gb(d,n,"success"): return str("No confirmation. Check the channel.")
+	if p.multi && actions::selecting(s): actions::SELECT.clear()
+	if p.mode == 3: return str("Deleted ",core::gi(d,n,"deleted"),", skipped ",core::gi(d,n,"skipped"))
+	if p.mode == 1: return str("Moved into thread")
+	if p.multi: return str("Moved ",core::gi(d,n,"moved")," to #",p.name)
+	str("Moved to #",p.name)
+```
