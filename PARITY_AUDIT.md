@@ -30,6 +30,14 @@ Four fixture pins exposed the missing preview. Helium opened the pin, copied its
 
 The remaining comparisons include the AmniView grouping, profile links and gradients, nested moderator dialogs, translated text and accessibility sizes.
 
+## Search and the channel sheet, December 21
+
+The Android reference returned two messages for `hey` in general. The ARM64 build returned those same messages and changed the order with Oldest. The new full-screen search can use the current channel, all channels or loaded private messages. The mentions button opened both results across channels. The sender picker included the same four recent authors and two offline members on the narrow and expanded screens. Selecting a result returned to its message. The calendar inserted a date filter without requesting a time.
+
+The drawer's channel dialog showed Join, Create and the encryption option. Empty Join displayed the validation message. The offline `t_search` test covers channel request fields, missing encryption keys, tag suggestions, older servers, late replies, throttling, page retry, read receipts and private search without a socket write. No real member, channel or message was changed by these checks.
+
+Remaining differences include search result typography, video thumbnails, tag links, accessibility and drawer positioning after a width change.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

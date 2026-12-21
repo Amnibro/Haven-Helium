@@ -1,0 +1,94 @@
+namespace finder
+use text.case
+struct Entry { code byte[>..] = [], id int = 0 }
+struct Unseen { entries Entry[>..] = [], user int = -1, high int = 0, latest int = 0, dirty bool = false }
+struct Pager { text byte[>..] = [], label byte[>..] = [], scope byte[>..] = [], token int = 0, page int = 0, total int = 0, loaded int = 0, count int = 0, order int = 0, all bool = false, dm bool = false, fallback bool = false, waiting bool = false, failed bool = false, due real = 0.0, tags byte[>..][>..] = [], tagq int = -1, deadline real = 0.0, term byte[>..] = [], tag_error bool = false }
+CAP := 99
+label(n int) byte[>..]: if n >= CAP { str("99+") } else { str(n) }
+add(u Unseen&, code const byte[:], id int, merge bool = false):
+	if id <= 0 || trim(code).len == 0 || (merge && id <= u.high): return
+	for i u.entries.len: if u.entries[i].id == id: return
+	if merge && u.entries.len >= CAP && u.entries[0].id > id: return
+	u.entries.push(Entry{code:str(code),id:id})
+	if merge && u.entries.len > 1 && u.entries[u.entries.len-2].id > id: sort(u.entries[..]) { a,b => a.id < b.id }
+	if u.entries.len > CAP: remove_at(u.entries,0)
+	u.dirty = true
+seen(u Unseen&, code const byte[:], up int = 0):
+	i ~= u.entries.len
+	while i > 0:
+		i -= 1
+		if u.entries[i].code[..] == code && (up <= 0 || u.entries[i].id <= up): remove_at(u.entries,i); u.dirty = true
+clear(u Unseen&):
+	u.high = max(u.high,u.latest)
+	for i u.entries.len: u.high = max(u.high,u.entries[i].id)
+	u.entries.clear(); u.dirty = true
+encode(u Unseen&) byte[>..]:
+	o ~= str("")
+	for i u.entries.len:
+		if i > 0: o.push(',')
+		o.append(str(u.entries[i].code,":",u.entries[i].id)[..])
+	o
+decode(u Unseen&, raw const byte[:]):
+	u.entries.clear()
+	for row split(raw,','):
+		at ~= row.len
+		while at > 0 && row[at-1] != ':': at -= 1
+		if at <= 1 || at >= row.len: continue
+		id,ok := parse_int(row[at..row.len])
+		if ok: add(u,row[0..at-1],id)
+	u.dirty = false
+filter(i int) byte[:]: ["from","in","has","tag","before","after","during","pinned","mentions"][i]
+has(i int) byte[:]: ["image","file","link","video","audio"][i]
+order(i int) byte[:]: ["newest","oldest","relevant"][i]
+sortname(i int) byte[:]: ["Newest","Oldest","Relevant"][i]
+word(b byte) bool: b == '_' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
+locate(q const byte[:], needle const byte[:], exact bool) int:
+	i ~= 0
+	while i+needle.len <= q.len:
+		z := find(q[i..q.len],needle)
+		if z < 0: return -1
+		j := i+z; end := j+needle.len
+		if (j == 0 || !word(q[j-1])) && (if exact { end == q.len || !word(q[end]) } else { end < q.len && q[end] > 32 }): return j
+		i = j+1
+	-1
+scoped(raw const byte[:], code const byte[:], all bool) byte[>..]:
+	q := trim(raw)
+	if all || code.len == 0 || q.len == 0 || locate(text::lower(q)[..],"in:",false) >= 0: return str(q)
+	str(q," in:#",code)
+fallback(q const byte[:], name const byte[:]) byte[>..]:
+	o ~= str(""); me := trim(name)
+	if me.len == 0: return o
+	pos ~= 0
+	while pos < q.len:
+		k := locate(text::lower(q[pos..q.len])[..],"mentions:me",true)
+		if k < 0: break
+		o.append(q[pos..pos+k]); o.push('@'); o.append(me); pos += k+11
+	if pos > 0: o.append(q[pos..q.len])
+	o
+token(i int, raw const byte[:]) byte[>..]:
+	v := trim(raw)
+	if i == 7: return str("pinned:true")
+	if i < 0 || i > 7 || v.len == 0 || find(v,"\"") >= 0: return str("")
+	if i == 3: return if find(v," ") >= 0 { str("tag:\"",v,"\"") } else { str("tag:",v) }
+	for j v.len: if v[j] <= 32: return str("")
+	if i == 1: return str("in:#",v[if v[0] == '#' { 1 } else { 0 }..v.len])
+	if i == 2:
+		val := text::lower(v)
+		for j 5: if val[..] == has(j): return str("has:",val)
+		return str("")
+	if i >= 4:
+		if v.len != 10: return str("")
+		for j v.len: if (if j == 4 || j == 7 { v[j] != '-' } else { v[j] < '0' || v[j] > '9' }): return str("")
+	str(filter(i),":",v)
+more(p Pager&) bool: p.text.len > 0 && !p.dm && (p.page == 0 || (p.count > 0 && p.loaded < p.total))
+start(p Pager&, q const byte[:], old bool = false):
+	p.text = str(trim(q)); p.label.clear(); p.page = 0; p.total = 0; p.loaded = 0; p.count = 0; p.failed = false; p.waiting = false; p.fallback = old
+request(p Pager&, now real, retry bool = false) bool:
+	if p.waiting || !more(p) || (p.failed && !retry): return false
+	p.token += 1; p.failed = false; p.waiting = true; p.due = now+15.0; true
+accept(p Pager&, tok int, page int, total int, count int) bool:
+	if !p.waiting || (tok >= 0 && tok != p.token) || page != p.page+1: return false
+	p.waiting = false; p.failed = false; p.page = page; p.count = count; p.loaded += count; p.total = max(p.loaded,total); true
+fail(p Pager&, tok int) bool:
+	if !p.waiting || tok >= 0 && tok != p.token: return false
+	p.failed = true; p.waiting = false; true

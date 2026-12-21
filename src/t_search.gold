@@ -1,0 +1,64 @@
+into t_search.he
+lang he
+use std, json, net.sio
+```he
+use core
+use mob_match
+use mob_search
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+main():
+	u ~= finder::Unseen{}
+	finder::decode(u,"abc:10,bad,:5,abc:x,x:y:4,abc:10")
+	check(finder::encode(u)[..] == "abc:10,x:y:4","colon keys, invalid and duplicate IDs")
+	finder::seen(u,"abc",7); check(u.entries.len == 2,"an older receipt leaves newer mentions")
+	finder::seen(u,"abc"); check(finder::encode(u)[..] == "x:y:4","entering a channel marks it seen")
+	u.latest = 12; finder::clear(u); finder::add(u,"a",12,true); check(u.entries.len == 0 && u.high == 12,"cleared mentions cannot return on reconnect")
+	for i 108: finder::add(u,"a",120-i,true)
+	check(u.entries.len == 99 && u.entries[0].id == 22 && u.entries[98].id == 120 && finder::label(99)[..] == "99+","merge keeps newest 99 mentions")
+	check(finder::token(3,"red panda")[..] == "tag:\"red panda\"" && finder::token(1,"#test")[..] == "in:#test" && finder::token(2,"LINK")[..] == "has:link" && finder::token(4,"no")[..] == "" && finder::token(7,"")[..] == "pinned:true","filter token rules")
+	check(finder::scoped("  pin:old ","test",false)[..] == "pin:old in:#test" && finder::scoped("in:abc","test",false)[..] == "in:abc" && finder::scoped("abc","test",true)[..] == "abc","scope and explicit override")
+	check(finder::fallback("mentions:me in:#c1","bob")[..] == "@bob in:#c1" && finder::fallback("mentions:members","bob").len == 0,"old servers only replace whole-word mentions")
+	s ~= core::Srv{uid:7,cur:str("a")}; s.me = str("bob"); s.st = core::S_LIVE; s.ss.push(net::Sio{st:3,poll:true})
+	check(core::mentions(s,"hey @Bob look") && !core::mentions(s,"hey @bobby") && !core::mentions(s,"x@bob.com") && !core::mentions(s,"@@bob") && !core::mentions(s,"@everyone") && core::mentions(s,"@Bob!"),"personal mention boundaries")
+	d json::Doc ~= json::Doc{}; n,e := json::parse("[{\"code\":\"a\",\"name\":\"one\",\"unreadMentionIds\":[5]},{\"code\":\"b\",\"name\":\"two\",\"unreadMentionIds\":[11,9],\"latestMessageId\":12},{\"code\":\"dm\",\"is_dm\":1,\"unreadMentionIds\":[8]}]",d)
+	core::refresh_channels(s,d,n); check(finder::encode(s.unseen)[..] == "b:9,b:11","recover unseen IDs outside DMs and current chat")
+	core::on_event(s,"channel-read","[{\"channelCode\":\"b\",\"messageId\":10}]"); check(finder::encode(s.unseen)[..] == "b:11","partial channel receipt")
+	core::unseen_clear(s); core::refresh_channels(s,d,n); check(s.unseen.entries.len == 0,"cleared badge survives roster replay")
+	core::on_event(s,"new-message","[{\"channelCode\":\"b\",\"message\":{\"id\":17,\"user_id\":9,\"content\":\"okay\",\"replyContext\":{\"user_id\":7}}}]")
+	check(core::unseen_count(s,"b") == 1,"reply without explicit mention")
+	core::on_event(s,"channel-members","[{\"channelCode\":\"a\",\"members\":[{\"id\":91,\"username\":\"Quiet Dove\",\"loginName\":\"quiet\"}]}]")
+	core::on_event(s,"channel-members","[{\"channelCode\":\"b\",\"members\":[]}]")
+	menu ~= suggest::Menu{}
+	suggest::people(menu,"quiet",s)
+	check(menu.rows.len == 1 && menu.rows[0].value[..] == "@quiet ","channel members include offline names and reject stale rosters")
+	s.ss[0].outq.clear()
+	check(core::channel_submit(s,true," ",false) == "Enter a code" && core::channel_submit(s,false," ",false) == "Enter a name","channel field validation")
+	check(core::channel_submit(s,false,"sealed",true).len > 0 && s.ss[0].outq.len == 0,"no request until encryption is ready")
+	check(core::channel_submit(s,true," abcd ",true) == "" && find(s.ss[0].outq[..],"\"join-channel\",{\"code\":\"abcd\"}") >= 0,"join uses only the invitation code")
+	s.keys.on = true; s.ss[0].outq.clear()
+	check(core::channel_submit(s,false,"te\"st",true) == "" && find(s.ss[0].outq[..],"\"create-channel\",{\"name\":\"te\\\"st\",\"isPrivate\":false,\"isForum\":false,\"encrypted\":true}") >= 0,"encrypted create serializes the original fields")
+	s.keys.on = false; s.ss[0].outq.clear()
+	check(core::channel_submit(s,false,"plain",false) == "" && find(s.ss[0].outq[..],"encrypted") < 0,"plain creates omit encryption")
+	core::search_open(s); core::search(s,"hey"); tok := s.pager.token
+	check(s.pager.waiting && s.pager.text[..] == "hey in:#a","search currently selected channel")
+	core::search(s,"news"); core::on_event(s,"search-results",str("[{\"token\":",tok,",\"results\":[]}]")[..])
+	check(s.pager.waiting,"ignore stale results")
+	core::on_event(s,"search-results","[{\"page\":1,\"total\":2,\"filters\":{\"in\":\"a\"},\"results\":[{\"id\":8,\"content\":\"news\"}]}]")
+	check(s.hits.len == 1 && s.pager.label[..] == "in:#one" && finder::more(s.pager),"result channel label and pagination")
+	core::search_page(s); core::on_event(s,"search-throttled","[{}]"); check(s.pager.failed && !s.pager.waiting,"search throttled")
+	core::search_page(s,true); core::on_event(s,"search-results","[{\"page\":2,\"total\":2,\"results\":[{\"id\":9}]}]")
+	check(s.hits.len == 2 && !finder::more(s.pager) && s.hits[0].id == 8,"retry appends exactly once")
+	core::search_open(s,true); core::search(s,"mentions:me"); core::on_event(s,"search-results","[{\"results\":[]}]")
+	check(s.pager.text[..] == "@bob" && s.pager.waiting,"automatic fallback on old server")
+	core::on_event(s,"search-results","[{\"results\":[{\"id\":9,\"user_id\":7,\"content\":\"@bob\"},{\"id\":10,\"user_id\":8,\"content\":\"@bobby\"},{\"id\":11,\"user_id\":8,\"content\":\"@bob!\",\"channel_code\":\"b\"}]}]")
+	check(s.hits.len == 1 && s.hits[0].id == 11 && s.hits[0].chan[..] == "b","fallback excludes own and partial username matches")
+	core::search_tags(s,"land"); check(find(s.ss[0].outq[..],"search-upload-tags") >= 0,"tag prefix query")
+	s.ss[0].ackid.push(s.pager.tagq); s.ss[0].ackd.push(str("[{\"tags\":[{\"name\":\"landscape\"},\"land\"]}]")); core::search_pump(s)
+	check(s.pager.tags.len == 2 && s.pager.tags[0][..] == "landscape","tag suggestions")
+	check(core::jump_to(s,"b",11) && s.cur[..] == "b" && s.jump == 11 && s.hunt,"jump opens correct channel before requesting context")
+	s.cur = str("dm"); s.msgs.push(core::Msg{id:2,text:str("hey LOCAL")}); s.msgs.push(core::Msg{id:3,text:str("🔒 local")})
+	core::search_open(s); sent := s.ss[0].outq.len; core::search(s,"local")
+	check(s.hits.len == 1 && s.hits[0].id == 2 && sent == s.ss[0].outq.len,"private search stays on device and ignores encrypted placeholders")
+```

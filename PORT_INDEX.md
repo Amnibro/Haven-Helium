@@ -8,14 +8,14 @@ Reference `v9.4.2-alpha-mobile` at `310fdc5eb0cb60ee4fdb60145a33e06f9a9e0e1b`. C
 
 ## Protocol candidates
 
-A scan of direct Kotlin socket calls found 224 distinct literal event names. 12 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
+A scan of direct Kotlin socket calls found 224 distinct literal event names. 11 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
 
 | Source | Check against the server before porting |
 | --- | --- |
 | `SocketEventRouter.kt` | `connect_error`, `untrusted-server` |
 | `BirchView.kt` | `set-game-activity` |
 | `ArcadeView.kt` | `set-game-activity` |
-| `SocketManager.kt` | `e2e-key-sync`, `search-upload-tags`, `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
+| `SocketManager.kt` | `e2e-key-sync`, `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
 
 ## Android Kotlin
 
@@ -71,8 +71,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ReportBugActivity.kt` | `cbff902fee6c` | Open | — |
 | `ReportClient.kt` | `9c9645d96648` | Open | — |
 | `ReportEnvelope.kt` | `14e8778da7c2` | Open | — |
-| `SearchActivity.kt` | `bbe4d7592feb` | Open | — |
-| `SearchCache.kt` | `d53d25143324` | Open | — |
+| `SearchActivity.kt` | `bbe4d7592feb` | Partial | `lookup_page`, `core.search_response` · scopes, chips, sorting, paging, retry, jump and private search. Video stills, rich cards and tag links need review |
+| `SearchCache.kt` | `d53d25143324` | Partial | `core.search` and `lookup_source` · device-local DM filtering, recent authors and channel roster. Opening a new private search reads the currently loaded messages |
 | `ServerLinks.kt` | `0b2c78ea1c4f` | Open | — |
 | `ServerRegistry.kt` | `29328cf2e033` | Open | — |
 | `ServerSettingsActivity.kt` | `9a51b24d1172` | Open | — |
@@ -82,7 +82,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `SkipAnims.kt` | `fddfe1746763` | Open | — |
 | `SplashActivity.kt` | `e3ba5b32c87d` | Open | — |
 | `SvgGlideSupport.kt` | `acfa659ba773` | Open | — |
-| `TagSearch.kt` | `6012d9a4bd67` | Open | — |
+| `TagSearch.kt` | `6012d9a4bd67` | Partial | `mob_search` · filter tokens, scope and response tracking. Attachment tag editing remains separate |
 | `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · Haven palette compared in chat and picker, icon defaults in t_menus. Other effects need checks. |
 | `ThreadIndex.kt` | `f32533d3baf5` | Partial | `core`, `mob_threads` · per-account seen counts and followed threads, 120-row channel limit, no offline transcript cache |
 | `TimeFormat.kt` | `b326e4980053` | Open | — |
@@ -140,9 +140,9 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ForumController.kt` | `fb603354eba4` | Open | — |
 | `main/ForumSelection.kt` | `c2ca5df4e88e` | Open | — |
 | `main/MembersSheet.kt` | `5c0fdb83accf` | Open | — |
-| `main/MentionAutocomplete.kt` | `bd179baa19d2` | Partial | `mob_main.draw_autocomplete` · popup and continued editing on ARM64. Check other fields and accessibility. |
+| `main/MentionAutocomplete.kt` | `bd179baa19d2` | Partial | `mob_match.people` and `draw_autocomplete` · include offline channel members. Tested a fixture member with different login and display names. Other fields and accessibility need review |
 | `main/MentionMatcher.kt` | `dd466fe5e686` | Partial | `mob_match`, `t_compose` · caret boundaries, roles, commands, channels and custom emoji. Full roster needs checking. |
-| `main/MentionsButton.kt` | `f3d7f1abc9a5` | Open | — |
+| `main/MentionsButton.kt` | `f3d7f1abc9a5` | Partial | `core.unseen_init`, `draw_left_drawer` · restored badges and all-channel mentions query. Pulse and screen reader output need comparison |
 | `main/MessageActions.kt` | `d72edfe077ae` | Partial | `mob_actions` and `mob_main` · Original and Focus long press, ownership, selection, copy, reply, quote and delete confirmation. No delete sent |
 | `main/MessageWindow.kt` | `54e36ae4d1e7` | Open | — |
 | `main/ModerationController.kt` | `2abf23811299` | Open | — |
@@ -192,7 +192,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `push/WebPushCrypto.kt` | `db4ea57dee16` | Open | — |
 | `ui/AdminTools.kt` | `3a4aa6488e7b` | Open | — |
 | `ui/AvatarLink.kt` | `f8f9245503a9` | Open | — |
-| `ui/ChannelSheet.kt` | `e736a129cdcb` | Open | — |
+| `ui/ChannelSheet.kt` | `e736a129cdcb` | Partial | `channel_form`, `core.channel_submit` · name, invitation code, encryption check and both actions. Payload and key availability tested with in-memory transport |
 | `ui/ChatEditText.kt` | `485117ee5aa4` | Open | — |
 | `ui/ColorPickerView.kt` | `b36c41db8f90` | Open | — |
 | `ui/DialogTheme.kt` | `016551d59253` | Open | — |
@@ -212,7 +212,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/SheetFit.kt` | `d068d8445334` | Open | — |
 | `ui/StickerSheet.kt` | `63eb025fff23` | Open | — |
 | `ui/TableBlock.kt` | `3ea2827d5ade` | Open | — |
-| `ui/TagUi.kt` | `ae0a24845741` | Open | — |
+| `ui/TagUi.kt` | `ae0a24845741` | Partial | `lookup_picker` · filter dialogs, asynchronous suggestions, empty result and retry. Attachment tag editor remains separate |
 | `ui/TermsGate.kt` | `629bcf487581` | Open | — |
 | `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
 | `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Partial | `thread_index` · this channel, all channels, unread, following, read action and navigation |
@@ -236,7 +236,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `activity_image_viewer.xml` | `e22f3834ba71` | Open | — |
 | `activity_login.xml` | `86f8f43aab9a` | Open | — |
 | `activity_main.xml` | `e6f3a84a0a00` | Partial | `mob_main` · drawer footer, settings, Focus tiles, groups, official button and reply preview. Other panes need visual checks. |
-| `activity_search.xml` | `b16499fd3f49` | Open | — |
+| `activity_search.xml` | `b16499fd3f49` | Partial | `lookup_page` · ARM64 phone and unfolded views, IME, scope button, filter and sort bar. Text measurements differ |
 | `activity_settings.xml` | `136194ac0ee1` | Partial | `mob_settings` and `mob_main` · 74 row IDs and order checked by t_menus, narrow and wide views checked |
 | `activity_splash.xml` | `762c27f2e0f5` | Open | — |
 | `activity_video_viewer.xml` | `0d487375fe79` | Open | — |
@@ -248,10 +248,10 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `item_member.xml` | `e8785652f90f` | Open | — |
 | `item_message.xml` | `6f20d388fc32` | Partial | `mob_main` · compared GIF widths and heights on phone and expanded screens. Check rich and grouped cards. |
 | `item_pinned.xml` | `44970fc0ee99` | Partial | `thread_row` · author, date, rich text and unpin control |
-| `item_search_result.xml` | `34553030ada9` | Open | — |
+| `item_search_result.xml` | `34553030ada9` | Partial | `lookup_row` · sender, timestamp, channel, content and jump. Media and mention styling differ |
 | `item_thread_entry.xml` | `e2d384d9bfc4` | Partial | `thread_card` · reply count, unread marker, channel and context. The AmniView section headers still differ |
 | `item_voice_user.xml` | `697dfbbe5f46` | Open | — |
-| `sheet_channel.xml` | `4188c856f837` | Open | — |
+| `sheet_channel.xml` | `4188c856f837` | Partial | `channel_form` · compared both widths, reset after dismiss, checked validation. Expanded drawer behavior differs |
 | `sheet_pinned.xml` | `0c23061b4e60` | Partial | `pin_sheet` · content height and scrolling with no nine-row cap |
 | `sheet_thread.xml` | `821f98f752d8` | Partial | `thread_page` · bottom composer, root summary and replies checked at 1080 × 2400 and 2208 × 1768 |
 | `sheet_thread_list.xml` | `628d49b166ce` | Partial | `thread_index` · bottom sheet, tabs, loading and empty states |
@@ -305,7 +305,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/MarkdownTable.kt` | `2106764006de` | Open | — |
 | `rules/MediaLocation.kt` | `b26c62fe129c` | Open | — |
 | `rules/MentionRank.kt` | `2cd014193176` | Partial | `mob_match.rank`, `t_compose` · exact, prefix, boundary, substring and display vs login. |
-| `rules/MentionsInbox.kt` | `89cab6d22e91` | Open | — |
+| `rules/MentionsInbox.kt` | `89cab6d22e91` | Partial | `mob_search`, `t_search` · ID limit, merge, receipts, clear, reply and personal mention boundaries, legacy fallback. Check migration and muted channel changes |
 | `rules/MessageContent.kt` | `aaed731172cf` | Partial | `mob_compose.preview`, `t_compose` · spoilers, files, photos and protected file labels. |
 | `rules/MoveTree.kt` | `f473970c014f` | Open | — |
 | `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `core.tagged`, `ping` and `rping` · avoid partial names and email addresses, match roles and names case-insensitively. Push classification remains open |
@@ -326,7 +326,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/SignInErrors.kt` | `9317b1c3bf24` | Open | — |
 | `rules/StreamPick.kt` | `59732000a03f` | Open | — |
 | `rules/Subtext.kt` | `8a45f41a9744` | Open | — |
-| `rules/TagSearch.kt` | `06cc28b1a7c7` | Open | — |
+| `rules/TagSearch.kt` | `06cc28b1a7c7` | Partial | `mob_search`, `t_search` · scoped filters, date and tag tokens, paging, stale results and retry. Tag validation and attachment limits remain |
 | `rules/TermsText.kt` | `1ef946c71173` | Open | — |
 | `rules/ThreadFeed.kt` | `f5e871e2287d` | Partial | `mob_threads`, `t_threads` · sort, replacement, count deltas, read baselines, eligibility and request limit |
 | `rules/TimeCommand.kt` | `339d6d78a2e5` | Partial | `mob_share`, `t_share` · relative times, calendar values, style tokens, invalid dates and minute offsets. Check locale and DST transitions. |
