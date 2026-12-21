@@ -2,6 +2,12 @@
 
 This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Device behavior requires separate checks.
 
+## Rendering and motion, December 20
+
+The idle loop slows redraws while continuing to handle input and network updates. Calls, gestures and visible motion keep their active cadence. Visible GIFs play within a shared memory limit. Lite mode and reduced motion suppress playback. Changing servers releases the old media.
+
+The Android phone emulator used 24 CPU ticks over seven seconds on the connection screen, down from 485 in the same test. The foldable emulator displayed the channel and its animated attachment in both orientations. The phone sent synthetic camera video to the desktop on an isolated server. The test accounts lacked local encryption keys, so encrypted calls still need a separate test.
+
 ## Live call and plugin verification, December 20
 
 The Android 15 phone and foldable tests used disposable accounts on a private server. The phone exercised microphone permission denial and grant, camera, screen sharing and plugin controls. The foldable ran the final ARM64 debug package under translation. The Linux peer received 889 end-to-end encrypted audio packets and decoded 125 portrait camera frames at 480 × 640. Closing the call released the camera and ended the foreground service.

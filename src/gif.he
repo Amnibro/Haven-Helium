@@ -1,5 +1,31 @@
 namespace gif
 struct Frame { p int = 0, ms int = 0, disp int = 0, x int = 0, y int = 0, w int = 0, h int = 0, ok bool = false }
+struct Clip { pixels byte[>..] = [], keep byte[>..] = [], frame Frame = Frame{}, due real = 0.0, w int = 0, h int = 0, gn int = 0 }
+begin(c Clip&, data const byte[:], px const byte[:], now real):
+	w, h, gn := head(data)
+	if w * h > 1048576 || w * h * 4 != px.len || data.len > 8388608: return
+	none byte[>..] ~= []; other byte[>..] ~= []
+	f := next(data, 13 + gn * 3, w, h, gn, none, other, false)
+	if !f.ok || !next(data, f.p, w, h, gn, none, other, false).ok: return
+	c.w = w; c.h = h; c.gn = gn; c.frame = f; c.due = now + f.ms as real / 1000.0
+	c.pixels.append(px)
+advance(c Clip&, data const byte[:], now real) bool:
+	if !c.frame.ok || now < c.due: return false
+	prev := c.frame
+	if prev.disp == 2:
+		for y prev.h:
+			o := ((prev.y + y) * c.w + prev.x) * 4
+			for k prev.w * 4: c.pixels[o + k] = 0
+	else if prev.disp == 3:
+		if c.keep.len == c.pixels.len: c.pixels.clear(); c.pixels.append(c.keep[..])
+		else: for k c.pixels.len: c.pixels[k] = 0
+	f ~= next(data[..], prev.p, c.w, c.h, c.gn, c.pixels, c.keep)
+	if !f.ok:
+		for k c.pixels.len: c.pixels[k] = 0
+		f = next(data[..], 13 + c.gn * 3, c.w, c.h, c.gn, c.pixels, c.keep)
+	if !f.ok: c.frame = f; return false
+	c.frame = f; c.due = max(c.due + f.ms as real / 1000.0, now + 0.017)
+	true
 w2(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8)
 lzw(d const byte[:], mc int, want int, out byte[>..]&):
 	if mc < 2 || mc > 8: return
