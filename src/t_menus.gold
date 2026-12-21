@@ -1,0 +1,173 @@
+into t_menus.he
+lang he
+use std, os
+```he
+use mob_settings
+use mob_group
+use mob_data
+use mob_actions
+use mob_look
+use core
+use prefs
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+equal(a const int[:], b const int[:]) bool:
+	if a.len != b.len: return false
+	for j a.len:
+		if a[j] != b[j]: return false
+	true
+main():
+	server ~= core::Srv{uid:19,cur:str("music"),want:str("sessions-list")}
+	core::on_event(server,"sessions-list","[{\"sessions\":[{\"device\":\"Mobile\",\"current\":true}]}]")
+	check(server.gotn == 1 && server.sessgen == 1 && privacy::parse_list(server.got[..],58) && privacy::ROWS[0].current,"session event reaches panel and refreshes cache")
+	server.msgs.push(core::Msg{id:7,uid:8}); server.msgs.push(core::Msg{id:8,uid:9})
+	core::on_event(server,"message-burned","[{\"messageId\":7}]")
+	check(server.msgs[0].burned,"message burned routed")
+	core::on_event(server,"messages-moved","[{\"channelCode\":\"other\",\"messageIds\":[7]}]")
+	check(server.msgs.len == 2,"ignore other channel moves")
+	core::on_event(server,"messages-moved","[{\"channelCode\":\"music\",\"messageIds\":[7]}]")
+	check(server.msgs.len == 1 && server.msgs[0].id == 8,"drop moved messages from current channel")
+	core::on_event(server,"messages-purged","[{\"channelCode\":\"music\",\"userId\":9}]")
+	check(server.msgs.len == 0,"purge event routed")
+	print("PASS Socket.IO sessions, burns, channel moves and purge events")
+	settings::start()
+	expected := ["switch_lite_mode","btn_text_size","btn_msg_text_size","btn_accessibility","btn_theme","btn_effects","btn_accent_color","switch_braid_form","switch_skip_anims","layout_mode_sub","row_focus_bar","row_amni_gutter","switch_edge_preview","switch_dms_first","density_sub","icons_block","btn_language","btn_chat_background","switch_official_mode","switch_highlight_staff","btn_auto_scroll_mode","switch_hide_embeds","btn_embed_size","switch_hide_media","switch_previews_folded","switch_emote_words","btn_swipe_direction","btn_swipe_speed","btn_swipe_reply_mode","btn_amni_swipe","btn_quick_emoji","btn_double_tap_own","btn_custom_activity","btn_easybot","whats_new_version","btn_whats_new","info_36","btn_whats_new_show","btn_update_reminders","info_39","btn_notify_mode","btn_mute_notifications","btn_push_delivery","btn_push_diag","btn_change_name","btn_change_status","btn_change_bio","btn_change_avatar","btn_change_banner","btn_banner_color","btn_profile_theme","btn_profile_links","btn_name_color","switch_app_lock","btn_app_lock_after","btn_change_password","btn_totp","btn_key_status","btn_sessions","switch_hide_nsfw","switch_read_receipts","switch_channel_receipts","btn_delete_account","btn_purge_messages","btn_auto_delete","btn_export_data","btn_blocked_users","switch_ads","btn_developer","btn_donate","btn_report_bug","btn_debug_recording","admin_server_settings_btn","switch_admin"]
+	check(settings::ROWS.len >= expected.len,"row count")
+	for j expected.len:
+		check(settings::ROWS[j].tag[..] == expected[j],expected[j])
+		n := settings::count(j)
+		if n > 0:
+			selected := settings::selected(j)
+			check(selected >= 0 && selected < n,expected[j])
+			for k n: check(settings::label(j,k).len > 0,expected[j])
+	check(settings::decode_colors("[{\"choices\":[{\"id\":8,\"name\":\"Amber\"}],\"chosen\":null}]") && settings::count(52) == 0,"hide color with one role")
+	check(settings::decode_colors("[{\"choices\":[{\"id\":8,\"name\":\"Amber\"},{\"id\":9,\"name\":\"Sky\"}],\"chosen\":9}]") && settings::count(52) == 3,"name color roles")
+	check(settings::selected(52) == 2 && settings::label(52,2) == "Sky" && settings::label(52,0) == "Automatic (highest role)","chosen and automatic colors")
+	check(!settings::decode_colors("[{\"error\":\"not-held\"}]") && settings::selected(52) == 2,"failed color save preserves choice")
+	check(settings::color_payload(0)[..] == "{\"roleId\":null}" && settings::color_payload(1)[..] == "{\"roleId\":8}" && settings::color_payload(3).len == 0,"role color payload")
+	settings::start()
+	check(settings::count(52) == 0,"no previous server roles")
+	print("PASS role color choices, errors and account reset")
+	check(!privacy::available(63) && !privacy::begin(64,1),"no unverified destructive actions")
+	check(privacy::read("[{\"allowSelfPurge\":true,\"isGuest\":true,\"autoDeleteDays\":0}]",0) && !privacy::available(63),"guest controls hidden")
+	check(privacy::read("[{\"allowSelfPurge\":true,\"isGuest\":false,\"autoDeleteDays\":30}]",0) && settings::count(64) == privacy::DAYS.len && settings::selected(64) == 3,"read data controls")
+	settings::choose(64)
+	check(!privacy::begin(64,3) && privacy::begin(64,1) && privacy::STAGE == 1,"only prompt for changed choice")
+	privacy::SECRET[0] = 'x'; privacy::LEN = 1
+	check(settings::back() && privacy::STAGE == 0 && privacy::LEN == 0 && privacy::SECRET[0] == 0,"cancel clears confirmation")
+	check(privacy::payload(63,0,"").len == 0 && privacy::payload(64,2,"").len == 0 && privacy::payload(64,0,"")[..] == "{\"days\":0}","password policy")
+	check(privacy::payload(63,0,"x")[..] == "{\"password\":\"x\"}" && privacy::payload(63,2,"x")[..] == "{\"password\":\"x\",\"olderThanDays\":7}","once payload")
+	check(privacy::payload(64,3,"x")[..] == "{\"password\":\"x\",\"days\":30}" && privacy::payload(64,7,"x").len == 0,"repeat payload")
+	check(privacy::parse_list("[{\"sessions\":[{\"device\":\"Tablet\",\"current\":true,\"ip\":\"127.0.0.1\"}]}]",58) && privacy::ROWS.len == 1 && privacy::ROWS[0].current && privacy::STATUS.len > 0,"current session")
+	check(privacy::parse_list("[{\"users\":[{\"id\":9,\"username\":\"member\",\"displayName\":\"Member\"},{\"id\":0}]}]",66) && privacy::ROWS.len == 1 && privacy::ROWS[0].name[..] == "Member" && privacy::ROWS[0].subtitle[..] == "@member","blocked user labels")
+	settings::choose(58); privacy::PROMPT = true; privacy::SECRET[0] = 'x'; privacy::LEN = 1
+	check(settings::back() && settings::PICK == 58 && !privacy::PROMPT && privacy::LEN == 0 && privacy::SECRET[0] == 0,"cancel sign out without submitting")
+	check(settings::back() && privacy::ROWS.len == 0,"close clears account rows")
+	privacy::reset()
+	print("PASS data settings visibility, confirmation, cancel and payloads offline")
+	settings::choose(2)
+	check(settings::back() && settings::OPEN && settings::PICK < 0,"dismiss nested picker")
+	check(settings::back() && !settings::OPEN,"exit settings")
+	print("PASS ",expected.len," original settings rows in order and picker labels")
+	themes := ["haven","discord","midnightpurple","dracula","nord","holo","rgb","matrix","tron","halo","lotr","cyberpunk","bloodborne","darksouls","eldenring","minecraft","ffx","zelda","fallout","ice","abyss","crt","glassy_neon","glassy_neon_light","christmas","halloween","thanksgiving","scripture","chapel","gospel","daylight","cloudy","lemonade","strawberry","win95","amni","amni_haven","amni_crypt","amni_ai","amni_core","amni_explore","amni_calc","amni_light","amni_haven_light","amni_crypt_light","amni_ai_light","amni_core_light","amni_explore_light","amni_calc_light","braid","braid_light"]
+	list := settings::gallery_order()
+	j ~= 0; g ~= 0
+	for i list:
+		if i < 0: g += 1; check(i == -g,"group order"); continue
+		check(i < mob_look::preset_count() && mob_look::preset_key(i) == themes[j],themes[j])
+		check(settings::gallery_match(i,0) && settings::gallery_match(i,1) != settings::gallery_match(i,2),"light and dark")
+		if themes[j] == "christmas" || themes[j] == "rgb": check(settings::gallery_match(i,3),"animated")
+		j += 1
+	check(j == mob_look::preset_count() && j == themes.len && g == 7,"all themes listed")
+	print("PASS ",j," presets, 7 groups and 4 filters")
+	settings::tiles("",true)
+	check(equal(settings::TILES[..],[1,0,2,3]),"DM-first default")
+	settings::tiles("games,server,games,utilities,bots,friends,unknown",false)
+	check(equal(settings::TILES[..],[4,0,5,6,3]),"sanitized pinned bar")
+	check(!settings::tile_move(0,0) && !settings::tile_move(3,0) && !settings::tile_move(8,0),"pinned and capacity")
+	check(settings::tile_move(5,0) && settings::tile_move(8,0) && settings::tile_move(8,-1),"remove add and move")
+	check(equal(settings::TILES[..],[4,0,6,8,3]) && settings::landing(1) == 0,"off-bar landing")
+	print("PASS Focus defaults, order, pins, limit, edits and landing")
+	f ~= actions::Flags{}
+	check(equal(actions::choices(f)[..],[0,1,2,3,5]),"member")
+	f.mine = true; f.thread = true; f.pin = true; f.seen = true
+	check(equal(actions::choices(f)[..],[0,1,2,3,4,7,20,10,11,22]),"own message")
+	f.dm = true; f.pin = false; f.mine = false; f.mod = true; f.move = true
+	check(equal(actions::choices(f)[..],[0,1,2,3]),"DM")
+	f.ro = true
+	check(equal(actions::choices(f)[..],[0,1]),"read-only")
+	check(actions::link("https://haven.test///","abc",44)[..] == "https://haven.test/#abc/44","permalink")
+	check(actions::quote("line one\nline two","Amber","existing draft")[..] == "> line one\n> line two\n@Amber existing draft","quote preserves draft")
+	check(actions::dialog(9) && actions::dialog(20) && actions::dialog(19) && actions::dialog(7),"confirm destructive channel actions")
+	s ~= core::Srv{}
+	s.info = str("{\"isAdmin\":false,\"permissions\":[\"pin_message\"],\"globalPermissions\":[\"move_messages\"]}")
+	s.uid = 1; s.cur = str("test"); s.chans.push(core::Chan{js:str("{}"),code:str("test"),ro:true}); s.msgs.push(core::Msg{js:str("{}"),id:33,uid:9})
+	guest := actions::inspect(s,0)
+	check(guest.ro && !guest.mod && guest.pin && guest.move,"explicit permissions")
+	s.info = str("{\"isAdmin\":true}")
+	admin := actions::inspect(s,0)
+	check(!admin.ro && admin.mod && admin.pin && admin.move,"admin override")
+	s.info = str("{}"); s.chans[0].js = str("{\"canOverrideReadOnly\":true}")
+	override := actions::inspect(s,0)
+	check(!override.ro && !override.pin,"channel override")
+	print("PASS message ownership, channel permissions, confirmation policy, links and quotes")
+	s.chans.push(core::Chan{js:str("{\"is_group\":false}"),name:str("Zed"),code:str("zed"),dm:true})
+	s.chans.push(core::Chan{js:str("{}"),name:str("Alice"),code:str("alice"),dm:true})
+	actions::account(s)
+	prefs::DATA = str("preserve=value=with=equals\nsample=1\nsample=2\n")
+	batch ~= prefs::Batch{}
+	prefs::put(batch,"sample","3"); prefs::put(batch,"second","ok"); prefs::put(batch,"sample","4")
+	check(prefs::commit(s,batch) && !prefs::commit(s,batch),"skip identical preferences")
+	check(prefs::get(s,"preserve","")[..] == "value=with=equals" && prefs::get(s,"sample","")[..] == "4" && prefs::get(s,"second","")[..] == "ok","batch preserves unrelated keys and last value")
+	mob_look::load_pref(s)
+	check(mob_look::LOOK.icon_pack[..] == "emoji","default pack")
+	mob_look::set_theme("matrix"); check(mob_look::LOOK.icon_pack[..] == "line","theme icon fallback")
+	settings::apply(15,3); mob_look::set_theme("win95")
+	check(mob_look::LOOK.icon_pack[..] == "native","explicit pack overrides theme")
+	mob_look::save_pref(s); mob_look::load_pref(s)
+	check(mob_look::LOOK.icon_pack[..] == "native" && prefs::get(s,"preserve","")[..] == "value=with=equals","persist icons and unrelated values")
+	print("PASS batched preferences, theme defaults and explicit icons")
+	actions::record(s,"😮"); actions::record(s,"🔥"); actions::record(s,"🔥"); actions::quick_load(s)
+	check(actions::QUICK[0][..] == "🔥" && actions::QUICK[1][..] == "😮" && actions::QUICK.len == 8,"usage order")
+	actions::SLOT = 0; actions::quick_set(s,"💯"); actions::record(s,"🔥"); actions::quick_load(s)
+	check(actions::QUICK[0][..] == "💯","manual priority")
+	prefs::set(s,"qr_manual",""); actions::quick_load(s)
+	check(actions::QUICK[0][..] == "🔥","automatic reset")
+	print("PASS ranked quick reactions, manual priority and reset")
+	actions::A_TO_Z = true; actions::dm_order(s)
+	check(equal(actions::DMORDER[..],[2,1]),"sorted DMs")
+	actions::PINS = str(",zed,"); s.rev += 1; actions::dm_order(s)
+	check(equal(actions::DMORDER[..],[1,2]),"pinned DM first")
+	actions::channel(s,1)
+	check(equal(actions::CHANNELS[..],[1,24,20]),"pinned DM actions")
+	actions::channel(s,0)
+	check(equal(actions::CHANNELS[..],[1,2,3,6,7]),"member channel actions")
+	s.info = str("{\"isAdmin\":true}"); s.rev += 1; s.chans[0].unread = 1; actions::channel(s,0)
+	check(equal(actions::CHANNELS[..],[0,1,2,3,4,6,7,8,5,9,21,15,25]),"admin and unread channel actions")
+	check(group::name_length("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🎮") == 49 && group::name_length("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🎮b") == 52,"group name limit keeps emoji intact")
+	group::begin(s,"")
+	group::read("[{\"members\":[{\"id\":1,\"username\":\"me\"},{\"id\":2,\"username\":\"A\"},{\"id\":3,\"username\":\"B\"},{\"id\":4,\"username\":\"bot\",\"isBot\":true},{\"id\":3,\"username\":\"duplicate\"}]}]")
+	check(group::PEOPLE.len == 2,"exclude bots and self, deduplicate")
+	group::PEOPLE[0].picked = true
+	check(group::payload().len == 0,"two people required")
+	group::PEOPLE[1].picked = true
+	check(group::payload()[..] == "{\"userIds\":[2,3],\"name\":\"\"}","group creation payload")
+	s.chans[1].js = str("{\"group_members\":[{\"id\":3}],\"group_pending\":[{\"id\":4}]}"); group::begin(s,"zed")
+	group::add(2,"A"); group::add(3,"B"); group::add(4,"C")
+	check(group::PEOPLE.len == 1,"exclude current and pending group users")
+	group::PEOPLE[0].picked = true
+	check(group::payload()[..] == "{\"userIds\":[2],\"code\":\"zed\"}","invite payload")
+	print("PASS DM sort and pins, channel menus and group candidates")
+	prefs::DATA = str("global_notify_mode=muted\n")
+	s.me = str("self"); s.msgs[0].text = str("hello")
+	m := core::Msg{uid:7,text:str("hello")}
+	core::alert(s,0,m)
+	check(s.cues.len == 0 && s.alerts.len == 0,"muted")
+	prefs::DATA = str("global_notify_mode=mentions\n")
+	core::alert(s,0,m)
+	check(s.cues.len == 0 && s.alerts.len == 0,"mentions only")
+	prefs::DATA = str("global_notify_mode=muted\nmentions_only.test=0\n")
+	core::alert(s,0,m)
+	check(s.cues.len == 1 && s.alerts.len == 3,"channel override")
+	print("PASS notification defaults and channel overrides")
+```

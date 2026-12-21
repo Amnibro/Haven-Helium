@@ -1,0 +1,179 @@
+into mob_data.he
+lang he
+namespace privacy
+use std, json, net.sio, net.http
+```he
+use core
+use sec_vault
+DAYS int[6] ~= [0,1,7,30,90,365]
+CAN ~= false
+CHOICE ~= -1
+STAGE ~= 0
+OPT ~= -1
+SECRET byte[511] ~= [0;511]
+LEN ~= 0
+REQUEST ~= -1
+ACTION ~= 0
+WHEN real ~= 0.0
+OWNER ~= -1
+BASE byte[>..] ~= []
+NOTICE byte[>..] ~= []
+REV ~= 0
+clear():
+	for j SECRET.len: SECRET[j] = 0
+	LEN = 0; OPT = -1; STAGE = 0
+reset():
+	clear(); close_list(); CAN = false; CHOICE = -1; REQUEST = -1; ACTION = 0; WHEN = 0.0; OWNER = -1; BASE.clear(); NOTICE.clear(); REV += 1
+option(row int,k int) const byte[:]:
+	if row == 63:
+		v := ["All my messages","Older than 1 day","7 days","30 days","90 days","1 year"]
+		return v[k]
+	v := ["Off","1 day","7 days","30 days","90 days","1 year"]
+	v[k]
+available(row int) bool: CAN && (row == 63 || (row == 64 && CHOICE >= 0))
+read(b const byte[:], row int) bool:
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,b)
+	if r < 0: return false
+	if json::member(d,r,"error") >= 0:
+		if row > 0: NOTICE = core::gs(d,r,"error")
+		return false
+	if row > 0 && !core::gb(d,r,"success"): return false
+	if row == 63:
+		NOTICE = str("Deleted ",core::gi(d,r,"deleted")," messages. Kept ",core::gi(d,r,"kept"),".")
+		return true
+	if row == 0: CAN = core::gb(d,r,"allowSelfPurge") && !core::gb(d,r,"isGuest")
+	CHOICE = -1
+	if json::member(d,r,"autoDeleteDays") >= 0:
+		days := core::gi(d,r,"autoDeleteDays")
+		for i DAYS.len: if DAYS[i] == days: CHOICE = i
+	if row == 64 && CHOICE >= 0: NOTICE = if CHOICE == 0 { str("Auto-delete is off") } else { str("Auto-delete set to ",option(64,CHOICE)) }
+	REV += 1
+	row == 0 || CHOICE >= 0
+pump(s core::Srv&):
+	if OWNER != s.uid || BASE[..] != s.base[..]:
+		reset(); OWNER = s.uid; BASE = copy(s.base)
+	if s.ss.len == 0 || s.st != core::S_LIVE:
+		if REQUEST >= 0 || CAN: reset()
+		return
+	if REQUEST < 0:
+		if WHEN == 0.0: ACTION = 0; WHEN = clock(); REQUEST = net::sio_call(s.ss[0],"get-data-controls","{}")
+		return
+	b byte[>..] ~= []
+	ready := net::sio_ack(s.ss[0],REQUEST,b)
+	if !ready && clock()-WHEN < 17.0: return
+	REQUEST = -1
+	if ready && read(b[..],ACTION): return
+	if ACTION > 0:
+		if NOTICE.len == 0: NOTICE = str("No confirmation. Check your settings before trying again.")
+		WHEN = 0.0; CAN = false; REV += 1
+payload(row int,k int,pass const byte[:]) byte[>..]:
+	b byte[>..] ~= []
+	if k < 0 || k >= DAYS.len || (row != 63 && row != 64): return b
+	if row == 64 && k == 0: return str("{\"days\":0}")
+	if pass.len == 0: return b
+	b.append("{\"password\":"); json::format_string(b,pass)
+	if k > 0: b.append(if row == 64 { ",\"days\":" } else { ",\"olderThanDays\":" }); b.append(str(DAYS[k])[..])
+	b.push('}'); b
+begin(row int,k int) bool:
+	if !available(row) || REQUEST >= 0 || k < 0 || k >= DAYS.len || (row == 64 && k == CHOICE): return false
+	clear(); OPT = k; STAGE = if row == 64 && k == 0 { 2 } else { 1 }
+	true
+send(s core::Srv&, row int) bool:
+	if STAGE != 2 || !available(row) || REQUEST >= 0 || s.ss.len == 0 || s.st != core::S_LIVE || OWNER != s.uid || BASE[..] != s.base[..]: return false
+	b ~= payload(row,OPT,SECRET[0..LEN])
+	if b.len == 0: return false
+	ACTION = row; WHEN = clock(); REQUEST = net::sio_call(s.ss[0],if row == 64 { "set-auto-delete-messages" } else { "self-purge-messages" },b[..])
+	for j b.len: b[j] = 0
+	clear(); REQUEST >= 0
+struct Row { id int, name byte[>..], subtitle byte[>..], current bool }
+ROWS Row[>..] ~= []
+LIST ~= -1
+PENDING ~= -1
+SEEN ~= -1
+STAMP real ~= 0.0
+PROMPT ~= false
+STATUS byte[>..] ~= []
+UNBLOCK ~= false
+close_list():
+	ROWS.clear(); LIST = -1; PENDING = -1; PROMPT = false; STATUS.clear(); UNBLOCK = false
+relative(since int,now int) byte[>..]:
+	if since <= 0: return str("")
+	n := (now - since/1000)/60
+	if n <= 0: return str("just now")
+	if n < 60: return str(n," min ago")
+	if n < 1440: return str(n/60," hr ago")
+	str(n/1440," d ago")
+parse_list(b const byte[:], row int) bool:
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,b)
+	if r < 0 || json::member(d,r,"error") >= 0: return false
+	items := json::member(d,r,if row == 58 { "sessions" } else { "users" })
+	if items < 0 || json::kind(d,items) != json::K_ARR: return false
+	ROWS.clear(); STATUS.clear()
+	j ~= core::kids(d,items); other ~= false
+	while j >= 0:
+		if row == 58:
+			me := core::gb(d,j,"current")
+			if !me: other = true
+			device := core::gs(d,j,"device"); ip := core::gs(d,j,"ip"); rel := relative(core::gi(d,j,"since"),time() as int)
+			ROWS.push(Row{0,if device.len == 0 { str("?") } else { copy(device) },str(ip,if ip.len > 0 && rel.len > 0 { " · " } else { "" },rel),me})
+		else:
+			uid := core::gi(d,j,"id"); tag := core::gs(d,j,"username"); name := core::gs(d,j,"displayName")
+			if uid > 0: ROWS.push(Row{uid,if name.len > 0 { copy(name) } else { copy(tag) },str("@",tag),false})
+		j = d.nodes[j].next
+	if row == 58 && !other: STATUS = str("No other devices connected")
+	if row == 66 && ROWS.len == 0: STATUS = str("You haven't blocked anyone.")
+	true
+matches(s core::Srv&) bool: OWNER == s.uid && BASE[..] == s.base[..] && s.st == core::S_LIVE && s.ss.len > 0
+load_list(s core::Srv&, row int):
+	close_list(); LIST = row
+	if !matches(s): STATUS = str("No server connection"); return
+	STATUS = str("Loading…"); STAMP = clock(); SEEN = s.gotn
+	if row == 58:
+		s.want = str("sessions-list")
+		if net::sio_emit(s.ss[0],"get-sessions",""): PENDING = 0
+	else: PENDING = net::sio_call(s.ss[0],"get-blocked-users","{}")
+	if PENDING < 0: STATUS = str("No server response")
+unblock(s core::Srv&, id int):
+	if LIST != 66 || !matches(s) || PENDING >= 0 || id <= 0: return
+	UNBLOCK = true; STAMP = clock(); STATUS = str("Working…")
+	PENDING = net::sio_call(s.ss[0],"unblock-user",str("{\"userId\":",id,"}")[..])
+pump_list(s core::Srv&):
+	if PENDING < 0: return
+	if !matches(s) || clock()-STAMP > 7.0: STATUS = str("No server response"); PENDING = -1; return
+	b byte[>..] ~= []
+	if LIST == 58:
+		if s.gotn == SEEN || s.want[..] != "sessions-list": return
+		b = copy(s.got); s.want.clear()
+	else if !net::sio_ack(s.ss[0],PENDING,b): return
+	PENDING = -1
+	if UNBLOCK:
+		d json::Doc ~= json::Doc{}; r := core::reply_root(d,b[..])
+		if r >= 0 && core::gb(d,r,"success"): load_list(s,66); return
+		STATUS = str("Could not unblock this person")
+	else if !parse_list(b[..],LIST): STATUS = str("Could not load the list")
+SIGNOUT net::Http[>..] ~= []
+SIGN_BASE byte[>..] ~= []
+SIGN_UID ~= 0
+SIGN_TV ~= 0
+revoke(s core::Srv&) bool:
+	if LIST != 58 || !PROMPT || !matches(s) || LEN <= 0 || SIGNOUT.len > 0 || s.token.len == 0: return false
+	sign ~= str("{\"password\":"); json::format_string(sign,SECRET[0..LEN]); sign.push('}')
+	SIGN_BASE = copy(s.base); SIGN_UID = s.uid; SIGN_TV = s.tv
+	SIGNOUT.push(sec_vault::http_open("POST",str(s.base,"/api/auth/revoke-sessions")[..],str("Authorization: Bearer ",s.token,"\r\nContent-Type: application/json\r\n")[..],sign[..]))
+	for j sign.len: sign[j] = 0
+	clear(); PROMPT = false; STATUS = str("Signing out other devices…")
+	true
+signed_out(servers core::Srv[>..]&) bool:
+	if SIGNOUT.len == 0 || net::http_pump(SIGNOUT[0]) == net::HTTP_PENDING: return false
+	d json::Doc ~= json::Doc{}; r,e := json::parse(SIGNOUT[0].body[..],d)
+	token := if r >= 0 && SIGNOUT[0].status == 200 { core::gs(d,r,"token") } else { str("") }
+	SIGNOUT.clear(); success := token.len > 0
+	for i servers.len:
+		if servers[i].uid != SIGN_UID || servers[i].base[..] != SIGN_BASE[..] || servers[i].tv != SIGN_TV: continue
+		if success: servers[i].token = token; servers[i].tv += 1
+		msg := if success { "Other devices signed out." } else { "Could not sign out other devices." }
+		if LIST == 58 && OWNER == SIGN_UID && BASE[..] == SIGN_BASE[..]: STATUS = str(msg); ROWS.clear()
+		core::note(servers[i],msg,!success)
+		return success
+	false
+```

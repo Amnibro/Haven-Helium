@@ -1,0 +1,85 @@
+into mob_group.he
+lang he
+namespace group
+use std, json, net.sio
+```he
+use core
+struct Person { id int, name byte[>..], picked bool = false }
+PEOPLE Person[>..] ~= []
+SKIP int[>..] ~= []
+REQUEST ~= -1
+WHEN real ~= 0.0
+CODE byte[>..] ~= []
+NAME byte[211] ~= [0;211]
+SIZE ~= 0
+CAP_REV ~= -1
+CAP_BASE byte[>..] ~= []
+CAP ~= false
+supported(s core::Srv&) bool:
+	if CAP_REV == s.rev && CAP_BASE[..] == s.base[..]: return CAP
+	CAP_REV = s.rev; CAP_BASE = copy(s.base); CAP = false
+	for i s.chans.len:
+		if s.chans[i].group || find(s.chans[i].js[..],"\"is_group\"") >= 0: CAP = true; break
+	CAP
+add(id int, name const byte[:]):
+	if id <= 0 || name.len == 0: return
+	for v SKIP: if id == v: return
+	for j PEOPLE.len: if id == PEOPLE[j].id: return
+	PEOPLE.push(Person{id:id,name:str(name)})
+exclude(d json::Doc&, n int, key const byte[:]):
+	j ~= core::kids(d,json::member(d,n,key))
+	while j >= 0:
+		SKIP.push(core::gi(d,j,"id")); SKIP.push(core::gi(d,j,"user_id")); j = d.nodes[j].next
+begin(s core::Srv&, code const byte[:]):
+	PEOPLE.clear(); SKIP.clear(); SKIP.push(s.uid); CODE = str(code); SIZE = 0; REQUEST = -1; WHEN = clock()
+	for i s.users.len: if s.users[i].bot: SKIP.push(s.users[i].id)
+	k := core::find_chan(s,code)
+	if code.len > 0 && k >= 0:
+		d json::Doc ~= json::Doc{}; r,e := json::parse(s.chans[k].js[..],d)
+		if r >= 0:
+			for key ["group_members","members","group_pending","pending"]: exclude(d,r,key)
+	target ~= -1
+	for i s.chans.len:
+		if !s.chans[i].dm && (target < 0 || s.chans[i].code[..] == s.cur[..]): target = i
+	payload := if target < 0 { str("{}") } else { str("{\"channelCode\":",core::jq(s.chans[target].code[..]),"}") }
+	if s.st == core::S_LIVE && s.ss.len > 0: REQUEST = net::sio_call(s.ss[0],"get-all-members",payload[..])
+	for i s.users.len: add(s.users[i].id,s.users[i].name[..])
+	for i s.chans.len: if s.chans[i].dm && !s.chans[i].group: add(s.chans[i].peer,s.chans[i].name[..])
+read(body const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,body)
+	if r < 0: return
+	j ~= core::kids(d,json::member(d,r,"members"))
+	while j >= 0:
+		id := core::gi(d,j,"id")
+		if core::gb(d,j,"isBot") || core::gb(d,j,"is_bot") || core::gb(d,j,"bot"):
+			for k PEOPLE.len:
+				if PEOPLE[k].id == id: remove_at(PEOPLE,k); break
+		else:
+			name := core::gs(d,j,"displayName")
+			if name.len == 0: add(id,core::gs(d,j,"username")[..]) else: add(id,name[..])
+		j = d.nodes[j].next
+pump(s core::Srv&):
+	if REQUEST < 0: return
+	if s.ss.len == 0 || s.st != core::S_LIVE || clock()-WHEN > 3.0: REQUEST = -1; return
+	b byte[>..] ~= []
+	if net::sio_ack(s.ss[0],REQUEST,b): REQUEST = -1; read(b[..])
+name_length(raw const byte[:]) int:
+	at ~= 0; units ~= 0
+	while at < raw.len:
+		ch := raw[at]
+		width := if ch < 128 { 1 } else if ch < 224 { 2 } else if ch < 240 { 3 } else { 4 }
+		units += if width == 4 { 2 } else { 1 }
+		if units > 50 || at+width > raw.len: break
+		at += width
+	at
+payload() byte[>..]:
+	b ~= str("{\"userIds\":["); n ~= 0
+	for i PEOPLE.len:
+		if !PEOPLE[i].picked: continue
+		if n > 0: b.push(',')
+		b.append(str(PEOPLE[i].id)[..]); n += 1
+	if n < (if CODE.len == 0 { 2 } else { 1 }): return str("")
+	b.append(if CODE.len == 0 { "],\"name\":" } else { "],\"code\":" })
+	if CODE.len == 0: json::format_string(b,trim(NAME[0..name_length(NAME[0..SIZE])])) else: json::format_string(b,CODE[..])
+	b.push('}'); b
+```

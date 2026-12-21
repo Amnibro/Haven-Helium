@@ -1,0 +1,340 @@
+# Android port by source file
+
+Reference `v9.4.2-alpha-mobile` at `310fdc5eb0cb60ee4fdb60145a33e06f9a9e0e1b`. Compare against the source blob in each row before expanding the port. This inventory covers 299 files across the Android Kotlin sources, the layout XML directory and shared Kotlin. It excludes iOS, desktop, assets, other resources and build logic.
+
+**Partial** means an identified behavior has a Helium implementation or check. **Open** means this review has no file-level verification yet. Existing behavior can already be present in either group. No row claims complete equivalence. To close a file, record the corresponding Gold source, test both implementations with the same role and data, exercise phone and expanded widths, check persistence and error paths, and add a regression for each difference.
+
+[Device and test notes](PARITY_AUDIT.md) · [Menu regression source](src/t_menus.gold)
+
+## Protocol candidates
+
+A scan of direct Kotlin socket calls found 224 distinct literal event names. 19 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
+
+| Source | Check against the server before porting |
+| --- | --- |
+| `ThreadHub.kt` | `thread-read` |
+| `ThreadSheet.kt` | `message-nsfw`, `messages-unthreaded` |
+| `SocketEventRouter.kt` | `connect_error`, `untrusted-server` |
+| `BirchView.kt` | `set-game-activity` |
+| `ArcadeView.kt` | `set-game-activity` |
+| `SocketManager.kt` | `automod-refused`, `new-account-wait`, `force-logout`, `search-throttled`, `e2e-key-sync`, `search-upload-tags`, `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
+
+## Android Kotlin
+
+Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
+
+| File | Original blob | Status | Comparison evidence and remaining work |
+| --- | --- | --- | --- |
+| `A11y.kt` | `9547a7af8c38` | Open | — |
+| `AccessibilityActivity.kt` | `053475ab04b8` | Open | — |
+| `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_main` · locked overlay consumes touch. System authentication and recents behavior need separate checks |
+| `AppLockActivity.kt` | `6f5d92bf8f2b` | Open | — |
+| `AvatarShaper.kt` | `3848e0f7325a` | Open | — |
+| `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
+| `BugReport.kt` | `f87efac8bbf6` | Open | — |
+| `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `mob_actions` and `core` · local override and timeout. Check background delivery separately |
+| `ChannelPrefsSync.kt` | `8aa500bdf67b` | Open | — |
+| `ClipboardImages.kt` | `39ad02dd3871` | Open | — |
+| `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
+| `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data` · server permissions, age choices and payload tests. Verify export to Downloads separately |
+| `DataListActivity.kt` | `b1d44c8f9486` | Partial | `mob_data` and `mob_main` · session and blocked lists, refresh and sign-out confirmation. No real session revocation or unblock performed |
+| `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Open | — |
+| `DebugReport.kt` | `5f62b2cba95b` | Open | — |
+| `DmPinList.kt` | `081be0e52b08` | Partial | `mob_actions` · local DM pins and order |
+| `E2EKeyStatusDialog.kt` | `70b122e7db9c` | Open | — |
+| `EasyBot.kt` | `fd236562269e` | Open | — |
+| `EasyBotActivity.kt` | `714ba01fa75e` | Open | — |
+| `EdgePreview.kt` | `770af982323c` | Open | — |
+| `EmojiData.kt` | `d66f0aec00ec` | Open | — |
+| `EmojiFavorites.kt` | `0b28a033b1f3` | Open | — |
+| `ForumPostDrafts.kt` | `e70b76398422` | Open | — |
+| `FriendsActivity.kt` | `affc20ecc904` | Open | — |
+| `FriendsManager.kt` | `6dd90b2f7d0d` | Open | — |
+| `GamesActivity.kt` | `15473b7cfe0b` | Open | — |
+| `GuildPageActivity.kt` | `f8d8a85b086f` | Open | — |
+| `HavenActivity.kt` | `6189e541c831` | Open | — |
+| `HavenApplication.kt` | `aad17fee1af8` | Open | — |
+| `HavenGlideModule.kt` | `9d82ed623c17` | Open | — |
+| `IconSwitcher.kt` | `ae2ff3476cb5` | Open | — |
+| `ImageViewerActivity.kt` | `2abfd1a73408` | Open | — |
+| `LinkGuard.kt` | `8dc744dcdc13` | Open | — |
+| `LoginActivity.kt` | `e1a0954a44c4` | Open | — |
+| `MainActivity.kt` | `98c225510161` | Partial | `mob_main` · navigation, touch routing, modal input and back behavior. Activity lifecycle remains open |
+| `MyFirebaseMessagingService.kt` | `c7d65f265eb5` | Open | — |
+| `NetCheck.kt` | `4dc1813bf393` | Open | — |
+| `NetworkDiagnosticsActivity.kt` | `db3aef3adf17` | Open | — |
+| `NicknameStore.kt` | `958fb1607682` | Open | — |
+| `NotificationPoster.kt` | `865fdc67f302` | Open | — |
+| `PostActivityInterstitial.kt` | `fa35f647e4da` | Open | — |
+| `ProfileLinksUi.kt` | `26a43a39d38e` | Open | — |
+| `ProfileLooksUi.kt` | `0426eedab3cf` | Partial | `mob_settings` · name color role list, automatic choice, errors. No live profile change. Banner and links dialogs remain open |
+| `QuickReactions.kt` | `33db899f75ba` | Partial | `mob_actions` · usage rank, manual picks, reset and custom emoji. Favorite precedence and editor interactions still differ |
+| `ReplyReceiver.kt` | `98563b415c0e` | Open | — |
+| `ReportBugActivity.kt` | `cbff902fee6c` | Open | — |
+| `ReportClient.kt` | `9c9645d96648` | Open | — |
+| `ReportEnvelope.kt` | `14e8778da7c2` | Open | — |
+| `SearchActivity.kt` | `bbe4d7592feb` | Open | — |
+| `SearchCache.kt` | `d53d25143324` | Open | — |
+| `ServerLinks.kt` | `0b2c78ea1c4f` | Open | — |
+| `ServerRegistry.kt` | `29328cf2e033` | Open | — |
+| `ServerSettingsActivity.kt` | `9a51b24d1172` | Open | — |
+| `SettingsActivity.kt` | `e17c07bf4449` | Partial | `mob_settings`, `mob_look`, `prefs` · pickers, jumping between sections and saving preferences. Some destinations still use older forms |
+| `ShareActivity.kt` | `6a4bfe4c5dfe` | Open | — |
+| `ShippyContainerView.kt` | `da61050f5de9` | Open | — |
+| `SkipAnims.kt` | `fddfe1746763` | Open | — |
+| `SplashActivity.kt` | `e3ba5b32c87d` | Open | — |
+| `SvgGlideSupport.kt` | `acfa659ba773` | Open | — |
+| `TagSearch.kt` | `6012d9a4bd67` | Open | — |
+| `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · theme selection, saved choices and icon defaults. Remaining per-theme effects need visual tests |
+| `ThreadIndex.kt` | `f32533d3baf5` | Open | — |
+| `TimeFormat.kt` | `b326e4980053` | Open | — |
+| `TrustPrompt.kt` | `0cd161e55a6e` | Open | — |
+| `VideoViewerActivity.kt` | `117bfe626077` | Open | — |
+| `VoiceKeepAliveService.kt` | `0f058cd9e9f9` | Open | — |
+| `adapter/BotPartsUi.kt` | `1a6c61b19c2d` | Open | — |
+| `adapter/ChannelAdapter.kt` | `18f9f05a3708` | Open | — |
+| `adapter/ForumAdapter.kt` | `1e345f3be7e2` | Open | — |
+| `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Open | — |
+| `adapter/MemberAdapter.kt` | `08772c30ec2a` | Open | — |
+| `adapter/MessageAdapter.kt` | `47cf5f55e7e5` | Open | — |
+| `adapter/OfficialBand.kt` | `d3838aaab030` | Open | — |
+| `games/ArcadeView.kt` | `77583d6d4c67` | Open | — |
+| `games/BejeweledView.kt` | `aeed0004a723` | Open | — |
+| `games/BirchView.kt` | `fd9bd5fb4ced` | Open | — |
+| `games/CheckersView.kt` | `6eea705e9fc5` | Open | — |
+| `games/ChessEngine.kt` | `27476e671f47` | Open | — |
+| `games/ChessView.kt` | `8c21335ccb48` | Open | — |
+| `games/ColorBlastView.kt` | `c04ce4a6f727` | Open | — |
+| `games/ConnectFourView.kt` | `c58ab4942af5` | Open | — |
+| `games/Game2048View.kt` | `ef29d5938fa4` | Open | — |
+| `games/GameHost.kt` | `473b986dfc93` | Open | — |
+| `games/GameRegistry.kt` | `bd152d8beb76` | Open | — |
+| `games/GameResult.kt` | `50dbb2dd4eda` | Open | — |
+| `games/GeometricTdView.kt` | `bd5216576456` | Open | — |
+| `games/HexsweeperView.kt` | `b52fe3046c42` | Open | — |
+| `games/IdleTdView.kt` | `0587e9e02807` | Open | — |
+| `games/MinesweeperView.kt` | `34b59fabae5c` | Open | — |
+| `games/SnakeView.kt` | `94065f58105f` | Open | — |
+| `games/SolitaireView.kt` | `539ee43b45f5` | Open | — |
+| `games/SudokuView.kt` | `9ab92e165fad` | Open | — |
+| `games/TdFx.kt` | `b3842b15d6b0` | Open | — |
+| `games/TetrisView.kt` | `4d1cc6aca8c8` | Open | — |
+| `main/ActivityInbox.kt` | `64fa386777eb` | Open | — |
+| `main/ActivitySync.kt` | `82a3cceb9c0a` | Open | — |
+| `main/AdsController.kt` | `b549e4f7d270` | Open | — |
+| `main/AmniUi.kt` | `d3229362bffa` | Partial | `mob_main` · grouped You tiles and Focus sheets. Typography and spacing still differ |
+| `main/AmniviewController.kt` | `c9958cf07cd1` | Partial | `mob_main` and `mob_settings` · You destinations, swipe handling and chat spacing |
+| `main/AppUpdateController.kt` | `a8a1c4b16646` | Open | — |
+| `main/CalendarController.kt` | `8b1f674c373e` | Open | — |
+| `main/CallRingController.kt` | `d4fb495c08bd` | Open | — |
+| `main/ChannelActions.kt` | `3f0886081f6b` | Partial | `mob_actions`, `mob_main` and `mob_group` · channel and DM commands, notifications and group candidates. No invitations or destructive requests sent |
+| `main/ChannelManager.kt` | `9bf5cd49bde3` | Open | — |
+| `main/ChannelPick.kt` | `8b4840b8cc03` | Open | — |
+| `main/ChannelTypeUi.kt` | `e1681e397676` | Open | — |
+| `main/ChatHost.kt` | `47fd3b863011` | Open | — |
+| `main/ComposerTransforms.kt` | `ac5c7c836dee` | Partial | `mob_actions` · quote with existing draft, t_menus. Check rich text and attachment combinations |
+| `main/DmReceipts.kt` | `b9e06f3fe979` | Open | — |
+| `main/DrawerFit.kt` | `2f565d6f4b73` | Open | — |
+| `main/E2eDmController.kt` | `a715d8033774` | Open | — |
+| `main/FcmController.kt` | `806fcdd3462e` | Open | — |
+| `main/FocusBar.kt` | `764fda28b0ef` | Partial | `mob_main` and `mob_settings` · editing, order and pinned tabs |
+| `main/FocusCards.kt` | `59f16bbf0955` | Open | — |
+| `main/ForumController.kt` | `fb603354eba4` | Open | — |
+| `main/ForumSelection.kt` | `c2ca5df4e88e` | Open | — |
+| `main/MembersSheet.kt` | `5c0fdb83accf` | Open | — |
+| `main/MentionAutocomplete.kt` | `bd179baa19d2` | Open | — |
+| `main/MentionMatcher.kt` | `dd466fe5e686` | Open | — |
+| `main/MentionsButton.kt` | `f3d7f1abc9a5` | Open | — |
+| `main/MessageActions.kt` | `d72edfe077ae` | Partial | `mob_actions` and `mob_main` · Original and Focus long press, ownership, selection, copy, reply, quote and delete confirmation. No delete sent |
+| `main/MessageWindow.kt` | `54e36ae4d1e7` | Open | — |
+| `main/ModerationController.kt` | `2abf23811299` | Open | — |
+| `main/MovePicker.kt` | `cb6c27407d6b` | Open | — |
+| `main/OutboxController.kt` | `be399221d3e3` | Open | — |
+| `main/PollVotes.kt` | `a6ba3543f5e0` | Open | — |
+| `main/PromptQueue.kt` | `1ab526e41365` | Open | — |
+| `main/ReactorsSheet.kt` | `884600ccb134` | Open | — |
+| `main/ReconnectPolicy.kt` | `fab0642b5596` | Open | — |
+| `main/RoleInk.kt` | `925eb9613dc4` | Open | — |
+| `main/SearchMedia.kt` | `fc7cbbd8da2d` | Open | — |
+| `main/ServerStripController.kt` | `a41c0b8a8ac5` | Open | — |
+| `main/SocketEventRouter.kt` | `e2756801623b` | Open | — |
+| `main/SwipeReply.kt` | `dfba1532c5fe` | Partial | `mob_main` · separate velocity and hold clocks. Test gesture conflicts on a physical device |
+| `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
+| `main/ThreadHub.kt` | `9e8de4a2910d` | Open | — |
+| `main/UiHost.kt` | `218f6fef89d9` | Open | — |
+| `main/UploadController.kt` | `9b58d024989a` | Open | — |
+| `main/VoiceVideoController.kt` | `96cbc07358b0` | Open | — |
+| `main/WhatsNewUi.kt` | `f036637d74cb` | Open | — |
+| `model/Models.kt` | `038e0e22dd00` | Open | — |
+| `network/AuthStore.kt` | `2e3f631b900b` | Open | — |
+| `network/AuthedMedia.kt` | `2a789b5c2f47` | Open | — |
+| `network/AutoTranslate.kt` | `bef025fdf3ba` | Open | — |
+| `network/DemoManager.kt` | `c36a3485d438` | Open | — |
+| `network/E2EManager.kt` | `044907569928` | Open | — |
+| `network/EmbedResolver.kt` | `944f4ede2186` | Open | — |
+| `network/GroupCrypto.kt` | `64af2fc11540` | Open | — |
+| `network/GroupManager.kt` | `af06510919e0` | Open | — |
+| `network/HavenApi.kt` | `402a80fd2a31` | Open | — |
+| `network/KeyPins.kt` | `03644e0defdc` | Open | — |
+| `network/MediaPrivacy.kt` | `14aaf8c137cc` | Open | — |
+| `network/NetWatch.kt` | `b6c72459a291` | Open | — |
+| `network/Outbox.kt` | `2c77e400a3cf` | Open | — |
+| `network/ServerOrigin.kt` | `6c457afd095b` | Open | — |
+| `network/ServerSyncManager.kt` | `8898ac9eab7e` | Open | — |
+| `network/ServerTrust.kt` | `74634ea97ef3` | Open | — |
+| `network/SocketEventBus.kt` | `96d1482f9e2b` | Open | — |
+| `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `mob_group` and `mob_settings` · member lists and name color requests. See protocol candidates below |
+| `network/SslHelper.kt` | `94d42384e205` | Open | — |
+| `network/UploadHandle.kt` | `80f8c8e8bea1` | Open | — |
+| `network/VoiceManager.kt` | `f52fc9644288` | Open | — |
+| `network/WebViewVoiceManager.kt` | `e0ce679b0473` | Open | — |
+| `push/PushTransport.kt` | `a05cabc33546` | Open | — |
+| `push/UnifiedPushReceiver.kt` | `3b91afe11c73` | Open | — |
+| `push/UpSetupGuide.kt` | `5cfe99c8c6ab` | Open | — |
+| `push/WebPushCrypto.kt` | `db4ea57dee16` | Open | — |
+| `ui/AdminTools.kt` | `3a4aa6488e7b` | Open | — |
+| `ui/AvatarLink.kt` | `f8f9245503a9` | Open | — |
+| `ui/ChannelSheet.kt` | `e736a129cdcb` | Open | — |
+| `ui/ChatEditText.kt` | `485117ee5aa4` | Open | — |
+| `ui/ColorPickerView.kt` | `b36c41db8f90` | Open | — |
+| `ui/DialogTheme.kt` | `016551d59253` | Open | — |
+| `ui/EffectsView.kt` | `d2adfbae6585` | Open | — |
+| `ui/EmojiSheet.kt` | `9d50c5c3a5d8` | Open | — |
+| `ui/GifSheet.kt` | `a45809df8271` | Open | — |
+| `ui/GlassPanels.kt` | `4237ec21acef` | Open | — |
+| `ui/HavenSheet.kt` | `8ac5fd13d175` | Open | — |
+| `ui/Icons.kt` | `f0cafbc6f1c9` | Partial | `mob_main` and `mob_icons` · Original message prefix and drawer choices. Check remaining mixed packs |
+| `ui/InAppBanner.kt` | `072e1605573c` | Open | — |
+| `ui/LanguageHelper.kt` | `433f384a51c4` | Open | — |
+| `ui/MemberSessions.kt` | `a3fac41cb6b5` | Open | — |
+| `ui/MessageItemAnimator.kt` | `f4dfffc2dd5f` | Open | — |
+| `ui/PinnedSheet.kt` | `2025f7bd47f7` | Open | — |
+| `ui/ServerSwitchAnimationView.kt` | `502b91ace808` | Open | — |
+| `ui/SettingsPage.kt` | `147853749e28` | Open | — |
+| `ui/SheetFit.kt` | `d068d8445334` | Open | — |
+| `ui/StickerSheet.kt` | `63eb025fff23` | Open | — |
+| `ui/TableBlock.kt` | `3ea2827d5ade` | Open | — |
+| `ui/TagUi.kt` | `ae0a24845741` | Open | — |
+| `ui/TermsGate.kt` | `629bcf487581` | Open | — |
+| `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
+| `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Open | — |
+| `ui/ThreadSheet.kt` | `37c139678e16` | Open | — |
+| `ui/TutorialOverlay.kt` | `6aa15cd1329c` | Open | — |
+| `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Open | — |
+| `utilities/CalculatorView.kt` | `8af25cbb0bd9` | Open | — |
+| `utilities/QuickNoteView.kt` | `4a18c5465158` | Open | — |
+| `utilities/ScribblepadView.kt` | `99fe36803e8b` | Open | — |
+| `utilities/StopwatchTimerView.kt` | `404f04372293` | Open | — |
+
+## Layout XML
+
+Under `Haven-Mobile/src/main/res/layout/`
+
+| File | Original blob | Status | Comparison evidence and remaining work |
+| --- | --- | --- | --- |
+| `activity_connect.xml` | `3d52d4bb2b73` | Open | — |
+| `activity_friends.xml` | `5f8b1ec683b7` | Open | — |
+| `activity_games.xml` | `1aa4388dd9a8` | Open | — |
+| `activity_image_viewer.xml` | `e22f3834ba71` | Open | — |
+| `activity_login.xml` | `86f8f43aab9a` | Open | — |
+| `activity_main.xml` | `e6f3a84a0a00` | Partial | `mob_main` · drawer footer, settings entry, Focus tiles and group entry. Remaining panes need a visual pass |
+| `activity_search.xml` | `b16499fd3f49` | Open | — |
+| `activity_settings.xml` | `136194ac0ee1` | Partial | `mob_settings` and `mob_main` · 74 row IDs and order checked by t_menus, narrow and wide views checked |
+| `activity_splash.xml` | `762c27f2e0f5` | Open | — |
+| `activity_video_viewer.xml` | `0d487375fe79` | Open | — |
+| `dialog_ad_consent.xml` | `a277c92969a8` | Open | — |
+| `item_category_header.xml` | `bfbee17f3692` | Open | — |
+| `item_channel.xml` | `d50aa6cf83c1` | Open | — |
+| `item_friend.xml` | `d54fb3a6b180` | Open | — |
+| `item_inline_player.xml` | `da4b49763c66` | Open | — |
+| `item_member.xml` | `e8785652f90f` | Open | — |
+| `item_message.xml` | `6f20d388fc32` | Open | — |
+| `item_pinned.xml` | `44970fc0ee99` | Open | — |
+| `item_search_result.xml` | `34553030ada9` | Open | — |
+| `item_thread_entry.xml` | `e2d384d9bfc4` | Open | — |
+| `item_voice_user.xml` | `697dfbbe5f46` | Open | — |
+| `sheet_channel.xml` | `4188c856f837` | Open | — |
+| `sheet_pinned.xml` | `0c23061b4e60` | Open | — |
+| `sheet_thread.xml` | `821f98f752d8` | Open | — |
+| `sheet_thread_list.xml` | `628d49b166ce` | Open | — |
+| `sheet_user_profile.xml` | `d62c0d48c2b5` | Open | — |
+
+## Shared Kotlin
+
+Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
+
+| File | Original blob | Status | Comparison evidence and remaining work |
+| --- | --- | --- | --- |
+| `crypto/GroupTrust.kt` | `ec927e5d4d4a` | Open | — |
+| `crypto/HavenPQ.kt` | `9d5288fc2bbc` | Open | — |
+| `crypto/PqProtocol.kt` | `80938783e5e9` | Open | — |
+| `crypto/Sha256.kt` | `61cf14f16e8d` | Open | — |
+| `icons/IconPacks.kt` | `be658b0ccb9d` | Partial | `mob_look` · theme fallback and explicit override in t_menus |
+| `icons/IconTable.kt` | `01cb7830b37b` | Partial | `mob_icons` · icon mapping and footer buttons. Check remaining glyph call sites |
+| `model/HavenParse.kt` | `d41897c28a44` | Open | — |
+| `model/Models.kt` | `fb7c2c84e00f` | Open | — |
+| `outbox/Outbox.kt` | `c6bb29cbbff2` | Open | — |
+| `rules/AddAllMembers.kt` | `51419da3b876` | Open | — |
+| `rules/AddMembers.kt` | `fe808ff347df` | Open | — |
+| `rules/AnimatedImage.kt` | `871e1b62e51d` | Open | — |
+| `rules/BannerDefaults.kt` | `e560ede684c0` | Open | — |
+| `rules/BlockedNames.kt` | `7da6e171b5be` | Open | — |
+| `rules/BotPartsRules.kt` | `58bdae1a635f` | Open | — |
+| `rules/BuiltinEmoji.kt` | `d906870061ae` | Open | — |
+| `rules/BurnTimer.kt` | `769c3f32cbdc` | Open | — |
+| `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
+| `rules/Captcha.kt` | `96f1e844090e` | Open | — |
+| `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `core` · t_menus checks muted, mentions and explicit override |
+| `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Open | — |
+| `rules/ChannelLayout.kt` | `e63489a6b935` | Open | — |
+| `rules/ChannelMerge.kt` | `48332d4a7334` | Open | — |
+| `rules/ChannelTypes.kt` | `91ea8dff2475` | Open | — |
+| `rules/ColorText.kt` | `29e8341d3613` | Open | — |
+| `rules/DmPins.kt` | `f0b31b580395` | Partial | `mob_actions` · t_menus checks pinned priority |
+| `rules/DmSort.kt` | `35bb592a3a86` | Partial | `mob_actions` · pinned and alphabetical order. User-defined sections remain open |
+| `rules/EmojiSearch.kt` | `c4f8fb5306b7` | Open | — |
+| `rules/EmojiSearchData.kt` | `4e539ea0b114` | Open | — |
+| `rules/EmoteWords.kt` | `7474dfd6b9e0` | Open | — |
+| `rules/EnterKey.kt` | `d822480ece1e` | Open | — |
+| `rules/FocusBarRules.kt` | `ba2a8706fb2e` | Partial | `mob_settings` · t_menus checks defaults, pins, landing and limit |
+| `rules/ForumOrder.kt` | `5f9ca4241fa0` | Open | — |
+| `rules/GifSearch.kt` | `b3cd961f8f0f` | Open | — |
+| `rules/GroupKeyRules.kt` | `770c7e230644` | Open | — |
+| `rules/GuildPages.kt` | `60cc2350e8ea` | Open | — |
+| `rules/HavenLinks.kt` | `9fa629377855` | Open | — |
+| `rules/HideMedia.kt` | `32cf6699714c` | Open | — |
+| `rules/LinkRules.kt` | `5a312f9cf274` | Open | — |
+| `rules/MarkdownTable.kt` | `2106764006de` | Open | — |
+| `rules/MediaLocation.kt` | `b26c62fe129c` | Open | — |
+| `rules/MentionRank.kt` | `2cd014193176` | Open | — |
+| `rules/MentionsInbox.kt` | `89cab6d22e91` | Open | — |
+| `rules/MessageContent.kt` | `aaed731172cf` | Open | — |
+| `rules/MoveTree.kt` | `f473970c014f` | Open | — |
+| `rules/NotifyKind.kt` | `ea7de55812c8` | Open | — |
+| `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
+| `rules/Presence.kt` | `aee9980177f5` | Open | — |
+| `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
+| `rules/ProfileLook.kt` | `51c8981b7671` | Open | — |
+| `rules/PushGate.kt` | `42ee8525e36f` | Open | — |
+| `rules/ReactionUsers.kt` | `eb2a80896093` | Open | — |
+| `rules/ReadSync.kt` | `0f07b082e765` | Open | — |
+| `rules/RefusedReconnect.kt` | `91ed8213ed75` | Open | — |
+| `rules/ReplyPing.kt` | `b691f61d23e4` | Open | — |
+| `rules/RetentionNotice.kt` | `23909f86d85f` | Open | — |
+| `rules/RoleCopy.kt` | `f0f0ce61e326` | Open | — |
+| `rules/RoleMenuDisplay.kt` | `4b03dc177ba0` | Open | — |
+| `rules/SearchPreview.kt` | `9d104d5cd69e` | Open | — |
+| `rules/ServerListSync.kt` | `69c18dcf38be` | Open | — |
+| `rules/SignInErrors.kt` | `9317b1c3bf24` | Open | — |
+| `rules/StreamPick.kt` | `59732000a03f` | Open | — |
+| `rules/Subtext.kt` | `8a45f41a9744` | Open | — |
+| `rules/TagSearch.kt` | `06cc28b1a7c7` | Open | — |
+| `rules/TermsText.kt` | `1ef946c71173` | Open | — |
+| `rules/ThreadFeed.kt` | `f5e871e2287d` | Open | — |
+| `rules/TimeCommand.kt` | `339d6d78a2e5` | Open | — |
+| `rules/TimeoutNotice.kt` | `7612e0c2db83` | Open | — |
+| `rules/UpdateReminder.kt` | `8fa6904da239` | Open | — |
+| `rules/UploadBlocklist.kt` | `e5ff73c10fb1` | Open | — |
+| `rules/VideoStart.kt` | `f8a981a47a93` | Open | — |
+| `rules/WelcomeLine.kt` | `ba1660def1ae` | Open | — |
+| `rules/WhatsNew.kt` | `8b3497f28857` | Open | — |

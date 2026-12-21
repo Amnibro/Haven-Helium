@@ -1,0 +1,259 @@
+into mob_actions.he
+lang he
+namespace actions
+use std, json
+```he
+use core
+use prefs
+use mob_look
+use md
+struct Flags { mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
+label(i int) const byte[:]:
+	v := ["Copy","Copy Link","Reply","Quote","Open Thread","Start Thread","Unpin","Pin","Unprotect","Protect from cleanup","Edit","Delete","Move","Select","Edit Topic","Reopen Topic","Close Topic","Edit Tags","Speak officially","Remove official mark","Mark NSFW","Remove NSFW mark","Seen by","Toggle Original / Translation"]
+	v[i]
+icon(i int) int:
+	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085]
+	v[i]
+choices(f Flags) int[>..]:
+	r int[>..] ~= [0,1]
+	if !f.inside && !f.ro: r.push(2)
+	if !f.ro: r.push(3)
+	if !f.dm && !f.system && !f.reply && !f.inside && !f.ro: r.push(if f.thread { 4 } else { 5 })
+	if f.pin: r.push(if f.pinned { 6 } else { 7 })
+	if !f.system && f.saved:
+		if f.archive: r.push(if f.archived { 8 } else { 9 })
+		if f.mine && (f.marked || (f.highlight && !f.dm)): r.push(if f.marked { 19 } else { 18 })
+		if f.mine || (f.mod && !f.dm): r.push(if f.nsfw { 21 } else { 20 })
+	if f.mine: r.push(10)
+	if f.mine || ((f.mod || f.lower) && !f.dm): r.push(11)
+	if f.seen && f.mine && f.saved && (!f.dm || f.group) && !f.reply && !f.inside && !f.system: r.push(22)
+	if f.move && !f.dm: r.push(12)
+	if !f.reply && !f.inside && !f.dm && (f.move || f.mod): r.push(13)
+	if f.forum && !f.reply && (f.mine || f.mod): r.push(14); r.push(if f.closed { 15 } else { 16 })
+	if f.tags: r.push(17)
+	r
+member(d json::Doc&, n int, key const byte[:], term const byte[:]) bool:
+	p ~= core::kids(d,json::member(d,n,key))
+	while p >= 0:
+		v, ok := json::as_string(d,p)
+		if ok && v == term: return true
+		p = d.nodes[p].next
+	false
+has(d json::Doc&, n int, key const byte[:]) bool:
+	core::gb(d,n,"isAdmin") || member(d,n,"permissions",key) || member(d,n,"globalPermissions",key) || member(d,n,"permissions","*") || member(d,n,"globalPermissions","*")
+flag(d json::Doc&, n int, key const byte[:]) bool: core::gb(d,n,key) || core::gi(d,n,key) > 0
+inspect(s core::Srv&, k int) Flags:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
+	a json::Doc ~= json::Doc{}; n,er := json::parse(s.msgs[k].js[..],a)
+	ch := core::find_chan(s,s.cur[..]); grp := core::is_grp(s,ch)
+	f ~= Flags{mine:s.msgs[k].uid == s.uid,saved:s.msgs[k].id > 0,group:grp,thread:s.msgs[k].tc > 0,pinned:s.msgs[k].pinned,archived:s.msgs[k].arch}
+	if ch >= 0: f.ro = s.chans[ch].ro; f.dm = s.chans[ch].dm || s.chans[ch].enc; f.forum = s.chans[ch].forum
+	if ch >= 0:
+		cd json::Doc ~= json::Doc{}; chn,ce := json::parse(s.chans[ch].js[..],cd)
+		if chn >= 0:
+			disabled := json::member(cd,chn,"text_enabled") >= 0 && json::member(cd,chn,"media_enabled") >= 0 && !flag(cd,chn,"text_enabled") && !flag(cd,chn,"media_enabled")
+			f.ro = !s.chans[ch].dm && (disabled || (f.ro && !(r >= 0 && core::gb(d,r,"isAdmin")) && !flag(cd,chn,"canOverrideReadOnly")))
+	if n >= 0:
+		f.reply = core::gi(a,n,"thread_id") > 0; f.system = flag(a,n,"system") || flag(a,n,"is_system")
+		f.nsfw = flag(a,n,"nsfw"); f.closed = flag(a,n,"closed"); f.marked = core::obj(a,json::member(a,n,"highlight"))
+	if r >= 0:
+		f.pin = has(d,r,"pin_message"); f.archive = has(d,r,"archive_messages"); f.move = has(d,r,"move_messages"); f.mod = has(d,r,"delete_message"); f.lower = has(d,r,"delete_lower_messages")
+		f.highlight = has(d,r,"highlight_messages")
+		f.seen = if grp { mob_look::LOOK.read_rcpt && member(d,r,"features","dm_receipts") } else { mob_look::LOOK.chan_rcpt && member(d,r,"features","channel_read_receipts") }
+		f.tags = !f.dm && find(s.msgs[k].text[..],"/uploads/") >= 0 && (f.mine || has(d,r,"manage_tags")) && (find(s.settings[..],"max_tags_per_attachment") >= 0 || find(s.settings[..],"max_tag_len") >= 0)
+	f
+quote(text const byte[:], name const byte[:], draft const byte[:]) byte[>..]:
+	b byte[>..] ~= []
+	for line split(text,'\n'): b.append("> "); b.append(line); b.push('\n')
+	b.push('@'); b.append(name); b.push(' '); b.append(draft)
+	str(trim(b[..]))
+link(base const byte[:], code const byte[:], id int = 0) byte[>..]:
+	n ~= base.len
+	while n > 0 && base[n-1] == '/': n -= 1
+	if id > 0 { str(base[0..n],"/#",code,"/",id) } else { str(base[0..n],"/#",code) }
+ITEMS int[>..] ~= []
+QUICK byte[>..][>..] ~= []
+SLOT ~= -1
+LOADED ~= -1
+SERVER byte[>..] ~= []
+REV ~= -1
+SELECT int[>..] ~= []
+SELECTED byte[>..] ~= []
+CHOSEN byte[>..] ~= []
+account(s core::Srv&):
+	ITEMS.clear(); SERVER = str(s.base[..]); LOADED = -1; REV = -1; SLOT = -1; QUICK.clear(); SELECT.clear(); CHOSEN.clear()
+	ADMIN_REV = -1; CREV = -1; DMREV = -1; A_TO_Z = prefs::get(s,"mob.dm_sort","")[..] == "name"; PINS = prefs::get(s,"mob.dm_pins",","); NEXT = 0.0
+	quick_load(s)
+struct Usage { em byte[>..], n int }
+usage(s core::Srv&, value const byte[:]) Usage[>..]:
+	history Usage[>..] ~= []; seen ~= false
+	raw := prefs::get(s,"qr_usage","")
+	for item split(raw[..],'|'):
+		at := find(item," ")
+		if at < 1 || at+1 >= item.len: continue
+		n,ok := parse_int(item[0..at]); em := item[at+1..]
+		if !ok || n <= 0: continue
+		add := em == value
+		if add: seen = true
+		history.push(Usage{str(em),n+(if add { 1 } else { 0 })})
+	if value.len > 0 && !seen: history.push(Usage{str(value),1})
+	history
+quick_add(em const byte[:]):
+	if em.len == 0 || QUICK.len >= 8: return
+	if em.len > 2 && em[0] == ':' && em[em.len-1] == ':' && find(md::names[..],em) < 0: return
+	for i QUICK.len: if QUICK[i][..] == em: return
+	QUICK.push(str(em))
+quick_load(s core::Srv&):
+	QUICK.clear()
+	raw := prefs::get(s,"qr_manual","")
+	if raw.len > 0:
+		for em split(raw[..],'|'): quick_add(em)
+	else:
+		list ~= usage(s,"")
+		while QUICK.len < 8:
+			at ~= -1
+			for i list.len: if list[i].n > 0 && (at < 0 || list[i].n > list[at].n): at = i
+			if at < 0: break
+			quick_add(list[at].em[..]); list[at].n = 0
+	for em ["👍","👎","😂","❤️","🔥","💯","😮","😢"]: quick_add(em)
+record(s core::Srv&, value const byte[:]):
+	if value.len == 0 || value.len > 128 || find(value,"|") >= 0 || find(value,"\n") >= 0 || find(value,"\r") >= 0: return
+	list := usage(s,value)
+	raw byte[>..] ~= []
+	for i list.len:
+		if i > 0: raw.push('|')
+		raw.append(str(list[i].n," ",list[i].em)[..])
+	prefs::set(s,"qr_usage",raw[..])
+	LOADED = -1
+reaction(s core::Srv&, id int, em const byte[:], add bool):
+	if core::react(s,id,em,add) && add: record(s,em)
+quick_set(s core::Srv&, value const byte[:]):
+	if SLOT < 0 || SLOT >= QUICK.len: return
+	if value.len > 0 && find(value,"|") < 0 && find(value,"\n") < 0:
+		for i QUICK.len:
+			if QUICK[i][..] == value: v := copy(QUICK[SLOT]); QUICK[i] = v
+		QUICK[SLOT] = str(value)
+		raw byte[>..] ~= []
+		for i QUICK.len:
+			if i > 0: raw.push('|')
+			raw.append(QUICK[i][..])
+		prefs::set(s,"qr_manual",raw[..])
+	SLOT = -1
+selecting(s core::Srv&) bool: SELECT.len > 0 && SELECTED[..] == s.cur[..] && SERVER[..] == s.base[..]
+mark(s core::Srv&, id int):
+	if !selecting(s): SELECT.clear(); SELECTED = str(s.cur[..])
+	for j SELECT.len:
+		if SELECT[j] == id: remove_at(SELECT,j); return
+	if id > 0: SELECT.push(id)
+refresh(s core::Srv&, k int, xl bool):
+	if SERVER[..] != s.base[..] || QUICK.len == 0: account(s)
+	if LOADED == s.msgs[k].id && CHOSEN[..] == s.cur[..] && REV == s.rev: return
+	if LOADED < 0: quick_load(s)
+	LOADED = s.msgs[k].id; CHOSEN = str(s.cur[..]); REV = s.rev
+	ITEMS = choices(inspect(s,k))
+	if xl: ITEMS.push(23)
+CHANNELS int[>..] ~= []
+CODE byte[>..] ~= []
+CREV ~= -1
+PENDING ~= -1
+DMORDER int[>..] ~= []
+DMREV ~= -1
+PINS byte[>..] ~= []
+A_TO_Z ~= false
+ch_label(i int, short bool = false) const byte[:]:
+	labels := ["Mark as Read","Notification Settings","Copy Channel Code","Copy Channel Link","Manage members","Merge into…","Set Topic","Leave Channel","Rename Channel","Delete Channel","Create Sub-Channel","Set Category","Set Slow Mode","Self-destruct timer","Toggle Media","Private channel","Move Up","Move Down","Add people","Leave group","Delete DM","Channel Type","Move to category…","Pin to top","Unpin","Manage channels"]
+	tiles := ["Read","Notify","Code","Link","Manage members","Merge","Topic","Leave","Rename","Delete","Subchannel","Category","Slow mode","Expiry","Media","Private","Move up","Move down","Invite","Leave","Delete","Type","Category","Pin","Unpin","Manage"]
+	if short { tiles[i] } else { labels[i] }
+ch_icon(i int) int:
+	v := [0xE025,0xE050,0xE034,0xE036,0xE040,0xE075,0xE04D,0xE057,0xE032,0xE033,0xE058,0xE059,0xE0BB,0xE076,0xE004,0xE046,0xE03B,0xE03A,0xE0B8,0xE057,0xE033,0xE04F,0xE058,0xE002,0xE002,0xE058]
+	v[i]
+ch_field(i int) const byte[:]:
+	labels := ["Mark read","My notifications","","","Add members","Merge preview","Topic","Leave","Rename","Delete","New sub-channel","Category","Slow mode","Expiry","Toggle permission","Toggle permission","Move up","Move down","Add people to group","Leave group","Delete conversation","Channel type","","","",""]
+	labels[i]
+danger(i int) bool: i == 7 || i == 9 || i == 19 || i == 20
+dialog(i int) bool: danger(i) || i == 15
+pin(code const byte[:]) bool: find(PINS[..],str(",",code,",")[..]) >= 0
+before(a const byte[:], b const byte[:]) bool:
+	for j min(a.len,b.len):
+		x := if a[j] >= 'A' && a[j] <= 'Z' { a[j] as int + 32 } else { a[j] as int }
+		y := if b[j] >= 'A' && b[j] <= 'Z' { b[j] as int + 32 } else { b[j] as int }
+		if x != y: return x < y
+	a.len < b.len
+dm_order(s core::Srv&):
+	if DMREV == s.rev && SERVER[..] == s.base[..]: return
+	DMREV = s.rev; DMORDER.clear()
+	for phase 2:
+		for i s.chans.len:
+			if !s.chans[i].dm || pin(s.chans[i].code[..]) != (phase == 0): continue
+			DMORDER.push(i)
+			if !A_TO_Z: continue
+			at ~= DMORDER.len-1
+			while at > 0:
+				prev := DMORDER[at-1]
+				if pin(s.chans[prev].code[..]) != (phase == 0) || !before(s.chans[i].name[..],s.chans[prev].name[..]): break
+				DMORDER[at] = prev; at -= 1
+			DMORDER[at] = i
+toggle_pin(s core::Srv&, code const byte[:]):
+	raw ~= str(","); was := pin(code)
+	if !was: raw.append(code); raw.push(',')
+	for cur split(PINS[..],','):
+		if cur.len > 0 && cur != code: raw.append(cur); raw.push(',')
+	PINS = raw; prefs::set(s,"mob.dm_pins",PINS[..]); s.rev += 1; DMREV = -1; CREV = -1
+channel(s core::Srv&, k int):
+	if CREV == s.rev && CODE[..] == s.chans[k].code[..]: return
+	CREV = s.rev; CODE = copy(s.chans[k].code); CHANNELS.clear()
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
+	js json::Doc ~= json::Doc{}; root,err := json::parse(s.chans[k].js[..],js)
+	admin := r >= 0 && core::gb(d,r,"isAdmin")
+	if s.chans[k].unread > 0: CHANNELS.push(0)
+	CHANNELS.push(1)
+	if s.chans[k].dm:
+		CHANNELS.push(if pin(CODE[..]) { 24 } else { 23 })
+		if s.chans[k].group: CHANNELS.push(18); CHANNELS.push(19)
+		else: CHANNELS.push(20)
+		return
+	manage := admin || (root >= 0 && flag(js,root,"canManageSettings"))
+	private := s.chans[k].priv || (root >= 0 && core::gs(js,root,"code_visibility")[..] == "hidden")
+	add := admin || (if private { root >= 0 && flag(js,root,"canInvitePrivate") } else { r >= 0 && (has(d,r,"invite_users") || has(d,r,"manage_server") || has(d,r,"kick_user")) })
+	CHANNELS.push(2); CHANNELS.push(3)
+	if add: CHANNELS.push(4)
+	CHANNELS.push(6); CHANNELS.push(7)
+	if admin:
+		CHANNELS.push(8)
+		if s.chans.len > 1: CHANNELS.push(5)
+		CHANNELS.push(9)
+	if manage: CHANNELS.push(21); CHANNELS.push(15); CHANNELS.push(25)
+	if admin && prefs::get(s,"mob.admin","0")[..] == "1":
+		for i [10,11,12,13,14,16,17]: CHANNELS.push(i)
+timeout_key(code const byte[:]) byte[>..]: str("mute_until.",code)
+mute(s core::Srv&, code const byte[:], on bool, hours int):
+	if core::coded(s,0,code) != on: core::codeflip(s,0,code)
+	prefs::set(s,timeout_key(code)[..],str(if on && hours > 0 { time() as int + hours*3600 } else { 0 })[..])
+NEXT real ~= 0.0
+expire(s core::Srv&):
+	if clock() < NEXT: return
+	NEXT = clock()+7.0
+	core::lload(s)
+	raw := copy(s.lists[0])
+	for cur split(raw[..],'\n'):
+		if cur.len == 0: continue
+		at,ok := parse_int(prefs::get(s,timeout_key(cur)[..],"0")[..])
+		if ok && at > 0 && at <= time() as int: mute(s,cur,false,0)
+marked(id int) bool:
+	for i SELECT.len:
+		if SELECT[i] == id: return true
+	false
+selection(s core::Srv&) byte[>..]:
+	b byte[>..] ~= []
+	for i s.msgs.len:
+		if !marked(s.msgs[i].id): continue
+		if b.len > 0: b.push('\n')
+		b.append(s.msgs[i].text[..])
+	b
+ADMIN_REV ~= -1
+ADMIN_ON ~= false
+administrator(s core::Srv&) bool:
+	if ADMIN_REV != s.rev || SERVER[..] != s.base[..]:
+		d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d); ADMIN_REV = s.rev; ADMIN_ON = r >= 0 && core::gb(d,r,"isAdmin")
+	ADMIN_ON
+```

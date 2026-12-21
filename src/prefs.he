@@ -26,12 +26,28 @@ get(s core::Srv&, k const byte[:], d const byte[:]) byte[>..]:
 		if e > 0 && ln[0..e] == k: r.clear(); r.append(ln[e + 1..]); found = true
 	if !found: r.append(d)
 	r
-set(s core::Srv&, k const byte[:], v const byte[:]):
+struct Batch { keys byte[>..][>..] = [], values byte[>..][>..] = [] }
+put(b Batch&, k const byte[:], v const byte[:]):
+	for i b.keys.len:
+		if b.keys[i][..] == k: b.values[i] = str(v); return
+	b.keys.push(str(k)); b.values.push(str(v))
+commit(s core::Srv&, b Batch&) bool:
 	load(s)
-	nw byte[>..] ~= []
+	nw byte[>..] ~= []; seen byte[>..] ~= []; seen.resize(b.keys.len,0); changed ~= false
 	for ln split(DATA[..], '\n'):
-		e := find(ln, "=")
-		if ln.len > 0 && !(e > 0 && ln[0..e] == k): nw.append(ln); nw.push('\n')
-	nw.append(str(k, "=", v)[..]); nw.push('\n')
-	DATA.clear(); DATA.append(nw[..])
+		if ln.len == 0: continue
+		e := find(ln, "="); match_at ~= -1
+		if e > 0:
+			for j b.keys.len: if b.keys[j][..] == ln[0..e]: match_at = j; break
+		if match_at < 0: nw.append(ln); nw.push('\n'); continue
+		if seen[match_at] != 0 || b.values[match_at][..] != ln[e+1..]: changed = true
+		seen[match_at] = 1
+	for i b.keys.len:
+		if seen[i] == 0: changed = true
+		nw.append(b.keys[i][..]); nw.push('='); nw.append(b.values[i][..]); nw.push('\n')
+	if !changed: return false
+	DATA = nw
 	if s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..], DATA[..])
+	true
+set(s core::Srv&, k const byte[:], v const byte[:]):
+	b ~= Batch{}; put(b,k,v); commit(s,b)

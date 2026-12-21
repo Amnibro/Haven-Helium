@@ -2,6 +2,20 @@
 
 This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Device behavior requires separate checks.
 
+## Android menus and settings, December 21
+
+[Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.
+
+Compared the original Android build from the pinned tag in demo mode with an optimized Helium ARM64 debug build on an isolated Android emulator. Used a synthetic server in Helium. The demo and server have different roles, channels and messages, so the comparison checks navigation, presentation and eligible actions separately. Tested Settings on narrow and expanded screens, theme browsing, Christmas preview, the Focus You tab, the group picker and long-press menus. Opened and canceled Delete. No invitations or destructive actions were required.
+
+Run `t_menus` with `t_flow`, `t_translation` and `t_entry`. The 74-row test checks IDs and order, not all destination behaviors. Name-color tests exercise role lists and payloads offline. The main appearance save batches 49 fields in one preference commit. An unchanged batch skips the disk write.
+
+The Android emulator exercised the server-backed controls with a disposable account. The name-color picker listed two roles. Active sessions, blocked users, the group member list and the automatic deletion picker received live replies. The confirmation flows were canceled without entering passwords. Session revocation, deletion and unblocking still need separate end-to-end verification.
+
+The Socket.IO client returns a list of callback arguments. The mobile readers now decode the first argument. Incoming events previously diverted to an unread queue reach their registered handlers. Tests cover sessions, message burns, channel-scoped moves and purge events. Neither event routing nor literal name coverage proves full server equivalence.
+
+Still open are the release popups and reminders, export to Downloads, debug recording, profile and administration dialogs, customized DM sections and parts of the reactions editor. The ads switch is unavailable. Desktop and iOS need independent reviews.
+
 ## Android input and scrolling, December 21
 
 The phone emulator used two isolated servers and a channel with 500 synthetic messages. Four swipes in each of two runs averaged 17.8 presented frames per second on c01b56b and 24.5 on the optimized ARM64 APK. SurfaceFlinger supplied the presentation times. The emulator used more CPU during swipes to draw the extra frames. A five-second idle sample dropped from 18 to 13 CPU ticks. The comparison includes the change in compiler optimization.
@@ -34,28 +48,28 @@ The mobile client now reads the server's account-specific Friends preference. Th
 
 ---
 
-## 1. Icon Audit (`68/68` Verified · `0` Unmapped Callsites)
+## 1. Icon mappings
 
 All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `haven_icons_glyphs.ttf`) from `v9.4.2-alpha-mobile` are bundled in `app/fonts/`, and Appearance supports all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), rendered `2×2` oversampled at `14`, `18`, `22`, and `24dp`.
 
 | Range | Count | Coverage | Status |
 |---|---:|---|---|
-| `1..53` | `53` | Core navigation, drawers, composer, voice bar, reactions, polls, mentions, notes, games, admin, settings, appearance, accessibility, diagnostics, official | ✅ `53/53` Verified |
-| `54` | `0xE006` (`video`) | Inline video cards & native player triggers | ✅ Verified |
-| `55` | `0xE010` (`screen-share`) | Voice call Mobile Screen Share (`MediaProjection`) | ✅ Verified |
-| `56` | `0xE014` (`pip`) | Voice & Video Picture-in-Picture controls | ✅ Verified |
-| `57` | `0xE02A` (`info`) | Walkthrough & info disclosure rows | ✅ Verified |
-| `58` | `0xE02C` (`nsfw`) | NSFW filter badges & controls | ✅ Verified |
-| `59` | `0xE039` (`download`) | Lightbox image Save to Gallery / Photos | ✅ Verified |
-| `60` | `0xE045` (`bot`) | EasyBot local script engine rows | ✅ Verified |
-| `61` | `0xE047` (`unlock`) | App Lock PIN & Biometric gate | ✅ Verified |
-| `62` | `0xE04F` (`tag`) | Forum post topic tags | ✅ Verified |
-| `63` | `0xE076` (`timer`) | Stopwatch & Countdown Timer utility | ✅ Verified |
-| `64` | `0xE079` (`calendar`) | Guild Pages, Docs & Calendar hub entry | ✅ Verified |
-| `65` | `0xE08A` (`sparkles`) | Dynamic Launcher Icon Style picker & Walkthrough | ✅ Verified |
-| `66` | `0xE08C` (`trophy`) | High Scores & Arcade leaderboard entry | ✅ Verified |
-| `67` | `0xE0BF` (`sticker`) | Sticker Picker tab in Emoji/GIF/Stickers sheet | ✅ Verified |
-| `68` | `0xE0C0` (`gif`) | GIF Search tab in Emoji/GIF/Stickers sheet | ✅ Verified |
+| `1..53` | `53` | Core navigation, drawers, composer, voice bar, reactions, polls, mentions, notes, games, admin, settings, appearance, accessibility, diagnostics, official | Mapped |
+| `54` | `0xE006` (`video`) | Inline video cards & native player triggers | Mapped |
+| `55` | `0xE010` (`screen-share`) | Voice call Mobile Screen Share (`MediaProjection`) | Mapped |
+| `56` | `0xE014` (`pip`) | Voice & Video Picture-in-Picture controls | Mapped |
+| `57` | `0xE02A` (`info`) | Walkthrough & info disclosure rows | Mapped |
+| `58` | `0xE02C` (`nsfw`) | NSFW filter badges & controls | Mapped |
+| `59` | `0xE039` (`download`) | Lightbox image Save to Gallery / Photos | Mapped |
+| `60` | `0xE045` (`bot`) | EasyBot local script engine rows | Mapped |
+| `61` | `0xE047` (`unlock`) | App Lock PIN & Biometric gate | Mapped |
+| `62` | `0xE04F` (`tag`) | Forum post topic tags | Mapped |
+| `63` | `0xE076` (`timer`) | Stopwatch & Countdown Timer utility | Mapped |
+| `64` | `0xE079` (`calendar`) | Guild Pages, Docs & Calendar hub entry | Mapped |
+| `65` | `0xE08A` (`sparkles`) | Dynamic Launcher Icon Style picker & Walkthrough | Mapped |
+| `66` | `0xE08C` (`trophy`) | High Scores & Arcade leaderboard entry | Mapped |
+| `67` | `0xE0BF` (`sticker`) | Sticker Picker tab in Emoji/GIF/Stickers sheet | Mapped |
+| `68` | `0xE0C0` (`gif`) | GIF Search tab in Emoji/GIF/Stickers sheet | Mapped |
 
 ---
 
@@ -63,32 +77,32 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 
 | Original `v9.4.2` Screen / XML | HavenHelium `9.5.0` Equivalent | Status |
 |---|---|---|
-| `activity_splash.xml` | Instant native launch + optional server-switch animation (`mob.skip_anims`) | 🚀 Faster |
-| `activity_connect.xml` | `draw_connect` (Hex-H logo, saved server pills, URL input, Community/Local buttons) | ✅ Full Parity |
-| `activity_login.xml` | `draw_login` + `kind=18` (Login, Register, Token, Password toggle, Autofill, 2FA, Recovery, Guest) | ✅ Full Parity |
-| `activity_main.xml` | `Original` side drawers + `Amniview` 4-tab Focus + `>= 600dp` automatic `3`-pane Fold/Tablet layout | ✅ Full Parity |
-| `item_message.xml` | `draw_msgs` (4 avatar shapes, custom wallpaper, gutter, role/staff highlight, pin, NSFW reveal, Markdown/spoilers/quotes/code/mentions, inline media/video cards, polls, bot parts, `Translated from` pill, reactions, threads, read/channel receipts, swipe reply/quote) | ✅ Full Parity |
-| `ForumAdapter.kt` / Forum View | `draw_msgs` Forum List/Gallery Card View + `kind=28` New Forum Post sheet | ✅ Full Parity |
-| `GuildPageActivity.kt` | `kind=23` Server Hub → `Docs` / `Guild Pages` & `Brackets` (`defs.he`) | ✅ Full Parity |
-| `item_channel.xml` / `item_category_header.xml` | `draw_chan_row` / `draw_chan_tree` (Full-bleed active + `3dp` accent bar, `#`/`🔒`, mute speakers, unread pills, voice count, collapsible categories, DMs sort) | ✅ Full Parity |
+| `activity_splash.xml` | Instant native launch + optional server-switch animation (`mob.skip_anims`) | Mapped |
+| `activity_connect.xml` | `draw_connect` (Hex-H logo, saved server pills, URL input, Community/Local buttons) | Mapped |
+| `activity_login.xml` | `draw_login` + `kind=18` (Login, Register, Token, Password toggle, Autofill, 2FA, Recovery, Guest) | Mapped |
+| `activity_main.xml` | `Original` side drawers + `Amniview` customizable Focus + `>= 600dp` automatic `3`-pane Fold/Tablet layout | Mapped |
+| `item_message.xml` | `draw_msgs` (4 avatar shapes, custom wallpaper, gutter, role/staff highlight, pin, NSFW reveal, Markdown/spoilers/quotes/code/mentions, inline media/video cards, polls, bot parts, `Translated from` pill, reactions, threads, read/channel receipts, swipe reply/quote) | Mapped |
+| `ForumAdapter.kt` / Forum View | `draw_msgs` Forum List/Gallery Card View + `kind=28` New Forum Post sheet | Mapped |
+| `GuildPageActivity.kt` | `kind=23` Server Hub → `Docs` / `Guild Pages` & `Brackets` (`defs.he`) | Mapped |
+| `item_channel.xml` / `item_category_header.xml` | `draw_chan_row` / `draw_chan_tree` (Full-bleed active + `3dp` accent bar, `#`/`🔒`, mute speakers, unread pills, voice count, collapsible categories, DMs sort) | Mapped |
 | `item_member.xml` / `item_friend.xml` / `activity_friends.xml` | `draw_right_drawer` (member search, scrollable Friends list, online/offline groups, server preference, profile add/remove) | Shared preference logic tested offline |
-| `activity_settings.xml` / `AccessibilityActivity.kt` | `kind=12` Settings + `kind=9` Appearance + `kind=15` Accessibility + `kind=27` Chat, Privacy & OS Controls + `kind=10` Auto-Translate + `kind=14` Profile + `kind=16` Diagnostics + `kind=17` Servers | ✅ Full Parity (`41` prefs) |
-| `activity_search.xml` / `sheet_pinned.xml` / `sheet_thread*.xml` | `kind=7` Search, `kind=3` Pins, `kind=4` Threads list & reply composer, `core::jump` highlight | ✅ Full Parity |
-| `sheet_channel.xml` / `sheet_user_profile.xml` | `kind=2` Channel Info, `kind=21` Channel Long-Hold, `kind=22` Server Long-Hold, `kind=5` User Profile | ✅ Full Parity |
-| `item_voice_user.xml` | `kind=11` Voice & Video Call (per-user `0–200%` volume, talking rings, mute/deafen, camera, Mobile Screen Share, PiP, `VoiceKeepAliveService`) | ✅ Full Parity |
-| `activity_image_viewer.xml` | `kind=19` Lightbox with `1.0×–3.5×` Zoom, Drag-Pan, Save to Gallery/Photos, and Copy URL | ✅ Full Parity |
-| `activity_video_viewer.xml` | Native Android `VideoViewerActivity` (with PiP) & iOS `AVPlayerViewController` (with PiP) | ✅ Full Parity |
-| `activity_games.xml` (`games/*.kt`, `utilities/*.kt`) | `kind=23` 3-tab Hub (`Games (13)` · `Utilities (4)` · `Server Hub`) + full native `mob_games.he` & `mob_utils.he` | ✅ Full Parity (`13` games + `4` utils) |
-| `EasyBot.kt` / `BotScriptEngine.kt` | `kind=26` EasyBot Builder + `mob_extra.he` live engine (`easybots.json`, `{user}/{channel}/{rand}`, cooldown) | ✅ Full Parity |
-| `LinkGuard` / `Tutorial` / `AppLock` | `kind=24` LinkGuard (`trusted_hosts.json`), `kind=25` 4-Step Walkthrough, `mob_extra::draw_lock` PIN + OS Biometrics | ✅ Full Parity |
-| `dialog_ad_consent.xml` / Firebase FCM | Intentionally removed (zero ads, zero Google SDKs) — replaced with zero-Google `UnifiedPushReceiver` | 🚀 Privacy Upgrade |
+| `activity_settings.xml` / `AccessibilityActivity.kt` | `mob_settings`, `settings_page`, gallery, pickers and linked forms | Partial |
+| `activity_search.xml` / `sheet_pinned.xml` / `sheet_thread*.xml` | `kind=7` Search, `kind=3` Pins, `kind=4` Threads list & reply composer, `core::jump` highlight | Mapped |
+| `sheet_channel.xml` / `sheet_user_profile.xml` | `kind=2` Channel Info, `kind=21` Channel Long-Hold, `kind=22` Server Long-Hold, `kind=5` User Profile | Mapped |
+| `item_voice_user.xml` | `kind=11` Voice & Video Call (per-user `0–200%` volume, talking rings, mute/deafen, camera, Mobile Screen Share, PiP, `VoiceKeepAliveService`) | Mapped |
+| `activity_image_viewer.xml` | `kind=19` Lightbox with `1.0×–3.5×` Zoom, Drag-Pan, Save to Gallery/Photos, and Copy URL | Mapped |
+| `activity_video_viewer.xml` | Native Android `VideoViewerActivity` (with PiP) & iOS `AVPlayerViewController` (with PiP) | Mapped |
+| `activity_games.xml` (`games/*.kt`, `utilities/*.kt`) | `kind=23` 3-tab Hub (`Games (13)` · `Utilities (4)` · `Server Hub`) + full native `mob_games.he` & `mob_utils.he` | Mapped |
+| `EasyBot.kt` / `BotScriptEngine.kt` | `kind=26` EasyBot Builder + `mob_extra.he` live engine (`easybots.json`, `{user}/{channel}/{rand}`, cooldown) | Mapped |
+| `LinkGuard` / `Tutorial` / `AppLock` | `kind=24` LinkGuard (`trusted_hosts.json`), `kind=25` 4-Step Walkthrough, `mob_extra::draw_lock` PIN + OS Biometrics | Mapped |
+| `dialog_ad_consent.xml` / Firebase FCM | Intentionally removed (zero ads, zero Google SDKs) — replaced with zero-Google `UnifiedPushReceiver` | Mapped |
 
 ---
 
-## 3. Toggle & Preference Matrix (`41` Persisted `mob.*` Keys — `0` Placebos)
+## 3. Settings and stored preferences
 
 - **Appearance (`kind=9`):** `mob.theme` (`51` presets + animated `RGB`), `mob.layout` (`Original` / `Amniview`), `mob.density` (`Compact` / `Cozy` / `Spacious`), `mob.icon_pack` (`Native` / `Line` / `Glyphs` / `Emoji`), `mob.accent` (`8` swatches + reset), `mob.fx` (`Theme Effects`), `mob.braid_form` (`Braid` cross-theme `1.35×` corners), `mob.lite` (`Lite Mode`), `mob.clear_edges` (`Clear Edges`), `mob.dms_first` (`DMs Above Channels`).
-- **Accessibility (`kind=15`):** `mob.ui_scale` (`80%–140%`), `mob.msg_scale` (`80%–160%`), `mob.line_sp` (`Normal` / `Relaxed` / `Loose`), `mob.readable` (`Atkinson Hyperlegible`), `mob.contrast` (`High Contrast`), `mob.underline` (`Underline Links`), `mob.large` (`Large Touch Targets` >= `48dp`), `mob.motion` (`Reduce Motion`).
+- **Accessibility (`kind=15`):** `mob.ui_scale` (`80%–200%`), `mob.msg_scale` (`80%–200%`), `mob.line_sp` (`Normal` / `Relaxed` / `Loose`), `mob.readable` (`Atkinson Hyperlegible`), `mob.contrast` (`High Contrast`), `mob.underline` (`Underline Links`), `mob.large` (`Large Touch Targets` >= `48dp`), `mob.motion` (`Reduce Motion`).
 - **Chat, Privacy & OS Controls (`kind=12` + `kind=27`):** `mob.quiet` (`Quiet Mode`), `mob.hide_media` (`Hide Media Until Tap`), `mob.hide_embeds` (`Hide External Embeds`), `mob.swipe_dir` (`Swipe Left` / `Swipe Right` / `Off`), `mob.swipe_mode` (`reply` / `quote`), `mob.swipe_res` (`Easy` / `Normal` / `Firm`), `mob.quick_emoji` (`5` quick-react emojis), `mob.dtap_own` (`same` / `edit` / `reply` / `off`), `mob.gutter` (`0–28dp`), `mob.chat_bg` (custom wallpaper picker/reset), `mob.avatar_shape` (`circle` / `rounded` / `hex` / `diamond`), `mob.auto_scroll` (`hybrid` / `always` / `manual`), `mob.embed_size` (`full` / `medium` / `small`), `mob.previews_folded`, `mob.emote_words`, `mob.official_mode` & `mob.highlight_staff`, `mob.hide_nsfw`, `mob.read_rcpt` & `mob.chan_rcpt`, `mob.skip_anims`, `mob.activity` (custom "Playing…" status), `mob.app_lang` (`8` UI tables: `en/pt/es/fr/de/pl/ru/uk`), `mob.launcher_icon` (`8` dynamic adaptive launcher icons), `mob.app_lock` / `mob.lock_after` / `mob.lock_pin` (salted PBKDF2-HMAC-SHA256), `mob.cert_pin` (TOFU / SPKI SHA-256 TLS pinning + Clear/Re-pin + Hardware Token Vault status), `mob.tutorial_done`, plus zero-Google in-RAM **UnifiedPush** registration.
 
 ---
