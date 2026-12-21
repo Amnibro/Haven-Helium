@@ -40,7 +40,7 @@ add_dependencies(main haven_vp8)
 target_include_directories(main PRIVATE "$B/src")
 target_compile_options(main PRIVATE -w -O2 -fwrapv -Dmain=SDL_main -DHR_ALIAS=1)
 target_link_options(main PRIVATE -Wl,-z,max-page-size=16384)
-target_link_libraries(main PRIVATE SDL3::SDL3-static "-Wl,--start-group" "$DEPS/libharfbuzz.a" "$DEPS/libfreetype.a" "$DEPS/libpng16.a" "-Wl,--end-group" "-Wl,--whole-archive" "$DEPS/libopus.a" "$DEPS/libspeexdsp.a" "$B/vp8/libvpx.a" "-Wl,--no-whole-archive" z android log m dl "-Wl,--no-as-needed" camera2ndk mediandk OpenSLES)
+target_link_libraries(main PRIVATE SDL3::SDL3-static "-Wl,--start-group" "$DEPS/libharfbuzz.a" "$DEPS/libfreetype.a" "-Wl,-u,png_image_begin_read_from_memory" "$DEPS/libpng16.a" "-Wl,--end-group" "-Wl,--whole-archive" "$DEPS/libopus.a" "$DEPS/libspeexdsp.a" "$B/vp8/libvpx.a" "-Wl,--no-whole-archive" z android log m dl "-Wl,--no-as-needed" camera2ndk mediandk OpenSLES)
 set_target_properties(main PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$OUT")
 EOW
 cmake -S "$B/wrap" -B "$B/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static > "$B/cmake.log" 2>&1

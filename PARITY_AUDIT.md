@@ -52,6 +52,12 @@ The isolated Android reference and native clients each showed two older mentions
 
 The first fast text injection into the category prompt reordered characters. Two composer injections preserved order. Keep testing IME entry. The native client held a large PNG on its loading state through the last sample at 7.63 seconds on the unoptimized comparison build. Activity colors, typography and chat image sizing still differ from Android.
 
+## Image worker and comparison, December 21
+
+The same private fixture served a 3440 × 1440 PNG on three fresh launches of the ARM64 debug client on the isolated Android emulator. Screenshots sampled the first channel tap followed by a tap on its title. The synchronous version still showed the placeholder at the last sample (7.63 seconds). With both transfer and decoding on the Helium worker the full preview was visible in sample 7 (3.71 seconds). These screenshot times are upper bounds on the sampled unoptimized builds.
+
+The UI owns textures and matches replies by unique request number. Eviction and account switches cancel network requests. Account pin values travel with their requests. The worker idles on an empty queue and caps both outstanding work and individual transfer size. The Android linker retains the PNG reader already provided by libpng. The offline image test exercises queue slots, invalid content, alpha and unsafe URL rejection.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

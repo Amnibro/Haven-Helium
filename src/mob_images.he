@@ -1,0 +1,134 @@
+namespace images
+use emo
+use gif
+use sec_vault
+use os
+use ffi
+use math
+use binary
+use net.http
+use net.tls
+use gfx.codec_png
+use gfx.codec_jpeg
+use gfx.codec_webp
+extern "libpng16.so.16?" {
+	png_start(im uint, data uint, size uint) i32 = "png_image_begin_read_from_memory";
+	png_end(im uint, bg uint, out uint, stride i32, map uint) i32 = "png_image_finish_read";
+	png_free(im uint) = "png_image_free";
+}
+struct Task { ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], pin byte[>..] = [] }
+struct Picture { ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [] }
+WORKER ~= -1
+ACTIVE ~= 0
+COUNTER ~= 0
+png(b const byte[:], px byte[>..]&) int, int, bool:
+	info byte[112] ~= [0;112]; info[8] = 1; ptr := ffi::ptr(info[..])
+	begin := png_start(ptr,ffi::ptr(b),b.len as uint)
+	if begin < 0:
+		if b.len < 24 || emo::w4(b,16) > 32768 || emo::w4(b,20) > 32768 || emo::w4(b,16)*emo::w4(b,20) > 25165824: return 0,0,false
+		return codec_png::decode(b,px)
+	if begin == 0: png_free(ptr); return 0,0,false
+	w := binary::gather(info[..],12,4) as int; h := binary::gather(info[..],16,4) as int
+	if w < 1 || h < 1 || w > 32768 || h > 32768 || w*h > 25165824: png_free(ptr); return 0,0,false
+	info[20] = 3; info[21] = 0; info[22] = 0; info[23] = 0
+	px.resize(w*h*4,0)
+	ok := png_end(ptr,0,ffi::ptr(px[..]),0,0) > 0
+	png_free(ptr)
+	if !ok: px.clear()
+	return w,h,ok
+dec_pic(b const byte[:], px byte[>..]&, sz int[>..]&) bool:
+	sz.clear(); px.clear()
+	if b.len < 12: return false
+	if (b[0] as int) == 137: w, h, ok := png(b, px); sz.push(w); sz.push(h); return ok
+	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); sz.push(w); sz.push(h); return ok
+	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); sz.push(w); sz.push(h); return ok
+	if b[0] == 'G': w, h, ok := gif::decode(b, px); sz.push(w); sz.push(h); return ok
+	false
+circle_mask(px byte[>..]&, w int, h int):
+	cx := (w as f32 - 1.0) * 0.5; cy := (h as f32 - 1.0) * 0.5; r := min(w, h) as f32 * 0.5
+	for y h:
+		dy := (y as f32) - cy
+		for x w:
+			dx := (x as f32) - cx; d := sqrt(dx * dx + dy * dy); o := (y * w + x) * 4 + 3
+			if d >= r + 0.5: px[o] = 0
+			else if d > r - 0.8: px[o] = (((px[o] as f32) * clamp((r + 0.5 - d) / 1.3, 0.0, 1.0)) as int) as! byte
+process(job Task&) Picture:
+	img ~= Picture{ticket:job.ticket}
+	src byte[>..] ~= []; sz int[>..] ~= []
+	if !dec_pic(job.data[..],src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
+	bw := if job.small { 72.0 } else { 420.0 }; bh := if job.small { 72.0 } else { 320.0 }
+	f := min(1.0,min(bw/sz[0] as f32,bh/sz[1] as f32))
+	img.w = max(1,(sz[0] as f32*f) as int); img.h = max(1,(sz[1] as f32*f) as int)
+	if !job.small && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
+	if img.clip.frame.ok: img.movie = job.data
+	if f < 1.0: emo::shrink(src[..],sz[0],sz[1],img.w,img.h,img.data)
+	else: img.data = src
+	if job.small: circle_mask(img.data,img.w,img.h)
+	img
+struct Request { ticket int, small bool, deadline real, http net::Http }
+MAX_BYTES := 50331648
+CAP := 7
+close_request(list Request[>..]&, i int):
+	if list[i].http.c.fd >= 0: net::tls_close(list[i].http.c)
+	remove_at(list,i)
+thread_fn run():
+	list Request[>..] ~= []
+	wait ~= -1
+	loop:
+		job,got := qget<Task>(wait)
+		if got:
+			if job.ticket == 0: break
+			if job.ticket < 0:
+				for i list.len:
+					if list[i].ticket != 0-job.ticket: continue
+					qput(Picture{ticket:list[i].ticket}); close_request(list,i); break
+			else if job.url.len == 0: qput(process(job))
+			else:
+				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
+				if !h.c.plain && job.pin.len == 32: h.c.want = job.pin
+				list.push(Request{job.ticket,job.small,clock()+35.0,h})
+		wait = if list.len == 0 { -1 } else { 5 }
+		i ~= list.len
+		while i > 0:
+			i -= 1
+			prev := list[i].http.body.len; rc := net::http_pump(list[i].http)
+			bytes := list[i].http.body.len
+			if rc == net::HTTP_PENDING && bytes <= MAX_BYTES && list[i].http.clen <= MAX_BYTES && clock() < list[i].deadline:
+				if bytes > prev: wait = 0; list[i].deadline = clock()+35.0
+				continue
+			if rc == net::HTTP_DONE && list[i].http.status == 200 && bytes >= 12 && bytes <= MAX_BYTES:
+				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small}
+				close_request(list,i)
+				qput(process(work))
+			else: qput(Picture{ticket:list[i].ticket}); close_request(list,i)
+			wait = 0
+		if list.len == 0: wait = -1
+	while list.len > 0: close_request(list,list.len-1)
+start():
+	if WORKER < 0: WORKER = thread_spawn(run)
+submit(v Task&) int:
+	if ACTIVE >= CAP: return 0
+	start(); COUNTER += 1; v.ticket = COUNTER
+	if !qput(v): return 0
+	ACTIVE += 1; COUNTER
+launch(b const byte[:], small bool) int:
+	if ACTIVE != 0 || b.len < 12 || b.len > MAX_BYTES: return 0
+	v ~= Task{data:str(b),small:small}; submit(v)
+fetch(url const byte[:], headers const byte[:], small bool) int:
+	u,ok := net::url_parse(url)
+	if !ok || !sec_vault::url_allowed(url) || find(url,"\r") >= 0 || find(url,"\n") >= 0: return -1
+	v ~= Task{small:small,url:str(url),headers:str(headers),pin:sec_vault::pin_for(u.host[..])}; submit(v)
+cancel(ticket int):
+	if ticket > 0: qput(Task{ticket:0-ticket})
+ready() Picture:
+	if ACTIVE <= 0: return Picture{}
+	img,ok := qpoll<Picture>()
+	if !ok: return Picture{}
+	ACTIVE -= 1; img
+stop():
+	if WORKER < 0: return
+	qput(Task{}); thread_wait(WORKER)
+	while ACTIVE > 0:
+		img := ready()
+		if img.ticket == 0: break
+	ACTIVE = 0; WORKER = -1

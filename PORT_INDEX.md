@@ -94,7 +94,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `adapter/ForumAdapter.kt` | `1e345f3be7e2` | Open | — |
 | `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Open | — |
 | `adapter/MemberAdapter.kt` | `08772c30ec2a` | Open | — |
-| `adapter/MessageAdapter.kt` | `47cf5f55e7e5` | Partial | `mob_main`, `md` · inline animated image sizing and relative time. Check role decorations, live edits and grouped rows. |
+| `adapter/MessageAdapter.kt` | `47cf5f55e7e5` | Partial | `mob_main`, `mob_images`, `md` cover inline media, relative time and GIF playback. Bounded worker loads and scales photos independently of touch. Check role decorations, grouping and live edits. |
 | `adapter/OfficialBand.kt` | `d3838aaab030` | Open | — |
 | `games/ArcadeView.kt` | `77583d6d4c67` | Open | — |
 | `games/BejeweledView.kt` | `aeed0004a723` | Open | — |

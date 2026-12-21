@@ -1,0 +1,46 @@
+into t_images.he
+lang he
+use std, os, gfx.codec_png
+```he
+use mob_images
+FAIL ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAIL += 1; print("FAIL ",name)
+	else: print("PASS ",name)
+take() images::Picture:
+	for i 7000:
+		v := images::ready()
+		if v.ticket > 0: return v
+		sleep_ms(1)
+	return images::Picture{}
+main():
+	raw byte[>..] ~= []; px byte[>..] ~= []
+	px.resize(575*345*4,255)
+	px[0] = 123; px[1] = 73; px[2] = 99
+	codec_png::encode(575,345,4,px[..],raw)
+	n := images::launch(raw[..],false)
+	check(n > 0 && images::launch(raw[..],true) == 0,"single decode in flight")
+	v := take()
+	check(v.ticket == n && v.w == 420 && v.h == 252 && v.data.len == v.w*v.h*4,"RGBA output fits the viewport")
+	j := images::launch(raw[..],true)
+	sm := take()
+	check(j > n && sm.ticket == j && sm.w == 72 && sm.data[3] == 0 && sm.data[(sm.h/2*sm.w+sm.w/2)*4+3] == 255,"circular avatar alpha")
+	t := images::launch("not an image",false)
+	bad := take()
+	check(t > j && t == bad.ticket && bad.data.len == 0,"invalid content rejected")
+	raw.clear(); codec_png::encode(3,3,4,px[..36],raw); images::launch(raw[..],false); tiny := take()
+	check(tiny.data[..] == px[..36],"worker recovers after invalid image")
+	check(images::fetch("http://untrusted.example.test/p.png","",false) < 0,"remote plain HTTP rejected")
+	check(images::fetch("https://example.test/p\r\n.png","",false) < 0,"line breaks rejected")
+	for i images::CAP:
+		vv ~= images::Task{data:copy(raw)}
+		check(images::submit(vv) > 0,"bounded queue accepts work")
+	vv ~= images::Task{data:copy(raw)}
+	check(images::submit(vv) == 0,"full queue applies backpressure")
+	for i images::CAP:
+		item := take()
+		check(item.ticket > tiny.ticket && item.data[..] == px[..36],"ordered response has owned bytes")
+	check(images::ACTIVE == 0,"responses release slots")
+	images::stop()
+	if FAIL > 0: exit(1)
+```
