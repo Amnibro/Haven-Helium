@@ -1,8 +1,11 @@
 into t_images.he
 lang he
-use std, os, gfx.codec_png
+use std, os, gfx.codec_png, crypto.aead, crypto.rand
 ```he
 use mob_images
+use mob_viewer
+use core
+use e2e
 FAIL ~= 0
 check(ok bool, name const byte[:]):
 	if !ok: FAIL += 1; print("FAIL ",name)
@@ -13,11 +16,50 @@ take() images::Picture:
 		if v.ticket > 0: return v
 		sleep_ms(1)
 	return images::Picture{}
+album():
+	a ~= viewer::Album{}
+	viewer::add(a,1,"/uploads/first.png",7,"/uploads/same.png",false,false)
+	viewer::add(a,2,"spoiler-img:/uploads/secret.jpg",7,"/uploads/same.png",false,false)
+	viewer::add(a,3,"/uploads/stickers/not.jpg",7,"/uploads/same.png",true,false)
+	viewer::add(a,4,"/uploads/hidden.jpg",7,"/uploads/same.png",false,true)
+	viewer::add(a,5,"/uploads/same.png",7,"/uploads/same.png",true,true)
+	viewer::add(a,7,"/uploads/same.png",7,"/uploads/same.png",true,true)
+	check(a.items.len == 3 && a.i == 2 && a.ids[a.i] == 7,"select by message and URL while hiding spoilers, stickers and folded media")
+	check(!viewer::fling(a,-124.0,0.0) && !viewer::fling(a,40.0,0.0) && !viewer::fling(a,53.0,51.0),"boundaries and vertical movement")
+	check(viewer::fling(a,55.0,0.0) && a.i == 1 && viewer::fling(a,55.0,0.0) && a.i == 0,"fling through earlier photos")
+	viewer::tap(a,0.0,0.0,1.0); viewer::tap(a,0.0,0.0,1.2); viewer::tick(a,1.7)
+	check(a.toolbar && a.z > 1.0 && !viewer::fling(a,-111.0,0.0),"double tap zooms and pan never flips photos")
+	viewer::reset(a); viewer::tap(a,1.0,1.0,2.0); viewer::tick(a,2.4)
+	check(!a.toolbar && a.z == 1.0 && viewer::fling(a,-81.0,0.0) && a.i == 1,"one tap hides the toolbar and left swipe advances")
+protected_image(raw const byte[:]):
+	iv := crypto::random_bytes(12); key := crypto::random_bytes(32)
+	ct,ok := crypto::aead_seal(crypto::AES_GCM,key[..],iv[..],"",raw)
+	fk := e2e::b64u(key[..])
+	s ~= core::Srv{}
+	line := str("e2e-img:image/png:/uploads/private.enc#fk=",fk)
+	k := core::media_key(s,line[..])
+	job ~= images::Task{data:str(iv,ct),full:true,key:k}
+	check(ok && images::submit(job) > 0,"send protected image to worker")
+	ret := take()
+	check(ret.w == 575 && ret.h == 345 && ret.source[..] == raw && viewer::ext(ret.source[..]) == "png","full resolution protected export")
+	job.data[17] = job.data[17] ^ 1
+	wrong := images::process(job)
+	check(wrong.source.len == 0 && wrong.w == 0,"discard invalid attachment")
+	epochs ~= core::MediaKey{sealed:true}; epochs.epochs.push(7); epochs.keys.push(copy(key))
+	group ~= images::Task{full:true,key:epochs}
+	group.data = str("G"); group.data.resize(5,0); group.data[4] = 7; group.data.append(iv[..]); group.data.append(ct[..])
+	g := images::process(group)
+	check(g.w == 575 && g.source[..] == raw,"group photo selected by epoch")
+	group.data[4] = 8
+	denied := images::process(group)
+	check(denied.w == 0 && denied.source.len == 0,"unavailable epoch never exports ciphertext")
 main():
+	album()
 	raw byte[>..] ~= []; px byte[>..] ~= []
 	px.resize(575*345*4,255)
 	px[0] = 123; px[1] = 73; px[2] = 99
 	codec_png::encode(575,345,4,px[..],raw)
+	protected_image(raw[..])
 	n := images::launch(raw[..],false)
 	check(n > 0 && images::launch(raw[..],true) == 0,"single decode in flight")
 	v := take()

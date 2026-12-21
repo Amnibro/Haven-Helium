@@ -32,7 +32,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `BugReport.kt` | `f87efac8bbf6` | Open | — |
 | `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core`, `mob_actions` and `t_menus` cover channel defaults, timed mute, personal levels and server mute with DM exemption. Background push needs comparison. |
 | `ChannelPrefsSync.kt` | `8aa500bdf67b` | Partial | `core` · explicit member choices from all and muted arrays, union on reconnect and updates per channel. Test changes on another signed-in client separately. |
-| `ClipboardImages.kt` | `39ad02dd3871` | Open | — |
+| `ClipboardImages.kt` | `39ad02dd3871` | Partial | Android bridge accepts image MIME or an image suffix before a query, deduplicates URIs and restores missing image extensions. Keyboard and long-press paste used the disposable emulator clipboard. |
 | `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
 | `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data`, `core`, `mob_profile` · permissions, age, blocked senders and account events. Verify export to Downloads separately |
 | `DataListActivity.kt` | `b1d44c8f9486` | Partial | `mob_data` and `mob_main` · session and blocked lists, refresh and sign-out confirmation. No real session revocation or unblock performed |
@@ -54,7 +54,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `HavenApplication.kt` | `aad17fee1af8` | Open | — |
 | `HavenGlideModule.kt` | `9d82ed623c17` | Open | — |
 | `IconSwitcher.kt` | `ae2ff3476cb5` | Open | — |
-| `ImageViewerActivity.kt` | `2abfd1a73408` | Open | — |
+| `ImageViewerActivity.kt` | `2abfd1a73408` | Partial | `mob_viewer`, `mob_images`, `mob_main` and the Android provider implement zoom, pan, gallery navigation, protected media and original-byte export. Compared the same 3 photos on the emulator. Verify physical pinch and older file formats. |
 | `LinkGuard.kt` | `8dc744dcdc13` | Open | — |
 | `LoginActivity.kt` | `e1a0954a44c4` | Open | — |
 | `MainActivity.kt` | `98c225510161` | Partial | `mob_main` · navigation, touch routing, modal input and back behavior. Activity lifecycle remains open |
@@ -193,7 +193,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/AdminTools.kt` | `3a4aa6488e7b` | Open | — |
 | `ui/AvatarLink.kt` | `f8f9245503a9` | Open | — |
 | `ui/ChannelSheet.kt` | `e736a129cdcb` | Partial | `channel_form`, `core.channel_submit` · name, invitation code, encryption check and both actions. Payload and key availability tested with in-memory transport |
-| `ui/ChatEditText.kt` | `485117ee5aa4` | Open | — |
+| `ui/ChatEditText.kt` | `485117ee5aa4` | Partial | The Helium input connection advertises image content in chat. The emulator keyboard committed a PNG alongside typed text. The destination serial blocks delayed results after navigation. Check alternate keyboards and multiline expansion. |
 | `ui/ColorPickerView.kt` | `b36c41db8f90` | Open | — |
 | `ui/DialogTheme.kt` | `016551d59253` | Open | — |
 | `ui/EffectsView.kt` | `d2adfbae6585` | Open | — |
@@ -233,7 +233,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `activity_connect.xml` | `3d52d4bb2b73` | Open | — |
 | `activity_friends.xml` | `5f8b1ec683b7` | Open | — |
 | `activity_games.xml` | `1aa4388dd9a8` | Open | — |
-| `activity_image_viewer.xml` | `e22f3834ba71` | Open | — |
+| `activity_image_viewer.xml` | `e22f3834ba71` | Partial | `photo_bar` and `photo_view` match the fitted black canvas, top actions and count on two emulator sizes. Compared toolbar and swipe against the reference. |
 | `activity_login.xml` | `86f8f43aab9a` | Open | — |
 | `activity_main.xml` | `e6f3a84a0a00` | Partial | `mob_main` · drawer footer, settings, Focus tiles, groups, official button and reply preview. Other panes need visual checks. |
 | `activity_search.xml` | `b16499fd3f49` | Partial | `lookup_page` · ARM64 phone and unfolded views, IME, scope button, filter and sort bar. Text measurements differ |

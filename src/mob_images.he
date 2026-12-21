@@ -2,6 +2,7 @@ namespace images
 use emo
 use gif
 use sec_vault
+use core
 use os
 use ffi
 use math
@@ -16,8 +17,8 @@ extern "libpng16.so.16?" {
 	png_end(im uint, bg uint, out uint, stride i32, map uint) i32 = "png_image_finish_read";
 	png_free(im uint) = "png_image_free";
 }
-struct Task { ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], pin byte[>..] = [] }
-struct Picture { ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [] }
+struct Task { ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], pin byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0 }
+struct Picture { ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [] }
 WORKER ~= -1
 ACTIVE ~= 0
 COUNTER ~= 0
@@ -30,7 +31,7 @@ png(b const byte[:], px byte[>..]&) int, int, bool:
 	if begin == 0: png_free(ptr); return 0,0,false
 	w := binary::gather(info[..],12,4) as int; h := binary::gather(info[..],16,4) as int
 	if w < 1 || h < 1 || w > 32768 || h > 32768 || w*h > 25165824: png_free(ptr); return 0,0,false
-	info[20] = 3; info[21] = 0; info[22] = 0; info[23] = 0
+	info[20] = 3; info[21] = 0; info[22] = 0; info[23] = 0; info[24] = info[24] | 4
 	px.resize(w*h*4,0)
 	ok := png_end(ptr,0,ffi::ptr(px[..]),0,0) > 0
 	png_free(ptr)
@@ -54,18 +55,23 @@ circle_mask(px byte[>..]&, w int, h int):
 			else if d > r - 0.8: px[o] = (((px[o] as f32) * clamp((r + 0.5 - d) / 1.3, 0.0, 1.0)) as int) as! byte
 process(job Task&) Picture:
 	img ~= Picture{ticket:job.ticket}
+	if job.key.sealed:
+		decoded,ok := core::blob_open(job.key,job.data[..])
+		if !ok: return img
+		job.data = decoded
 	src byte[>..] ~= []; sz int[>..] ~= []
 	if !dec_pic(job.data[..],src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
-	bw := if job.small { 72.0 } else { 420.0 }; bh := if job.small { 72.0 } else { 320.0 }
+	bw := if job.full { 4096.0 } else if job.small { 72.0 } else { 420.0 }; bh := if job.full { 4096.0 } else if job.small { 72.0 } else { 320.0 }
 	f := min(1.0,min(bw/sz[0] as f32,bh/sz[1] as f32))
 	img.w = max(1,(sz[0] as f32*f) as int); img.h = max(1,(sz[1] as f32*f) as int)
 	if !job.small && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
-	if img.clip.frame.ok: img.movie = job.data
+	if job.full: img.source = job.data
+	else if img.clip.frame.ok: img.movie = job.data
 	if f < 1.0: emo::shrink(src[..],sz[0],sz[1],img.w,img.h,img.data)
 	else: img.data = src
 	if job.small: circle_mask(img.data,img.w,img.h)
 	img
-struct Request { ticket int, small bool, deadline real, http net::Http }
+struct Request { ticket int, small bool, deadline real, http net::Http, full bool, key core::MediaKey }
 MAX_BYTES := 50331648
 CAP := 7
 close_request(list Request[>..]&, i int):
@@ -74,7 +80,22 @@ close_request(list Request[>..]&, i int):
 request(wait int) Task, bool:
 	if wait < 0: return qget<Task>(),true
 	return qget<Task>(wait)
+struct Source { ticket int, bytes byte[>..] }
+keep(list Source[>..]&, work Task&):
+	if work.full || work.small || work.ticket <= 0 || work.data.len > 23068672 || work.data.len < 12: return
+	n ~= work.data.len
+	for i list.len: n += list[i].bytes.len
+	while list.len >= 37 || n > 23068672: n -= list[0].bytes.len; remove_at(list,0)
+	list.push(Source{work.ticket,work.data})
+reuse(list Source[>..]&, job Task&) bool:
+	if !job.full || job.prior <= 0: return false
+	for i list.len:
+		if list[i].ticket != job.prior: continue
+		hit ~= Task{ticket:job.ticket,data:list[i].bytes,full:true,key:job.key}
+		qput(process(hit)); return true
+	false
 thread_fn run():
+	cache Source[>..] ~= []
 	list Request[>..] ~= []
 	wait ~= -1
 	loop:
@@ -82,14 +103,15 @@ thread_fn run():
 		if got:
 			if job.ticket == 0: break
 			if job.ticket < 0:
+				for i cache.len: if cache[i].ticket == 0-job.ticket: remove_at(cache,i); break
 				for i list.len:
 					if list[i].ticket != 0-job.ticket: continue
 					qput(Picture{ticket:list[i].ticket}); close_request(list,i); break
 			else if job.url.len == 0: qput(process(job))
-			else:
+			else if !reuse(cache,job):
 				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
 				if !h.c.plain && job.pin.len == 32: h.c.want = job.pin
-				list.push(Request{job.ticket,job.small,clock()+35.0,h})
+				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key})
 		wait = if list.len == 0 { -1 } else { 5 }
 		i ~= list.len
 		while i > 0:
@@ -100,8 +122,8 @@ thread_fn run():
 				if bytes > prev: wait = 0; list[i].deadline = clock()+35.0
 				continue
 			if rc == net::HTTP_DONE && list[i].http.status == 200 && bytes >= 12 && bytes <= MAX_BYTES:
-				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small}
-				close_request(list,i)
+				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small,full:list[i].full,key:list[i].key}
+				close_request(list,i); keep(cache,work)
 				qput(process(work))
 			else: qput(Picture{ticket:list[i].ticket}); close_request(list,i)
 			wait = 0
@@ -117,10 +139,10 @@ submit(v Task&) int:
 launch(b const byte[:], small bool) int:
 	if ACTIVE != 0 || b.len < 12 || b.len > MAX_BYTES: return 0
 	v ~= Task{data:str(b),small:small}; submit(v)
-fetch(url const byte[:], headers const byte[:], small bool) int:
+fetch(url const byte[:], headers const byte[:], small bool, full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0) int:
 	u,ok := net::url_parse(url)
 	if !ok || !sec_vault::url_allowed(url) || find(url,"\r") >= 0 || find(url,"\n") >= 0: return -1
-	v ~= Task{small:small,url:str(url),headers:str(headers),pin:sec_vault::pin_for(u.host[..])}; submit(v)
+	v ~= Task{small:small,url:str(url),headers:str(headers),pin:sec_vault::pin_for(u.host[..]),full:full,key:key,prior:prior}; submit(v)
 cancel(ticket int):
 	if ticket > 0: qput(Task{ticket:0-ticket})
 ready() Picture:

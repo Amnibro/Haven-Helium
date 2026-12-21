@@ -968,22 +968,37 @@ up_name(m const byte[:]) byte[>..]:
 	for z n.len { c := n[z]; good := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || (c == '.' && o.len > 0 && o[o.len - 1] != '.'); o.push(if good { c } else { '_' }) }
 	if o.len == 0 { str("file") } else { o }
 be4(b const byte[:], i int) int: ((b[i] as int) << 24) | ((b[i + 1] as int) << 16) | ((b[i + 2] as int) << 8) | (b[i + 3] as int)
-blob_open(s Srv&, fk const byte[:], data const byte[:]) byte[>..], bool:
-	e byte[>..] ~= []; kf := find_chan(s, s.cur[..]); p := dm_peer(s); g := gfind(s, s.cur[..]); raw := e2e::unb(fk)
-	if data.len < 29: return e, false
-	if raw.len == 32: r, ok := crypto::aead_open(crypto::AES_GCM, raw[..], data[0..12], "", data[12..data.len]); return r, ok
-	if is_grp(s, kf):
-		k := if g >= 0 && data.len > 33 && (data[0] as int) == 71 { grp::key_at(s.gr[g], be4(data, 1)) } else { -1 }
-		if k < 0: return e, false
-		r, ok := crypto::aead_open(crypto::AES_GCM, s.gr[g].keys[k][..], data[5..17], "", data[17..data.len]); return r, ok
-	if p < 0 || !s.keys.on || s.peers[p].pub.len == 0: return e, false
-	key, ok := e2e::key2(s.keys, s.peers[p].pub[..])
-	if !ok: return e, false
-	r, ok2 := crypto::aead_open(crypto::AES_GCM, key[..], data[0..12], "", data[12..data.len]); return r, ok2
+struct MediaKey { sealed bool = false, secret byte[>..] = [], epochs int[>..] = [], keys byte[>..][>..] = [] }
+media_key(s Srv&, m const byte[:]) MediaKey:
+	k ~= MediaKey{sealed:is_sealed(m)}
+	if !k.sealed: return k
+	fk := up_fk(m)
+	if fk.len > 0:
+		raw := e2e::unb(fk[..])
+		if raw.len == 32: k.secret = raw
+		return k
+	if is_grp(s,find_chan(s,s.cur[..])):
+		g := gfind(s,s.cur[..])
+		if g >= 0: k.epochs = copy(s.gr[g].eps); k.keys = copy(s.gr[g].keys)
+		return k
+	p := dm_peer(s)
+	if p >= 0 && s.keys.on && s.peers[p].pub.len > 0:
+		key,ok := e2e::key2(s.keys,s.peers[p].pub[..])
+		if ok: k.secret = key
+	k
+blob_open(k MediaKey&, data const byte[:]) byte[>..], bool:
+	if !k.sealed || data.len < 29: return str(""),false
+	if k.secret.len == 32: return crypto::aead_open(crypto::AES_GCM,k.secret[..],data[..12],"",data[12..])
+	if data[0] == 'G' && data.len > 33:
+		ep := be4(data,1)
+		for i min(k.epochs.len,k.keys.len):
+			if k.epochs[i] == ep && k.keys[i].len == 32: return crypto::aead_open(crypto::AES_GCM,k.keys[i][..],data[5..17],"",data[17..])
+	return str(""),false
 blob_get(s Srv&, m const byte[:], data const byte[:], out byte[>..]&) bool:
 	out.clear()
 	if !is_sealed(m): out.append(data); return true
-	fk := up_fk(m); p, ok := blob_open(s, fk[..], data); out.append(p[..]); ok
+	k ~= media_key(s,m)
+	p,ok := blob_open(k,data); out.append(p[..]); ok
 up_pct(s Srv&) int: if s.up.len == 0 { 0 } else { max(0, min(100, 100 - s.up[0].c.wbuf.len * 100 / max(s.up[0].req.len, 1))) }
 blob_seal(s Srv&, f const byte[:], out byte[>..]&, fk byte[>..]&) bool:
 	kf := find_chan(s, s.cur[..]); p := dm_peer(s); g := gfind(s, s.cur[..]); iv := crypto::random_bytes(12); out.clear(); fk.clear()
@@ -1005,7 +1020,20 @@ sealed_line(s Srv&, u const byte[:]) byte[>..]:
 	if fk.len > 0: o.append(",\"fk\":\""); o.append(fk); o.append("\"")
 	o.push('}'); o
 destination(s Srv&) byte[>..]: str(s.base, "\n", s.uid, "\n", s.cur, "\n", s.sparent, "\n", s.pip)
+picked_dir(path const byte[:]) int:
+	if !starts_with(path,"/data/user/") && !starts_with(path,"/data/data/"): return -1
+	prefix := "/com.havenapp.helium/cache/picked-"
+	p := find(path,prefix)
+	if p < 0 || find(path,"/../") >= 0 || find(path,"/./") >= 0: return -1
+	i ~= p+prefix.len
+	while i < path.len && path[i] >= '0' && path[i] <= '9': i += 1
+	if i == p+prefix.len || i >= path.len-1 || path[i] != '/' || find(path[i+1..],"/") >= 0 || path[i+1..] == "." || path[i+1..] == "..": return -1
+	i
+release_copy(path const byte[:]):
+	k := picked_dir(path)
+	if k > 0 && delete_file(path): delete_dir(path[..k])
 discardpaste(s Srv&, path const byte[:]):
+	if picked_dir(path) > 0: release_copy(path); return
 	for i s.pastefiles.len:
 		if s.pastefiles[i][..] == path: delete_file(path); remove_at(s.pastefiles, i); return
 upload(s Srv&, path const byte[:]):

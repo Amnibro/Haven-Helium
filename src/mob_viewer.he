@@ -1,0 +1,41 @@
+namespace viewer
+use math
+struct Album { items byte[>..][>..] = [], ids int[>..] = [], channel byte[>..] = [], i int = -1, toolbar bool = true, z f32 = 1.0, x f32 = 0.0, y f32 = 0.0, px f32 = 0.0, py f32 = 0.0, sx f32 = 0.0, sy f32 = 0.0, drag bool = false, pinch f32 = 0.0, multi bool = false, at real = 0.0, tx f32 = 0.0, ty f32 = 0.0, pending int = 0 }
+active(a Album&) bool: a.i >= 0 && a.i < a.items.len
+url(a Album&) const byte[:]: if active(a) { a.items[a.i][..] } else { "" }
+add(a Album&, id int, line const byte[:], selected int, target const byte[:], revealed bool, hide bool):
+	if id <= 0 || line.len == 0 || find(line,"/uploads/stickers/") >= 0: return
+	chosen := id == selected && line == target
+	if !chosen && !revealed && (hide || starts_with(line,"spoiler-img:")): return
+	if chosen && a.i < 0: a.i = a.items.len
+	a.items.push(str(line)); a.ids.push(id)
+select(a Album&, id int, target const byte[:]):
+	if active(a): return
+	a.items.clear(); a.ids.clear(); a.items.push(str(target)); a.ids.push(id); a.i = 0
+reset(a Album&):
+	a.x = 0.0; a.y = 0.0; a.z = 1.0; a.pinch = 0.0; a.drag = false; a.at = 0.0; a.multi = false
+step(a Album&, dir int) bool:
+	next := a.i+dir
+	if next < 0 || next >= a.items.len || dir == 0: return false
+	a.i = next; reset(a); a.pending = 0; true
+fling(a Album&, dx f32, dy f32) bool:
+	if a.multi || a.z > 1.01 || abs(dx) <= 48.0 || abs(dx) <= abs(dy)*1.5: return false
+	step(a,if dx < 0.0 { 1 } else { -1 })
+zoom(a Album&, scale f32, x f32, y f32):
+	n := clamp(scale,1.0,3.5)
+	mul := n/a.z; a.z = n
+	a.x = if n <= 1.0 { 0.0 } else { x-(x-a.x)*mul }
+	a.y = if n <= 1.0 { 0.0 } else { y-(y-a.y)*mul }
+tap(a Album&, x f32, y f32, now real):
+	if a.at > 0.0 && now-a.at <= 0.3 && abs(x-a.tx) < 37.0 && abs(y-a.ty) < 37.0:
+		a.at = 0.0; zoom(a,if a.z < 1.7 { 1.75 } else if a.z < 3.0 { 3.0 } else { 1.0 },x,y)
+	else: a.at = now; a.tx = x; a.ty = y
+tick(a Album&, now real):
+	if a.at > 0.0 && now-a.at > 0.3: a.at = 0.0; a.toolbar = !a.toolbar
+ext(src const byte[:]) const byte[:]:
+	if src.len < 12: return ""
+	if src[0] as int == 137 && src[1..4] == "PNG": return "png"
+	if src[0] as int == 255 && src[1] as int == 216: return "jpg"
+	if src[..3] == "GIF": return "gif"
+	if src[..4] == "RIFF" && src[8..12] == "WEBP": return "webp"
+	""

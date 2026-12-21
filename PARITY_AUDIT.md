@@ -70,6 +70,14 @@ The isolated loopback server accepted a synthetic account list, returned a named
 
 The old image worker polled when given a negative timeout. An explicit blocking receive dropped idle thread use from 99% to below 1% in the local worker benchmark. On the same emulator at 2208 × 1768 with two pictures loaded, four top samples measured 339 process CPU ticks before and 13 after. The optimized APK digest begins `0a1ecd01b273`. These are synthetic measurements.
 
+## Image viewer and clipboard, December 21
+
+Compared the original and Helium on a three-image chat. The viewer opens the selected occurrence, fits the available area, toggles the toolbar on a single tap and zooms on two taps. The synthetic 3440 × 1440 PNG exposed a brightness difference. The same crop averaged 29,728 in the original, 41,388 before the untagged 16-bit PNG correction and 29,669 after on the 0–65,535 scale including alpha.
+
+The emulator copied the 17,735,256-byte picture with the local server offline. Clipboard content, keyboard attachment and saved image matched their respective source SHA-256 digests. The Android keyboard retained the preceding text while staging the image. Removing the attachment released its private picker copy. The wide emulator saved the logo to Pictures/Haven. The optimized ARM64 build starts with `984f7105d59e`.
+
+`t_images` verifies duplicates, hidden items, gesture boundaries and authenticated direct and group media including failure cases. Physical pinch, accessibility actions and all formats still need separate checks.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.
