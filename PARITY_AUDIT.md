@@ -8,6 +8,14 @@ Compared the debug app built from tag `v9.4.2-alpha-mobile` and the ARM64 Helium
 
 Host coverage in `t_compose` includes reply redaction, catalog searches, permission changes, remote favorites and ranked completions. The phone comparison still shows differences in the header icons, file rows and message spacing. A popup match does not establish full composer or keyboard parity.
 
+## Share and calls, December 21
+
+The original Android build and Helium displayed the same ten Share actions for the fixture administrator. The emulator opened the system camera and returned a captured JPEG. Selecting a document from Photo (mark as spoiler) staged one image with the spoiler flag and removing it left the composer empty. No message was sent. The server's schedule count changed from zero to one and back to zero when a future draft was queued and canceled. The time picker inserted a token. The Message Timestamps plugin still showed relative times after an in-place APK update.
+
+The test profile used the Android emulator with generated camera frames and a native desktop peer on the loopback fixture. The peer decoded 192 camera frames at 640 × 480 and received 745 audio packets with voice activation off. The emulator displayed synthetic color bars. The emulator had no microphone input. Hangup released the camera and voice service. Separately, two host test executables built from the Android and desktop transports each decoded 723 encrypted audio packets and 199 synthetic video frames. The Android UI call used a token-only account. Verify encrypted device calls, simultaneous camera and screen sharing, relay transport and interruption recovery separately.
+
+The phone comparison exposed the missing thread Context control, root message and thread Share menu.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

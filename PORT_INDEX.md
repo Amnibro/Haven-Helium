@@ -94,7 +94,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `adapter/ForumAdapter.kt` | `1e345f3be7e2` | Open | — |
 | `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Open | — |
 | `adapter/MemberAdapter.kt` | `08772c30ec2a` | Open | — |
-| `adapter/MessageAdapter.kt` | `47cf5f55e7e5` | Open | — |
+| `adapter/MessageAdapter.kt` | `47cf5f55e7e5` | Partial | `mob_main`, `md` · inline animated image sizing and relative time. Check role decorations, live edits and grouped rows. |
 | `adapter/OfficialBand.kt` | `d3838aaab030` | Open | — |
 | `games/ArcadeView.kt` | `77583d6d4c67` | Open | — |
 | `games/BejeweledView.kt` | `aeed0004a723` | Open | — |
@@ -160,7 +160,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
 | `main/ThreadHub.kt` | `9e8de4a2910d` | Open | — |
 | `main/UiHost.kt` | `218f6fef89d9` | Open | — |
-| `main/UploadController.kt` | `9b58d024989a` | Open | — |
+| `main/UploadController.kt` | `9b58d024989a` | Partial | `mob_main`, `android/bridge/android`, `t_share` · camera result, multi-file reader, Android document selection and spoiler staging. Check E2E transcoding and keyboard content. |
 | `main/VoiceVideoController.kt` | `96cbc07358b0` | Open | — |
 | `main/WhatsNewUi.kt` | `f036637d74cb` | Open | — |
 | `model/Models.kt` | `038e0e22dd00` | Open | — |
@@ -197,7 +197,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/ColorPickerView.kt` | `b36c41db8f90` | Open | — |
 | `ui/DialogTheme.kt` | `016551d59253` | Open | — |
 | `ui/EffectsView.kt` | `d2adfbae6585` | Open | — |
-| `ui/EmojiSheet.kt` | `9d50c5c3a5d8` | Partial | `mob_main.emoji_picker`, `mob_emojis`, `t_compose` · first screen and eight lol results on phone. Check expanded widths and custom emoji. |
+| `ui/EmojiSheet.kt` | `9d50c5c3a5d8` | Partial | `mob_main`, `mob_emojis`, `t_compose` · favorites, phone search and expanded panel width. Check custom emoji and large fonts. |
 | `ui/GifSheet.kt` | `a45809df8271` | Open | — |
 | `ui/GlassPanels.kt` | `4237ec21acef` | Open | — |
 | `ui/HavenSheet.kt` | `8ac5fd13d175` | Open | — |
@@ -246,7 +246,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `item_friend.xml` | `d54fb3a6b180` | Open | — |
 | `item_inline_player.xml` | `da4b49763c66` | Open | — |
 | `item_member.xml` | `e8785652f90f` | Open | — |
-| `item_message.xml` | `6f20d388fc32` | Open | — |
+| `item_message.xml` | `6f20d388fc32` | Partial | `mob_main` · compared GIF widths and heights on phone and expanded screens. Check rich and grouped cards. |
 | `item_pinned.xml` | `44970fc0ee99` | Open | — |
 | `item_search_result.xml` | `34553030ada9` | Open | — |
 | `item_thread_entry.xml` | `e2d384d9bfc4` | Open | — |
@@ -329,7 +329,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/TagSearch.kt` | `06cc28b1a7c7` | Open | — |
 | `rules/TermsText.kt` | `1ef946c71173` | Open | — |
 | `rules/ThreadFeed.kt` | `f5e871e2287d` | Open | — |
-| `rules/TimeCommand.kt` | `339d6d78a2e5` | Open | — |
+| `rules/TimeCommand.kt` | `339d6d78a2e5` | Partial | `mob_share`, `t_share` · relative times, calendar values, style tokens, invalid dates and minute offsets. Check locale and DST transitions. |
 | `rules/TimeoutNotice.kt` | `7612e0c2db83` | Open | — |
 | `rules/UpdateReminder.kt` | `8fa6904da239` | Open | — |
 | `rules/UploadBlocklist.kt` | `e5ff73c10fb1` | Open | — |

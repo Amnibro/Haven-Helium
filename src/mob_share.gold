@@ -1,0 +1,105 @@
+into mob_share.he
+lang he
+namespace share
+use std, json, os, net.sio
+```he
+use core
+use tstamp
+struct Scheduled { id int, when int, channel byte[>..], body byte[>..] }
+struct Draft { owner byte[>..] = [], date int = 0, picking int = 0, mode int = 0, request int = -1, started real = 0.0, list Scheduled[>..] = [], body byte[8193] = [0;8193], size int = 0, sent byte[>..] = [], error byte[>..] = [], offset int = 0 }
+label(id int) const byte[:]:
+	["GIF","Sticker","Photo","Photo (mark as spoiler)","Video (mark as spoiler)","Camera","File","Webcam","Send later","Time","Poll"][clamp(id,0,10)]
+options(dm bool, gif bool, stickers bool, voice bool) int[>..]:
+	out int[>..] ~= []
+	for i 11:
+		if i == 0 && !gif || i == 1 && !stickers || i == 7 && !voice || dm && (i == 4 || i == 8 || i == 10): continue
+		out.push(i)
+	out
+style(i int) byte: "FfDdtTR"[clamp(i,0,6)]
+token(at int, code byte) byte[>..]: out := str("<t:",at,":"); out.push(code); out.push('>'); out
+digits(t const byte[:], lo int, hi int) int:
+	if t.len < lo || t.len > hi: return -1
+	x ~= 0
+	for b t:
+		if b < '0' || b > '9': return -1
+		x = x*10+b as int-48
+	x
+relative(t const byte[:]) int:
+	i := if starts_with(t,"+") { 1 } else { 0 }; k ~= i
+	while k < t.len && t[k] >= '0' && t[k] <= '9': k += 1
+	n := digits(t[i..k],1,5)
+	if n < 0 || k == t.len: return -1
+	unit := trim(t[k..])
+	for u ["m","min","mins","minute","minutes","h","hr","hrs","hour","hours","d","day","days","w","week","weeks"]:
+		if unit == u: return n*(if u[0] == 'w' { 604800 } else if u[0] == 'd' { 86400 } else if u[0] == 'h' { 3600 } else { 60 })
+	-1
+minutes(v const byte[:]) int:
+	mer ~= 0; end ~= v.len
+	for tag ["am","pm","a.m.","p.m.","a.m","p.m","am.","pm."]:
+		if core::ends(v,tag): mer = if tag[0] == 'p' { 2 } else { 1 }; end -= tag.len; break
+	t := trim(v[..end]); c := find(t,":"); h := digits(t[..if c < 0 { t.len } else { c }],1,2); m := if c < 0 { 0 } else { digits(t[c+1..],2,2) }
+	if h < 0 || h > 23 || m < 0 || m > 59 || mer > 0 && (h == 0 || h > 12): return -1
+	(if mer == 0 { h } else { h%12+(mer-1)*12 })*60+m
+command(raw const byte[:], now int) byte[>..]:
+	v := trim(raw); end ~= v.len; code byte ~= 'f'; styled := end > 1 && v[end-2] <= 32 && find("FfDdtTR",v[end-1..]) >= 0
+	if styled: code = v[end-1]; end -= 2
+	t := lower(trim(v[..end])); unix := digits(t[..],9,12)
+	if unix >= 0: return token(unix,code)
+	delay := relative(t[..])
+	if delay >= 0: return token(now+delay,code)
+	local := tstamp::localsecs(now); day ~= tstamp::floordiv(local,86400); k ~= 0
+	for word ["today","tomorrow"]:
+		if starts_with(t[..],word) && (t.len == word.len || t[word.len] <= 32): k = word.len; day += if k == 8 { 1 } else { 0 }
+	if t.len >= 8 && t[4] == '-':
+		k = 0
+		while k < t.len && t[k] > 32: k += 1
+		mid := find(t[5..k],"-")
+		if mid < 1: return str("")
+		yr := digits(t[..4],4,4); mo := digits(t[5..mid+5],1,2); dt := digits(t[mid+6..k],1,2)
+		if yr < 1 || mo < 1 || mo > 12 || dt < 1 || dt > 31: return str("")
+		day = tstamp::days(yr,mo,dt); exact := tstamp::civil(day*86400)
+		if exact.m != mo || exact.d != dt: return str("")
+	w := trim(t[k..]); minofday := if w.len == 0 && k > 0 { 0 } else { minutes(w) }
+	if minofday < 0: return str("")
+	if w.len == 0 && !styled: code = 'D'
+	for tries 2:
+		c := tstamp::civil((day+tries)*86400); at := tstamp::wall(c.y,c.m,c.d,minofday/60,minofday%60,0)
+		if k > 0 || at > now: return token(at,code)
+	str("")
+allowed(s core::Srv&) bool:
+	k := core::find_chan(s,s.cur[..])
+	k >= 0 && !s.chans[k].dm && !s.chans[k].enc && s.st == core::S_LIVE && s.ss.len > 0 && s.ss[0].st == 3
+request(p Draft&, s core::Srv&, mode int, id int = 0) bool:
+	if p.request >= 0 || p.owner[..] != core::destination(s)[..] || !allowed(s): return false
+	p.error.clear()
+	data := trim(p.body[..p.size])
+	if mode == 2:
+		if data.len == 0: p.error = str("Enter a message."); return false
+		if p.date < time() as int+30: p.error = str("Pick a time at least a minute from now"); return false
+		p.sent = str(data)
+	if mode == 3 && id <= 0: return false
+	body := if mode == 1 { str("{}") } else if mode == 2 { str("{\"code\":",core::jq(s.cur[..]),",\"content\":",core::jq(data),",\"sendAt\":",core::jq(tstamp::iso(p.date)[..]),"}") } else { str("{\"id\":",id,"}") }
+	p.mode = mode; p.started = clock(); p.request = net::sio_call(s.ss[0],if mode == 1 { "get-scheduled-messages" } else if mode == 2 { "schedule-message" } else { "cancel-scheduled-message" },body[..])
+	p.request >= 0
+receive(p Draft&, raw const byte[:]) bool:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(raw,d); n := json::element(d,r,0)
+	if !core::obj(d,n): p.error = str("No response from the server"); return false
+	p.error = core::gs(d,n,"error")
+	if p.error.len > 0: return false
+	if p.mode == 2: return true
+	items := json::member(d,n,"items")
+	if items < 0 || json::kind(d,items) != json::K_ARR: p.error = str("Could not load scheduled messages"); return false
+	k ~= core::kids(d,items); p.list.clear(); p.offset = 0
+	while k >= 0:
+		id := core::gi(d,k,"id")
+		if id > 0: p.list.push(Scheduled{id,tstamp::parse_iso(core::gs(d,k,"sendAt")[..]),core::gs(d,k,"channelName"),core::gs(d,k,"content")})
+		k = d.nodes[k].next
+	false
+pump(p Draft&, s core::Srv&) bool:
+	if p.request < 0: return false
+	buf byte[>..] ~= []
+	if !allowed(s) || p.owner[..] != core::destination(s)[..]: p.request = -1; p.error = str("Connection changed"); return false
+	if net::sio_ack(s.ss[0],p.request,buf): p.request = -1; return receive(p,buf[..])
+	if clock()-p.started > 17.0: p.request = -1; p.error = str("No response from the server")
+	false
+```
