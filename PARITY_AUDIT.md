@@ -22,6 +22,14 @@ The v9.4.2 reference and Helium both opened the thread from a long press on the 
 
 The fixture had no replies on this parent. Cross-channel discovery and unread filters need their own tests.
 
+## Android discovery, pins and members, December 21
+
+The Android emulator compared the original and Helium on a synthetic channel and a second channel with three thread replies. Both clients opened the all-channels feed and read the other channel's root and replies. The new sheet includes unread and following filters. The expanded display showed the same replies. Returning to phone width and interrupting the fixture socket preserved the view. The thread suite covers update order, remote read state, request retries and account separation.
+
+Four fixture pins exposed the missing preview. Helium opened the pin, copied its content on Android and jumped to the original message. The isolated account card showed the uploaded profile data, joined date, roles and permission-based actions. The local nickname survived an app update and an edit from the Android keyboard. No user account was used. No live moderation actions were performed. Tests cover pin permissions with an in-memory transport, nickname isolation, palette hashes, remote image restrictions, blocked-message state and stale responses.
+
+The remaining comparisons include the AmniView grouping, profile links and gradients, nested moderator dialogs, translated text and accessibility sizes.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

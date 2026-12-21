@@ -1,0 +1,41 @@
+namespace inbox
+struct Entry { code byte[>..] = [], channel byte[>..] = [], id int = 0, at int = 0, by int = 0, name byte[>..] = [], text byte[>..] = [], replies int = 0, unread int = 0, following bool = false, tracked bool = false }
+struct Load { code byte[>..] = [], until real = 0.0, tries int = 0 }
+struct Feed { rows Entry[>..] = [], queue Load[>..] = [], all bool = false, followed bool = false, unread bool = false, failed int = 0, baseline int = 0, account int = 0 }
+eligible(dm bool, text bool, temporary bool) bool: !dm && text && !temporary
+shown(f Feed&, i int, code const byte[:]) bool: (f.all || f.rows[i].code[..] == code) && (!f.unread || f.rows[i].unread > 0) && (!f.followed || f.rows[i].following)
+locate(f Feed&, code const byte[:], id int) int:
+	for i f.rows.len: if f.rows[i].id == id && f.rows[i].code[..] == code: return i
+	-1
+arrange(f Feed&): sort(f.rows[..]) { a,b => a.at > b.at || (a.at == b.at && a.id > b.id) }
+forget(f Feed&, code const byte[:]):
+	i ~= f.rows.len
+	while i > 0:
+		i -= 1
+		if f.rows[i].code[..] == code: remove_at(f.rows,i)
+complete(f Feed&, code const byte[:]):
+	for i f.queue.len: if f.queue[i].code[..] == code: remove_at(f.queue,i); return
+reserve(f Feed&, now real) int:
+	busy ~= 0; next ~= -1; i ~= 0
+	while i < f.queue.len:
+		if f.queue[i].until > now: busy += 1
+		else if f.queue[i].tries >= 2: remove_at(f.queue,i); f.failed += 1; continue
+		else if next < 0: next = i
+		i += 1
+	if busy >= 7 || next < 0: return -1
+	f.queue[next].tries += 1; f.queue[next].until = now + 7.0
+	next
+unseen(count int, fresh int, stored int, baseline int, at int) int:
+	if fresh >= 0 { min(count,fresh) } else if stored >= 0 { max(0,count-stored) } else if at > 0 && at <= baseline { 0 } else { count }
+arrived(f Feed&, code const byte[:], id int, at int, count int, read bool) bool:
+	if code.len == 0 || id <= 0 || count < 0: return false
+	i ~= locate(f,code,id)
+	if count == 0:
+		if i >= 0: remove_at(f.rows,i)
+		return false
+	missing := i < 0
+	if missing: f.rows.push(Entry{code:str(code),id:id}); i = f.rows.len-1
+	f.rows[i].unread = if read { 0 } else { min(count,f.rows[i].unread+max(0,count-f.rows[i].replies)) }
+	f.rows[i].replies = count; f.rows[i].at = max(at,f.rows[i].at)
+	arrange(f)
+	missing

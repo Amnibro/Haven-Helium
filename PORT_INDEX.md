@@ -34,7 +34,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ChannelPrefsSync.kt` | `8aa500bdf67b` | Open | — |
 | `ClipboardImages.kt` | `39ad02dd3871` | Open | — |
 | `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
-| `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data` · server permissions, age choices and payload tests. Verify export to Downloads separately |
+| `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data`, `core`, `mob_profile` · permissions, age, blocked senders and account events. Verify export to Downloads separately |
 | `DataListActivity.kt` | `b1d44c8f9486` | Partial | `mob_data` and `mob_main` · session and blocked lists, refresh and sign-out confirmation. No real session revocation or unblock performed |
 | `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Open | — |
 | `DebugReport.kt` | `5f62b2cba95b` | Open | — |
@@ -61,7 +61,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `MyFirebaseMessagingService.kt` | `c7d65f265eb5` | Open | — |
 | `NetCheck.kt` | `4dc1813bf393` | Open | — |
 | `NetworkDiagnosticsActivity.kt` | `db3aef3adf17` | Open | — |
-| `NicknameStore.kt` | `958fb1607682` | Open | — |
+| `NicknameStore.kt` | `958fb1607682` | Partial | `mob_profile` · set, clear, account isolation and forty grapheme limit |
 | `NotificationPoster.kt` | `865fdc67f302` | Open | — |
 | `PostActivityInterstitial.kt` | `fa35f647e4da` | Open | — |
 | `ProfileLinksUi.kt` | `26a43a39d38e` | Open | — |
@@ -84,7 +84,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `SvgGlideSupport.kt` | `acfa659ba773` | Open | — |
 | `TagSearch.kt` | `6012d9a4bd67` | Open | — |
 | `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · Haven palette compared in chat and picker, icon defaults in t_menus. Other effects need checks. |
-| `ThreadIndex.kt` | `f32533d3baf5` | Open | — |
+| `ThreadIndex.kt` | `f32533d3baf5` | Partial | `core`, `mob_threads` · per-account seen counts and followed threads, 120-row channel limit, no offline transcript cache |
 | `TimeFormat.kt` | `b326e4980053` | Open | — |
 | `TrustPrompt.kt` | `0cd161e55a6e` | Open | — |
 | `VideoViewerActivity.kt` | `117bfe626077` | Open | — |
@@ -158,7 +158,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/SocketEventRouter.kt` | `e2756801623b` | Partial | `core.on_event`, `t_delivery`, `t_compose` · read state, sign-out, errors, favorites and thread event handling. |
 | `main/SwipeReply.kt` | `dfba1532c5fe` | Partial | `mob_main` · separate velocity and hold clocks. Test gesture conflicts on a physical device |
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
-| `main/ThreadHub.kt` | `9e8de4a2910d` | Open | — |
+| `main/ThreadHub.kt` | `9e8de4a2910d` | Partial | `core` · channel queue, read and update events, filters and counts. Verify server-wide inbox notifications separately |
 | `main/UiHost.kt` | `218f6fef89d9` | Open | — |
 | `main/UploadController.kt` | `9b58d024989a` | Partial | `mob_main`, `android/bridge/android`, `t_share` · camera result, multi-file reader, Android document selection and spoiler staging. Check E2E transcoding and keyboard content. |
 | `main/VoiceVideoController.kt` | `96cbc07358b0` | Open | — |
@@ -206,7 +206,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/LanguageHelper.kt` | `433f384a51c4` | Open | — |
 | `ui/MemberSessions.kt` | `a3fac41cb6b5` | Open | — |
 | `ui/MessageItemAnimator.kt` | `f4dfffc2dd5f` | Open | — |
-| `ui/PinnedSheet.kt` | `2025f7bd47f7` | Open | — |
+| `ui/PinnedSheet.kt` | `2025f7bd47f7` | Partial | `pin_sheet`, `pin_popup` · cached pins, formatted list, preview, unpin permission, copy and jump |
 | `ui/ServerSwitchAnimationView.kt` | `502b91ace808` | Open | — |
 | `ui/SettingsPage.kt` | `147853749e28` | Open | — |
 | `ui/SheetFit.kt` | `d068d8445334` | Open | — |
@@ -215,10 +215,10 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/TagUi.kt` | `ae0a24845741` | Open | — |
 | `ui/TermsGate.kt` | `629bcf487581` | Open | — |
 | `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
-| `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Open | — |
+| `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Partial | `thread_index` · this channel, all channels, unread, following, read action and navigation |
 | `ui/ThreadSheet.kt` | `37c139678e16` | Partial | `mob_main`, `mob_share` · thread root, Context jump, reply preview, GIF, sticker, photo, camera, file and emoji. Android loopback checks covered draft retention after disconnect |
 | `ui/TutorialOverlay.kt` | `6aa15cd1329c` | Open | — |
-| `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Open | — |
+| `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Partial | `member_card`, `mob_profile` · avatar, banner, role badges, joined date, nickname, friend, block and moderator actions. Linked pages and nested moderator forms still differ |
 | `utilities/CalculatorView.kt` | `8af25cbb0bd9` | Open | — |
 | `utilities/QuickNoteView.kt` | `4a18c5465158` | Open | — |
 | `utilities/ScribblepadView.kt` | `99fe36803e8b` | Open | — |
@@ -247,15 +247,15 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `item_inline_player.xml` | `da4b49763c66` | Open | — |
 | `item_member.xml` | `e8785652f90f` | Open | — |
 | `item_message.xml` | `6f20d388fc32` | Partial | `mob_main` · compared GIF widths and heights on phone and expanded screens. Check rich and grouped cards. |
-| `item_pinned.xml` | `44970fc0ee99` | Open | — |
+| `item_pinned.xml` | `44970fc0ee99` | Partial | `thread_row` · author, date, rich text and unpin control |
 | `item_search_result.xml` | `34553030ada9` | Open | — |
-| `item_thread_entry.xml` | `e2d384d9bfc4` | Open | — |
+| `item_thread_entry.xml` | `e2d384d9bfc4` | Partial | `thread_card` · reply count, unread marker, channel and context. The AmniView section headers still differ |
 | `item_voice_user.xml` | `697dfbbe5f46` | Open | — |
 | `sheet_channel.xml` | `4188c856f837` | Open | — |
-| `sheet_pinned.xml` | `0c23061b4e60` | Open | — |
+| `sheet_pinned.xml` | `0c23061b4e60` | Partial | `pin_sheet` · content height and scrolling with no nine-row cap |
 | `sheet_thread.xml` | `821f98f752d8` | Partial | `thread_page` · bottom composer, root summary and replies checked at 1080 × 2400 and 2208 × 1768 |
-| `sheet_thread_list.xml` | `628d49b166ce` | Open | — |
-| `sheet_user_profile.xml` | `d62c0d48c2b5` | Open | — |
+| `sheet_thread_list.xml` | `628d49b166ce` | Partial | `thread_index` · bottom sheet, tabs, loading and empty states |
+| `sheet_user_profile.xml` | `d62c0d48c2b5` | Partial | `member_card` · profile details and permission-based action rows |
 
 ## Shared Kotlin
 
@@ -312,7 +312,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
 | `rules/Presence.kt` | `aee9980177f5` | Partial | `mob_compose.presence`, `t_compose` · offline, invisible and active colors. |
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
-| `rules/ProfileLook.kt` | `51c8981b7671` | Open | — |
+| `rules/ProfileLook.kt` | `51c8981b7671` | Partial | `mob_profile.name_color` · matched all five original name-palette fixtures, including a surrogate pair. Profile gradients remain open |
 | `rules/PushGate.kt` | `42ee8525e36f` | Open | — |
 | `rules/ReactionUsers.kt` | `eb2a80896093` | Open | — |
 | `rules/ReadSync.kt` | `0f07b082e765` | Partial | `delivery.read_clears`, `core.read_update`, `t_delivery` · newer arrivals survive stale reads, matching IDs clear unread and mentions |
@@ -328,7 +328,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/Subtext.kt` | `8a45f41a9744` | Open | — |
 | `rules/TagSearch.kt` | `06cc28b1a7c7` | Open | — |
 | `rules/TermsText.kt` | `1ef946c71173` | Open | — |
-| `rules/ThreadFeed.kt` | `f5e871e2287d` | Open | — |
+| `rules/ThreadFeed.kt` | `f5e871e2287d` | Partial | `mob_threads`, `t_threads` · sort, replacement, count deltas, read baselines, eligibility and request limit |
 | `rules/TimeCommand.kt` | `339d6d78a2e5` | Partial | `mob_share`, `t_share` · relative times, calendar values, style tokens, invalid dates and minute offsets. Check locale and DST transitions. |
 | `rules/TimeoutNotice.kt` | `7612e0c2db83` | Open | — |
 | `rules/UpdateReminder.kt` | `8fa6904da239` | Open | — |

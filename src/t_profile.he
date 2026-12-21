@@ -1,0 +1,39 @@
+use core
+use mob_profile
+use json
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+main():
+	check(card::name_color("alice") == 0xe94560 && card::name_color("Bob_99") == 0xffcb6b && card::name_color("amnibro") == 0xf47fff && card::name_color("a_very_long_username_here") == 0xc792ea && card::name_color("😀x") == 0xa8e6cf,"original name palette and UTF-16 hash")
+	s ~= core::Srv{uid:7}
+	s.base = str("https://first.example.test")
+	card::account(s)
+	card::rename(s,9,"  Robin 🌳\nother=value")
+	check(card::nickname(9,"ignored") == "Robin 🌳","trim nickname and keep preference boundaries")
+	card::rename(s,7,"Self")
+	check(card::nickname(7,"me") == "me","never rename self")
+	card::rename(s,1,"123456789012345678901234567890123456789👨‍👩‍👧kl")
+	check(card::nickname(1,"") == "123456789012345678901234567890123456789👨‍👩‍👧","limit without splitting family emoji")
+	card::rename(s,9,"")
+	check(card::nickname(9,"regular") == "regular","clear nickname")
+	card::rename(s,9,"Private")
+	s.base = str("https://second.example.test"); card::account(s)
+	check(card::nickname(9,"regular") == "regular","nickname isolation across servers")
+	p := "{\"id\":9,\"username\":\"nova\",\"displayName\":\"Nova\",\"banner\":\"/uploads/moon.webp\",\"avatar\":\"https://example.test/track\",\"roles\":[{\"name\":\"Mod\",\"color\":\"#0000ff\"}],\"createdAt\":\"2026-01-17 18:00:00\",\"pastNames\":[\"Lunar\",\"Moon\"]}"
+	v := card::decode(p,9)
+	check(v.name[..] == "Nova" && v.handle[..] == "nova" && v.roles.len == 1 && v.roles[0].color == 255 && v.previous[..] == "Lunar, Moon" && v.joined.len > 0,"profile fields, roles and past names")
+	check(v.avatar.len == 0 && v.banner[..] == "/uploads/moon.webp" && card::local("/uploads/../settings").len == 0,"reject external and traversal media")
+	check(card::decode(p,8).id == 0,"reject another profile")
+	check(card::blocked("[{\"users\":[{\"id\":9}]}]",9,true) == 1 && card::blocked("[{\"success\":true,\"blockedIds\":[]}]",9,false) == 0 && card::blocked("[{\"error\":\"Busy\"}]",9,false) == -1,"block state and errors")
+	m ~= core::Msg{id:17,uid:9}
+	core::on_event(s,"blocked-users-updated","[{\"blockedIds\":[7,9]}]")
+	check(!core::blocked_user(s,7) && core::collapsed(s,m),"blocked sender collapses")
+	s.revealed.push(m.id)
+	check(!core::collapsed(s,m),"explicit reveal")
+	core::on_event(s,"blocked-users-updated","[{\"blockedIds\":[]}]")
+	check(!core::blocked_user(s,9) && s.revealed.len == 0,"refresh clears reveals")
+	s.is_admin = true; card::begin(s,7)
+	check(!card::PRIV && !card::ROLES && !card::DEVICES,"hide privileged self actions")
+	s.uid = 12
+	check(!card::pump(s,7),"ignore a stale profile after account switch")

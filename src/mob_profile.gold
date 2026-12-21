@@ -1,0 +1,122 @@
+into mob_profile.he
+lang he
+namespace card
+use std, json, net.sio, text.utf
+```he
+use core
+use prefs
+use tstamp
+struct Badge { name byte[>..] = [], color int = 0 }
+struct User { id int = 0, name byte[>..] = [], handle byte[>..] = [], avatar byte[>..] = [], banner byte[>..] = [], color int = 0, online bool = false, status byte[>..] = [], note byte[>..] = [], bio byte[>..] = [], joined byte[>..] = [], roles Badge[>..] = [], previous byte[>..] = [] }
+struct Nick { id int = 0, value byte[>..] = [] }
+BASE byte[>..] ~= []
+UID ~= 0
+KEYS Nick[>..] ~= []
+TARGET ~= 0
+INFO ~= User{}
+EDIT ~= 0
+INPUT byte[>..] ~= []
+LEN ~= 0
+MORE ~= false
+BLOCKED ~= -1
+REQ ~= -1
+QUERY ~= true
+SENT ~= 0.0
+PRIV ~= false
+ROLES ~= false
+DEVICES ~= false
+matches(s core::Srv&) bool: UID == s.uid && BASE[..] == s.base[..]
+account(s core::Srv&):
+	if matches(s): return
+	KEYS.clear(); UID = s.uid; BASE = copy(s.base); REQ = -1; EDIT = 0; TARGET = 0; INFO = User{}
+	prefs::load(s)
+	for ln split(prefs::DATA[..],'\n'):
+		if !starts_with(ln,"nickname."): continue
+		k := find(ln,"=")
+		if k <= 9 || k+1 >= ln.len: continue
+		id,ok := parse_int(ln[9..k])
+		if id > 0 && ok: KEYS.push(Nick{id,str(ln[k+1..])})
+nickname(id int, fallback const byte[:]) const byte[:]:
+	for i KEYS.len: if KEYS[i].id == id: return KEYS[i].value[..]
+	fallback
+rename(s core::Srv&, id int, value const byte[:]):
+	if id <= 0 || id == s.uid || s.uid <= 0: return
+	account(s)
+	v := trim(value); end ~= 0; count ~= 0
+	while end < v.len && count < 40:
+		if v[end] == '\n' || v[end] == '\r' || v[end] == 0: break
+		end = text::grapheme_end(v,end); count += 1
+	for i KEYS.len: if KEYS[i].id == id: remove_at(KEYS,i); break
+	name := trim(v[..end])
+	if name.len > 0: KEYS.push(Nick{id,str(name)})
+	prefs::set(s,str("nickname.",id)[..],name); s.rev += 1
+local(url const byte[:]) byte[>..]: if starts_with(url,"/uploads/") && find(url,"..") < 0 { str(url) } else { str("") }
+name_color(username const byte[:]) int:
+	colors := [0xe94560,0x7c5cfc,0x43b581,0xfaa61a,0xf47fff,0x00b8d4,0xff6b6b,0xa8e6cf,0x82aaff,0xc792ea,0xffcb6b,0x89ddff]
+	h ~= 0; i ~= 0
+	while i < username.len:
+		cp,n := text::utf8_next(username,i)
+		if n <= 0: break
+		x := if cp > 65535 { 0xd800+((cp-65536)>>10) } else { cp }
+		h = (((h << 5) as! i32) as int) - h + x; i += n
+	colors[(if h < 0 { 0-h } else { h })%colors.len]
+decode(p const byte[:], id int) User:
+	d json::Doc ~= json::Doc{}; n,err := json::parse(p,d)
+	if n < 0 || id <= 0 || core::gi(d,n,"id") != id: return User{}
+	u ~= User{id:id}
+	u.handle = core::gs(d,n,"username"); u.name = core::first(core::gs(d,n,"displayName"),copy(u.handle),str("Member"))
+	u.avatar = local(core::gs(d,n,"avatar")[..]); u.banner = local(core::gs(d,n,"banner")[..]); color := core::gs(d,n,"bannerColor"); u.color = if color.len == 7 && color[0] == '#' { core::hexc(color[..]) } else { name_color(u.handle[..]) }
+	u.online = core::gb(d,n,"online"); u.status = core::gs(d,n,"status"); u.note = core::gs(d,n,"statusText"); u.bio = core::gs(d,n,"bio")
+	at := core::iso(core::gs(d,n,"createdAt")[..])
+	if at > 0: u.joined = str("Joined ",tstamp::longdate(at+utc_offset(at)))
+	k ~= core::kids(d,json::member(d,n,"roles"))
+	while k >= 0:
+		name := core::gs(d,k,"name")
+		if name.len > 0: u.roles.push(Badge{name,core::hexc(core::gs(d,k,"color")[..])})
+		k = d.nodes[k].next
+	k = core::kids(d,json::member(d,n,"pastNames"))
+	while k >= 0:
+		old,ok := json::as_string(d,k)
+		if ok && old.len > 0:
+			if u.previous.len > 0: u.previous.append(", ")
+			u.previous.append(old)
+		k = d.nodes[k].next
+	u
+begin(s core::Srv&, id int):
+	account(s); TARGET = id; INFO = User{}; EDIT = 0; BLOCKED = -1; REQ = -1; MORE = false; SENT = clock()
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
+	PRIV = s.is_admin && id > 0 && id != s.uid
+	ROLES = PRIV && (core::grants(d,r,"promote_user") || core::grants(d,r,"manage_roles"))
+	DEVICES = PRIV && core::in_list(d,r,"features","member_sessions") && core::grants(d,r,"ban_user")
+	if s.ss.len == 0 || s.st != core::S_LIVE || id <= 0: return
+	core::profile(s,id)
+	if id != s.uid: QUERY = true; REQ = net::sio_call(s.ss[0],"get-blocked-users","{}")
+blocked(p const byte[:], id int, query bool) int:
+	d json::Doc ~= json::Doc{}; root,e := json::parse(p,d); n := json::element(d,root,0)
+	if n < 0 || core::gs(d,n,"error").len > 0: return -1
+	arr := json::member(d,n,if query { "users" } else { "blockedIds" })
+	if arr < 0 || json::kind(d,arr) != json::K_ARR: return -1
+	k ~= core::kids(d,arr)
+	while k >= 0:
+		if query:
+			if core::gi(d,k,"id") == id: return 1
+		else:
+			v,ok := json::as_i64(d,k)
+			if ok && v == id: return 1
+		k = d.nodes[k].next
+	0
+toggle(s core::Srv&):
+	if !matches(s) || TARGET <= 0 || TARGET == s.uid || BLOCKED < 0 || REQ >= 0 || s.st != core::S_LIVE || s.ss.len == 0: return
+	QUERY = false; SENT = clock()
+	REQ = net::sio_call(s.ss[0],if BLOCKED == 1 { "unblock-user" } else { "block-user" },str("{\"userId\":",TARGET,"}")[..])
+pump(s core::Srv&, id int) bool:
+	if !matches(s) || id <= 0 || TARGET != id: return false
+	if INFO.id == 0 && s.pr.len > 0: INFO = decode(s.pr[..],id); s.pr.clear()
+	if REQ >= 0:
+		b byte[>..] ~= []
+		if s.ss.len == 0 || clock()-SENT > 7.0: REQ = -1; BLOCKED = -1
+		else if net::sio_ack(s.ss[0],REQ,b):
+			REQ = -1; BLOCKED = blocked(b[..],id,QUERY)
+			if !QUERY: core::note(s,if BLOCKED < 0 { "Could not change block status" } else if BLOCKED == 1 { "Blocked" } else { "Unblocked" })
+	true
+```
