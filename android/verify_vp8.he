@@ -1,0 +1,15 @@
+use proc
+use os
+main():
+	av := args()
+	if av.len != 2: print("Pass the Android APK path"); exit(2)
+	r := proc::capture_simple(["unzip", "-p", av[1][..], "lib/arm64-v8a/libmain.so"])
+	if !r.ok || r.code != 0 || r.stdout.len < 4 || r.stdout[0] != 127 || r.stdout[1..4] != "ELF": print("Could not read the ARM64 library"); exit(1)
+	p := find(r.stdout[..], "--target=arm64-android-gcc")
+	if p < 0: print("Missing Android libvpx configuration"); exit(1)
+	z ~= p
+	while z < r.stdout.len && r.stdout[z] != 0: z += 1
+	config := str(" ", r.stdout[p..z], " ")
+	for flag ["--enable-vp8", "--disable-neon-dotprod", "--disable-neon-i8mm", "--disable-sve", "--disable-sve2"]:
+		if find(config[..], str(" ", flag, " ")[..]) < 0: print("Rebuild Android VP8 with ", flag); exit(1)
+	print("PASS packaged VP8 build flags for baseline ARM64")

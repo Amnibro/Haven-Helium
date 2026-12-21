@@ -48,12 +48,19 @@ Haven-Helium/
 
 ### Prerequisites
 - Helium compiler (`hcn`) and runtime header (`hrt.h`)
-- For Android: JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`, `vpx`).
+- Android requires JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `unzip`, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`). Place the libvpx 1.15.0 source under `$HV_BUILD/src/libvpx-1.15.0`. The default build root is `~/.cache/haven-helium-android`.
 - For iOS: macOS with Xcode 16+, `xcodegen`, and `arm64` static libraries.
 
 ### Android (`arm64-v8a`, `16 KB` aligned)
 ```bash
 HCN=/path/to/hcn HRT=/path/to/hrt.h ./android/build.sh
+```
+
+Use the VP8 archive built by the Android project. A cached archive with optional ARM instructions enabled and runtime CPU detection disabled can crash when the camera starts. Run the Gold verifier on the packaged APK to check its embedded libvpx configuration.
+
+```bash
+hcn build android/verify_vp8.he -o /tmp/haven-verify-vp8
+/tmp/haven-verify-vp8 android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ### iOS (Simulator / Device)
