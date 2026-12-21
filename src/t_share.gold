@@ -1,6 +1,6 @@
 into t_share.he
 lang he
-use std, os, net.sio, net.http
+use std, os, net.sio, net.http, json
 ```he
 use core
 use mob_share
@@ -43,6 +43,25 @@ main():
 	s.up.push(net::Http{}); s.up[0].body = str("{\"url\":\"/uploads/one.png\"}"); core::up_done(s)
 	check(find(s.ss[0].outq[..],"spoiler-img:/uploads/one.png") >= 0 && find(s.ss[0].outq[..],"destructSeconds") >= 0,"spoiler payload")
 	s.destruct = false; check(!core::say_to(s,"expired permission",0,false,30),"never downgrade timed messages")
+	th := share::options(false,true,true,true,true)
+	check(th.len == 5 && th[0] == 0 && th[1] == 1 && th[2] == 2 && th[3] == 5 && th[4] == 6,"thread Share order")
+	check(share::options(false,false,false,false,true).len == 3,"thread picker without stickers or GIF")
+	check(share::lifetime(".5",false) == 30 && share::lifetime("1,25",true) == 4500 && share::lifetime("24",true) == 86400 && share::lifetime("1.5",false) == 90,"timer units")
+	for v ["", ".", "no", "1.2.3", "07.777", ".49", "1441", "-1", "+3", "1e2"]: check(share::lifetime(v,false) == 0,v)
+	s.sparent = 71; s.destruct = true; s.highlight = true; s.official = true; s.ss[0].outq.clear()
+	check(core::thread_say(s,"hello",71) && find(s.ss[0].outq[..],"\"parentId\":71") >= 0 && find(s.ss[0].outq[..],"\"destructSeconds\":71") >= 0 && find(s.ss[0].outq[..],"\"highlight\":true") >= 0,"timed official reply")
+	s.ss[0].outq.clear(); check(core::stage_att(s,"thread.png",1),"thread attachment")
+	core::flush_att(s,1,37); core::up_step(s); s.sparent = 97
+	s.up.push(net::Http{}); s.up[0].body = str("{\"url\":\"/uploads/second.png\"}"); core::up_done(s)
+	check(find(s.ss[0].outq[..],"\"parentId\":71") >= 0 && find(s.ss[0].outq[..],"\"destructSeconds\":37") >= 0 && find(s.ss[0].outq[..],"\"parentId\":97") < 0,"upload keeps parent and timeout")
+	doc json::Doc ~= json::Doc{}
+	root,err := json::parse("{\"code\":\"test\",\"read_only\":true,\"media_enabled\":0}",doc)
+	s.chans[0] = core::chan_of(doc,root); s.ss[0].outq.clear()
+	check(!core::can_post(s,0) && !core::thread_say(s,"blocked") && s.ss[0].outq.len == 0,"read only thread")
+	s.chans[0].override_ro = true; check(core::can_post(s,0) && !core::can_attach(s,0),"override and media policy")
+	s.is_admin = true; check(core::can_attach(s,0),"admin media")
+	s.chans[0].text_ok = false; check(!core::can_post(s,0),"disabled channel")
+	s.chans[0].dm = true; check(core::can_post(s,0) && !core::thread_say(s,"dm"),"no DM threads")
 	if FAIL > 0: exit(1)
 	print("PASS media, permissions, timestamps and scheduling")
 ```

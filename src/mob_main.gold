@@ -225,7 +225,7 @@ call_result(m Mob&, s core::Srv&):
 switch_srv(m Mob&, i int):
 	if i < 0 || i >= SERVERS.len || i == m.at: return
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
-	settings::OPEN = false; privacy::reset(); m.mvel = 0.0; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.p_tap_id = 0; m.at = i; m.al_seen = SERVERS[i].alerts.len / 3
+	NESTED = false; THREADBURN = false; TIMER = Expiry{}; settings::OPEN = false; privacy::reset(); m.mvel = 0.0; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.p_tap_id = 0; m.at = i; m.al_seen = SERVERS[i].alerts.len / 3
 	if m.mode == 2 && SERVERS[i].token.len > 0: save_srv(m)
 	if m.mode == 2 && SERVERS[i].token.len == 0 && SERVERS[i].st != core::S_LOGIN: login_reset(m, SERVERS[i].base[..]); m.mode = 1
 	m.sh.def = -1; m.tools = false; m.restored = false; m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; m.dleft = false; m.dright = false; m.cfor = -1
@@ -340,6 +340,8 @@ chatdraft(m Mob&):
 	parent := SERVERS[m.at].sparent
 	thread := if parent > 0 && SERVERS[m.at].smode == 3 { str(key, "\nthread/", parent) } else { str("") }
 	if thread[..] != THREADKEY[..]:
+		if NESTED: m.shkind = 0
+		THREADCARET = -1; NESTED = false; THREADBURN = false; LASTTHREAD = -1
 		out := str(bstr(m.tdraft[..], m.tdl))
 		draft := exchange(m, THREADKEY[..], thread[..], out[..]); setbuf(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
 	if key[..] == m.draftkey[..]: return
@@ -485,10 +487,10 @@ af_poll(m Mob&):
 attach(m Mob&, path const byte[:]):
 	if !core::stage_att(SERVERS[m.at], path): toast(m, "Choose a chat before attaching a file")
 	else: m.at_chat = true; toast(m, "Attachment ready. Tap Send to upload.")
-pick_file(m Mob&, kind int, paste bool = false):
+pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 	if m.pick || m.at < 0 || m.at >= SERVERS.len: return
 	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
-	m.pickdest = core::destination(SERVERS[m.at]); m.pickfor = kind; m.pick = true
+	m.pickdest = core::destination(SERVERS[m.at]); m.pickfor = if thread { 4 } else { kind }; m.pick = true
 	if IS_MOB && paste: write_file_atomic(str(dir(),"/clip-img-req")[..],"1"); return
 	if IS_MOB: write_file_atomic(str(dir(),"/pick-req")[..],if kind == 9 { "camera" } else if kind == 8 { "video" } else if kind == 5 || kind == 7 { "photo" } else if kind == 0 || kind == 4 { "many" } else { "one" }); return
 	proc::spawn(["sh", "-c", "zenity --file-selection > \"$1\" 2>/dev/null; touch \"$1.ok\"", "_", p[..]], "")
@@ -817,7 +819,7 @@ menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub c
 	tapped(r)
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
-	flat := ime_k == 0 && (m.shkind == 6 || enter)
+	flat := ime_k == 0 && (m.shkind == 6 || (enter && m.shkind != 4))
 	bg u32 := if flat || m.shkind == 41 { t.bg_tertiary } else { t.bg_input }
 	ui::fill_rect(c, rr, mob_look::rad(rad), mob_look::col_opaque(bg))
 	if m.shkind == 41: ui::fill_rect(c,ui::rect(fx,fy+fh-2.0,fw,1.0),0.0,mob_look::col_opaque(t.text_muted))
@@ -898,6 +900,7 @@ poll_date(m Mob&, p share::Draft&):
 	p.date = (when as int)/1000
 	if op == 1 && m.shkind == 0: open_sheet(m,40)
 media_choice(m Mob&, s core::Srv&, id int):
+	if NESTED && (id == 2 || id == 5 || id == 6): thread_back(m); pick_file(m,if id == 2 { 5 } else if id == 5 { 9 } else { 4 },false,true); return
 	m.shkind = 0
 	if id == 0:
 		if m.ex.g_urls.len == 0 && !m.ex.g_ld: mob_extra::gif_fetch(m.ex,s,"")
@@ -915,11 +918,11 @@ media_choice(m Mob&, s core::Srv&, id int):
 		setbuf(LATER.body[..],LATER.size,m.draft[..m.dl]); share::request(LATER,s,1); open_sheet(m,41)
 	else if id == 9: pick_date(m,s,LATER,1)
 	else if id == 10: open_sheet(m,13)
-present_share(m Mob&, s core::Srv&):
+present_share(m Mob&, s core::Srv&, thread bool = false):
 	k := core::find_chan(s,s.cur[..])
 	if k < 0: return
 	SHAREDEST = core::destination(s)
-	SHAREMENU = share::options(s.chans[k].dm,!s.gif_off || s.can_manage,m.ex.s_nm.len > 0,core::in_call(s))
+	SHAREMENU = share::options(s.chans[k].dm,!s.gif_off || s.can_manage,m.ex.s_nm.len > 0,core::in_call(s),thread)
 	open_sheet(m,20)
 insert_token(m Mob&, token const byte[:]):
 	start := if CARET < 0 || CARET > m.dl { m.dl } else { CARET }
@@ -929,7 +932,7 @@ insert_token(m Mob&, token const byte[:]):
 share_menu(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, stamp bool):
 	if m.shkind == 0: return
 	if (if stamp { LATER.owner[..] } else { SHAREDEST[..] }) != core::destination(s)[..]: m.shkind = 0; return
-	t := mob_look::theme(); n := if stamp { 7 } else { SHAREMENU.len }; rh := 64.5*max(1.0,fscale()); head := if stamp { 83.0 } else { 54.0 }
+	t := mob_look::theme(); n := if stamp { 7 } else { SHAREMENU.len }; rh := (if NESTED { 48.0 } else { 64.5 })*max(1.0,fscale()); head := if stamp { 83.0 } else { 54.0 }
 	w := min(f.w*0.95,580.0); h := min(f.h-22.0,head+rh*n as f32+7.0); x := f.x+(f.w-w)*0.5; y := f.y+(f.h-h)*0.5
 	box := ui::rect(x,y,w,h); body := ui::rect(x,y+head,w,h-head-7.0)
 	ui::fill_rect(c,f,0.0,mob_look::cola(0,151)); ui::fill_rect(c,box,0.0,mob_look::col_opaque(t.bg_tertiary))
@@ -983,6 +986,7 @@ schedule_window(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32,
 	if p.error.len > 0: label_at(c,m.f_sm,ui::rect(xx,yy+157.0+p.list.len as f32*48.0,body.w,24.0),p.error[..],t.bg_tertiary,t.danger)
 	pop_clip(c,f)
 open_sheet(m Mob&, k int):
+	if m.shkind == 4 && (k == 20 || k == 6 || k == 19 || k == 42) && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].sparent > 0: NESTED = true; SHAREDEST = core::destination(SERVERS[m.at])
 	if k == 6: EMSEL = emojis::Picker{reaction:m.msgid > 0}
 	actions::SLOT = -1
 	GLIDE = flow::Motion{}
@@ -991,6 +995,144 @@ open_sheet(m Mob&, k int):
 	m.mvel = 0.0; m.mdrag = 0; m.shkind = k; m.ssc = 0; m.asc = 0
 LASTTHREAD ~= -1
 THREADMAX ~= 0
+THREADSCROLL ~= 0
+THREADCARET ~= -1
+NESTED ~= false
+THREADBURN ~= false
+struct Expiry { owner byte[>..] = [], body byte[>..] = [], kind int = 0, reply int = 0, amount byte[8] = [0;8], n int = 0, hours bool = false, focus bool = false }
+TIMER ~= Expiry{}
+thread_back(m Mob&):
+	NESTED = false; m.shkind = 4; m.sh_vis = 4; m.sh_p = 1.0; m.ssc = 0; GLIDE = flow::Motion{}
+timed(m Mob&, s core::Srv&, body const byte[:], kind int):
+	TIMER = Expiry{owner:core::destination(s),body:str(body),kind:kind,reply:m.reply,focus:true}
+	open_sheet(m,42)
+submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
+	thread := kind == 1 || kind == 3; media := kind >= 2
+	k := core::find_chan(s,s.cur[..])
+	if !live_io(s) || !core::can_post(s,k) || (media && !core::can_attach(s,k)): toast(m,"Cannot post here"); return false
+	if secs > 0 && !s.destruct && !s.chans[k].dm: toast(m,"Self-destruct is unavailable here"); return false
+	panel := if thread { 1 } else { 0 }; count,item := core::staged(s,panel)
+	if !media && count > 0 && !core::can_attach(s,k): toast(m,"Attachments are disabled here"); return false
+	quiet := if thread || media { 0 } else { core::hush_at(body) }
+	ok := if body.len == 0 { count > 0 } else if thread { core::thread_say(s,body,secs) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else { core::say(s,body,m.reply) }
+	if !ok: return false
+	if !media && count > 0: core::flush_att(s,panel,secs)
+	if thread:
+		THREADBURN = false
+		if !media: m.tdl = 0; THREADCARET = -1
+	else:
+		m.reply = 0; m.silent = false; m.stick = true; m.burn_s = 0
+		if !media: m.quote = 0; m.dl = 0; m.prev_dl = 0; CARET = -1; ACEND = -1
+	true
+send_body(m Mob&, s core::Srv&, body const byte[:], kind int):
+	thread := kind == 1 || kind == 3
+	if (thread && THREADBURN) || (!thread && m.burn_s < 0): timed(m,s,body,kind); return
+	if submit_body(m,s,body,kind,if thread { 0 } else { m.burn_s }) && kind >= 2: m.shkind = 0
+expiry_panel(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32, p Expiry&):
+	if m.shkind == 0: return
+	if p.owner[..] != core::destination(s)[..] || p.reply != m.reply: m.shkind = 0; return
+	t := mob_look::theme(); w := min(490.0,frame.w*0.94); h := min(frame.h-14.0,309.0); x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*0.5
+	box := ui::rect(x,y,w,h)
+	if tapped(frame) && !inside(mpos(),box): m.shkind = 0; return
+	ui::fill_rect(c,frame,0.0,mob_look::cola(0,151)); ui::fill_rect(c,box,0.0,mob_look::col_opaque(t.bg_tertiary))
+	label_at(c,m.f_hd,ui::rect(x+20.0,y+15.0,w-40.0,29.0),"Self-destructing message",t.bg_tertiary,t.text_primary)
+	draw_wrap(c,m.f_sm,"This message and all its attachments will automatically delete at the time listed below. Like any deleted message, its attachments stay recoverable by an admin for a short while.",x+20.0,y+52.0,w-40.0,17.0,t.bg_tertiary,t.text_muted)
+	iy := y+h-143.0
+	if p.focus: p.focus = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0)
+	field_box(c,m,wx,wy,x+20.0,iy,w-143.0,44.0,p.amount[..],p.n,"Amount",0,false,5.0)
+	if hbtn(c,m,ui::rect(x+w-112.0,iy,97.0,44.0),if p.hours { "Hours" } else { "Minutes" },t.bg_tertiary,t.accent,7.0,false): p.hours = !p.hours
+	secs := share::lifetime(p.amount[..p.n],p.hours)
+	if p.n > 0:
+		span := if secs <= 0 { str("Enter a time from 30 seconds to 24 hours.") } else if secs%3600 == 0 { str("Deletes in ",secs/3600,"h") } else if secs%60 == 0 { str("Deletes in ",secs/60,"m") } else { str("Deletes in ",secs,"s") }
+		label_at(c,m.f_sm,ui::rect(x+20.0,iy+49.0,w-40.0,23.0),span[..],t.bg_tertiary,if secs == 0 { t.danger } else { t.text_secondary })
+	if hbtn(c,m,ui::rect(x+w-204.0,y+h-55.0,90.0,44.0),"CANCEL",t.bg_tertiary,t.accent,7.0,false): m.shkind = 0; return
+	mob_icons::draw(c,10,x+w-95.0,y+h-33.0,19.0,t.warning)
+	if hbtn(c,m,ui::rect(x+w-87.0,y+h-55.0,78.0,44.0),"SEND",t.bg_tertiary,if secs > 0 { t.accent } else { t.text_muted },7.0,true) && secs > 0:
+		if submit_body(m,s,p.body[..],p.kind,secs): m.shkind = 0; p.body.clear()
+thread_row(c ui::Context, m Mob&, s core::Srv&, msg core::Msg&, x f32, y f32, w f32, paint bool) f32:
+	t := mob_look::theme(); tx := x+82.0; tw := max(57.0,w-101.0)
+	hidden := hidden_text(m,msg.id,msg.text[..],msg.sensitive)
+	disp := if msg.burned { "This message burned after reading" } else if hidden { "NSFW content hidden · Tap to reveal" } else { mob_xlat::shown(msg.id,msg.text[..]) }
+	jumbo := !msg.burned && is_jumbo(disp) > 0
+	height := if jumbo { 42.0 } else { z := md_ensure(m,msg,disp,tw); m.lh[z]*max(1.0,ROWS.spacing) }
+	h := max(53.0,height+32.0)
+	if !paint: return h
+	draw_avatar(c,m,x+36.0,y+7.0,36.0,msg.uid,msg.user[..],user_avatar(s,msg.uid,msg.avatar[..]))
+	nw := min(tw*0.57,ui::text_width(m.f_sb,msg.user[..])+2.0)
+	label_at(c,m.f_sb,ui::rect(tx,y+5.0,nw,19.0),fit_text(m.f_sb,msg.user[..],nw)[..],t.bg_tertiary,user_color(s,msg.uid,msg.user[..],t.bg_tertiary))
+	label_at(c,m.f_xs,ui::rect(tx+nw+5.0,y+8.0,tw-nw-5.0,17.0),fmt_time(msg.at)[..],t.bg_tertiary,t.text_muted)
+	r := ui::rect(x,y,w,h)
+	if hidden && tapped(r): m.nsfw_ok.push(msg.id)
+	else if !hidden && !msg.burned && held(m,r): gfx::set_clipboard(msg.text[..]); toast(m,"Copied to clipboard")
+	draw_md_body(c,m,s,msg,disp,tx,y+25.0,tw,t.bg_tertiary)
+	h
+thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); w := frame.w; h := frame.h; x := frame.x; y := frame.y; box := ui::rect(x,y,w,h)
+	if tapped(frame) && !inside(mpos(),box): m.shkind = 0; return
+	ui::fill_rect(c,frame,0.0,mob_look::cola(0,131)); ui::fill_rect(c,box,23.0,mob_look::col_opaque(t.bg_tertiary))
+	label_at(c,m.f_sb,ui::rect(x+16.0,y+29.0,w-154.0,29.0),"Thread",t.bg_tertiary,t.text_primary)
+	if hbtn(c,m,ui::rect(x+w-111.0,y+17.0,97.0,47.0),"Context",t.bg_tertiary,t.accent,5.0,true): core::jump(s,s.sparent); m.shkind = 0; return
+	root := core::find_msg(s,s.sparent)
+	if root >= 0:
+		name := str(s.msgs[root].user,": "); nw := min(w*0.47,ui::text_width(m.f_sb,name[..]))
+		preview := if hidden_text(m,s.sparent,s.msgs[root].text[..],s.msgs[root].sensitive) { str("NSFW content hidden") } else if s.msgs[root].burned { str("This message burned after reading") } else { compose::preview(s.msgs[root].text[..]) }
+		label_at(c,m.f_sb,ui::rect(x+16.0,y+71.0,nw,21.0),name[..],t.bg_tertiary,t.text_secondary)
+		label_at(c,m.f_r,ui::rect(x+16.0+nw,y+71.0,w-nw-32.0,21.0),fit_text(m.f_r,preview[..],w-nw-32.0)[..],t.bg_tertiary,t.text_secondary)
+	else: label_at(c,m.f_r,ui::rect(x+16.0,y+65.0,w-32.0,21.0),s.stitle[..],t.bg_tertiary,t.text_secondary)
+	count,item := core::staged(s,1); channel := core::find_chan(s,s.cur[..]); enabled := core::can_post(s,channel)
+	bottom := y+h-52.0
+	area := ui::rect(x,y+93.0,w,max(1.0,bottom-y-101.0-(if count > 0 { 37.0 } else { 0.0 })))
+	sizes f32[>..] ~= []; total ~= 0.0 as f32
+	if root >= 0: total += thread_row(c,m,s,s.msgs[root],x,0.0,w,false); sizes.push(total)
+	for i s.side.len:
+		if s.side[i].id == s.sparent: continue
+		total += thread_row(c,m,s,s.side[i],x,0.0,w,false); sizes.push(total)
+	maxsc := max(0,ceil(total-area.h) as int)
+	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX: THREADSCROLL = maxsc
+	LASTTHREAD = s.sparent; THREADMAX = maxsc
+	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
+	drag_scroll(m,5,area,THREADSCROLL,maxsc)
+	push_clip(c,area)
+	top := area.y+max(0.0,area.h-total)-THREADSCROLL as f32
+	ry ~= top; at ~= 0
+	if root >= 0:
+		if top+sizes[0] > area.y: thread_row(c,m,s,s.msgs[root],x,ry,w,true)
+		ry = top+sizes[0]; at = 1
+	for i s.side.len:
+		if s.side[i].id == s.sparent: continue
+		if ry >= area.y+area.h: break
+		if top+sizes[at] >= area.y: thread_row(c,m,s,s.side[i],x,ry,w,true)
+		ry = top+sizes[at]; at += 1
+	pop_clip(c,frame)
+	if !enabled: draw_wrap(c,m.f_sm,"This channel is read-only. Only members allowed to post here can reply or start a thread.",x+12.0,bottom,w-24.0,17.0,t.bg_tertiary,t.text_muted); return
+	if count > 0:
+		name := s.att[item].path[..]; start ~= 0
+		for i name.len: if name[i] == '/': start = i+1
+		caption := str(count," · ",name[start..])
+		label_at(c,m.f_sm,ui::rect(x+12.0,bottom-34.0,w-63.0,22.0),fit_text(m.f_sm,caption[..],w-63.0)[..],t.bg_tertiary,t.accent)
+		if ibtn_clear(c,ui::rect(x+w-45.0,bottom-43.0,38.0,38.0),20,18.0,t.text_muted): core::drop_att(s,item,1)
+	ox ~= x+14.0
+	if core::can_attach(s,channel):
+		paper := ui::rect(ox,bottom,36.0,36.0)
+		if ibtn_clear(c,paper,8,22.0,t.text_secondary): present_share(m,s,true); return
+		else if IS_MOB && held(m,paper): pick_file(m,4,true)
+		ox += 40.0
+	if s.destruct:
+		if ibtn_clear(c,ui::rect(ox,bottom,36.0,36.0),10,22.0,if THREADBURN { t.accent } else { t.text_secondary }): THREADBURN = !THREADBURN
+		ox += 40.0
+	if s.highlight && s.official_api: official_button(c,m,s,ui::rect(ox,bottom,36.0,36.0)); ox += 40.0
+	if ibtn_clear(c,ui::rect(ox,bottom,36.0,36.0),9,22.0,t.text_secondary): m.msgid = 0; open_sheet(m,6); return
+	ox += 40.0
+	if !TAP_OK: label_at(c,m.f_r,ui::rect(ox,bottom,w-ox+x-57.0,36.0),if m.tdl > 0 { m.tdraft[..m.tdl] } else { "Reply in thread..." },t.bg_tertiary,t.text_muted); return
+	ev := field_box(c,m,wx,wy,ox,bottom,max(39.0,w+x-ox-57.0),36.0,m.tdraft[..],m.tdl,"Reply in thread...",0,true,7.0)
+	if ev & ui::EDIT_ACTIVE != 0:
+		k := ui::ctx_get(c,"thread")
+		if k >= 0 && ui::CT[k].current >= 0: THREADCARET = entry::offset(m.tdraft[..m.tdl],ui::CT[k].ws[ui::CT[k].current].ed.cursor as int)
+	if ev & ui::EDIT_COMMITTED != 0 || ibtn(c,ui::rect(x+w-51.0,bottom,36.0,36.0),11,20.0,t.accent,mob_look::on_accent(t),7.0):
+		line := trim(m.tdraft[..m.tdl])
+		if line.len > 0 || count > 0:
+			body := mob_extra::apply_emote_words(line,m.cn[..])
+			send_body(m,s,body[..],1)
 thread_list(m Mob&, s core::Srv&):
 	if s.ss.len == 0 || s.st != core::S_LIVE || s.cur.len == 0: toast(m, "Connect to a channel first"); return
 	s.sparent = 0; s.smode = 0; s.thl.clear()
@@ -1006,6 +1148,7 @@ back_action(m Mob&) bool:
 	if m.ex.locked: return false
 	if m.gm.active >= 0: mob_games::save_best(m.gm, dir()[..]); m.gm.active = -1; return true
 	if m.ut.active >= 0: m.ut.active = -1; return true
+	if NESTED: thread_back(m); return true
 	if m.shkind != 0: m.shkind = 0; actions::SLOT = -1; GLIDE = flow::Motion{}; return true
 	if m.tools || m.sh.def >= 0: m.tools = false; m.sh.def = -1; return true
 	if settings::back(): return true
@@ -1515,7 +1658,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 			hd := i == 0 || s.msgs[i].uid != s.msgs[i - 1].uid || s.msgs[i].at - s.msgs[i - 1].at > 300 || s.msgs[i].reply > 0
 			sum += msg_height(m, s.msgs[i], room, hd, hd && i > 0)
 			ROWS.ids.push(s.msgs[i].id); ROWS.ends.push(sum)
-	tot := top_p + 12.0 + flow::top(ROWS, ROWS.ends.len)
+	rcpt := if mob_look::LOOK.read_rcpt { core::receipt(s) } else { 0 }; lo_id := core::last_own(s)
+	tot := top_p + (if rcpt > 0 { 34.0 } else { 12.0 }) + flow::top(ROWS, ROWS.ends.len)
 	maxsc := max(0, (tot - h + 16.0) as int)
 	jump := if s.jump > 0 { core::find_msg(s, s.jump) } else { -1 }
 	if jump >= 0:
@@ -1526,7 +1670,6 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
 		lid := s.msgs[s.msgs.len - 1].id
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
-	if live_io(s) && mob_look::LOOK.chan_rcpt: core::receipt_ask(s)
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0
 	if can && gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = 1; m.my0 = mp.y; m.mlasty = mp.y; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
 	if m.mdrag == 1 && gfx::mouse_down(1):
@@ -1553,7 +1696,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.msc < 48 && s.more && !s.older && live_io(s) && s.msgs.len >= 20: core::older(s)
 	if s.mid && maxsc - m.msc < 48 && !s.newer && live_io(s): core::newer(s)
 	profile_id ~= 0; thread_id ~= 0; jump_id ~= 0
-	cy ~= if tot < h { y + h - tot + top_p } else { y + top_p - m.msc as f32 }; rcpt := core::receipt(s); lo_id := core::last_own(s)
+	cy ~= if tot < h { y + h - tot + top_p } else { y + top_p - m.msc as f32 }
 	start_row := flow::first(ROWS, y - cy); cy += flow::top(ROWS, start_row)
 	for i start_row..s.msgs.len:
 		let ms .= s.msgs[i]
@@ -1647,8 +1790,10 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 			mob_icons::draw(c, 4, tr.x + 11.0, tr.y + 10.5, 14.0, t.accent)
 			ui::draw_text(c, ui::rect(tr.x + 22.0, tr.y + 3.0, tw1 - 24.0, 15.0), tl[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.accent))
 			if can && tapped(tr): m.msgid = ms.id; thread_id = ms.id; open_sheet(m, 4); hit_sub = true
-		if mob_look::LOOK.chan_rcpt && rcpt > 0 && ms.id == lo_id:
-			mob_icons::draw(c, if rcpt == 1 { 36 } else { 27 }, x + w - 24.0, cy + mh - 14.0, 14.0, if rcpt == 3 { t.accent } else { t.text_muted })
+		if rcpt > 0 && ms.id == lo_id:
+			stamp := if rcpt == 3 { tstamp::parse_iso(s.read_at[..]) } else { -1 }
+			status := if stamp > 0 { str("Seen ",clock12(stamp)) } else if rcpt == 3 { str("Seen") } else if rcpt == 2 { str("Delivered") } else { str("Sent") }
+			label_at(c,m.f_xs,ui::rect(x+12.0,cy+mh+1.0,w-30.0,19.0),status[..],t.bg_primary,t.text_muted,2)
 		if actions::selecting(s) && actions::marked(ms.id): ui::fill_rect(c,row_r,8.0,mob_look::cola(t.accent,53))
 		if !hit_sub && can && mp.y > y + 4.0 && mp.y < y + h - 4.0 - m.ac_h:
 			if actions::selecting(s) && tapped(row_r): actions::mark(s,ms.id)
@@ -1748,6 +1893,8 @@ draw_voice_bar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
 	if ibtn(c, ui::rect(x + w - 46.0, y + 4.0, 38.0, 36.0), 20, 17.0, t.danger, 0xFFFFFFFF as u32, 8.0): hangup(m, s)
 	44.0 + video_strip(c, m, s, x, y + 44.0, w)
 draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32, w f32) f32:
+	ck := core::find_chan(s,s.cur[..])
+	if ck >= 0 && !core::can_post(s,ck): ACSHOW = false; return 0.0
 	count, k := core::staged(s); files := count > 0
 	t := mob_look::theme(); respond := m.edit == 0 && m.quote == 0 && m.reply > 0; extra := if respond { 44.0 } else if m.quote > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; th := mob_look::tap(56.0) + extra + (if files { 34.0 } else { 0.0 }); yy := y - th
 	if gfx::mouse_pressed(1) && inside(mpos(), ui::rect(x, yy, w, th)): m.ime_hit = true
@@ -1778,16 +1925,17 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			label_at(c,m.f_sm,ui::rect(x+31.0,yy+9.0,w-84.0,17.0),fit_text(m.f_sm,rl[..],w-84.0)[..],t.bg_secondary,if m.burn_s > 0 { t.danger } else { t.accent },0)
 		if ibtn_clear(c,ui::rect(bx,by,28.0,28.0),20,18.0,t.text_muted): m.quote = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false
 		yy += extra
-	paper := ui::rect(x+12.0,yy+8.0,36.0,36.0)
-	if ibtn_clear(c,paper,8,22.0,t.text_secondary): present_share(m,s)
-	else if IS_MOB && held(m,paper): pick_file(m,0,true)
-	ck := core::find_chan(s,s.cur[..]); normal := ck >= 0 && !s.chans[ck].forum; dm := ck >= 0 && s.chans[ck].dm
-	ox ~= x+48.0
+	normal := ck >= 0 && !s.chans[ck].forum; dm := ck >= 0 && s.chans[ck].dm
+	ox ~= x+12.0
+	if core::can_attach(s,ck):
+		paper := ui::rect(ox,yy+8.0,36.0,36.0)
+		if ibtn_clear(c,paper,8,22.0,t.text_secondary): present_share(m,s)
+		else if IS_MOB && held(m,paper): pick_file(m,0,true)
+		ox += 36.0
 	if normal && (dm || s.destruct):
-		if ibtn_clear(c,ui::rect(ox,yy+8.0,36.0,36.0),10,22.0,if m.burn_s > 0 { t.danger } else { t.text_secondary }):
-			m.burn_s = if m.burn_s == 0 { 30 } else if dm { 0 } else if m.burn_s == 30 { 60 } else if m.burn_s == 60 { 300 } else { 0 }
-			txt := if dm { if m.burn_s > 0 { str("Burn after read on") } else { str("Burn after read off") } } else if m.burn_s > 0 { str("Self-destruct: ",m.burn_s,"s") } else { str("Self-destruct off") }
-			toast(m,txt[..])
+		if ibtn_clear(c,ui::rect(ox,yy+8.0,36.0,36.0),10,22.0,if m.burn_s != 0 { t.accent } else { t.text_secondary }):
+			m.burn_s = if m.burn_s != 0 { 0 } else if dm { 30 } else { -1 }
+			if dm: toast(m,if m.burn_s > 0 { "Burn after read on" } else { "Burn after read off" })
 		ox += 36.0
 	if normal && !dm && s.highlight: official_button(c,m,s,ui::rect(ox,yy+8.0,36.0,36.0)); ox += 36.0
 	if ibtn_clear(c,ui::rect(ox,yy+8.0,36.0,36.0),9,22.0,t.text_secondary): m.msgid = 0; open_sheet(m,6)
@@ -1826,12 +1974,9 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			if m.quote > 0 && qk < 0: toast(m,"Quoted message unavailable"); return th
 			body := if qk >= 0 { actions::quote(s.msgs[qk].text[..],s.msgs[qk].user[..],msg) } else { str(msg) }
 			em_msg := mob_extra::apply_emote_words(body[..], m.cn[..])
-			edit := m.edit > 0
-			quiet := core::hush_at(em_msg[..])
-			sent := if edit { core::edit(s, m.edit, em_msg[..]) } else if em_msg.len == 0 { files } else if m.burn_s > 0 || m.silent { core::say_to(s, em_msg[quiet..], m.reply, m.silent || quiet > 0, m.burn_s) } else { core::say(s, em_msg[..], m.reply) }
-			if sent:
-				if files && !edit: core::flush_att(s,0,m.burn_s)
-				m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
+			if m.edit > 0:
+				if core::edit(s,m.edit,em_msg[..]): m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
+			else: send_body(m,s,em_msg[..],0)
 	th
 cat_is_fold(m Mob&, cat const byte[:]) bool: find(m.cat_fold[..], str("|", cat, "|")[..]) >= 0
 cat_toggle(m Mob&, cat const byte[:]):
@@ -2308,6 +2453,7 @@ settings_do(c ui::Context, m Mob&, i int):
 	if (i == 63 || i == 64) && (!privacy::available(i) || privacy::REQUEST >= 0): return
 	if settings::toggle(i):
 		settings::flip(i); settings_save(c,m)
+		if i == 60 || i == 61: core::receipt_pref(SERVERS[m.at],if i == 60 { "read_receipts" } else { "channel_read_receipts" },if i == 60 { mob_look::LOOK.read_rcpt } else { mob_look::LOOK.chan_rcpt })
 		if i == 13: settings::tile_load(SERVERS[m.at]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { 0 })
 		return
 	if i == 73: flip_admin(m,SERVERS[m.at]); return
@@ -2903,6 +3049,9 @@ emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::R
 		if !searching && p.focus >= 0: p.y = max(0,p.y+p.tops[p.focus]-old)
 		toast(m,if on == 1 { "Added to Favorites" } else { "Removed from Favorites" }); return
 	if actions::SLOT >= 0: actions::quick_set(s,sel[..])
+	else if NESTED:
+		at := if THREADCARET < 0 || THREADCARET > m.tdl { m.tdl } else { THREADCARET }
+		THREADCARET = entry::replace_range(m.tdraft[..],m.tdl,at,at,sel[..])
 	else if p.reaction && m.msgid > 0: actions::reaction(s,m.msgid,sel[..],true); m.msgid = 0
 	else:
 		at := if CARET < 0 || CARET > m.dl { m.dl } else { entry::edge(m.draft[..m.dl],CARET,false) }
@@ -2914,6 +3063,12 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	kind := if m.shkind != 0 { m.shkind } else { m.sh_vis }
 	if kind == 0 || m.sh_p <= 0.01: return
 	t := mob_look::theme(); ep := ease_out(m.sh_p); on_acc u32 := mob_look::on_accent(t)
+	frame := ui::rect(x,y,w,h)
+	if kind == 4 && SERVERS[active].sparent > 0: thread_page(c,m,SERVERS[active],frame,wx,wy); return
+	if NESTED:
+		if SHAREDEST[..] != core::destination(SERVERS[active])[..]: NESTED = false; m.shkind = 0; return
+		hits := TAP_OK; TAP_OK = false; thread_page(c,m,SERVERS[active],frame,wx,wy); TAP_OK = hits
+	if kind == 42: expiry_panel(c,m,SERVERS[active],frame,wx,wy,TIMER); return
 	if kind == 20 || kind == 40: share_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 40); return
 	if kind == 41: schedule_window(c,m,SERVERS[active],ui::rect(x,y,w,h),wx,wy,LATER); return
 	if kind == 6:
@@ -3004,48 +3159,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 					core::thread(SERVERS[active], core::gi(td, j, "id"), who[..]); m.ssc = 0; LASTTHREAD = -1
 			pop_clip(c, ui::rect(x, y, w, h))
 			if items.len == 0: ui::draw_text(c, ui::rect(px, yy, pw, 22.0), if root < 0 { "Loading threads…" } else { "No threads in this channel yet." }, m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-		else:
-			parent := core::find_msg(SERVERS[active], SERVERS[active].sparent)
-			if parent >= 0:
-				starter := str(SERVERS[active].msgs[parent].user, " · ", compose::preview(SERVERS[active].msgs[parent].text[..]))
-				ui::draw_text(c, ui::rect(px, yy, pw, 21.0), fit_text(m.f_sm, starter[..], pw)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-				yy += 28.0
-			count, item := core::staged(SERVERS[active], 1)
-			bottom := sy + sh - 54.0
-			area := ui::rect(px, yy, pw, max(1.0, bottom - yy - (if count > 0 { 39.0 } else { 0.0 })))
-			maxsc := max(0, SERVERS[active].side.len * 45 - (area.h as int))
-			if LASTTHREAD != SERVERS[active].sparent || m.ssc >= THREADMAX: m.ssc = maxsc
-			LASTTHREAD = SERVERS[active].sparent; THREADMAX = maxsc
-			drag_scroll(m, 5, area, m.ssc, maxsc)
-			push_clip(c, area)
-			for i SERVERS[active].side.len:
-				yy = area.y + (i * 45 - m.ssc) as f32
-				if yy + 40.0 < area.y || yy >= area.y + area.h: continue
-				ui::fill_rect(c, ui::rect(px, yy, pw, 40.0), 8.0, mob_look::col_opaque(t.bg_card))
-				ui::draw_text(c, ui::rect(px + 10.0, yy + 4.0, pw - 20.0, 15.0), SERVERS[active].side[i].user[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.accent))
-				line := SERVERS[active].side[i].text[..]
-				photo := starts_with(line, "/uploads/") && core::is_pic(line) && find(line, "..") < 0 && find(line, "\n") < 0
-				ui::draw_text(c, ui::rect(px + 10.0, yy + 20.0, pw - 20.0, 16.0), fit_text(m.f_sm, if photo { "Photo" } else { line }, pw - 20.0)[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-				row := ui::rect(px, yy, pw, 40.0)
-				if photo && !mob_look::LOOK.hide_media && !mob_look::LOOK.lite && !mob_look::LOOK.previews_folded:
-					pk := pic_of(m, line, false)
-					if m.pics[pk].st == 2: ui::draw_image(c, ui::rect(px + pw - 39.0, yy + 3.0, 34.0, 34.0), picture(m, pk), ui::rgb(255, 255, 255))
-				if held(m, row): gfx::set_clipboard(line); toast(m, "Copied to clipboard")
-				else if photo && tapped(row): m.lb_url = str(line); m.lb_z = 1.0; m.lb_ox = 0.0; m.lb_oy = 0.0; open_sheet(m, 19)
-			pop_clip(c, ui::rect(x, y, w, h))
-			if count > 0:
-				name := SERVERS[active].att[item].path[..]; start ~= 0
-				for i name.len: if name[i] == '/': start = i + 1
-				label := str(count, " · ", name[start..name.len])
-				ui::draw_text(c, ui::rect(px, bottom - 28.0, pw - 45.0, 17.0), fit_text(m.f_sm, label[..], pw - 45.0)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
-				if ibtn_clear(c, ui::rect(px + pw - 38.0, bottom - 39.0, 38.0, 38.0), 20, 18.0, t.text_muted): core::drop_att(SERVERS[active], item, 1)
-			paper := ui::rect(px,bottom,40.0,40.0)
-			if ibtn_clear(c,paper,8,22.0,t.text_secondary): pick_file(m,4)
-			else if IS_MOB && held(m,paper): pick_file(m,4,true)
-			ev := field_box(c, m, wx, wy, px + 44.0, bottom, pw - 102.0, 40.0, m.tdraft[..], m.tdl, "Reply in thread…", 0, true, 20.0)
-			if (ev & ui::EDIT_COMMITTED) != 0 || ibtn(c, ui::rect(px + pw - 48.0, bottom, 48.0, 40.0), 11, 18.0, t.accent, on_acc, 20.0):
-				if m.tdl > 0 && core::thread_say(SERVERS[active], bstr(m.tdraft[..], m.tdl)): m.tdl = 0
-				if count > 0: core::flush_att(SERVERS[active], 1)
 	else if kind == 5:
 		uk := core::find_user(SERVERS[active], m.profid); un := if uk >= 0 { SERVERS[active].users[uk].name[..] } else { "Member" }
 		av := if uk >= 0 { SERVERS[active].users[uk].avatar[..] } else { "" }
@@ -3077,7 +3190,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 					pk := pic_of(m, m.ex.g_prev[gi][..], false)
 					if m.pics[pk].st == 2: ui::draw_image(c, gr, picture(m, pk), ui::rgb(255, 255, 255))
 					else: ui::draw_text(c, ui::rect(gr.x + 6.0, gr.y + 28.0, gr.w - 12.0, 18.0), fit_text(m.f_xs, m.ex.g_lbl[gi][..], gr.w - 12.0)[..], m.f_xs, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
-					if tapped(gr) && core::say_to(SERVERS[active],m.ex.g_urls[gi][..],m.reply,m.silent,m.burn_s): m.reply = 0; m.shkind = 0
+					if tapped(gr): send_body(m,SERVERS[active],m.ex.g_urls[gi][..],if NESTED { 3 } else { 2 })
 		else:
 			if m.ex.s_ld: ui::draw_text(c, ui::rect(px, yy + 10.0, pw, 20.0), "Loading stickers…", m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
 			else if m.ex.s_nm.len == 0: ui::draw_text(c, ui::rect(px, yy + 10.0, pw, 20.0), "No stickers on this server yet.", m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
@@ -3089,7 +3202,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 					pk := pic_of(m, m.ex.s_url[si][..], false)
 					if m.pics[pk].st == 2: ui::draw_image(c, ui::rect(sr.x + (sr.w - 42.0) * 0.5, sr.y + 9.0, 42.0, 42.0), picture(m, pk), ui::rgb(255, 255, 255))
 					else: ui::draw_text(c, ui::rect(sr.x + 6.0, sr.y + 22.0, sr.w - 12.0, 16.0), fit_text(m.f_xs, m.ex.s_nm[si][..], sr.w - 12.0)[..], m.f_xs, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-					if tapped(sr): fu := if starts_with(m.ex.s_url[si][..], "/") { str(SERVERS[active].base, m.ex.s_url[si]) } else { str(m.ex.s_url[si][..]) }; if core::say_to(SERVERS[active],fu[..],m.reply,m.silent,m.burn_s): m.reply = 0; m.shkind = 0
+					if tapped(sr): fu := if starts_with(m.ex.s_url[si][..], "/") { str(SERVERS[active].base, m.ex.s_url[si]) } else { str(m.ex.s_url[si][..]) }; send_body(m,SERVERS[active],fu[..],if NESTED { 3 } else { 2 })
 	else if kind == 7:
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Search Messages", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
 		ev := field_box(c, m, wx, wy, px, yy, pw - 58.0, 42.0, m.search[..], m.sl, "Search messages…", 0, true, 10.0)
@@ -3449,7 +3562,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		sy0 += 48.0
 		if switch_row(c, m, ui::rect(px, sy0, pw, 42.0), "Hide NSFW Messages", "Tap to reveal [nsfw] messages", mob_look::LOOK.hide_nsfw) && !m.tdrag: mob_look::LOOK.hide_nsfw = !mob_look::LOOK.hide_nsfw; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
 		sy0 += 48.0
-		if switch_row(c, m, ui::rect(px, sy0, pw, 42.0), "Read & Channel Receipts", "Send and display checkmarks", mob_look::LOOK.read_rcpt) && !m.tdrag: mob_look::LOOK.read_rcpt = !mob_look::LOOK.read_rcpt; mob_look::LOOK.chan_rcpt = mob_look::LOOK.read_rcpt; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
+		if switch_row(c, m, ui::rect(px, sy0, pw, 42.0), "Read receipts in DMs", "Show Delivered and Seen under your last message", mob_look::LOOK.read_rcpt) && !m.tdrag: mob_look::LOOK.read_rcpt = !mob_look::LOOK.read_rcpt; core::receipt_pref(SERVERS[active],"read_receipts",mob_look::LOOK.read_rcpt); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
 		sy0 += 48.0
 		if switch_row(c, m, ui::rect(px, sy0, pw, 42.0), "Skip Startup & Switch Animations", "", mob_look::LOOK.skip_anims) && !m.tdrag: mob_look::LOOK.skip_anims = !mob_look::LOOK.skip_anims; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
 		sy0 += 48.0
@@ -3562,6 +3675,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if m.pending_chan.len > 0: target := copy(m.pending_chan); m.pending_chan.clear(); enter_chan(m, target[..])
 	if m.mute_code.len > 0: code := copy(m.mute_code); m.mute_code.clear(); actions::mute(SERVERS[m.at],code[..],!core::coded(SERVERS[m.at],0,code[..]),0)
 	if m.sh_p > 0.01: TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !m.tools && m.sh.def < 0; draw_sheet(c, m, x, y, x, y, w, h)
+	if NESTED && m.shkind == 0: thread_back(m)
 	if m.gm.active >= 0: mob_games::draw(c, m.gm, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, m.dt_ms, dir()[..], CUR_SC)
 	else if m.ut.active >= 0: mob_utils::draw(c, m.ut, x, y, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, dir()[..], CUR_SC)
 	if m.sw_anim > 0.01:

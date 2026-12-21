@@ -131,7 +131,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ChannelTypeUi.kt` | `e1681e397676` | Open | — |
 | `main/ChatHost.kt` | `47fd3b863011` | Open | — |
 | `main/ComposerTransforms.kt` | `ac5c7c836dee` | Partial | `mob_actions` · quote with existing draft, t_menus. Check rich text and attachment combinations |
-| `main/DmReceipts.kt` | `b9e06f3fe979` | Open | — |
+| `main/DmReceipts.kt` | `b9e06f3fe979` | Partial | `core`, `mob_look` · separate channel receipt opt-in and DM receipt settings. Server receipt refresh still needs peer verification |
 | `main/DrawerFit.kt` | `2f565d6f4b73` | Open | — |
 | `main/E2eDmController.kt` | `a715d8033774` | Open | — |
 | `main/FcmController.kt` | `806fcdd3462e` | Open | — |
@@ -181,7 +181,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `network/ServerSyncManager.kt` | `8898ac9eab7e` | Open | — |
 | `network/ServerTrust.kt` | `74634ea97ef3` | Open | — |
 | `network/SocketEventBus.kt` | `96d1482f9e2b` | Open | — |
-| `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `core`, `delivery`, `mob_group` and `mob_settings` · channel watch, member lists, name color, reply push state and account events. See protocol candidates above |
+| `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `core`, `delivery`, `mob_group` and `mob_settings` · channel watch, member lists, name color, reply push state, account events and active thread recovery. See protocol candidates above |
 | `network/SslHelper.kt` | `94d42384e205` | Open | — |
 | `network/UploadHandle.kt` | `80f8c8e8bea1` | Open | — |
 | `network/VoiceManager.kt` | `f52fc9644288` | Open | — |
@@ -216,7 +216,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/TermsGate.kt` | `629bcf487581` | Open | — |
 | `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
 | `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Open | — |
-| `ui/ThreadSheet.kt` | `37c139678e16` | Open | — |
+| `ui/ThreadSheet.kt` | `37c139678e16` | Partial | `mob_main`, `mob_share` · thread root, Context jump, reply preview, GIF, sticker, photo, camera, file and emoji. Android loopback checks covered draft retention after disconnect |
 | `ui/TutorialOverlay.kt` | `6aa15cd1329c` | Open | — |
 | `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Open | — |
 | `utilities/CalculatorView.kt` | `8af25cbb0bd9` | Open | — |
@@ -253,7 +253,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `item_voice_user.xml` | `697dfbbe5f46` | Open | — |
 | `sheet_channel.xml` | `4188c856f837` | Open | — |
 | `sheet_pinned.xml` | `0c23061b4e60` | Open | — |
-| `sheet_thread.xml` | `821f98f752d8` | Open | — |
+| `sheet_thread.xml` | `821f98f752d8` | Partial | `thread_page` · bottom composer, root summary and replies checked at 1080 × 2400 and 2208 × 1768 |
 | `sheet_thread_list.xml` | `628d49b166ce` | Open | — |
 | `sheet_user_profile.xml` | `d62c0d48c2b5` | Open | — |
 

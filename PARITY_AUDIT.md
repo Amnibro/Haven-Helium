@@ -16,6 +16,12 @@ The test profile used the Android emulator with generated camera frames and a na
 
 The phone comparison exposed the missing thread Context control, root message and thread Share menu.
 
+## Android thread replies, December 21
+
+The v9.4.2 reference and Helium both opened the thread from a long press on the same fixture message. The default menu hid channel readers. The Share sheet offered GIF, sticker, photo, camera and file. The Android document picker staged a PNG. A forced transport close followed by a new socket connection kept the open thread, PNG and unsent caption. The wide display retained all three. Removing the PNG, inserting an emoji and using Context returned to the highlighted parent. No message was sent. Local delivery tests also cover thread upload timers, role flags and a change of destination before upload completion.
+
+The fixture had no replies on this parent. Cross-channel discovery and unread filters need their own tests.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.
