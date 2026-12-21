@@ -1,0 +1,55 @@
+namespace compose
+use core
+use prefs
+use vfmt
+use json
+presence(st const byte[:], online bool) int:
+	if !online: return 0
+	v := lower(trim(st))
+	if v[..] == "offline" || v[..] == "invisible" { 0 } else if v[..] == "busy" || v[..] == "dnd" { 2 } else if v[..] == "idle" || v[..] == "away" { 3 } else { 1 }
+toggle(s core::Srv&) const byte[:]:
+	s.rp = !s.rp; prefs::set(s,"reply_ping",if s.rp { "1" } else { "0" }); core::reply_ping(s)
+	if s.rp { "A push notification will be sent to this user if applicable" } else { "User will be notified within Haven, but no push notification will be sent" }
+code_end(v const byte[:], i int) int:
+	if v[i] != 96: return i
+	if starts_with(v[i..],"```"):
+		end := find(v[i+3..],"```")
+		if end >= 0: return i+3+end+3
+	k ~= i+1
+	while k < v.len && v[k] != '\n' && v[k] != 96: k += 1
+	if k < v.len && v[k] == 96 { k+1 } else { i }
+masked(v const byte[:]) byte[>..]:
+	if find(v,"||") < 0: return str(v)
+	units ~= 0
+	for b v: if b < 128 || b >= 192: units += if b >= 240 { 2 } else { 1 }
+	out byte[>..] ~= []; i ~= 0
+	while i < v.len:
+		z := code_end(v,i)
+		if z > i: out.append(v[i..z]); i = z; continue
+		if starts_with(v[i..],"||"):
+			k ~= i+2
+			while k < v.len && v[k] != '\n' && !starts_with(v[k..],"||"): k += 1
+			if k > i+2 && k < v.len && v[k] == '|': out.append("▒▒▒▒▒"); i = k+2; continue
+			if k == v.len && units >= 200: out.append("▒▒▒▒▒"); break
+		out.push(v[i]); i += 1
+	out
+preview_line(line const byte[:]) byte[>..]:
+	v := if starts_with(line,"spoiler-img:") { line[12..] } else { line }
+	if starts_with(v,"[file:"):
+		end := find(v,"](")
+		if end >= 6: return str("📎 ",if end == 6 { "File" } else { v[6..end] })
+	if starts_with(v,"e2e-file:"):
+		d json::Doc ~= json::Doc{}; r, err := json::parse(v[9..],d)
+		n := if r < 0 { str("") } else { core::gs(d,r,"name") }
+		return str("📎 ",if n.len > 0 { n[..] } else { "File" })
+	u := lower(v)
+	if starts_with(u[..],"e2e-img:") || starts_with(u[..],"/uploads/") && find(u[..]," ") < 0 || vfmt::remoteimage(u[..]) || starts_with(u[..],"https://media") && find(u[..],".giphy.com/") > 0: return str("🖼️ Photo")
+	str(line)
+preview(v const byte[:]) byte[>..]:
+	txt := masked(v); plain := vfmt::tinted(txt[..],true); out byte[>..] ~= []
+	for row split(plain[..],'\n'):
+		r := trim(row)
+		if r.len == 0: continue
+		if out.len > 0: out.push(' ')
+		out.append(preview_line(r)[..])
+	out

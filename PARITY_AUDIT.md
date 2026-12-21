@@ -2,6 +2,12 @@
 
 This matrix maps **HavenHelium 9.5.0** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Device behavior requires separate checks.
 
+## Android composer, December 21
+
+Compared the debug app built from tag `v9.4.2-alpha-mobile` and the ARM64 Helium app on a disposable 1080 × 2400 Android emulator at 420 dpi. Both used the same synthetic moderator and announcement channel through an isolated local server. Both showed the same eight results in order for `lol` and five visible rows for `:lol`. Helium accepted further text after tapping the first suggestion. Long presses added and removed the second result. A first ARM64 build crashed during filtering despite passing host tests. Switching the rank buckets to initialized dynamic storage fixed the reproduced crash.
+
+Host coverage in `t_compose` includes reply redaction, catalog searches, permission changes, remote favorites and ranked completions. The phone comparison still shows differences in the header icons, file rows and message spacing. A popup match does not establish full composer or keyboard parity.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.

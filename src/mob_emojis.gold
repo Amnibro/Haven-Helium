@@ -1,0 +1,202 @@
+into mob_emojis.he
+lang he
+namespace emojis
+use std, text.case, text.utf, json
+```he
+use mob_emojidata
+struct Row { g int, n int, e int, z int }
+struct Group { name byte[>..], items byte[>..][>..] = [] }
+struct Picker { query byte[193] = [0;193], len int = 0, last byte[>..] = [], hits byte[>..][>..] = [], groups Group[>..] = [], tops int[>..] = [], height int = 0, focus int = -1, target int = -1, locked bool = false, x int = 0, y int = 0, custom int = -1, stars byte[>..] = [], reaction bool = false }
+struct Term { key byte[>..], words byte[>..] }
+struct Favorites { ready bool = false, items byte[>..][>..] = [] }
+TABLE byte[>..] ~= []
+ROWS Row[>..] ~= []
+CATS Group[>..] ~= []
+PICS Term[>..] ~= []
+FLAGS Term[>..] ~= []
+NAMES Term[>..] ~= []
+terms(raw const byte[:], out Term[>..]&):
+	for line split(raw,'\n'):
+		k := find(line,"\t")
+		if k > 0: out.push(Term{str(line[..k]),str(line[k+1..])})
+init():
+	if ROWS.len > 0: return
+	TABLE = emdata::catalog()
+	at ~= 0; n ~= 0; e ~= 0
+	for i TABLE.len+1:
+		if i == TABLE.len || TABLE[i] == '\n':
+			if e > n && n > at: ROWS.push(Row{at,n,e,i})
+			at = i+1; n = 0; e = 0
+		else if TABLE[i] == '\t':
+			if n == 0: n = i+1
+			else: e = i+1
+	terms(emdata::pictures(),PICS); terms(emdata::flags(),FLAGS); terms(emdata::names(),NAMES)
+	for row split(emdata::categories(),'\n'):
+		k := find(row,"\t")
+		if k < 1: continue
+		group ~= Group{name:str(row[..k])}
+		if group.name[..] == "Flags":
+			p ~= Group{name:str("Platforms")}
+			for i PICS.len:
+				tok := str(":",PICS[i].key,":")
+				if starts_with(PICS[i].key[..],"os_"): p.items.push(tok)
+				else: group.items.push(tok)
+			CATS.push(p)
+		for item split(row[k+1..],'\t'): group.items.push(str(item))
+		CATS.push(group)
+flag(key const byte[:]) byte[>..]:
+	out byte[>..] ~= []
+	if key.len == 2: for b key { text::utf8_put(out,0x1F1E6 + b as int - 97) }
+	out
+resolve(t const byte[:]) byte[>..]:
+	if t.len < 3 || t[0] != ':' || t[t.len-1] != ':': return str(t)
+	init()
+	q := text::lower(t[1..t.len-1])
+	if starts_with(q[..],"flag_"):
+		for i FLAGS.len: if FLAGS[i].key[..] == q[5..]: return flag(q[5..])
+	for i NAMES.len:
+		for key split(NAMES[i].words[..],'\t'): if key == q[..]: return str(NAMES[i].key[..])
+	str(t)
+picture(t const byte[:]) int:
+	if t.len < 3 || t[0] != ':' || t[t.len-1] != ':': return -1
+	init()
+	for i PICS.len: if t[1..t.len-1] == PICS[i].key[..]: return i
+	-1
+contains(items const byte[>..][:], v const byte[:]) int:
+	for i items.len: if items[i][..] == v: return i
+	-1
+distinct(items byte[>..][>..]&, v const byte[:]):
+	if v.len > 0 && contains(items[..],v) < 0: items.push(str(v))
+read(f Favorites&, data const byte[:]):
+	d json::Doc ~= json::Doc{}; root,err := json::parse(data,d)
+	f.items.clear()
+	if root < 0 || json::kind(d,root) != json::K_ARR: return
+	c ~= d.nodes[root].first
+	while c >= 0 && f.items.len < 40:
+		item,ok := json::as_string(d,c)
+		if ok: distinct(f.items,item)
+		c = d.nodes[c].next
+encode(f Favorites&) byte[>..]:
+	o ~= str("[")
+	for i f.items.len:
+		if i > 0: o.push(',')
+		json::format_string(o,f.items[i][..])
+	o.push(']'); o
+toggle(f Favorites&, token const byte[:]) int:
+	if !f.ready || token.len == 0: return -1
+	pos := contains(f.items[..],token)
+	if pos >= 0: remove_at(f.items,pos); return 0
+	add byte[>..][>..] ~= []; add.push(str(token))
+	for i min(39,f.items.len): add.push(f.items[i])
+	f.items = add; 1
+match_word(v const byte[:], q const byte[:]) int:
+	i ~= 0; prefix ~= false
+	while i+q.len <= v.len:
+		p := find(v[i..],q)
+		if p < 0: break
+		j := i+p; end := j+q.len
+		if j == 0 || v[j-1] == ' ' || v[j-1] == ':' || v[j-1] == ',':
+			if end == v.len || v[end] == ' ' || v[end] == ':' || v[end] == ',': return 2
+			if j == 0 || v[j-1] == ' ': prefix = true
+		i = j+1
+	if prefix { 1 } else { 0 }
+score(row Row, raw const byte[:], q const byte[:], alias const byte[:], partial bool) int:
+	name := TABLE[row.n..row.e-1]
+	if name == q: return 0
+	n := match_word(name,q)
+	if n == 2: return 1
+	e := match_word(TABLE[row.e..row.z],q)
+	if e == 2 || find(TABLE[row.g..row.n-1],raw) >= 0: return 2
+	if n == 1: return 3
+	if e == 1: return 4
+	if alias.len > 0: for a split(alias,' ') { if find(name,a) >= 0 { return 4 } }
+	if partial && find(name,q) >= 0 { 5 } else { -1 }
+search(query const byte[:], limit int = 0) byte[>..][>..]:
+	items byte[>..][>..] ~= []; raw := trim(query)
+	if raw.len == 0: return items
+	init()
+	q := text::lower(raw); alias byte[>..] ~= []
+	for kv split(emdata::aliases(),'\n'):
+		k := find(kv,"\t")
+		if k > 0 && kv[..k] == q[..]: alias.append(kv[k+1..]); break
+	scores int[>..] ~= []
+	units ~= 0
+	for b q: if b < 128 || b >= 192: units += if b >= 240 { 2 } else { 1 }
+	for i ROWS.len: scores.push(score(ROWS[i],raw,q[..],alias[..],units >= 3))
+	for rank 6:
+		for i scores.len:
+			if scores[i] != rank: continue
+			r := ROWS[i]
+			items.push(str(TABLE[r.g..r.n-1]))
+			if limit > 0 && items.len >= limit: return items
+	items
+label(glyph const byte[:], short bool = true) byte[>..]:
+	init()
+	if short:
+		for i NAMES.len:
+			if NAMES[i].key[..] != glyph: continue
+			w := NAMES[i].words[..]; end := find(w,"\t")
+			return str(w[..if end < 0 { w.len } else { end }])
+	raw := str(glyph); clean := replace(raw[..],"️","")
+	if clean.len == 0: return str(glyph)
+	for i ROWS.len:
+		r := ROWS[i]
+		if TABLE[r.g..r.n-1] != glyph:
+			if r.n-1-r.g < clean.len || r.n-1-r.g > clean.len+9 || TABLE[r.g] != clean[0] || replace(TABLE[r.g..r.n-1],"️","")[..] != clean[..]: continue
+		end ~= r.n
+		while end < r.e-1 && TABLE[end] != ' ' && TABLE[end] != ':' && TABLE[end] != ',': end += 1
+		if end > r.n: return str(TABLE[r.n..end])
+		break
+	str(glyph)
+found(query const byte[:], custom const byte[>..][:]) byte[>..][>..]:
+	v := text::lower(trim(query)); a := if v.len > 0 && v[0] == ':' { 1 } else { 0 }
+	b := if v.len > a && v[v.len-1] == ':' { v.len-1 } else { v.len }
+	q := v[a..b]; items ~= search(q)
+	if q.len == 0: return items
+	for i CATS.len:
+		if CATS[i].name[..] == "Platforms" || find(lower(CATS[i].name[..])[..],q) < 0: continue
+		for j CATS[i].items.len:
+			glyph := CATS[i].items[j][..]
+			if glyph.len > 0 && glyph[0] != ':': distinct(items,glyph)
+	for i PICS.len:
+		l := replace(PICS[i].key[..],'_',' ')
+		if find(str(l," ",PICS[i].words)[..],q) >= 0: distinct(items,str(":",PICS[i].key,":")[..])
+	needle := str(" ",q)
+	for i FLAGS.len:
+		if find(str(" flag_",FLAGS[i].key," ",FLAGS[i].key," ",FLAGS[i].words," flag")[..],needle[..]) >= 0: distinct(items,flag(FLAGS[i].key[..])[..])
+	for i custom.len: if find(text::lower(custom[i][..])[..],q) >= 0: distinct(items,str(":",custom[i],":")[..])
+	items
+section(p Picker&, group Group&):
+	p.tops.push(p.height); p.height += 35+(if group.items.len == 0 { 37 } else { ((group.items.len+7)/8)*48 })
+	p.groups.push(group)
+visible(items const byte[>..][:], custom const byte[>..][:], name const byte[:]) Group:
+	g ~= Group{name:str(name)}
+	for i items.len:
+		t := items[i][..]
+		if t.len > 2 && t[0] == ':' && t[t.len-1] == ':' && picture(t) < 0 && contains(custom,t[1..t.len-1]) < 0 && resolve(t)[..] == t: continue
+		g.items.push(str(t))
+	g
+sections(p Picker&, fav Favorites&, custom const byte[>..][:], recent const byte[>..][:]):
+	init()
+	p.groups.clear(); p.tops.clear(); p.height = 0; p.custom = custom.len; p.stars = encode(fav)
+	if p.reaction:
+		g ~= visible(recent,custom,"Recent")
+		if g.items.len > 0: section(p,g)
+	stars ~= visible(fav.items[..],custom,"Favorites"); section(p,stars)
+	if custom.len > 0:
+		server ~= Group{name:str("Custom")}
+		for i custom.len: server.items.push(str(":",custom[i],":"))
+		section(p,server)
+	for i CATS.len: section(p,CATS[i])
+	p.focus = min(p.focus,p.groups.len-1); p.target = min(p.target,p.groups.len-1)
+	if p.len > 0: p.last.clear()
+jump(p Picker&, i int):
+	if p.tops.len == 0: return
+	p.len = 0; p.query[0] = 0; p.last.clear(); p.hits.clear()
+	p.target = clamp(i,0,p.tops.len-1); p.locked = true; p.y = p.tops[p.target]
+filter(p Picker&, custom const byte[>..][:]) int:
+	q := trim(p.query[..p.len])
+	if p.last[..] != q:
+		p.last = str(q); p.hits = found(q,custom); p.y = 0; p.locked = false
+	if p.last.len > 0 { ((p.hits.len+7)/8)*48 } else { p.height }
+```

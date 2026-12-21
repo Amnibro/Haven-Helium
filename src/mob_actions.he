@@ -31,15 +31,6 @@ choices(f Flags) int[>..]:
 	if f.forum && !f.reply && (f.mine || f.mod): r.push(14); r.push(if f.closed { 15 } else { 16 })
 	if f.tags: r.push(17)
 	r
-member(d json::Doc&, n int, key const byte[:], term const byte[:]) bool:
-	p ~= core::kids(d,json::member(d,n,key))
-	while p >= 0:
-		v, ok := json::as_string(d,p)
-		if ok && v == term: return true
-		p = d.nodes[p].next
-	false
-has(d json::Doc&, n int, key const byte[:]) bool:
-	core::gb(d,n,"isAdmin") || member(d,n,"permissions",key) || member(d,n,"globalPermissions",key) || member(d,n,"permissions","*") || member(d,n,"globalPermissions","*")
 flag(d json::Doc&, n int, key const byte[:]) bool: core::gb(d,n,key) || core::gi(d,n,key) > 0
 inspect(s core::Srv&, k int) Flags:
 	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
@@ -54,12 +45,12 @@ inspect(s core::Srv&, k int) Flags:
 			f.ro = !s.chans[ch].dm && (disabled || (f.ro && !(r >= 0 && core::gb(d,r,"isAdmin")) && !flag(cd,chn,"canOverrideReadOnly")))
 	if n >= 0:
 		f.reply = core::gi(a,n,"thread_id") > 0; f.system = flag(a,n,"system") || flag(a,n,"is_system")
-		f.nsfw = flag(a,n,"nsfw"); f.closed = flag(a,n,"closed"); f.marked = core::obj(a,json::member(a,n,"highlight"))
+		f.nsfw = s.msgs[k].sensitive; f.closed = flag(a,n,"closed"); f.marked = s.msgs[k].marked
 	if r >= 0:
-		f.pin = has(d,r,"pin_message"); f.archive = has(d,r,"archive_messages"); f.move = has(d,r,"move_messages"); f.mod = has(d,r,"delete_message"); f.lower = has(d,r,"delete_lower_messages")
-		f.highlight = has(d,r,"highlight_messages")
-		f.seen = if grp { mob_look::LOOK.read_rcpt && member(d,r,"features","dm_receipts") } else { mob_look::LOOK.chan_rcpt && member(d,r,"features","channel_read_receipts") }
-		f.tags = !f.dm && find(s.msgs[k].text[..],"/uploads/") >= 0 && (f.mine || has(d,r,"manage_tags")) && (find(s.settings[..],"max_tags_per_attachment") >= 0 || find(s.settings[..],"max_tag_len") >= 0)
+		f.pin = core::grants(d,r,"pin_message"); f.archive = core::grants(d,r,"archive_messages"); f.move = core::grants(d,r,"move_messages"); f.mod = core::grants(d,r,"delete_message"); f.lower = core::grants(d,r,"delete_lower_messages")
+		f.highlight = core::grants(d,r,"highlight_messages")
+		f.seen = if grp { mob_look::LOOK.read_rcpt && core::in_list(d,r,"features","dm_receipts") } else { mob_look::LOOK.chan_rcpt && core::in_list(d,r,"features","channel_read_receipts") }
+		f.tags = !f.dm && find(s.msgs[k].text[..],"/uploads/") >= 0 && (f.mine || core::grants(d,r,"manage_tags")) && (find(s.settings[..],"max_tags_per_attachment") >= 0 || find(s.settings[..],"max_tag_len") >= 0)
 	f
 quote(text const byte[:], name const byte[:], draft const byte[:]) byte[>..]:
 	b byte[>..] ~= []
@@ -255,7 +246,7 @@ channel(s core::Srv&, k int):
 		return
 	manage := admin || (root >= 0 && flag(js,root,"canManageSettings"))
 	private := s.chans[k].priv || (root >= 0 && core::gs(js,root,"code_visibility")[..] == "hidden")
-	add := admin || (if private { root >= 0 && flag(js,root,"canInvitePrivate") } else { r >= 0 && (has(d,r,"invite_users") || has(d,r,"manage_server") || has(d,r,"kick_user")) })
+	add := admin || (if private { root >= 0 && flag(js,root,"canInvitePrivate") } else { r >= 0 && (core::grants(d,r,"invite_users") || core::grants(d,r,"manage_server") || core::grants(d,r,"kick_user")) })
 	CHANNELS.push(2); CHANNELS.push(3)
 	if add: CHANNELS.push(4)
 	CHANNELS.push(6); CHANNELS.push(7)

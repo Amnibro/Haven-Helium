@@ -1,0 +1,95 @@
+into t_compose.he
+lang he
+use std, os, net.sio
+```he
+use core
+use mob_emojis
+use mob_compose
+use mob_match
+FAIL ~= 0
+check(ok bool, msg const byte[:]):
+	if !ok: print("FAIL ",msg); FAIL += 1
+expect(v const byte[:], t const byte[:]):
+	if v != t: print("FAIL ",v," expected ",t); FAIL += 1
+main():
+	for st ["online","away","dnd",""]: check(compose::presence(st,true) != 0,st)
+	for st ["offline"," Invisible","INVISIBLE  "]: check(compose::presence(st,true) == 0,st)
+	check(compose::presence("online",false) == 0 && compose::presence("",false) == 0,"offline hollow")
+	expect(compose::preview("look ||Bob||\n/uploads/a.png")[..],"look ▒▒▒▒▒ 🖼️ Photo")
+	expect(compose::preview("`||code||` ||secret|| short ||open")[..],"`||code||` ▒▒▒▒▒ short ||open")
+	expect(compose::preview("Look\n/uploads/a.png\n[file:notes.pdf](/uploads/b.pdf|1 KB)")[..],"Look 🖼️ Photo 📎 notes.pdf")
+	expect(compose::preview("e2e-file:{\"name\":\"secret.txt\",\"iv\":\"x\"}")[..],"📎 secret.txt")
+	expect(compose::preview("e2e-file:{\"iv\":\"x\"}")[..],"📎 File")
+	expect(compose::preview("c#FF4422 Sold #c 12 c#( 10, 50, 25 ) items#c")[..],"Sold 12 items")
+	emojis::init()
+	check(emojis::ROWS.len == 1810 && emojis::CATS.len == 12 && emojis::NAMES.len == 643 && emojis::FLAGS.len == 87,"catalog from 9.4.2")
+	for row ["this 👆","dead 💀","lol 😂","sus 🤨","idk 🤷‍♂️","yes sir 🫡","goat 🐐","ook 📖","? ❓","1 1️⃣","🇨🇦 🇨🇦","grinning 😀","shrug 🤷‍♀️","technologist 👨‍💻","pregnant 🤰","baby 👶","ninja 🥷"]:
+		k := row.len-1; p ~= k
+		while p > 0 && row[p] != ' ': p -= 1
+		all := emojis::search(row[..p])
+		check(emojis::contains(all[..],row[p+1..]) >= 0,row)
+	ok := emojis::search("ok"); lol := emojis::search("LOL")
+	check(emojis::contains(ok[..],"📖") < 0 && emojis::contains(ok[..],"🆗") >= 0 && emojis::contains(ok[..],"🆗") < emojis::contains(ok[..],"👍"),"name before keyword")
+	check(emojis::contains(lol[..],"😂") >= 0 && emojis::contains(lol[..],"😂") < emojis::contains(lol[..],"🍭"),"whole before prefix")
+	check(emojis::search("zzqx").len == 0 && emojis::search("  ").len == 0,"empty and unknown")
+	for q ["person","shrug","technologist","claus","family","run","beard","veil","tuxedo","pregnant"]:
+		results := emojis::search(q)
+		for x ["🧑","🤷","🙋","🧑‍💻","👮","🧑‍🎄","🫄","🧒","🧓","🧑‍🤝‍🧑","👪","💏","🏃","🏃‍➡️","🫃","🧔‍♀️","👰‍♂️","🤵‍♀️"]: check(emojis::contains(results[..],x) < 0,q)
+	expect(emojis::label("😀",false)[..],"grinning"); expect(emojis::label("nothing")[..],"nothing")
+	expect(emojis::resolve(":FLAG_US:")[..],"🇺🇸"); expect(emojis::resolve(":flag_zz:")[..],":flag_zz:")
+	custom byte[>..][>..] ~= []; custom.push(str("Dancing"))
+	for pair ["dancing :Dancing:","canada 🇨🇦","microsoft :os_windows:","macos :os_mac:","liberty :gadsden:","animals 🐒"]:
+		i := find(pair," "); hits := emojis::found(pair[..i],custom[..]); check(emojis::contains(hits[..],pair[i+1..]) >= 0,pair)
+	f ~= emojis::Favorites{}
+	emojis::read(f,"[\"a\",\"a\",null,\"b\",42,\"\"]")
+	expect(emojis::encode(f)[..],"[\"a\",\"b\"]")
+	check(emojis::toggle(f,"x") == -1,"prevent writing before sync")
+	f.ready = true
+	for i 43: emojis::toggle(f,str(i)[..])
+	check(f.items.len == 40 && f.items[0][..] == "42" && f.items[39][..] == "3","newest forty")
+	check(emojis::toggle(f,"3") == 0 && f.items.len == 39,"remove")
+	s ~= core::Srv{uid:7,st:core::S_LIVE}
+	s.ss.push(net::Sio{st:3,poll:true})
+	core::on_event(s,"preferences","[{\"preferences\":{\"emoji_favorites\":\"[\\\"🔥\\\"]\"}}]")
+	check(s.fav.ready && s.fav.items.len == 1 && s.ss[0].outq.len == 0,"adopt without echo")
+	check(core::star(s,"👍") == 1 && find(s.ss[0].outq[..],"emoji_favorites") >= 0,"send toggle")
+	core::on_event(s,"preferences","[{\"emoji_favorites\":\"[]\"}]")
+	check(s.fav.items.len == 0,"remote clear")
+	s.st = core::S_OFF
+	check(core::star(s,"👍") == -1 && s.fav.items.len == 0,"no offline write")
+	menu ~= suggest::Menu{}
+	s.users.push(core::User{name:str("some_bert")}); s.users.push(core::User{login:str("al"),name:str("Albert")}); s.users.push(core::User{name:str("Bertie")}); s.users.push(core::User{name:str("Bert")})
+	s.chans.push(core::Chan{name:str("Hidden DM"),dm:true}); s.chans.push(core::Chan{name:str("Team  Chat"),code:str("xy")})
+	custom byte[>..][>..] ~= []; custom.push(str("wild_lol")); custom.push(str("lolcat"))
+	suggest::update(menu,s,"@bert",5,custom[..])
+	check(menu.rows.len == 4 && menu.rows[0].value[..] == "@Bert " && menu.rows[2].value[..] == "@some_bert " && menu.rows[3].value[..] == "@al ","member order and usernames")
+	suggest::update(menu,s,"#xy",3,custom[..])
+	check(menu.rows.len == 1 && menu.rows[0].value[..] == "#Team_Chat ","channel by code")
+	suggest::update(menu,s,"see #",5,custom[..])
+	check(menu.rows.len == 1 && menu.start == 4,"private channels excluded")
+	suggest::update(menu,s,":lol",4,custom[..])
+	check(menu.rows.len == 8 && menu.rows[0].value[..] == ":lolcat: " && menu.rows[1].value[..] == ":wild_lol: " && menu.rows[2].value[..] == "😂 ","custom first")
+	suggest::update(menu,s,"x (:lol) now",7,custom[..])
+	check(menu.start == 3 && menu.rows.len == 8,"cursor inside")
+	for word ["a@bert","a#team","/:lol","time:00","@abc+","@a:b","/@","https://"," :","/#","//a","/q a"," #hello.world"]:
+		suggest::update(menu,s,word,word.len,custom[..]); check(menu.mark == 0,word)
+	s.settings = str("{\"commands\":[\"/clear\",\"/about\"],\"slashCommands\":[{\"name\":\"zeta\"}],\"customCommands\":[{\"command\":\"zen\"}]}")
+	suggest::update(menu,s,"/",1,custom[..]); check(menu.rows.len == 8 && menu.rows[0].label[..] == "/about" && menu.rows[1].label[..] == "/clear","merged commands")
+	suggest::update(menu,s,"/Z",2,custom[..]); check(menu.rows.len == 2 && menu.rows[0].value[..] == "/zen ","custom commands")
+	s.roles = str("[{\"name\":\"Staff\"}]"); s.allping = true
+	suggest::update(menu,s,"@",1,custom[..]); check(menu.rows.len == 7 && menu.rows[0].value[..] == "@everyone " && menu.rows[1].value[..] == "@here " && menu.rows[6].value[..] == "@Staff ","permission")
+	s.allping = false; s.rev += 1
+	suggest::update(menu,s,"@",1,custom[..]); check(menu.rows.len == 4,"permission changed")
+	none byte[>..][>..] ~= []
+	pick ~= emojis::Picker{}; emojis::sections(pick,s.fav,none[..],none[..])
+	for rep 17:
+		for term ["lol","L","grinning","no-such","lol"]:
+			for i term.len: pick.query[i] = term[i]
+			pick.len = term.len; height := emojis::filter(pick,none[..])
+			check(height == 48*((pick.hits.len+7)/8),"search height")
+			if term == "lol": check(pick.hits.len == 8 && pick.hits[0][..] == "😂" && pick.hits[7][..] == "🍭","lol stable")
+		emojis::jump(pick,700)
+		check(pick.target == pick.tops.len-1 && pick.y == pick.tops[pick.target] && pick.len == 0 && pick.hits.len == 0,"jump clears search")
+	if FAIL > 0: exit(1)
+	print("PASS composer and emoji rules")
+```

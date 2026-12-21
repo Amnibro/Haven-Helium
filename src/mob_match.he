@@ -1,0 +1,127 @@
+namespace suggest
+use core
+use mob_emojis
+use text.case
+use text.utf
+use json
+struct Item { label byte[>..], value byte[>..], score int, glyph byte[>..] = [] }
+struct Menu { prefix byte[>..] = [], start int = 0, mark int = 0, rows Item[>..] = [], scroll int = 0, rev int = -1, custom int = -1, owner int = -1, base byte[>..] = [], pending bool = false }
+token(t const byte[:]) int, int:
+	if t.len == 0: return 0,0
+	i ~= t.len; size ~= 0; dot ~= false; plus ~= false; dash ~= false; wide ~= false; combining ~= false
+	while i > 0 && size <= 50:
+		i -= 1
+		while i > 0 && t[i] & 192 == 128: i -= 1
+		v, bytes := text::utf8_next(t,i)
+		if v == '/' || v == '@' || v == '#' || v == ':':
+			prev ~= 0
+			if i > 0:
+				j ~= i-1
+				while j > 0 && t[j] & 192 == 128: j -= 1
+				a,z := text::utf8_next(t,j); prev = a
+			gap := i == 0 || prev == ' ' || prev == 10; brace := gap || prev == '(' || prev == '['
+			if v == '/' && i == 0 && size <= 30 && !dot && !plus && !dash && !wide: return v,i
+			if v == ':' && size > 0 && size <= 40 && !dot && brace: return v,i
+			if v == '#' && !plus && !dot && !combining && gap: return v,i
+			if v == '@' && !plus && !combining && size <= 30 && (brace || text::is_ws(prev) || prev == '{' || prev == 34 || prev == 39): return v,i
+			break
+		if v == '.': dot = true
+		else if v == '+': plus = true
+		else if v == '-': dash = true
+		else if text::is_extend_cp(v) || text::is_spacing_cp(v): combining = true
+		else if v != '_' && !text::is_letter_cp(v) && !text::is_digit_cp(v): break
+		if v > 127: wide = true
+		size += if v > 65535 { 2 } else { 1 }
+	return 0,0
+rank(q const byte[:], name const byte[:]) int:
+	n := text::lower(trim(name))
+	if n.len == 0: return -1
+	at := if q.len == 0 { 0 } else { find(n[..],q) }
+	if at <= 0: return if at < 0 { -1 } else if q.len == n.len { 0 } else { 1 }
+	ch := n[at-1]
+	if ch == '.' || ch == '_' || ch == '-' || text::is_ws(ch as int) { 2 } else { 3 }
+before(a const byte[:], b const byte[:]) bool:
+	for i min(a.len,b.len): if a[i] != b[i]: return a[i] < b[i]
+	a.len < b.len
+offer(p Menu&, label const byte[:], value const byte[:], score int, glyph const byte[:] = ""):
+	if score < 0: return
+	pos ~= p.rows.len
+	for i p.rows.len:
+		if label == p.rows[i].label[..]: return
+		if pos == p.rows.len && (score < p.rows[i].score || p.mark == '/' && before(label,p.rows[i].label[..])): pos = i
+	if pos >= 8: return
+	if p.rows.len == 8: p.rows.pop()
+	if pos == p.rows.len: p.rows.push(Item{str(label),str(value),score,str(glyph)}); return
+	p.rows.push(copy(p.rows[p.rows.len-1]))
+	z ~= p.rows.len-2
+	while z > pos:
+		tmp := copy(p.rows[z-1]); p.rows[z] = tmp; z -= 1
+	p.rows[pos] = Item{str(label),str(value),score,str(glyph)}
+commands(p Menu&, q const byte[:], raw const byte[:]):
+	for cmd ["clear","dm","gif","giphy","help","me","nick","poll","shrug","tableflip","time","topic","tts","unflip"]:
+		if starts_with(cmd,q): offer(p,str("/",cmd)[..],str("/",cmd," ")[..],0)
+	if raw.len == 0: return
+	d json::Doc ~= json::Doc{}; r,err := json::parse(raw,d)
+	for key ["commands","slashCommands","customCommands"]:
+		n ~= core::kids(d,json::member(d,r,key))
+		while n >= 0:
+			v,ok := json::as_string(d,n)
+			s := if ok { str(v) } else { core::first(core::gs(d,n,"name"),core::gs(d,n,"command"),str("")) }
+			clean := trim(s[..]); name := clean[if starts_with(clean,"/") { 1 } else { 0 }..]
+			if name.len > 0 && starts_with(name,q): offer(p,str("/",name)[..],str("/",name," ")[..],0)
+			n = d.nodes[n].next
+channel(name const byte[:]) byte[>..]:
+	b := str("#"); t := trim(name); sep ~= false; i ~= 0
+	while i < t.len:
+		cp,n := text::utf8_next(t,i); i += n
+		if text::is_ws(cp): sep = true; continue
+		if sep: b.push('_'); sep = false
+		text::utf8_put(b,cp)
+	b.push(' '); b
+member(p Menu&, q const byte[:], login const byte[:], display const byte[:]):
+	if login.len == 0: return
+	a := rank(q,login); b := rank(q,display); r := if a < 0 { b } else if b < 0 { a } else { min(a,b) }
+	if r < 0: return
+	label := if display.len == 0 || login == display { str(login) } else { str(display," (@",login,")") }
+	offer(p,label[..],str("@",login," ")[..],r+1)
+people(p Menu&, q const byte[:], s core::Srv&):
+	if s.allping:
+		if starts_with("everyone",q): offer(p,"👥 everyone","@everyone ",0,"👥")
+		if starts_with("here",q): offer(p,"📍 here","@here ",0,"📍")
+	for i s.users.len:
+		let u .= s.users[i]
+		name := trim(u.name[..]); login := trim(u.login[..]); display := trim(u.display[..])
+		member(p,q,if login.len > 0 { login } else { name },if display.len > 0 { display } else { name })
+	if !s.allping || s.roles.len == 0 || p.rows.len == 8: return
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.roles[..],d); n ~= core::kids(d,r)
+	while n >= 0 && p.rows.len < 8:
+		role := core::gs(d,n,"name")
+		if role.len > 0 && starts_with(text::lower(role[..])[..],q): offer(p,str("🏷️ ",role)[..],str("@",role," ")[..],5,"🏷️")
+		n = d.nodes[n].next
+icon(p Menu&, q const byte[:], name const byte[:], custom bool):
+	low := text::lower(name); pos := find(low[..],q)
+	if pos >= 0: offer(p,str(":",name,":",if custom { "  (custom)" } else { "" })[..],str(":",name,": ")[..],(if custom { 0 } else { 2 })+(if pos > 0 { 1 } else { 0 }))
+update(p Menu&, s core::Srv&, t const byte[:], caret int, custom const byte[>..][:]):
+	end := clamp(caret,0,t.len); pre := t[..end]
+	if (p.rev == s.rev || p.mark == ':' || p.mark == 0 && p.rev >= 0) && p.owner == s.uid && p.custom == custom.len && p.prefix[..] == pre && p.base[..] == s.base[..]: return
+	p.prefix = str(pre); p.base = copy(s.base); p.owner = s.uid; p.rev = s.rev; p.custom = custom.len; p.rows.clear(); p.scroll = 0
+	kind, start := token(pre); p.mark = kind; p.start = start
+	if kind == 0: return
+	q := text::lower(pre[start+1..])
+	if kind == '/': commands(p,q[..],s.settings[..])
+	else if kind == '@': people(p,q[..],s)
+	else if kind == '#':
+		spaced := replace(q[..],"_"," ")
+		for i s.chans.len:
+			let c .= s.chans[i]
+			if c.dm || c.name.len == 0: continue
+			n := text::lower(c.name[..])
+			if starts_with(text::lower(c.code[..])[..],q[..]) || find(n[..],q[..]) >= 0 || find(n[..],spaced[..]) >= 0: offer(p,str("#",c.name)[..],channel(c.name[..])[..],0)
+			if p.rows.len == 8: break
+	else:
+		emojis::init()
+		for i custom.len: icon(p,q[..],custom[i][..],true)
+		for i emojis::PICS.len: icon(p,q[..],emojis::PICS[i].key[..],false)
+		if p.rows.len < 8:
+			hits := emojis::search(q[..],8-p.rows.len)
+			for i hits.len: offer(p,str(hits[i],"  :",emojis::label(hits[i][..]),":")[..],str(hits[i]," ")[..],4,hits[i][..])

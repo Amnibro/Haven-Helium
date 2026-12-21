@@ -8,11 +8,10 @@ Reference `v9.4.2-alpha-mobile` at `310fdc5eb0cb60ee4fdb60145a33e06f9a9e0e1b`. C
 
 ## Protocol candidates
 
-A scan of direct Kotlin socket calls found 224 distinct literal event names. 15 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
+A scan of direct Kotlin socket calls found 224 distinct literal event names. 12 have no corresponding literal in the mobile production Gold files scanned. A different transport, generated string or server revision can account for this. String matches cannot establish working support.
 
 | Source | Check against the server before porting |
 | --- | --- |
-| `ThreadSheet.kt` | `message-nsfw`, `messages-unthreaded` |
 | `SocketEventRouter.kt` | `connect_error`, `untrusted-server` |
 | `BirchView.kt` | `set-game-activity` |
 | `ArcadeView.kt` | `set-game-activity` |
@@ -44,8 +43,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `EasyBot.kt` | `fd236562269e` | Open | — |
 | `EasyBotActivity.kt` | `714ba01fa75e` | Open | — |
 | `EdgePreview.kt` | `770af982323c` | Open | — |
-| `EmojiData.kt` | `d66f0aec00ec` | Open | — |
-| `EmojiFavorites.kt` | `0b28a033b1f3` | Open | — |
+| `EmojiData.kt` | `d66f0aec00ec` | Partial | `mob_emojidata`, `mob_emojis` · categories and shortcode lookup. |
+| `EmojiFavorites.kt` | `0b28a033b1f3` | Partial | `core.star`, `t_compose` · remote adoption, clear, offline refusal and ARM64 long press. |
 | `ForumPostDrafts.kt` | `e70b76398422` | Open | — |
 | `FriendsActivity.kt` | `affc20ecc904` | Open | — |
 | `FriendsManager.kt` | `6dd90b2f7d0d` | Open | — |
@@ -84,7 +83,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `SplashActivity.kt` | `e3ba5b32c87d` | Open | — |
 | `SvgGlideSupport.kt` | `acfa659ba773` | Open | — |
 | `TagSearch.kt` | `6012d9a4bd67` | Open | — |
-| `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · theme selection, saved choices and icon defaults. Remaining per-theme effects need visual tests |
+| `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · Haven palette compared in chat and picker, icon defaults in t_menus. Other effects need checks. |
 | `ThreadIndex.kt` | `f32533d3baf5` | Open | — |
 | `TimeFormat.kt` | `b326e4980053` | Open | — |
 | `TrustPrompt.kt` | `0cd161e55a6e` | Open | — |
@@ -141,8 +140,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/ForumController.kt` | `fb603354eba4` | Open | — |
 | `main/ForumSelection.kt` | `c2ca5df4e88e` | Open | — |
 | `main/MembersSheet.kt` | `5c0fdb83accf` | Open | — |
-| `main/MentionAutocomplete.kt` | `bd179baa19d2` | Open | — |
-| `main/MentionMatcher.kt` | `dd466fe5e686` | Open | — |
+| `main/MentionAutocomplete.kt` | `bd179baa19d2` | Partial | `mob_main.draw_autocomplete` · popup and continued editing on ARM64. Check other fields and accessibility. |
+| `main/MentionMatcher.kt` | `dd466fe5e686` | Partial | `mob_match`, `t_compose` · caret boundaries, roles, commands, channels and custom emoji. Full roster needs checking. |
 | `main/MentionsButton.kt` | `f3d7f1abc9a5` | Open | — |
 | `main/MessageActions.kt` | `d72edfe077ae` | Partial | `mob_actions` and `mob_main` · Original and Focus long press, ownership, selection, copy, reply, quote and delete confirmation. No delete sent |
 | `main/MessageWindow.kt` | `54e36ae4d1e7` | Open | — |
@@ -156,7 +155,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/RoleInk.kt` | `925eb9613dc4` | Open | — |
 | `main/SearchMedia.kt` | `fc7cbbd8da2d` | Open | — |
 | `main/ServerStripController.kt` | `a41c0b8a8ac5` | Open | — |
-| `main/SocketEventRouter.kt` | `e2756801623b` | Partial | `core.on_event`, `t_delivery` · cross-device read state, forced sign-out routing and error events |
+| `main/SocketEventRouter.kt` | `e2756801623b` | Partial | `core.on_event`, `t_delivery`, `t_compose` · read state, sign-out, errors, favorites and thread event handling. |
 | `main/SwipeReply.kt` | `dfba1532c5fe` | Partial | `mob_main` · separate velocity and hold clocks. Test gesture conflicts on a physical device |
 | `main/ThemeApplier.kt` | `df1f25b93419` | Partial | `mob_look` · gallery colors and effects controls. Check other screens on each theme |
 | `main/ThreadHub.kt` | `9e8de4a2910d` | Open | — |
@@ -198,7 +197,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/ColorPickerView.kt` | `b36c41db8f90` | Open | — |
 | `ui/DialogTheme.kt` | `016551d59253` | Open | — |
 | `ui/EffectsView.kt` | `d2adfbae6585` | Open | — |
-| `ui/EmojiSheet.kt` | `9d50c5c3a5d8` | Open | — |
+| `ui/EmojiSheet.kt` | `9d50c5c3a5d8` | Partial | `mob_main.emoji_picker`, `mob_emojis`, `t_compose` · first screen and eight lol results on phone. Check expanded widths and custom emoji. |
 | `ui/GifSheet.kt` | `a45809df8271` | Open | — |
 | `ui/GlassPanels.kt` | `4237ec21acef` | Open | — |
 | `ui/HavenSheet.kt` | `8ac5fd13d175` | Open | — |
@@ -236,7 +235,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `activity_games.xml` | `1aa4388dd9a8` | Open | — |
 | `activity_image_viewer.xml` | `e22f3834ba71` | Open | — |
 | `activity_login.xml` | `86f8f43aab9a` | Open | — |
-| `activity_main.xml` | `e6f3a84a0a00` | Partial | `mob_main` · drawer footer, settings entry, Focus tiles and group entry. Remaining panes need a visual pass |
+| `activity_main.xml` | `e6f3a84a0a00` | Partial | `mob_main` · drawer footer, settings, Focus tiles, groups, official button and reply preview. Other panes need visual checks. |
 | `activity_search.xml` | `b16499fd3f49` | Open | — |
 | `activity_settings.xml` | `136194ac0ee1` | Partial | `mob_settings` and `mob_main` · 74 row IDs and order checked by t_menus, narrow and wide views checked |
 | `activity_splash.xml` | `762c27f2e0f5` | Open | — |
@@ -279,7 +278,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/BannerDefaults.kt` | `e560ede684c0` | Open | — |
 | `rules/BlockedNames.kt` | `7da6e171b5be` | Open | — |
 | `rules/BotPartsRules.kt` | `58bdae1a635f` | Open | — |
-| `rules/BuiltinEmoji.kt` | `d906870061ae` | Open | — |
+| `rules/BuiltinEmoji.kt` | `d906870061ae` | Partial | `mob_emojis`, `app/fonts` · seven picture glyphs. |
 | `rules/BurnTimer.kt` | `769c3f32cbdc` | Open | — |
 | `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
 | `rules/Captcha.kt` | `96f1e844090e` | Open | — |
@@ -288,11 +287,11 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/ChannelLayout.kt` | `e63489a6b935` | Open | — |
 | `rules/ChannelMerge.kt` | `48332d4a7334` | Open | — |
 | `rules/ChannelTypes.kt` | `91ea8dff2475` | Open | — |
-| `rules/ColorText.kt` | `29e8341d3613` | Open | — |
+| `rules/ColorText.kt` | `29e8341d3613` | Partial | `vfmt.tinted`, `t_compose` · hex and decimal markup in previews. |
 | `rules/DmPins.kt` | `f0b31b580395` | Partial | `mob_actions` · t_menus checks pinned priority |
 | `rules/DmSort.kt` | `35bb592a3a86` | Partial | `mob_actions` · pinned and alphabetical order. User-defined sections remain open |
-| `rules/EmojiSearch.kt` | `c4f8fb5306b7` | Open | — |
-| `rules/EmojiSearchData.kt` | `4e539ea0b114` | Open | — |
+| `rules/EmojiSearch.kt` | `c4f8fb5306b7` | Partial | `mob_emojis.search`, `t_compose` · rank, aliases, flags, short tokens and repeat filtering. |
+| `rules/EmojiSearchData.kt` | `4e539ea0b114` | Partial | `mob_emojidata`, `t_compose` · 1,810 indexed entries. |
 | `rules/EmoteWords.kt` | `7474dfd6b9e0` | Open | — |
 | `rules/EnterKey.kt` | `d822480ece1e` | Open | — |
 | `rules/FocusBarRules.kt` | `ba2a8706fb2e` | Partial | `mob_settings` · t_menus checks defaults, pins, landing and limit |
@@ -305,20 +304,20 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/LinkRules.kt` | `5a312f9cf274` | Open | — |
 | `rules/MarkdownTable.kt` | `2106764006de` | Open | — |
 | `rules/MediaLocation.kt` | `b26c62fe129c` | Open | — |
-| `rules/MentionRank.kt` | `2cd014193176` | Open | — |
+| `rules/MentionRank.kt` | `2cd014193176` | Partial | `mob_match.rank`, `t_compose` · exact, prefix, boundary, substring and display vs login. |
 | `rules/MentionsInbox.kt` | `89cab6d22e91` | Open | — |
-| `rules/MessageContent.kt` | `aaed731172cf` | Open | — |
+| `rules/MessageContent.kt` | `aaed731172cf` | Partial | `mob_compose.preview`, `t_compose` · spoilers, files, photos and protected file labels. |
 | `rules/MoveTree.kt` | `f473970c014f` | Open | — |
 | `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `core.tagged`, `ping` and `rping` · avoid partial names and email addresses, match roles and names case-insensitively. Push classification remains open |
 | `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
-| `rules/Presence.kt` | `aee9980177f5` | Open | — |
+| `rules/Presence.kt` | `aee9980177f5` | Partial | `mob_compose.presence`, `t_compose` · offline, invisible and active colors. |
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
 | `rules/ProfileLook.kt` | `51c8981b7671` | Open | — |
 | `rules/PushGate.kt` | `42ee8525e36f` | Open | — |
 | `rules/ReactionUsers.kt` | `eb2a80896093` | Open | — |
 | `rules/ReadSync.kt` | `0f07b082e765` | Partial | `delivery.read_clears`, `core.read_update`, `t_delivery` · newer arrivals survive stale reads, matching IDs clear unread and mentions |
 | `rules/RefusedReconnect.kt` | `91ed8213ed75` | Partial | `delivery.refusal`, `delay_ms`, `core.connection_end`, `t_delivery` · transient retries and jitter, additional terminal auth errors from ReconnectPolicy |
-| `rules/ReplyPing.kt` | `b691f61d23e4` | Open | — |
+| `rules/ReplyPing.kt` | `b691f61d23e4` | Partial | `core.reply_ping` · preference and notification routing, pending two-user tests. |
 | `rules/RetentionNotice.kt` | `23909f86d85f` | Open | — |
 | `rules/RoleCopy.kt` | `f0f0ce61e326` | Open | — |
 | `rules/RoleMenuDisplay.kt` | `4b03dc177ba0` | Open | — |
