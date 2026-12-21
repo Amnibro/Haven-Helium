@@ -14,6 +14,30 @@ equal(a const int[:], b const int[:]) bool:
 		if a[j] != b[j]: return false
 	true
 main():
+	indexed ~= core::Srv{}
+	indexed.chans.push(core::Chan{id:2,cat:str("Two"),parent:1})
+	indexed.chans.push(core::Chan{id:1,cat:str("One")})
+	indexed.chans.push(core::Chan{id:3})
+	indexed.chans.push(core::Chan{id:4,dm:true})
+	indexed.users.push(core::User{id:1,name:str("Moon"),on:true})
+	indexed.users.push(core::User{id:2,name:str("River")})
+	actions::account(indexed); actions::directory(indexed)
+	check(actions::SECTIONS.len == 3 && actions::SECTIONS[0].rows.len == 1 && actions::SECTIONS[1].all[0] == 0 && actions::CHILDREN[1].rows[0] == 0,"stable sections and child before parent")
+	actions::people(indexed,"mo")
+	check(actions::ONLINE.len == 1 && actions::OFFLINE.len == 0,"member filter")
+	indexed.users[0].on = false; indexed.chans[0].parent = 0; indexed.rev += 1
+	actions::directory(indexed); actions::people(indexed,"")
+	check(actions::OFFLINE.len == 2 && actions::CHILDREN[1].rows.len == 0,"presence and channel invalidation")
+	for i 5000:
+		indexed.chans.push(core::Chan{id:7+i,cat:str("section",i%71)})
+		indexed.users.push(core::User{id:7+i,name:str("Member",i),on:true})
+	indexed.rev += 1
+	actions::directory(indexed); actions::people(indexed,"member")
+	t := clock()
+	for i 1000:
+		actions::directory(indexed); actions::people(indexed,"member")
+	check(actions::SECTIONS.len == 74 && actions::ONLINE.len == 5000,"large directory")
+	print("1000 repeated directory and filtered member lookups us ",((clock()-t)*1000000.0) as int)
 	server ~= core::Srv{uid:19,cur:str("music"),want:str("sessions-list")}
 	core::on_event(server,"sessions-list","[{\"sessions\":[{\"device\":\"Mobile\",\"current\":true}]}]")
 	check(server.gotn == 1 && server.sessgen == 1 && privacy::parse_list(server.got[..],58) && privacy::ROWS[0].current,"session event reaches panel and refreshes cache")

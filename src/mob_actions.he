@@ -3,7 +3,9 @@ use core
 use prefs
 use mob_look
 use md
+use vfmt
 use json
+use dictionary
 struct Flags { mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
 label(i int) const byte[:]:
 	v := ["Copy","Copy Link","Reply","Quote","Open Thread","Start Thread","Unpin","Pin","Unprotect","Protect from cleanup","Edit","Delete","Move","Select","Edit Topic","Reopen Topic","Close Topic","Edit Tags","Speak officially","Remove official mark","Mark NSFW","Remove NSFW mark","Seen by","Toggle Original / Translation"]
@@ -78,6 +80,7 @@ SELECT int[>..] ~= []
 SELECTED byte[>..] ~= []
 CHOSEN byte[>..] ~= []
 account(s core::Srv&):
+	INDEX_REV = -1; PEOPLE_REV = -1
 	ITEMS.clear(); SERVER = str(s.base[..]); LOADED = -1; REV = -1; SLOT = -1; QUICK.clear(); SELECT.clear(); CHOSEN.clear()
 	ADMIN_REV = -1; CREV = -1; DMREV = -1; A_TO_Z = prefs::get(s,"mob.dm_sort","")[..] == "name"; PINS = prefs::get(s,"mob.dm_pins",","); NEXT = 0.0
 	quick_load(s)
@@ -154,6 +157,47 @@ CODE byte[>..] ~= []
 CREV ~= -1
 PENDING ~= -1
 DMORDER int[>..] ~= []
+struct Section { name byte[>..] = [], rows int[>..] = [], all int[>..] = [] }
+SECTIONS Section[>..] ~= []
+CHILDREN Section[>..] ~= []
+INDEX_REV ~= -1
+INDEX_SIZE ~= 0
+PEOPLE_REV ~= -1
+PEOPLE_SIZE ~= 0
+ONLINE int[>..] ~= []
+OFFLINE int[>..] ~= []
+QUERY byte[>..] ~= []
+directory(s core::Srv&):
+	if INDEX_REV == s.rev && INDEX_SIZE == s.chans.len && SERVER[..] == s.base[..]: return
+	INDEX_REV = s.rev; INDEX_SIZE = s.chans.len
+	SECTIONS.clear(); CHILDREN.clear(); SECTIONS.push(Section{})
+	cats ~= dictionary<const byte[:],int>{}; parents ~= dictionary<int,int>{}
+	for i s.chans.len:
+		CHILDREN.push(Section{})
+		let ch .= s.chans[i]
+		if ch.dm: continue
+		k ~= 0
+		if ch.cat.len != 0:
+			k = cats.get(ch.cat[..],-1)
+			if k < 0:
+				k = SECTIONS.len; cats.insert(ch.cat[..],k)
+				SECTIONS.push(Section{name:str(ch.cat[..])})
+		SECTIONS[k].all.push(i)
+		if ch.parent == 0:
+			SECTIONS[k].rows.push(i)
+			parents.insert(ch.id,i)
+	for i s.chans.len:
+		if s.chans[i].parent <= 0 || s.chans[i].dm: continue
+		p := parents.get(s.chans[i].parent,-1)
+		if p >= 0: CHILDREN[p].rows.push(i)
+people(s core::Srv&, query const byte[:]):
+	if PEOPLE_REV == s.rev && PEOPLE_SIZE == s.users.len && QUERY[..] == query && SERVER[..] == s.base[..]: return
+	PEOPLE_REV = s.rev; PEOPLE_SIZE = s.users.len; QUERY = str(query)
+	ONLINE.clear(); OFFLINE.clear()
+	for i s.users.len:
+		if query.len > 0 && find(vfmt::lower(s.users[i].name[..])[..],query) < 0: continue
+		if s.users[i].on: ONLINE.push(i)
+		else: OFFLINE.push(i)
 DMREV ~= -1
 PINS byte[>..] ~= []
 A_TO_Z ~= false

@@ -1,6 +1,6 @@
 into mob_main.he
 lang he
-use std, json, math, os, gfx, ui, ffi, net.tcp, net.tls, net.http, net.sio, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp
+use std, json, math, os, gfx, ui, ffi, net.tcp, net.tls, net.http, net.sio, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp, text.utf
 
 ```he
 use core
@@ -112,11 +112,21 @@ step_anim(cur f32&, want bool, dt f32):
 	d := dt * 0.0085; cur = if cur < tgt { min(tgt, cur + d) } else { max(tgt, cur - d) }
 fit_text(f ui::Font, s const byte[:], max_w f32) byte[>..]:
 	if s.len == 0 || ui::text_width(f, s) <= max_w: return str(s)
-	ew := ui::text_width(f, "…"); k ~= s.len
-	while k > 0:
-		k -= 1
-		while k > 0 && ((s[k] as int) & 192) == 128: k -= 1
-		if ui::text_width(f, s[0..k]) + ew <= max_w: break
+	ew := ui::text_width(f, "…"); k ~= 0; hi ~= s.len
+	while k < hi:
+		mid ~= (k + hi + 1) / 2
+		while mid < hi && s[mid] & 192 == 128: mid += 1
+		if ui::text_width(f,s[..mid]) + ew <= max_w: k = mid
+		else:
+			hi = mid - 1
+			while hi > k && s[hi] & 192 == 128: hi -= 1
+	if k > 0 && (s[k] >= 128 || s[k-1] >= 128):
+		edge ~= 0
+		while edge < k:
+			next := text::grapheme_end(s,edge)
+			if next > k || next <= edge: break
+			edge = next
+		k = edge
 	str(s[0..k], "…")
 draw_wrap(c ui::Context, f ui::Font, s const byte[:], x f32, y f32, mw f32, lh f32, bg u32, fg u32):
 	p ~= 0; cy ~= y
@@ -691,15 +701,29 @@ held(m Mob&, r ui::Rect) bool:
 	false
 push_clip(c ui::Context, r ui::Rect): ui::push_scissor(c, r); CLIP_ON = true; CLIP_X = r.x; CLIP_Y = r.y; CLIP_W = r.w; CLIP_H = r.h
 pop_clip(c ui::Context, r ui::Rect): ui::push_scissor(c, r); CLIP_ON = false
-drag_scroll(m Mob&, id int, area ui::Rect, sc int&, maxsc int):
+GLIDE ~= flow::Motion{}
+drag_scroll(m Mob&, id int, area ui::Rect, sc int&, maxsc int, horizontal bool = false):
 	mp := mpos()
-	if gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = id; m.my0 = mp.y; m.msc0 = sc
+	at := if horizontal { mp.x } else { mp.y }
+	over := TAP_OK && inside(mp,area)
+	mw := if over { -gfx::mouse_wheel() * 47.0 } else { 0.0 }
+	if (gfx::mouse_pressed(1) && over) || mw != 0.0:
+		GLIDE = flow::Motion{owner:id,last:at}
+		if gfx::mouse_pressed(1): m.mdrag = id; m.my0 = at; m.msc0 = sc
+	sc = clamp(sc,0,maxsc)
+	if GLIDE.owner != id: return
+	GLIDE.seen = true
 	if m.mdrag == id && gfx::mouse_down(1):
-		dy := mp.y - m.my0
-		if abs(dy) > 7.0: m.tdrag = true; DID_DRAG = true; sc = clamp(m.msc0 - (dy as int), 0, maxsc)
-	if m.mdrag == id && gfx::mouse_released(1): m.mdrag = 0
-	mw := gfx::mouse_wheel()
-	if mw != 0.0 && inside(mp, area): sc = clamp(sc - (mw * 44.0) as int, 0, maxsc)
+		dy := at - m.my0
+		if abs(dy) > 7.0 || m.tdrag:
+			m.tdrag = true; DID_DRAG = true; sc = clamp(m.msc0 - (dy as int),0,maxsc)
+			GLIDE.speed = flow::sample(GLIDE.speed,GLIDE.last-at,m.dt_ms)
+		GLIDE.last = at
+		return
+	if m.mdrag == id: m.mdrag = 0
+	if m.mdrag != 0 || settings::SLIDE: GLIDE = flow::Motion{}; return
+	flow::roll(sc,GLIDE.speed,maxsc,m.dt_ms,mw,mob_look::LOOK.reduce_motion)
+	if GLIDE.speed == 0.0: GLIDE.owner = 0
 draw_line_emoji(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, max_w f32, h f32, bg u32, fg u32):
 	cx ~= x; end_x := x + max_w; i ~= 0; st ~= 0
 	while i < s.len && cx < end_x - 10.0:
@@ -819,7 +843,8 @@ draw_led(c ui::Context, x f32, y f32, sz f32, col u32, ring u32):
 	ui::fill_circle(c, ui::rect(x, y, sz, sz), mob_look::col_opaque(col))
 open_sheet(m Mob&, k int):
 	actions::SLOT = -1
-	if k == 9: m.tcat = 0; settings::VELOCITY = 0.0
+	GLIDE = flow::Motion{}
+	if k == 9: m.tcat = 0
 	if k == 12: settings::start(); m.shkind = 0; m.sh_p = 0.0; m.sh_vis = 0; m.dleft_p = 0.0; m.dleft = false; m.mvel = 0.0; return
 	m.mvel = 0.0; m.mdrag = 0; m.shkind = k; m.ssc = 0; m.asc = 0
 LASTTHREAD ~= -1
@@ -845,7 +870,7 @@ back_action(m Mob&) bool:
 	if m.ex.locked: return false
 	if m.gm.active >= 0: mob_games::save_best(m.gm, dir()[..]); m.gm.active = -1; return true
 	if m.ut.active >= 0: m.ut.active = -1; return true
-	if m.shkind != 0: m.shkind = 0; actions::SLOT = -1; settings::VELOCITY = 0.0; return true
+	if m.shkind != 0: m.shkind = 0; actions::SLOT = -1; GLIDE = flow::Motion{}; return true
 	if m.tools || m.sh.def >= 0: m.tools = false; m.sh.def = -1; return true
 	if settings::back(): return true
 	if actions::SELECT.len > 0: actions::SELECT.clear(); return true
@@ -1334,7 +1359,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0
 	if can && gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = 1; m.my0 = mp.y; m.mlasty = mp.y; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
 	if m.mdrag == 1 && gfx::mouse_down(1):
-		dx := mp.x - m.p_x0; dy := mp.y - m.my0; step := mp.y - m.mlasty; m.mlasty = mp.y; m.mvel = m.mvel * 0.45 - step * 0.55 * 17.0 / max(7.0, m.dt_ms)
+		dx := mp.x - m.p_x0; dy := mp.y - m.my0; m.mvel = flow::sample(m.mvel,m.mlasty-mp.y,m.dt_ms); m.mlasty = mp.y
 		sw_m := mob_look::LOOK.swipe_dir[..]; sw_thr := 46.0 * mob_look::LOOK.swipe_res
 		peel := mob_look::LOOK.amni_swipe[..]
 		home := mob_look::LOOK.layout[..] == "amniview" && m.at_chat && w < 600.0 && peel != "off" && !core::in_call(s) && (m.p_x0 < x+w*0.2 || (peel == "anywhere" && sw_m != "right"))
@@ -1352,9 +1377,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.mdrag == 1 && gfx::mouse_released(1):
 		if !DID_DRAG: m.mvel = 0.0
 		m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0
-	if m.mdrag == 0 && m.mvel != 0.0: flow::coast(m.msc, m.mvel, maxsc, m.dt_ms)
-	mw := gfx::mouse_wheel()
-	if mw != 0.0 && can && inside(mp, area): m.msc = clamp(m.msc - (mw * 52.0) as int, 0, maxsc); m.mvel = 0.0
+	if !can: m.mvel = 0.0
+	if can && m.mdrag == 0: flow::roll(m.msc,m.mvel,maxsc,m.dt_ms,if inside(mp,area) { -gfx::mouse_wheel()*52.0 } else { 0.0 },mob_look::LOOK.reduce_motion)
 	if m.msc < 48 && s.more && !s.older && live_io(s) && s.msgs.len >= 20: core::older(s)
 	if s.mid && maxsc - m.msc < 48 && !s.newer && live_io(s): core::newer(s)
 	profile_id ~= 0; thread_id ~= 0; jump_id ~= 0
@@ -1489,7 +1513,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		if ibtn_clear(c,ui::rect(x+4.0,y+4.0,44.0,44.0),20,20.0,t.text_primary): actions::SELECT.clear()
 		if ibtn_clear(c,ui::rect(x+w-53.0,y+4.0,44.0,44.0),0xE034,20.0,t.accent): gfx::set_clipboard(actions::selection(s)[..]); actions::SELECT.clear(); toast(m,"Copied")
 		return bh
-	if ibtn_clear(c, ui::rect(x + 4.0, y + 4.0, 44.0, 44.0), if back { 2 } else { 1 }, 24.0, if back { t.text_primary } else { t.text_secondary }):
+	if ibtn_clear(c, ui::rect(x + 4.0, y + 4.0, 44.0, 44.0), if back { 2 } else { 1 }, 24.0, if back { t.text_primary } else { t.accent }):
 		if back: m.at_chat = false
 		else: m.dleft = !m.dleft; m.dright = false
 	ttl := chan_title(s); ck := core::find_chan(s, s.cur[..]); isdm := ck >= 0 && s.chans[ck].dm
@@ -1527,7 +1551,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		ty := y + bh + extra
 		ui::fill_rect(c, ui::rect(x, ty, w, 26.0), 0.0, mob_look::col_opaque(t.bg_secondary))
 		ui::fill_rect(c, ui::rect(x, ty + 25.0, w, 1.0), 0.0, mob_look::col_opaque(t.border))
-		ui::draw_text(c, ui::rect(x + 16.0, ty + 5.0, w - 32.0, 16.0), fit_text(m.f_sm, s.chans[ck].topic[..], w - 32.0)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+		ui::draw_text(c, ui::rect(x + 16.0, ty + 5.0, w - 32.0, 16.0), fit_text(m.f_sm, s.chans[ck].topic[..], w - 32.0)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_secondary))
 		extra += 26.0
 	if s.mus.on:
 		my := y + bh + extra
@@ -1558,7 +1582,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	t := mob_look::theme(); extra := if m.quote > 0 || m.reply > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; th := mob_look::tap(56.0) + extra + (if files { 34.0 } else { 0.0 }); yy := y - th
 	if gfx::mouse_pressed(1) && inside(mpos(), ui::rect(x, yy, w, th)): m.ime_hit = true
 	ui::fill_rect(c, ui::rect(x, yy, w, th), 0.0, mob_look::col_opaque(t.bg_primary))
-	if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x, yy, w, 1.0), 0.0, mob_look::col_opaque(t.border))
+	if mob_look::LOOK.clear_edges || mob_look::LOOK.theme[..] == "haven": ui::fill_rect(c, ui::rect(x, yy, w, 1.0), 0.0, mob_look::col_opaque(t.border))
 	if files:
 		start ~= 0
 		for i s.att[k].path.len: if s.att[k].path[i] == '/': start = i + 1
@@ -1580,10 +1604,10 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 		toast(m, (if m.burn_s > 0 { str("Self-destruct: ", m.burn_s, "s") } else { str("Self-destruct off") })[..])
 	if ibtn_clear(c, ui::rect(x + 84.0, yy + 8.0, 36.0, 36.0), 9, 22.0, t.text_secondary): m.msgid = 0; open_sheet(m, 6)
 	px := x + 122.0; pw := max(w - 174.0, 60.0)
-	ev := if m.shkind == 0 && !m.dleft && !m.dright { field_box(c, m, wx, wy, px, yy + 7.0, pw, 38.0, m.draft[..], m.dl, "Type a message...", 0, true, 8.0) } else { ui::fill_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), 1.0, mob_look::col_opaque(t.border)); 0 }
+	ev := if m.shkind == 0 && !m.dleft && !m.dright { field_box(c, m, wx, wy, px, yy + 7.0, pw, 38.0, m.draft[..], m.dl, chan_placeholder(s)[..], 0, true, 13.0) } else { ui::fill_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), 1.0, mob_look::col_opaque(t.border)); 0 }
 	if m.dl > m.prev_dl && live_io(s): core::typing(s)
 	m.prev_dl = m.dl
-	send_now := (ev & ui::EDIT_COMMITTED) != 0 || ibtn(c, ui::rect(x + w - 48.0, yy + 8.0, 36.0, 36.0), 11, 20.0, t.accent, mob_look::on_accent(t), 8.0)
+	send_now := (ev & ui::EDIT_COMMITTED) != 0 || ibtn(c, ui::rect(x + w - 48.0, yy + 5.0, 42.0, 42.0), 11, 20.0, t.accent, mob_look::on_accent(t), 15.0)
 	if send_now && (m.dl > 0 || files):
 		if !live_io(s) || s.cur.len == 0: toast(m, "Connect to a chat first"); return th
 		msg := bstr(m.draft[..], m.dl)
@@ -1663,41 +1687,25 @@ draw_dm_section(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32,
 draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, show_dm bool, wx f32, wy f32, ww f32, wh f32):
 	t := mob_look::theme(); rh := chan_row_h()
 	push_clip(c, ui::rect(x, y, w, h))
-	cats byte[>..][>..] ~= []
-	for i s.chans.len:
-		if s.chans[i].dm || s.chans[i].cat.len == 0: continue
-		seen ~= false
-		for j cats.len: if cats[j][..] == s.chans[i].cat[..]: seen = true
-		if !seen: cats.push(str(s.chans[i].cat[..]))
+	actions::directory(s)
 	cy f32 ~= y + 4.0 - m.dsc as f32; maxy f32 ~= 0.0
 	if show_dm && mob_look::LOOK.dms_first: draw_dm_section(c, m, s, x, y, w, h, cy, maxy)
-	for i s.chans.len:
-		let ch .= s.chans[i]
-		if ch.dm || ch.cat.len > 0 || ch.parent > 0: continue
-		if cy + rh >= y && cy <= y + h: draw_chan_row(c, m, s, ch, x, cy, w, false, false)
-		cy += rh; maxy += rh
-		for k s.chans.len:
-			if !s.chans[k].dm && s.chans[k].parent == ch.id:
-				if cy + rh >= y && cy <= y + h: draw_chan_row(c, m, s, s.chans[k], x, cy, w, true, false)
-				cy += rh; maxy += rh
-	for ci cats.len:
-		fld := cat_is_fold(m, cats[ci][..])
-		if cy + 28.0 >= y && cy <= y + h:
-			hr := ui::rect(x + 12.0, cy + 8.0, w - 28.0, 22.0)
-			mob_icons::draw(c, if fld { 49 } else { 48 }, hr.x + 8.0, hr.y + 10.0, 12.0, t.text_muted)
-			ui::draw_text(c, ui::rect(hr.x + 20.0, hr.y + 4.0, hr.w - 22.0, 15.0), fit_text(m.f_xs, upper_ascii(cats[ci][..])[..], hr.w - 22.0)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-			if tapped(hr): cat_toggle(m, cats[ci][..])
-		cy += 32.0; maxy += 32.0
-		if fld: continue
-		for i s.chans.len:
-			let ch .= s.chans[i]
-			if ch.dm || ch.cat[..] != cats[ci][..] || ch.parent > 0: continue
-			if cy + rh >= y && cy <= y + h: draw_chan_row(c, m, s, ch, x, cy, w, false, false)
+	for ci actions::SECTIONS.len:
+		if ci > 0:
+			fld := cat_is_fold(m, actions::SECTIONS[ci].name[..])
+			if cy + 28.0 >= y && cy <= y + h:
+				hr := ui::rect(x + 12.0, cy + 8.0, w - 28.0, 22.0)
+				mob_icons::draw(c, if fld { 49 } else { 48 }, hr.x + 8.0, hr.y + 10.0, 12.0, t.text_muted)
+				ui::draw_text(c, ui::rect(hr.x + 20.0, hr.y + 4.0, hr.w - 22.0, 15.0), fit_text(m.f_xs, upper_ascii(actions::SECTIONS[ci].name[..])[..], hr.w - 22.0)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+				if tapped(hr): cat_toggle(m, actions::SECTIONS[ci].name[..])
+			cy += 32.0; maxy += 32.0
+			if fld: continue
+		for i actions::SECTIONS[ci].rows:
+			if cy + rh >= y && cy <= y + h: draw_chan_row(c,m,s,s.chans[i],x,cy,w,false,false)
 			cy += rh; maxy += rh
-			for k s.chans.len:
-				if !s.chans[k].dm && s.chans[k].parent == ch.id:
-					if cy + rh >= y && cy <= y + h: draw_chan_row(c, m, s, s.chans[k], x, cy, w, true, false)
-					cy += rh; maxy += rh
+			for k actions::CHILDREN[i].rows:
+				if cy + rh >= y && cy <= y + h: draw_chan_row(c,m,s,s.chans[k],x,cy,w,true,false)
+				cy += rh; maxy += rh
 	if show_dm && !mob_look::LOOK.dms_first: draw_dm_section(c, m, s, x, y, w, h, cy, maxy)
 	maxsc := max(0, (maxy - h + 20.0) as int); drag_scroll(m, 2, ui::rect(x, y, w, h), m.dsc, maxsc)
 	pop_clip(c, ui::rect(wx, wy, ww, wh))
@@ -1731,13 +1739,7 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 	ui::fill_rect(c, ui::rect(dx, y + 60.0, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
 	s_tot := (SERVERS.len + 1) as f32 * 46.0 + 20.0; s_max := max(0, (s_tot - dw) as int); m.s_sc = clamp(m.s_sc, 0, s_max)
 	strip_r := ui::rect(dx, y + 61.0, dw, 56.0)
-	if s_max > 0 && m.dleft:
-		mp := mpos()
-		if gfx::mouse_pressed(1) && inside(mp, strip_r): m.mdrag = 9; m.my0 = mp.x; m.msc0 = m.s_sc
-		if m.mdrag == 9 && gfx::mouse_down(1):
-			dx0 := mp.x - m.my0
-			if abs(dx0) > 7.0: m.tdrag = true; DID_DRAG = true; m.s_sc = clamp(m.msc0 - (dx0 as int), 0, s_max)
-		if m.mdrag == 9 && gfx::mouse_released(1): m.mdrag = 0
+	if s_max > 0 && m.dleft: drag_scroll(m,9,strip_r,m.s_sc,s_max,true)
 	push_clip(c, strip_r)
 	sx ~= dx + 12.0 - m.s_sc as f32
 	for i SERVERS.len:
@@ -1845,11 +1847,8 @@ draw_right_drawer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y 
 		pop_clip(c, ui::rect(x, y, w, h)); return
 	if m.dright: field_box(c, m, wx, wy, dx + 12.0, y + 52.0, dw - 24.0, 38.0, m.msearch[..], m.msl, "Search members", 0, false, 8.0)
 	flt := lower_ascii(bstr(m.msearch[..], m.msl))
-	on_n ~= 0; off_n ~= 0
-	for i s.users.len:
-		if flt.len > 0 && find(lower_ascii(s.users[i].name[..])[..], flt[..]) < 0: continue
-		if s.users[i].on: on_n += 1
-		else: off_n += 1
+	actions::people(s,flt[..])
+	on_n := actions::ONLINE.len; off_n := actions::OFFLINE.len
 	top_l := y + 98.0; lh := h - 104.0
 	push_clip(c, ui::rect(dx, top_l, dw, lh))
 	cy ~= top_l - m.rsc as f32; maxy ~= 0.0
@@ -1859,10 +1858,13 @@ draw_right_drawer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y 
 		if cy + 24.0 >= top_l && cy <= top_l + lh:
 			ui::draw_text(c, ui::rect(dx + 16.0, cy + 4.0, dw - 32.0, 15.0), str(if want { "ONLINE — " } else { "OFFLINE — " }, gn)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
 		cy += 24.0; maxy += 24.0
-		for i s.users.len:
+		skip := clamp(((top_l-cy)/44.0) as int,0,gn)
+		cy += skip as f32 * 44.0; maxy += skip as f32 * 44.0
+		for row skip..gn:
+			if cy > top_l + lh:
+				cy += (gn-row) as f32 * 44.0; maxy += (gn-row) as f32 * 44.0; break
+			i := if want { actions::ONLINE[row] } else { actions::OFFLINE[row] }
 			let u .= s.users[i]
-			if u.on != want: continue
-			if flt.len > 0 && find(lower_ascii(u.name[..])[..], flt[..]) < 0: continue
 			if cy + 44.0 >= top_l && cy <= top_l + lh:
 				ur := ui::rect(dx, cy, dw, 44.0)
 				if inside(mpos(), ur): ui::fill_rect(c, ur, 0.0, mob_look::col_opaque(t.bg_hover))
@@ -1975,16 +1977,10 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		if cy + 48.0 >= top_l && cy <= top_l + lh:
 			if menu_row(c, m, tr, 4, "Threads", (if tcnt > 0 { str(tcnt, " active") } else { str("") })[..], t.accent, t.text_primary): thread_list(m, s)
 		cy += 54.0; maxy += 54.0
-		cats byte[>..][>..] ~= []
-		for i s.chans.len:
-			if s.chans[i].dm || s.chans[i].cat.len == 0: continue
-			seen ~= false
-			for j cats.len: if cats[j][..] == s.chans[i].cat[..]: seen = true
-			if !seen: cats.push(str(s.chans[i].cat[..]))
-		for grp cats.len + 1:
-			cname := if grp == 0 { "" } else { cats[grp - 1][..] }
-			nch ~= 0
-			for i s.chans.len: if !s.chans[i].dm && s.chans[i].cat[..] == cname: nch += 1
+		actions::directory(s)
+		for grp actions::SECTIONS.len:
+			cname := actions::SECTIONS[grp].name[..]
+			nch := actions::SECTIONS[grp].all.len
 			if nch == 0: continue
 			if cname.len > 0:
 				if cy + 22.0 >= top_l && cy <= top_l + lh: ui::draw_text(c, ui::rect(x + 18.0, cy + 4.0, w - 36.0, 15.0), upper_ascii(cname)[..], m.f_xs, bg, mob_look::col_opaque(t.text_muted))
@@ -1993,44 +1989,52 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 			if cy + ch_h >= top_l && cy <= top_l + lh:
 				ui::fill_rect(c, ui::rect(x + 12.0, cy, w - 24.0, ch_h), mob_look::rad(14.0), mob_look::col_opaque(t.bg_card))
 				ui::stroke_rect(c, ui::rect(x + 12.0, cy, w - 24.0, ch_h), mob_look::rad(14.0), 1.0, mob_look::col_opaque(t.border))
-			iy ~= cy + 4.0
-			for i s.chans.len:
-				if s.chans[i].dm || s.chans[i].cat[..] != cname: continue
-				if iy + chan_row_h() >= top_l && iy <= top_l + lh: draw_chan_row(c, m, s, s.chans[i], x + 10.0, iy, w - 20.0, s.chans[i].parent > 0, true)
-				iy += chan_row_h()
+				rh := chan_row_h()
+				first := clamp(((top_l-cy-4.0)/rh) as int,0,nch)
+				for j first..nch:
+					iy := cy + 4.0 + j as f32 * rh
+					if iy > top_l + lh: break
+					i := actions::SECTIONS[grp].all[j]
+					draw_chan_row(c,m,s,s.chans[i],x+10.0,iy,w-20.0,s.chans[i].parent > 0,true)
 			cy += ch_h + 10.0; maxy += ch_h + 10.0
 		maxsc := max(0, (maxy - lh + 18.0) as int); drag_scroll(m, 4, ui::rect(x, top_l, w, lh), m.hsc, maxsc)
 	else if m.tab == 1:
 		ui::draw_text(c, ui::rect(x + 16.0, y + 14.0, w - 80.0, 26.0), "Direct Messages", m.f_lg, bg, mob_look::col_opaque(t.text_primary))
 		if ibtn(c, ui::rect(x + w - 50.0, y + 12.0, 38.0, 38.0), 26, 18.0, t.accent, mob_look::on_accent(t), 19.0): m.dtab = 0; m.dright = true
-		cy ~= y + 60.0; dmn ~= 0
-		for i s.chans.len: if s.chans[i].dm: dmn += 1
+		actions::dm_order(s)
+		dmn := actions::DMORDER.len; rh := chan_row_h()
+		area := ui::rect(x,y+60.0,w,max(0.0,h-60.0))
+		drag_scroll(m,41,area,m.hsc,max(0,(dmn as f32*rh+18.0-area.h) as int)); push_clip(c,area)
+		cy := area.y - m.hsc as f32
 		if dmn == 0: ui::draw_text(c, ui::rect(x + 16.0, cy + 8.0, w - 32.0, 22.0), "No direct messages yet.", m.f_r, bg, mob_look::col_opaque(t.text_muted))
 		else:
 			ch_h := dmn as f32 * chan_row_h() + 8.0
 			ui::fill_rect(c, ui::rect(x + 12.0, cy, w - 24.0, ch_h), mob_look::rad(14.0), mob_look::col_opaque(t.bg_card))
 			ui::stroke_rect(c, ui::rect(x + 12.0, cy, w - 24.0, ch_h), mob_look::rad(14.0), 1.0, mob_look::col_opaque(t.border))
-			iy ~= cy + 4.0
-			actions::dm_order(s)
-			for i actions::DMORDER:
-				draw_chan_row(c, m, s, s.chans[i], x + 10.0, iy, w - 20.0, false, true); iy += chan_row_h()
+			first := max(0,((m.hsc as f32 - 4.0) / rh) as int)
+			for j first..dmn:
+				iy := cy + 4.0 + j as f32 * rh
+				if iy >= y+h: break
+				draw_chan_row(c,m,s,s.chans[actions::DMORDER[j]],x+10.0,iy,w-20.0,false,true)
 	else if m.tab == 2:
 		ui::draw_text(c, ui::rect(x + 16.0, y + 14.0, w - 150.0, 26.0), "Activity", m.f_lg, bg, mob_look::col_opaque(t.text_primary))
 		if ibtn(c, ui::rect(x + w - 50.0, y + 12.0, 38.0, 38.0), 27, 18.0, t.bg_card, t.text_primary, 19.0):
 			if s.ss.len > 0: net::sio_emit(s.ss[0], "mark-all-read", "")
 			toast(m, "All marked read")
-		cy ~= y + 60.0; na := s.alerts.len / 3
+		na := s.alerts.len / 3
+		area := ui::rect(x,y+60.0,w,max(0.0,h-60.0))
+		drag_scroll(m,42,area,m.hsc,max(0,na*60-area.h as int)); push_clip(c,area)
 		if na == 0:
 			mob_icons::draw(c, 17, x + w * 0.5, y + h * 0.36, 36.0, t.text_muted)
 			em := "All caught up!"; ew := ui::text_width(m.f_sb, em)
 			ui::draw_text(c, ui::rect(x + (w - ew) * 0.5, y + h * 0.36 + 26.0, ew + 12.0, 22.0), em, m.f_sb, bg, mob_look::col_opaque(t.text_muted))
-		for i na:
-			if cy + 58.0 > y + h: break
+		for i (m.hsc / 60)..na:
+			cy := area.y + (i*60 - m.hsc) as f32
+			if cy >= y + h: break
 			ui::fill_rect(c, ui::rect(x + 12.0, cy, w - 24.0, 52.0), mob_look::rad(12.0), mob_look::col_opaque(t.bg_card))
 			ui::stroke_rect(c, ui::rect(x + 12.0, cy, w - 24.0, 52.0), mob_look::rad(12.0), 1.0, mob_look::col_opaque(t.border))
 			ui::draw_text(c, ui::rect(x + 24.0, cy + 8.0, w - 48.0, 18.0), fit_text(m.f_sb, s.alerts[i * 3][..], w - 48.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
 			ui::draw_text(c, ui::rect(x + 24.0, cy + 28.0, w - 48.0, 16.0), fit_text(m.f_sm, s.alerts[i * 3 + 1][..], w - 48.0)[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
-			cy += 60.0
 	else: you_grid(c,m,s,ui::rect(x,y,w,h))
 	pop_clip(c, ui::rect(wx, wy, ww, wh))
 amni_tool(m Mob&, i int):
@@ -2259,11 +2263,7 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 			if !gfx::mouse_down(1): settings::SLIDE = false; settings_save(c,m)
 	else if !settings::notice(i) && i != 34 && tapped(area): settings_do(c,m,i)
 settings_scroll(m Mob&, id int, area ui::Rect, pos int&, limit int):
-	if TAP_OK:
-		drag_scroll(m,id,area,pos,limit)
-		if gfx::mouse_pressed(1): settings::VELOCITY = 0.0; settings::LAST = mpos().y
-		if m.mdrag == id && gfx::mouse_down(1): settings::VELOCITY = settings::VELOCITY*0.45+(settings::LAST-mpos().y)*0.55*17.0/max(7.0,m.dt_ms); settings::LAST = mpos().y
-		if m.mdrag == 0: flow::coast(pos,settings::VELOCITY,limit,m.dt_ms)
+	if TAP_OK: drag_scroll(m,id,area,pos,limit)
 	pos = clamp(pos,0,limit)
 gallery_preview(c ui::Context, m Mob&, r ui::Rect):
 	t := mob_look::theme(); x := r.x; y := r.y; w := r.w; h := r.h
@@ -2323,7 +2323,7 @@ gallery_card(c ui::Context, m Mob&, r ui::Rect, i int):
 theme_gallery(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); frame := ui::rect(x,y,w,h)
 	ui::fill_rect(c,frame,0.0,mob_look::col_opaque(t.bg_primary))
-	if ibtn_clear(c,ui::rect(x+2.0,y+2.0,44.0,44.0),20,27.0,t.text_secondary): m.shkind = 0; m.sh_p = 0.0; settings::VELOCITY = 0.0; return
+	if ibtn_clear(c,ui::rect(x+2.0,y+2.0,44.0,44.0),20,27.0,t.text_secondary): m.shkind = 0; m.sh_p = 0.0; GLIDE = flow::Motion{}; return
 	label_at(c,m.f_hd,ui::rect(x+49.0,y+14.0,w-57.0,24.0),"Themes",t.bg_primary,t.text_primary)
 	ph := if h < 530.0 { 0.0 as f32 } else { clamp((h+y+24.0)*0.30,200.0,300.0) }
 	if ph > 0.0: gallery_preview(c,m,ui::rect(x+18.0,y+54.0,w-36.0,ph)); ui::push_scissor(c,frame)
@@ -2334,7 +2334,7 @@ theme_gallery(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	tabs := ["All","Dark","Light","Animated"]; px ~= x+14.0
 	for k 4:
 		on := m.tcat == k; chip := ui::rect(px,ty+54.0,ui::text_width(m.f_sm,tabs[k])+28.0,32.0)
-		if hbtn(c,m,chip,tabs[k],if on { t.accent } else { t.bg_tertiary },if on { mob_look::on_accent(t) } else { t.text_secondary },16.0,false): m.tcat = k; m.asc = 0; settings::VELOCITY = 0.0
+		if hbtn(c,m,chip,tabs[k],if on { t.accent } else { t.bg_tertiary },if on { mob_look::on_accent(t) } else { t.text_secondary },16.0,false): m.tcat = k; m.asc = 0; GLIDE = flow::Motion{}
 		px += chip.w + 8.0
 	area := ui::rect(x,ty+92.0,w,max(1.0,y+h-ty-92.0)); cols := if w >= 600.0 { 5 } else { 3 }
 	cw := (w-20.0)/cols as f32; ch := clamp(cw*0.71,85.0,147.0)+37.0
@@ -2670,7 +2670,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		ck := core::find_chan(SERVERS[active], SERVERS[active].cur[..]); muted := core::coded(SERVERS[active], 0, SERVERS[active].cur[..])
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), chan_title(SERVERS[active])[..], m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 24.0
 		if ck >= 0 && SERVERS[active].chans[ck].topic.len > 0:
-			ui::draw_text(c, ui::rect(px, yy, pw, 18.0), fit_text(m.f_sm, SERVERS[active].chans[ck].topic[..], pw)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted)); yy += 22.0
+			ui::draw_text(c, ui::rect(px, yy, pw, 18.0), fit_text(m.f_sm, SERVERS[active].chans[ck].topic[..], pw)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_secondary)); yy += 22.0
 		yy += 4.0
 		if switch_row(c, m, ui::rect(px, yy, pw, 44.0), "Mute Channel", "Silence notifications for this channel", muted): code := copy(SERVERS[active].cur); core::codeflip(SERVERS[active], 0, code[..])
 		yy += 50.0
@@ -3511,7 +3511,9 @@ main():
 		live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len
 		rev := if live { SERVERS[m.at].rev } else { -1 }
 		media := live && core::in_call(SERVERS[m.at])
-		swiping := ((settings::OPEN || m.shkind == 9) && settings::PICK < 0 && abs(settings::VELOCITY) > 0.4) || (live && m.shkind == 0 && m.msc > 0 && abs(m.mvel) > 0.4) || m.sw_anim > 0.0 || (m.sh_p > 0.0 && m.sh_p < 1.0) || (m.dleft_p > 0.0 && m.dleft_p < 1.0) || (m.dright_p > 0.0 && m.dright_p < 1.0)
+		if !foc || gfx::mouse_pressed(1):
+			GLIDE = flow::Motion{}; m.mvel = 0.0; m.mdrag = 0
+		swiping := GLIDE.speed != 0.0 || (live && m.shkind == 0 && m.mvel != 0.0) || m.sw_anim > 0.0 || (m.sh_p > 0.0 && m.sh_p < 1.0) || (m.dleft_p > 0.0 && m.dleft_p < 1.0) || (m.dright_p > 0.0 && m.dright_p < 1.0)
 		if arrived || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || rev != seen_rev || foc != seen_focus: awake = now + 0.35
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
 		animate := foc && (m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || mob_look::active_fx().len > 0 || mob_look::LOOK.theme[..] == "rgb" || (live && SERVERS[m.at].typers.len > 0))
@@ -3536,9 +3538,12 @@ main():
 		if gfx::mouse_pressed(1): m.p_down = true; m.p_at = clock(); m.sw_start = m.p_at; m.p_x0 = mp0.x; m.p_y0 = mp0.y; m.p_held = false; m.sw_fired = false
 		if m.p_down && gfx::mouse_down(1) && (abs(mp0.x - m.p_x0) > 10.0 || abs(mp0.y - m.p_y0) > 10.0): m.p_at = clock() + 99.0
 		if !gfx::mouse_down(1): m.p_down = false
+		GLIDE.seen = false
 		if m.mode == 0: draw_connect(c, m, sx, sy, sw, sh)
 		else if m.mode == 1: draw_login(c, m, sx, sy, sw, sh)
 		else if SERVERS.len > 0: draw_main(c, m, sx, sy, sw, sh)
+		if !GLIDE.seen && GLIDE.owner != 0: GLIDE = flow::Motion{}; m.mdrag = 0
+		if gfx::mouse_released(1): m.mdrag = 0
 		if m.goto_server >= 0: switch_srv(m, m.goto_server); m.goto_server = -1
 		if m.remove_server >= 0:
 			si := m.remove_server; m.remove_server = -1
