@@ -197,6 +197,7 @@ switch_srv(m Mob&, i int):
 	if i < 0 || i >= SERVERS.len || i == m.at: return
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
 	m.at = i; m.al_seen = SERVERS[i].alerts.len / 3
+	if m.mode == 2 && SERVERS[i].token.len > 0: save_srv(m)
 	if m.mode == 2 && SERVERS[i].token.len == 0 && SERVERS[i].st != core::S_LOGIN: login_reset(m, SERVERS[i].base[..]); m.mode = 1
 	m.sh.def = -1; m.tools = false; m.restored = false; m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; m.dleft = false; m.dright = false; m.cfor = -1
 	if !mob_look::LOOK.skip_anims && !mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite: m.sw_anim = 1.0
@@ -280,7 +281,7 @@ resolve_srv_url(base const byte[:], r const byte[:]) byte[>..]:
 	if starts_with(t, "/"): return str(base, t)
 	str(base, "/", t)
 srv_state_sig(m Mob&) byte[>..]:
-	o byte[>..] ~= []; o.push(if sec_vault::has_key() { '1' } else { '0' })
+	o byte[>..] ~= []; o.push(if sec_vault::has_key() { '1' } else { '0' }); o.append(str(m.at)[..])
 	for i SERVERS.len:
 		if SERVERS[i].base.len == 0 && SERVERS[i].token.len == 0: continue
 		o.push('|'); o.append(SERVERS[i].base[..]); o.push(1); o.append(SERVERS[i].alias[..]); o.push(1); o.append(m.s_icon[i][..]); o.push(1); o.append(core::saved_token(SERVERS[i])); o.push(1)
@@ -297,7 +298,7 @@ save_srv(m Mob&):
 		st := sec_vault::seal_token(core::saved_token(SERVERS[i]), SERVERS[i].base[..])
 		o.append("{\"url\":"); json::format_string(o, SERVERS[i].base[..]); o.append(",\"name\":"); json::format_string(o, SERVERS[i].alias[..]); o.append(",\"icon\":"); json::format_string(o, m.s_icon[i][..]); o.append(",\"token\":"); json::format_string(o, st[..]); o.append(",\"vols\":[")
 		for j SERVERS[i].vols.len: o.append(str(if j > 0 { "," } else { "" }, SERVERS[i].vols[j])[..])
-		o.append("]}")
+		o.append(if i == m.at && st.len > 0 { "],\"active\":true}" } else { "]}" })
 	o.push(']'); if write_file_atomic(str(dir(), "/servers.json")[..], o[..]): m.srv_sig = sig
 load_srv(m Mob&):
 	b byte[>..] ~= []; d json::Doc ~= json::Doc{}; mig ~= false
@@ -308,6 +309,7 @@ load_srv(m Mob&):
 		if u0.len == 0 && rt.len == 0: c = d.nodes[c].next; continue
 		tk0, nm := sec_vault::open_token(rt[..], u0[..])
 		if nm && tk0.len > 0: mig = true
+		if tk0.len > 0 && core::gb(d, c, "active"): m.at = SERVERS.len
 		SERVERS.push(core::Srv{alias: core::gs(d, c, "name"), base: u0, token: tk0, kdir: dir()})
 		m.s_icon.push(core::gs(d, c, "icon")); m.s_htry.push(0)
 		v ~= core::kids(d, json::member(d, c, "vols"))
@@ -318,24 +320,39 @@ load_srv(m Mob&):
 		c = d.nodes[c].next
 	if mig: save_srv(m)
 	else: m.srv_sig = srv_state_sig(m)
+	if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0: m.mode = 2; return
 	for i SERVERS.len:
 		if SERVERS[i].token.len > 0: m.at = i; m.mode = 2; return
 	if SERVERS.len > 0 && SERVERS[0].base.len > 0: setbuf(m.url, m.ul, SERVERS[0].base[..]); m.mode = 1
+THREADKEY byte[>..] ~= []
+exchange(m Mob&, prev const byte[:], next const byte[:], text const byte[:]) byte[>..]:
+	if prev.len > 0 && text.len > 0:
+		m.draftkeys.push(str(prev)); m.drafts.push(str(text))
+		if m.drafts.len > 77: remove_at(m.draftkeys, 0); remove_at(m.drafts, 0)
+	for i m.draftkeys.len:
+		if m.draftkeys[i][..] == next:
+			saved := copy(m.drafts[i]); remove_at(m.draftkeys, i); remove_at(m.drafts, i); return saved
+	str("")
 chatdraft(m Mob&):
 	key := str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid, "\n", SERVERS[m.at].cur)
+	parent := SERVERS[m.at].sparent
+	thread := if parent > 0 && SERVERS[m.at].smode == 3 { str(key, "\nthread/", parent) } else { str("") }
+	if thread[..] != THREADKEY[..]:
+		out := str(bstr(m.tdraft[..], m.tdl))
+		draft := exchange(m, THREADKEY[..], thread[..], out[..]); setbuf(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
 	if key[..] == m.draftkey[..]: return
 	if m.draftkey.len > 0:
-		if m.dl > 0 && m.edit == 0:
-			m.draftkeys.push(copy(m.draftkey)); m.drafts.push(str(bstr(m.draft[..], m.dl)))
-			if m.drafts.len > 77: remove_at(m.draftkeys, 0); remove_at(m.drafts, 0)
-		m.dl = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false; m.tdl = 0; m.rsc = 0; m.msl = 0; m.seen_id = 0
-		for i m.draftkeys.len:
-			if m.draftkeys[i][..] == key[..]: setbuf(m.draft, m.dl, m.drafts[i][..]); remove_at(m.draftkeys, i); remove_at(m.drafts, i); break
+		old := copy(m.draftkey); out := if m.edit == 0 { str(bstr(m.draft[..], m.dl)) } else { str("") }
+		draft := exchange(m, old[..], key[..], out[..]); setbuf(m.draft, m.dl, draft[..])
+		m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false; m.rsc = 0; m.msl = 0; m.seen_id = 0
 	m.prev_dl = m.dl; m.draftkey = key
+HEALTHBASE byte[>..] ~= []
+HEALTHSET byte[>..] ~= []
 pump_health(m Mob&):
 	if envs("HN_DEMO")[..] == "1": return
 	sync_smeta(m)
-	if SERVERS.len > 0 && m.at < SERVERS.len && SERVERS[m.at].settings.len > 4:
+	if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].settings.len > 4 && (HEALTHBASE[..] != SERVERS[m.at].base[..] || HEALTHSET[..] != SERVERS[m.at].settings[..]):
+		HEALTHBASE = copy(SERVERS[m.at].base); HEALTHSET = copy(SERVERS[m.at].settings)
 		sd json::Doc ~= json::Doc{}; sr, se := json::parse(SERVERS[m.at].settings[..], sd)
 		if sr >= 0:
 			sn := core::gs(sd, sr, "server_name"); si := core::gs(sd, sr, "server_icon")
@@ -795,6 +812,19 @@ draw_led(c ui::Context, x f32, y f32, sz f32, col u32, ring u32):
 	ui::fill_circle(c, ui::rect(x - 1.5, y - 1.5, sz + 3.0, sz + 3.0), mob_look::col_opaque(ring))
 	ui::fill_circle(c, ui::rect(x, y, sz, sz), mob_look::col_opaque(col))
 open_sheet(m Mob&, k int): m.shkind = k; m.ssc = 0; m.asc = 0
+LASTTHREAD ~= -1
+THREADMAX ~= 0
+thread_list(m Mob&, s core::Srv&):
+	if s.ss.len == 0 || s.st != core::S_LIVE || s.cur.len == 0: toast(m, "Connect to a channel first"); return
+	s.sparent = 0; s.smode = 0; s.thl.clear()
+	net::sio_emit(s.ss[0], "get-channel-threads", str("{\"code\":", core::jq(s.cur[..]), "}")[..])
+	open_sheet(m, 4)
+thread_label(line const byte[:]) byte[>..]:
+	if starts_with(line, "/uploads/") && core::is_pic(line): return str("Photo")
+	if starts_with(line, "[file:"):
+		end := find(line, "](")
+		if end > 6: return str(line[6..end])
+	str(line)
 live_io(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
 enter_chan(m Mob&, code const byte[:]):
 	if SERVERS.len == 0 || m.at >= SERVERS.len: return
@@ -1425,7 +1455,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 	if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 5, 24.0, t.text_secondary): core::pins(s); open_sheet(m, 3)
 	rx -= 40.0
 	if show_t:
-		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 4, 24.0, t.text_secondary): s.sparent = 0; open_sheet(m, 4)
+		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 4, 24.0, t.text_secondary): thread_list(m, s)
 		if has_t: ui::fill_circle(c, ui::rect(rx + 26.0, y + 12.0, 8.0, 8.0), mob_look::col_opaque(t.accent))
 		rx -= 40.0
 	if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 3, 24.0, t.text_secondary): open_sheet(m, 7)
@@ -1528,20 +1558,20 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 			av := if uk >= 0 { s.users[uk].avatar[..] } else { "" }
 			draw_avatar(c, m, r.x + 12.0, y + (rh - 26.0) * 0.5, 26.0, ch.peer, ch.name[..], av)
 			draw_led(c, r.x + 30.0, y + (rh - 26.0) * 0.5 + 18.0, 8.0, status_col(st, on, t), rbg)
-		else: draw_emoji_sprite(c, m, "🔒", r.x + 14.0, y + (rh - 17.0) * 0.5, 17.0, rbg, t.warning)
+		else: mob_icons::draw(c, 19, r.x + 22.0, y + rh * 0.5, 16.0, if act { t.accent } else { t.text_muted })
 	else:
 		if ch.priv: mob_icons::draw(c, 19, r.x + 22.0, y + rh * 0.5, 16.0, if act { t.accent } else { t.text_muted })
 		else: ui::draw_text(c, ui::rect(r.x + 16.0, my_c, 16.0, 20.0), "#", m.f_tb, mob_look::col_opaque(rbg), mob_look::col_opaque(if act { t.accent } else { t.text_muted }))
 	rx ~= r.x + r.w - 12.0; hit_m ~= false
+	mr := ui::rect(rx - 28.0, y + (rh - 28.0) * 0.5, 28.0, 28.0)
+	rx -= 30.0
 	if ch.unread > 0:
 		ub := str(min(ch.unread, 99)); bw := max(18.0, ui::text_width(m.f_xs, ub[..]) + 10.0); bc u32 := if ch.ment > 0 || ch.dm { t.danger } else { t.accent }
 		rx -= bw; ui::fill_rect(c, ui::rect(rx, y + (rh - 18.0) * 0.5, bw, 18.0), 9.0, mob_look::col_opaque(bc))
 		ui::draw_text(c, ui::rect(rx + (bw - ui::text_width(m.f_xs, ub[..])) * 0.5, y + (rh - 14.0) * 0.5, bw, 14.0), ub[..], m.f_xs, mob_look::col_opaque(bc), mob_look::col_opaque(mob_look::on_color(bc)))
 		rx -= 4.0
-	mr := ui::rect(rx - 28.0, y + (rh - 28.0) * 0.5, 28.0, 28.0)
 	mob_icons::draw(c, if muted { 39 } else { 33 }, mr.x + 14.0, mr.y + 14.0, 18.0, if muted { t.danger } else { t.text_muted })
 	if tapped(hit_r(mr)): m.mute_code = copy(ch.code); hit_m = true; toast(m, if muted { "Channel unmuted" } else { "Channel muted" })
-	rx -= 30.0
 	if ch.vc > 0:
 		vb := str(ch.vc); vw := 18.0 + ui::text_width(m.f_xs, vb[..])
 		rx -= vw
@@ -1848,7 +1878,7 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		for i s.msgs.len: if s.msgs[i].tc > 0: tcnt += 1
 		tr := ui::rect(x + 12.0, cy, w - 24.0, 44.0)
 		if cy + 48.0 >= top_l && cy <= top_l + lh:
-			if menu_row(c, m, tr, 4, "Threads", (if tcnt > 0 { str(tcnt, " active") } else { str("") })[..], t.accent, t.text_primary): s.sparent = 0; open_sheet(m, 4)
+			if menu_row(c, m, tr, 4, "Threads", (if tcnt > 0 { str(tcnt, " active") } else { str("") })[..], t.accent, t.text_primary): thread_list(m, s)
 		cy += 54.0; maxy += 54.0
 		cats byte[>..][>..] ~= []
 		for i s.chans.len:
@@ -2080,7 +2110,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		yy += 50.0
 		if menu_row(c, m, ui::rect(px, yy, pw, 46.0), 5, "Pinned Messages", "", t.warning, t.text_primary): core::pins(SERVERS[active]); open_sheet(m, 3)
 		yy += 52.0
-		if menu_row(c, m, ui::rect(px, yy, pw, 46.0), 4, "Threads", "", t.accent, t.text_primary): SERVERS[active].sparent = 0; open_sheet(m, 4)
+		if menu_row(c, m, ui::rect(px, yy, pw, 46.0), 4, "Threads", "", t.accent, t.text_primary): thread_list(m, SERVERS[active])
 		yy += 52.0
 		if menu_row(c, m, ui::rect(px, yy, pw, 46.0), 53, "Create Poll", "Start a live poll in this channel", t.success, t.text_primary): open_sheet(m, 13)
 		yy += 52.0
@@ -2100,17 +2130,38 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	else if kind == 4:
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), if SERVERS[active].sparent > 0 { "Thread" } else { "Threads" }, m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 32.0
 		if SERVERS[active].sparent == 0:
-			cnt ~= 0
-			for i SERVERS[active].msgs.len:
-				if SERVERS[active].msgs[i].tc > 0 && cnt < 9:
-					if menu_row(c, m, ui::rect(px, yy, pw, 48.0), 4, SERVERS[active].msgs[i].user[..], str(fit_text(m.f_sm, SERVERS[active].msgs[i].text[..], pw - 120.0), " · ", SERVERS[active].msgs[i].tc, if SERVERS[active].msgs[i].tc == 1 { " reply" } else { " replies" })[..], t.accent, t.text_primary): core::thread(SERVERS[active], SERVERS[active].msgs[i].id)
-					yy += 54.0; cnt += 1
-			if cnt == 0: ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "No threads in this channel yet.", m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+			td json::Doc ~= json::Doc{}; root, err := json::parse(SERVERS[active].thl[..], td)
+			items int[>..<] ~= []; k ~= core::kids(td, root)
+			while k >= 0: items.push(k); k = td.nodes[k].next
+			area := ui::rect(px, yy, pw, max(1.0, sy + sh - yy - 14.0))
+			drag_scroll(m, 5, area, m.ssc, max(0, items.len * 54 - (area.h as int)))
+			push_clip(c, area)
+			for i items.len:
+				ry := yy + (i * 54 - m.ssc) as f32
+				if ry + 48.0 < area.y || ry >= area.y + area.h: continue
+				j := items[i]; who := core::gs(td, j, "username"); title := thread_label(core::gs(td, j, "content")[..]); replies := core::gi(td, j, "reply_count")
+				label := str(who, " · ", replies, if replies == 1 { " reply" } else { " replies" })
+				if menu_row(c, m, ui::rect(px, ry, pw, 48.0), 4, fit_text(m.f_sb, label[..], pw - 77.0)[..], fit_text(m.f_sm, title[..], pw - 77.0)[..], t.accent, t.text_primary):
+					core::thread(SERVERS[active], core::gi(td, j, "id"), who[..]); m.ssc = 0; LASTTHREAD = -1
+			pop_clip(c, ui::rect(x, y, w, h))
+			if items.len == 0: ui::draw_text(c, ui::rect(px, yy, pw, 22.0), if root < 0 { "Loading threads…" } else { "No threads in this channel yet." }, m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
 		else:
+			parent := core::find_msg(SERVERS[active], SERVERS[active].sparent)
+			if parent >= 0:
+				starter := str(SERVERS[active].msgs[parent].user, " · ", thread_label(SERVERS[active].msgs[parent].text[..]))
+				ui::draw_text(c, ui::rect(px, yy, pw, 21.0), fit_text(m.f_sm, starter[..], pw)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+				yy += 28.0
 			count, item := core::staged(SERVERS[active], 1)
 			bottom := sy + sh - 54.0
-			rows := max(0, ((bottom - yy - (if count > 0 { 39.0 } else { 0.0 })) / 45.0) as int)
-			for i max(0, SERVERS[active].side.len - rows)..SERVERS[active].side.len:
+			area := ui::rect(px, yy, pw, max(1.0, bottom - yy - (if count > 0 { 39.0 } else { 0.0 })))
+			maxsc := max(0, SERVERS[active].side.len * 45 - (area.h as int))
+			if LASTTHREAD != SERVERS[active].sparent || m.ssc >= THREADMAX: m.ssc = maxsc
+			LASTTHREAD = SERVERS[active].sparent; THREADMAX = maxsc
+			drag_scroll(m, 5, area, m.ssc, maxsc)
+			push_clip(c, area)
+			for i SERVERS[active].side.len:
+				yy = area.y + (i * 45 - m.ssc) as f32
+				if yy + 40.0 < area.y || yy >= area.y + area.h: continue
 				ui::fill_rect(c, ui::rect(px, yy, pw, 40.0), 8.0, mob_look::col_opaque(t.bg_card))
 				ui::draw_text(c, ui::rect(px + 10.0, yy + 4.0, pw - 20.0, 15.0), SERVERS[active].side[i].user[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.accent))
 				line := SERVERS[active].side[i].text[..]
@@ -2122,7 +2173,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 					if m.pics[pk].st == 2: ui::draw_image(c, ui::rect(px + pw - 39.0, yy + 3.0, 34.0, 34.0), picture(m, pk), ui::rgb(255, 255, 255))
 				if held(m, row): gfx::set_clipboard(line); toast(m, "Copied to clipboard")
 				else if photo && tapped(row): m.lb_url = str(line); m.lb_z = 1.0; m.lb_ox = 0.0; m.lb_oy = 0.0; open_sheet(m, 19)
-				yy += 45.0
+			pop_clip(c, ui::rect(x, y, w, h))
 			if count > 0:
 				name := SERVERS[active].att[item].path[..]; start ~= 0
 				for i name.len: if name[i] == '/': start = i + 1
