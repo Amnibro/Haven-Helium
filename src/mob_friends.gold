@@ -1,0 +1,107 @@
+into mob_friends.he
+lang he
+namespace friends
+use std, json, net.sio
+```he
+use core
+use prefs
+use mob_profile
+use mob_actions
+use mob_group
+struct Person { id int = 0, name byte[>..] = [], avatar byte[>..] = [], on bool = false, live bool = false, shape byte[>..] = [], status byte[>..] = [], note byte[>..] = [] }
+ROWS Person[>..] ~= []
+ONLINE ~= 0
+REV ~= -1
+UID ~= 0
+BASE byte[>..] ~= []
+LAST byte[>..] ~= []
+REMOVE ~= 0
+PROFILE ~= 0
+OFFSET ~= 0
+REQUEST ~= -1
+SENT ~= 0.0
+EXTRA core::User[>..] ~= []
+position(id int) int:
+	for i ROWS.len: if ROWS[i].id == id: return i
+	-1
+same(s core::Srv&) bool: s.uid > 0 && UID == s.uid && BASE[..] == s.base[..]
+clear():
+	UID = 0; REV = -1; REQUEST = -1; EXTRA.clear(); REMOVE = 0; PROFILE = 0; ONLINE = 0; OFFSET = 0; BASE.clear(); LAST.clear(); ROWS.clear()
+restore(s core::Srv&):
+	clear(); BASE = copy(s.base); UID = s.uid; card::account(s)
+	if s.uid <= 0 || s.kdir.len == 0: return
+	LAST = prefs::get(s,"mob.friend_cards","")
+	d json::Doc ~= json::Doc{}; n,err := json::parse(LAST[..],d)
+	if n < 0 || core::gs(d,n,"server")[..] != s.base[..] || core::gi(d,n,"owner") != s.uid: return
+	k ~= core::kids(d,json::member(d,n,"rows"))
+	while k >= 0 && ROWS.len < 300:
+		id := core::gi(d,k,"id")
+		if id > 0 && id != s.uid && position(id) < 0: ROWS.push(Person{id:id,name:core::gs(d,k,"name"),avatar:core::gs(d,k,"avatar"),shape:core::gs(d,k,"shape")})
+		k = d.nodes[k].next
+remember(s core::Srv&):
+	if s.kdir.len == 0 || !same(s) || !s.friendready: return
+	out ~= str("{\"server\":",core::jq(s.base[..]),",\"owner\":",s.uid,",\"rows\":[")
+	for i ROWS.len:
+		if i > 0: out.push(',')
+		out.append(str("{\"id\":",ROWS[i].id,",\"name\":",core::jq(ROWS[i].name[..]),",\"avatar\":",core::jq(ROWS[i].avatar[..]),",\"shape\":",core::jq(ROWS[i].shape[..]),"}")[..])
+	out.append("]}")
+	if LAST[..] != out[..]: prefs::set(s,"mob.friend_cards",out[..]); LAST = out
+earlier(a Person, b Person) bool:
+	if a.on != b.on: return a.on
+	if actions::before(a.name[..],b.name[..]): return true
+	if actions::before(b.name[..],a.name[..]): return false
+	a.id < b.id
+details(p Person&, u core::User&):
+	if u.display.len > 0: p.name = copy(u.display)
+	else if u.name.len > 0: p.name = copy(u.name)
+	p.on = u.on && u.status[..] != "invisible" && u.status[..] != "offline"
+	p.status = copy(u.status); p.note = copy(u.text); p.live = p.on && u.live
+	if u.avatar.len > 0: p.avatar = copy(u.avatar)
+	if u.shape.len > 0: p.shape = copy(u.shape)
+members(s core::Srv&, raw const byte[:]):
+	if !same(s): return
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw)
+	if r < 0: return
+	j ~= core::kids(d,json::member(d,r,"members"))
+	while j >= 0:
+		if core::friendindex(s,core::gi(d,j,"id")) >= 0: EXTRA.push(core::user_of(d,j))
+		j = d.nodes[j].next
+	REV = -1
+refresh(s core::Srv&):
+	if !same(s): restore(s)
+	if REQUEST >= 0:
+		raw byte[>..] ~= []
+		if s.ss.len == 0 || s.st != core::S_LIVE || clock()-SENT > 7.0: REQUEST = -1
+		else if net::sio_ack(s.ss[0],REQUEST,raw): REQUEST = -1; members(s,raw[..])
+	if REV == s.rev || s.uid <= 0: return
+	REV = s.rev; ONLINE = 0
+	next Person[>..] ~= []
+	n := if s.friendready { s.friends.len } else { ROWS.len }
+	for j n:
+		id := if s.friendready { s.friends[j] } else { ROWS[j].id }
+		k := core::find_user(s,id); old := position(id)
+		p ~= Person{id:id}
+		if old >= 0: p.name = copy(ROWS[old].name); p.avatar = copy(ROWS[old].avatar); p.shape = copy(ROWS[old].shape)
+		if k >= 0: details(p,s.users[k])
+		else:
+			for z EXTRA.len: if EXTRA[z].id == id: details(p,EXTRA[z]); break
+			for z s.mem.len: if s.mem[z].id == id: details(p,s.mem[z]); break
+			if p.name.len == 0:
+				for z s.chans.len:
+					if s.chans[z].dm && !s.chans[z].group && s.chans[z].peer == id: p.name = copy(s.chans[z].name); break
+		if p.name.len == 0: p.name = str("User #",id)
+		if p.on: ONLINE += 1
+		next.push(p)
+	sort(next[..]) { a,b => earlier(a,b) }
+	ROWS = next
+	if position(REMOVE) < 0: REMOVE = 0
+	remember(s)
+open(s core::Srv&):
+	REMOVE = 0; PROFILE = 0; OFFSET = 0; REV = -1; REQUEST = -1; EXTRA.clear(); refresh(s)
+	if ROWS.len > 0: SENT = clock(); REQUEST = group::members(s)
+remove(s core::Srv&) bool:
+	id := REMOVE; REMOVE = 0
+	if !same(s) || id <= 0 || core::friendindex(s,id) < 0: return false
+	if core::togglefriend(s,id) != 0: return false
+	refresh(s); true
+```

@@ -1,0 +1,40 @@
+into t_friends.he
+lang he
+use std, os
+```he
+use core
+use prefs
+use mob_friends
+check(ok bool, title const byte[:]):
+	if !ok: print("FAIL ",title); exit(1)
+	print("PASS ",title)
+main():
+	base byte[>..] ~= []; env("HN_DIR",base)
+	if base.len == 0: exit(2)
+	root := str(base,"/friends-fixture-",time(),"-",clock())
+	if file_exists(root[..]): exit(2)
+	make_dir(root[..])
+	s ~= core::Srv{base:str("https://one.example.test"),uid:1,kdir:root}
+	core::readfriends(s,"[3,1,2,4,5,2]")
+	s.users.push(core::User{id:3,name:str("amber"),on:true,status:str("invisible")})
+	s.users.push(core::User{id:4,name:str("Wren"),on:true,status:str("away"),text:str("coffee")})
+	s.users.push(core::User{display:str("Baker"),id:5,name:str("charlie"),on:true,live:true})
+	s.users.push(core::User{id:2,name:str("Zed"),on:false})
+	friends::open(s)
+	check(friends::ROWS.len == 4 && friends::ONLINE == 2,"online membership hides invisible users and excludes self and duplicates")
+	check(friends::ROWS[0].name[..] == "Baker" && friends::ROWS[0].live && friends::ROWS[1].note[..] == "coffee","online display names, live badges and status text")
+	check(friends::ROWS[2].name[..] == "amber" && friends::ROWS[3].name[..] == "Zed","offline names sorted case insensitively")
+	s.users.clear(); s.friendready = false; friends::clear(); friends::open(s)
+	check(friends::ONLINE == 0 && friends::ROWS.len == 4 && friends::ROWS[0].name[..] == "amber","offline labels survive a cold start")
+	friends::REMOVE = 4; s.uid = 7
+	check(!friends::remove(s),"stale removal rejected on account switch")
+	friends::open(s)
+	check(friends::ROWS.len == 0 && friends::PROFILE == 0 && friends::REMOVE == 0,"account list isolation")
+	s.uid = 1; s.base = str("https://two.example.test"); friends::open(s)
+	check(friends::ROWS.len == 0,"server list isolation")
+	s.base = str("https://one.example.test"); core::readfriends(s,"[5]"); friends::open(s)
+	check(friends::ROWS.len == 1 && friends::ROWS[0].name[..] == "Baker","server removals supersede cached rows")
+	friends::members(s,"{\"members\":[{\"id\":5,\"username\":\"kit\",\"avatarShape\":\"hex\"},{\"id\":7,\"username\":\"guest\"}]}"); friends::refresh(s)
+	check(friends::ROWS.len == 1 && friends::ROWS[0].name[..] == "kit" && friends::ROWS[0].shape[..] == "hex" && friends::EXTRA.len == 1,"missing names resolve from permitted members without importing strangers")
+	delete_file(prefs::path(s)[..])
+```

@@ -30,7 +30,7 @@ struct Chan { level_rev int = -1, badge int = 0, starred bool = false, deflevel 
 struct React { emoji byte[>..] = [], n int = 0, mine bool = false, who byte[>..] = [] }
 struct Msg { pin_date byte[>..] = [], marked bool = false, sensitive bool = false, burned bool = false, js byte[>..] = [], thr byte[>..] = [], ptv int = 0, id int = 0, uid int = 0, user byte[>..] = [], text byte[>..] = [], at int = 0, edited bool = false, h f32 = 0.0, hw f32 = 0.0, th f32 = 0.0, reply int = 0, rname byte[>..] = [], rtext byte[>..] = [], re React[>..] = [], fk int = 0, pinned bool = false, tc int = 0, chan byte[>..] = [], cname byte[>..] = [], raw byte[>..] = [], avatar byte[>..] = [], poll byte[>..] = [], hook bool = false, arch bool = false, lp int = -1, pv byte[>..] = [], topic bool = false, parts byte[>..] = [] }
 struct Typer { name byte[>..] = [], until real = 0.0 }
-struct User { login byte[>..] = [], display byte[>..] = [], js byte[>..] = [], id int = 0, name byte[>..] = [], on bool = false, status byte[>..] = [], avatar byte[>..] = [], text byte[>..] = [], color int = 0, bot bool = false, role byte[>..] = [], act byte[>..] = [] }
+struct User { login byte[>..] = [], display byte[>..] = [], js byte[>..] = [], id int = 0, name byte[>..] = [], on bool = false, status byte[>..] = [], avatar byte[>..] = [], text byte[>..] = [], color int = 0, bot bool = false, role byte[>..] = [], act byte[>..] = [], shape byte[>..] = [], live bool = false }
 struct Voice { lost bool = false, id int = 0, name byte[>..] = [], mute bool = false, deaf bool = false, talk bool = false, listen bool = false }
 struct SgK { id int = 0, pub byte[>..] = [], pq byte[>..] = [] }
 struct VPend { from int = 0, kid int = 0, w byte[>..] = [], sig byte[>..] = [], pqsig byte[>..] = [] }
@@ -118,7 +118,7 @@ presence_user(s Srv&, d json::Doc&, c int) User:
 		if u.status.len > 0 && u.status[..] != "offline": s.presence = copy(u.status)
 		s.state_rev += 1
 	u
-user_of(d json::Doc&, c int) User: r := json::member(d, c, "role"); ac := json::member(d, c, "activity"); User{login: gs(d,c,"loginName"), display: gs(d,c,"displayName"), js: node(d, c), id: gi(d, c, "id"), name: gs(d, c, "username"), on: gb(d, c, "online"), status: gs(d, c, "status"), avatar: gs(d, c, "avatar"), text: gs(d, c, "statusText"), color: hexc(gs(d, r, "color")[..]), bot: gb(d, c, "bot"), role: gs(d, r, "name"), act: first(gs(d, ac, "name"), gs(d, ac, "title"), gs(d, ac, "game"))}
+user_of(d json::Doc&, c int) User: r := json::member(d, c, "role"); ac := json::member(d, c, "activity"); User{login: gs(d,c,"loginName"), display: gs(d,c,"displayName"), js: node(d, c), id: gi(d, c, "id"), name: gs(d, c, "username"), on: gb(d, c, "online"), status: gs(d, c, "status"), avatar: gs(d, c, "avatar"), text: gs(d, c, "statusText"), color: hexc(gs(d, r, "color")[..]), bot: gb(d, c, "bot"), role: gs(d, r, "name"), act: first(gs(d, ac, "name"), gs(d, ac, "title"), gs(d, ac, "game")), shape:gs(d,c,"avatarShape"),live:gb(d,c,"isLive") || gb(d,c,"live")}
 first_of(d json::Doc&, n int, a const byte[:], b const byte[:], c const byte[:]) int: if json::member(d, n, a) >= 0 { json::member(d, n, a) } else if json::member(d, n, b) >= 0 { json::member(d, n, b) } else { json::member(d, n, c) }
 first_int(d json::Doc&, n int, a const byte[:], b const byte[:]) int: if gi(d, n, a) != 0 { gi(d, n, a) } else { gi(d, n, b) }
 poll_n(m Msg&) int: d json::Doc ~= json::Doc{}; root, e := json::parse(m.poll[..], d); if root >= 0 { json::count(d, json::member(d, root, "options")) } else { 0 }
@@ -1496,7 +1496,10 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "avatar-shape-updated":
 		sh := gs(d, n, "shape")
-		if sh.len > 0: patchs(s, "avatarShape", sh[..]); s.rev += 1
+		if sh.len > 0:
+			k := find_user(s,s.uid)
+			if k >= 0: s.users[k].shape = copy(sh)
+			patchs(s,"avatarShape",sh[..]); s.rev += 1
 		return
 	if nm == "slow-mode-updated": s.rev += 1; return
 	if nm == "messages-purged" || nm == "user-messages-purged":

@@ -4,6 +4,7 @@ use mob_threads
 use mob_search
 use mob_activity
 use mob_profile
+use mob_friends
 use cam
 use mob_look
 use mob_access
@@ -67,7 +68,7 @@ extern "libSDL3.so.0" {
 	s_tstop(w uint) bool = "SDL_StopTextInput";
 }
 CLIPS gif::Clip[>..] ~= []
-struct Pic { full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, movie byte[>..] = [], url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false }
+struct Pic { full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, movie byte[>..] = [], url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
 TAP_OK ~= true
 DID_DRAG ~= false
 CLIP_ON ~= false
@@ -240,7 +241,7 @@ sync_status(m Mob&, s core::Srv&):
 switch_srv(m Mob&, i int):
 	if i < 0 || i >= SERVERS.len || i == m.at: return
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
-	NESTED = false; THREADBURN = false; TIMER = Expiry{}; settings::OPEN = false; privacy::reset(); m.mvel = 0.0; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.p_tap_id = 0; m.at = i; m.al_seen = SERVERS[i].alerts.len / 3
+	friends::clear(); NESTED = false; THREADBURN = false; TIMER = Expiry{}; settings::OPEN = false; privacy::reset(); m.mvel = 0.0; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.p_tap_id = 0; m.at = i; m.al_seen = SERVERS[i].alerts.len / 3
 	if m.mode == 2 && SERVERS[i].token.len > 0: save_srv(m)
 	if m.mode == 2 && SERVERS[i].token.len == 0 && SERVERS[i].st != core::S_LOGIN: login_reset(m, SERVERS[i].base[..]); m.mode = 1
 	m.sh.def = -1; m.tools = false; m.restored = false; m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; m.dleft = false; m.dright = false; m.cfor = -1
@@ -629,15 +630,15 @@ prune_photo(m Mob&):
 		i -= 1
 		if m.pics[i].full && (!show || m.pics[i].url[..] != viewer::url(ALBUM)): forget_pic(m,i)
 	if !show: ALBUM = viewer::Album{}
-pic_of(m Mob&, url const byte[:], small bool, full bool = false) int:
+pic_of(m Mob&, url const byte[:], small bool, full bool = false, shape int = 0) int:
 	k ~= -1; old ~= 0
-	for i m.pics.len: if m.pics[i].url[..] == url && m.pics[i].small == small && m.pics[i].full == full: k = i; break
+	for i m.pics.len: if m.pics[i].url[..] == url && m.pics[i].small == small && m.pics[i].full == full && m.pics[i].shape == shape: k = i; break
 	if k >= 0: m.pics[k].used = m.fno; return k
 	for i m.pics.len: if m.pics[i].used < m.pics[old].used: old = i
 	if m.pics.len >= 72 && m.pics[old].used < m.fno-1:
 		forget_pic(m,old)
 	CLIPS.push(gif::Clip{})
-	m.pics.push(Pic{full:full,url:str(url),used:m.fno,small:small}); m.pics.len - 1
+	m.pics.push(Pic{full:full,url:str(url),used:m.fno,small:small,shape:shape}); m.pics.len - 1
 scope_media(m Mob&):
 	owner := if m.at >= 0 && m.at < SERVERS.len { str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid) } else { str("") }
 	if owner[..] == m.media_owner[..]: prune_photo(m); return
@@ -702,7 +703,7 @@ pump_pics(m Mob&) bool:
 			prior ~= 0
 			if m.pics[i].full:
 				for j m.pics.len: if !m.pics[j].full && !m.pics[j].small && m.pics[j].st == 2 && m.pics[j].url[..] == m.pics[i].url[..]: prior = m.pics[j].ticket; break
-			ticket := images::fetch(fu[..],head[..],m.pics[i].small,m.pics[i].full,key,prior)
+			ticket := images::fetch(fu[..],head[..],m.pics[i].small,m.pics[i].full,key,prior,m.pics[i].shape)
 			if ticket < 0: m.pics[i].st = 3; changed = true
 			else if ticket > 0: m.pics[i].ticket = ticket; m.pics[i].st = 1
 	changed
@@ -918,20 +919,32 @@ user_role(s core::Srv&, uid int) const byte[:]:
 	s.users[k].role[..]
 status_col(v int, t mob_look::Pal&) u32:
 	if v == 0 { t.text_muted } else if v == 2 { t.danger } else if v == 3 { t.warning } else { t.success }
-draw_avatar(c ui::Context, m Mob&, x f32, y f32, sz f32, uid int, name const byte[:], url const byte[:]):
-	r := ui::rect(x, y, sz, sz); shp := mob_look::LOOK.avatar_shape[..]
-	if url.len > 0:
-		pk := pic_of(m, url, true)
-		if m.pics[pk].st == 2: ui::draw_image(c, r, picture(m, pk), ui::rgb(255, 255, 255)); return
-	bg u32 := mob_look::avatar_col(name); col := mob_look::col_opaque(bg)
-	if shp == "rounded": ui::fill_rect(c, r, sz * 0.24, col)
-	else if shp == "hex":
+avatar_kind(m Mob&, uid int, custom const byte[:]) int:
+	if uid > 0 && m.at >= 0 && m.at < SERVERS.len:
+		let s .= SERVERS[m.at]
+		if uid == s.uid && mob_look::LOOK.avatar_shape.len > 0: return images::avatar_kind(mob_look::LOOK.avatar_shape[..])
+		if custom.len == 0:
+			j := core::find_user(s,uid)
+			if j >= 0: return images::avatar_kind(s.users[j].shape[..])
+	images::avatar_kind(custom)
+plate(c ui::Context, r ui::Rect, kind int, bg u32):
+	x := r.x; y := r.y; sz := r.w; col := mob_look::col_opaque(bg)
+	if kind == 1 || kind == 5: ui::fill_rect(c,r,sz*(if kind == 1 { 0.2 } else { 0.28 }),col)
+	else if kind == 4: ui::fill_triangle(c,x+sz*0.5,y,x+sz,y+sz,x,y+sz,col)
+	else if kind == 2:
 		for i 6: a := (i as f32) * 1.04719755 - 1.57079633; AV_HEX[i] = float2{x + sz * 0.5 + cos(a) * sz * 0.5, y + sz * 0.5 + sin(a) * sz * 0.5}
 		ui::fill_polygon(c, AV_HEX[..], col)
-	else if shp == "diamond":
+	else if kind == 3:
 		AV_DIA[0] = float2{x + sz * 0.5, y}; AV_DIA[1] = float2{x + sz, y + sz * 0.5}; AV_DIA[2] = float2{x + sz * 0.5, y + sz}; AV_DIA[3] = float2{x, y + sz * 0.5}
 		ui::fill_polygon(c, AV_DIA[..], col)
 	else: ui::fill_circle(c, r, col)
+draw_avatar(c ui::Context, m Mob&, x f32, y f32, sz f32, uid int, name const byte[:], url const byte[:], custom const byte[:] = ""):
+	r := ui::rect(x, y, sz, sz); kind := avatar_kind(m,uid,custom)
+	if url.len > 0:
+		pk := pic_of(m, url, true, false, kind)
+		if m.pics[pk].st == 2: ui::draw_image(c, r, picture(m, pk), ui::rgb(255, 255, 255)); return
+	bg u32 := mob_look::avatar_col(name); col := mob_look::col_opaque(bg)
+	plate(c,r,kind,bg)
 	ch := first_utf8(name, "?")
 	f := if sz < 28.0 { m.f_sm } else { m.f_sb }; tw := ui::text_width(f, ch[..]); fh := if sz < 28.0 { 13.0 } else { 16.0 }
 	ui::draw_text(c, ui::rect(x + (sz - tw) * 0.5, y + (sz - fh) * 0.5, sz, fh + 4.0), ch[..], f, col, mob_look::col_opaque(mob_look::on_color(bg)))
@@ -1372,7 +1385,9 @@ back_action(m Mob&) bool:
 	if NESTED: thread_back(m); return true
 	if m.shkind == 15 && access::ABOUT: access::ABOUT = false; GLIDE = flow::Motion{}; return true
 	if m.shkind == 7 && LOOKUP.filter >= 0: LOOKUP.filter = -1; return true
-	if m.shkind == 5 && card::EDIT != 0: card::EDIT = 0; return true
+	if (m.shkind == 5 || m.shkind == 50) && card::EDIT != 0: card::EDIT = 0; return true
+	if m.shkind == 50 && friends::REMOVE > 0: friends::REMOVE = 0; return true
+	if m.shkind == 50 && friends::PROFILE > 0: friends::PROFILE = 0; GLIDE = flow::Motion{}; return true
 	if (m.shkind == 4 || m.shkind == 3) && m.at >= 0 && m.at < SERVERS.len: thread_close(m,SERVERS[m.at]); return true
 	if m.shkind != 0: m.shkind = 0; actions::SLOT = -1; GLIDE = flow::Motion{}; return true
 	if m.tools || m.sh.def >= 0: m.tools = false; m.sh.def = -1; return true
@@ -2540,7 +2555,7 @@ dm_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 		if dm_pill(c,m,ui::rect(dx,scroll.y,w,35.0),glyphs[i],opt[i]):
 			if i == 0 && s.uid > 0: core::dm(s,s.uid); m.at_chat = true
 			if i == 1: group::begin(s,""); open_sheet(m,37)
-			if i == 2: m.dtab = 1; m.dright = true; m.rsc = 0
+			if i == 2: friends_open(m)
 		dx += w+7.0
 	pop_clip(c,f)
 	area := ui::rect(f.x,f.y+121.0,f.w,max(0.0,f.h-121.0))
@@ -3192,7 +3207,7 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 amni_tool(m Mob&, i int):
 	if i == 4 || i == 5: m.gtab = i-4; open_sheet(m,23)
 	if i == 6: open_sheet(m,26)
-	if i == 7: m.dtab = 1; m.dright = true; m.rsc = 0
+	if i == 7: friends_open(m)
 	if i == 8: open_sheet(m,16)
 flip_admin(m Mob&, s core::Srv&):
 	if !actions::administrator(s): return
@@ -3257,7 +3272,7 @@ settings_do(c ui::Context, m Mob&, i int):
 		if i == 13: settings::tile_load(SERVERS[m.at]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { 0 })
 		return
 	if i == 73: flip_admin(m,SERVERS[m.at]); return
-	if i == 47 || i == 48: pick_file(m, if i == 47 { 1 } else { 2 }); return
+	if i == 48: pick_file(m,2); return
 	if i == 68 || i == 69: open_url_now(m, if i == 68 { "https://amni-scient.com" } else { "https://ko-fi.com/amnibro" }); return
 	if i == 4: open_sheet(m,9); return
 	if settings::count(i) > 0: settings::choose(i); return
@@ -3272,8 +3287,17 @@ settings_do(c ui::Context, m Mob&, i int):
 	if route == 27: setbuf(m.act_buf, m.act_l, mob_look::LOOK.activity[..])
 	if route > 0: open_sheet(m,route)
 	if i == 55: m.ssc = 119
+set_shape(m Mob&, s core::Srv&, name const byte[:]):
+	mob_look::LOOK.avatar_shape = str(name)
+	if s.uid > 0: mob_look::save_pref(s)
+	if name == "triangle" || s.ss.len == 0: toast(m,"Avatar shape saved on this device"); return
+	net::sio_emit(s.ss[0],"set-avatar-shape",str("{\"shape\":",core::jq(name),"}")[..]); toast(m,"Avatar shape updated")
 settings_select(c ui::Context, m Mob&, i int, k int):
-	if i == 81:
+	if i == 47:
+		if settings::SHAPES: set_shape(m,SERVERS[m.at],settings::KINDS[k])
+		else if k == 0: pick_file(m,1)
+		else: settings::SHAPES = true; settings::SUB = 0; return
+	else if i == 81:
 		if k == 1: settings::OPEN = false; core::leave(SERVERS[m.at]); login_reset(m, SERVERS[m.at].base[..]); save_srv(m); m.mode = 1; m.restored = false
 	else if i == 63 || i == 64:
 		if privacy::begin(i,k): return
@@ -3360,18 +3384,23 @@ setting_picker(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	ui::fill_rect(c, ui::rect(x,y,w,h),0.0,ui::rgba(0,0,0,157))
 	if !inside(mpos(),card) && tapped(ui::rect(x,y,w,h)): settings::choose(-1); return
 	ui::fill_rect(c,card,18.0,mob_look::col_opaque(t.bg_secondary))
-	label_at(c,m.f_hd,ui::rect(dx+20.0,dy+15.0,dw-40.0,30.0),if i == 40 { "Notifications for all channels" } else if i == 63 { "Delete which messages?" } else { settings::ROWS[i].title[..] },t.bg_secondary,t.text_primary)
+	label_at(c,m.f_hd,ui::rect(dx+20.0,dy+15.0,dw-40.0,30.0),if i == 47 { if settings::SHAPES { "Avatar shape" } else { "Profile picture" } } else if i == 40 { "Notifications for all channels" } else if i == 63 { "Delete which messages?" } else { settings::ROWS[i].title[..] },t.bg_secondary,t.text_primary)
 	area := ui::rect(dx,dy+54.0,dw,dh-70.0); limit := max(0,(n as f32 * 48.0 - area.h) as int)
 	drag_scroll(m,87,area,settings::SUB,limit); push_clip(c,area)
 	for k n:
 		ry := area.y + k as f32 * 48.0 - settings::SUB as f32; r := ui::rect(dx,ry,dw,48.0)
 		if ry + 48.0 < area.y || ry > area.y + area.h: continue
-		on := k == sel && i != 81 && i != 17 && i != 63
+		radio := i != 81 && i != 17 && i != 63 && (i != 47 || settings::SHAPES); on := k == sel && radio
 		if i == 6 && k > 0: ui::fill_circle(c,ui::rect(dx+20.0,ry+15.0,18.0,18.0),mob_look::col_opaque(settings::ACCS[k]))
-		else if i != 81 && i != 17 && i != 63:
+		else if radio:
 			ui::stroke_circle(c,ui::rect(dx+20.0,ry+15.0,18.0,18.0),2.0,mob_look::col_opaque(if on { t.accent } else { t.text_muted }))
 			if on: ui::fill_circle(c,ui::rect(dx+24.0,ry+19.0,10.0,10.0),mob_look::col_opaque(t.accent))
-		if i == 30 && k > 0 && k < 11: draw_emoji_sprite(c,m,settings::label(i,k),dx+55.0,ry+11.0,27.0,t.bg_secondary,t.text_primary)
+		if i == 47:
+			fg u32 := if on { t.accent } else { t.text_primary }
+			if settings::SHAPES: plate(c,ui::rect(dx+54.0,ry+17.0,14.0,14.0),images::avatar_kind(settings::KINDS[k]),fg)
+			inset := if settings::SHAPES { 77.0 } else { 24.0 }
+			label_at(c,m.f_r,ui::rect(dx+inset,ry+13.0,dw-inset-17.0,22.0),settings::label(i,k),t.bg_secondary,fg)
+		else if i == 30 && k > 0 && k < 11: draw_emoji_sprite(c,m,settings::label(i,k),dx+55.0,ry+11.0,27.0,t.bg_secondary,t.text_primary)
 		else: label_at(c,m.f_r,ui::rect(dx+55.0,ry+13.0,dw-71.0,22.0),settings::label(i,k),t.bg_secondary,if i == 81 && k == 1 { t.danger } else if on { t.accent } else { t.text_primary })
 		if tapped(r): settings_select(c,m,i,k); break
 	pop_clip(c,ui::rect(x,y,w,h))
@@ -4043,6 +4072,83 @@ card_prompt(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		else if unmute: member_action(m,s,4)
 		else if card::BLOCKED == 0: card::toggle(s)
 		card::EDIT = 0
+friends_open(m Mob&):
+	if m.at < 0 || m.at >= SERVERS.len: return
+	m.dright = false; m.dleft = false; friends::open(SERVERS[m.at]); open_sheet(m,50)
+friend_prompt(c ui::Context,m Mob&,s core::Srv&,f ui::Rect):
+	i := friends::position(friends::REMOVE)
+	if i < 0: friends::REMOVE = 0; return
+	t := mob_look::theme(); bg u32 := t.bg_tertiary
+	ask := str("Remove ",friends::ROWS[i].name," from your friends list?")
+	w := min(371.0,f.w-20.0); x := f.x+(f.w-w)*0.5; lh := 19.0*FS
+	body := draw_wrap(c,m.f_r,ask[..],x,f.y,w-48.0,lh,bg,t.text_primary,false)
+	h := 111.0+body+28.0*FS; y := f.y+(f.h-h)*0.5
+	box := ui::rect(x,y,w,h)
+	ui::fill_rect(c,f,0.0,mob_look::cola(0,157)); ui::fill_rect(c,box,0.0,mob_look::col_opaque(bg))
+	label_at(c,m.f_hd,ui::rect(x+24.0,y+19.0,w-48.0,25.0*FS),"Remove Friend",bg,t.text_primary)
+	draw_wrap(c,m.f_r,ask[..],x+24.0,y+28.0+27.0*FS,w-48.0,lh,bg,t.text_primary)
+	bw := min((w-18.0)*0.5,87.0*FS)
+	for j 2:
+		r := ui::rect(x+w-9.0-bw*(2-j) as f32,y+h-55.0,bw,48.0)
+		label_at(c,m.f_sb,ui::rect(r.x,r.y+24.0-9.0*FS,r.w,19.0*FS),if j == 0 { "CANCEL" } else { "REMOVE" },bg,if j == 0 { t.text_muted } else { t.danger },1)
+		if tapped(r):
+			if j == 1:
+				said := str("Removed ",friends::ROWS[i].name)
+				if friends::remove(s): toast(m,said[..])
+				else: toast(m,"Unable to remove friend. Check your connection.")
+			friends::REMOVE = 0; return
+	if tapped(f) && !inside(mpos(),box): friends::REMOVE = 0
+friends_page(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,wx f32,wy f32):
+	friends::refresh(s)
+	t := mob_look::theme(); bg u32 := t.bg_primary; x := f.x; y := f.y; w := f.w
+	n := friends::ROWS.len; online := friends::ONLINE
+	overlay := friends::REMOVE > 0 || friends::PROFILE > 0
+	hold := TAP_OK; if overlay: TAP_OK = false
+	bar := mob_look::tap(max(52.0 as f32,FS*23.0+12.0)); cy := y+bar*0.5
+	ui::fill_rect(c,f,0.0,mob_look::col_opaque(bg))
+	ui::fill_rect(c,ui::rect(x,y,w,bar),0.0,mob_look::col_opaque(t.bg_secondary))
+	ui::fill_rect(c,ui::rect(x,y+bar,w,1.0),0.0,mob_look::col_opaque(t.border))
+	if ibtn_clear(c,ui::rect(x+4.0,cy-24.0,48.0,48.0),2,21.0,t.text_primary): m.shkind = 0; return
+	label_at(c,m.f_hd,ui::rect(x+56.0,cy-11.0*FS,w*0.5-35.0,23.0*FS),"Friends",t.bg_secondary,t.text_primary)
+	count := str(n,if n == 1 { " friend" } else { " friends" })
+	label_at(c,m.f_sm,ui::rect(x+w*0.5,cy-8.0*FS,w*0.5-16.0,17.0*FS),count[..],t.bg_secondary,t.text_muted,2)
+	area := ui::rect(x,y+bar+1.0,w,f.h-bar-1.0); rh := max(56.0 as f32,FS*33.0+14.0)
+	total := 17.0+n as f32*rh+(if online > 0 && online < n { 96.0 } else { 48.0 })
+	settings_scroll(m,107,area,friends::OFFSET,max(0,ceil(total-area.h) as int))
+	push_clip(c,area)
+	yy ~= area.y+8.0-friends::OFFSET as f32; pick ~= 0; chat ~= 0
+	if n == 0:
+		label_at(c,m.f_r,ui::rect(x+14.0,area.y+48.0,w-28.0,19.0*FS),"No friends yet.",bg,t.text_muted,1)
+		label_at(c,m.f_r,ui::rect(x+14.0,area.y+48.0+19.0*FS,w-28.0,19.0*FS),"Tap a member's profile to add them!",bg,t.text_muted,1)
+	for i n:
+		if i == 0 || i == online:
+			part := str(if i < online { "ONLINE — " } else { "OFFLINE — " },if i < online { online } else { n-online })
+			label_at(c,m.f_xs,ui::rect(x+18.0,yy+24.0-7.0*FS,w-31.0,17.0*FS),part[..],bg,t.text_muted); yy += 48.0
+		if yy > y+f.h: break
+		if yy+rh <= area.y: yy += rh; continue
+		let p .= friends::ROWS[i]
+		mid := yy+rh*0.5; ax := x+16.0; ay := mid-20.0; gap := mob_look::tap(37.0); right := x+w-11.0
+		if p.avatar.len > 0: draw_avatar(c,m,ax,ay,40.0,p.id,p.name[..],p.avatar[..],p.shape[..])
+		else:
+			ui::fill_circle(c,ui::rect(ax,ay,40.0,40.0),mob_look::col_opaque(t.accent))
+			letter := upper_ascii(first_utf8(p.name[..],"?")[..])
+			label_at(c,m.f_tb,ui::rect(ax,mid-10.0*FS,40.0,21.0*FS),letter[..],t.accent,mob_look::on_accent(t),1)
+		if !p.on: ui::fill_rect(c,ui::rect(ax,ay,40.0,40.0),0.0,mob_look::cola(bg,153))
+		draw_led(c,ax+28.0,ay+28.0,12.0,p.status[..],p.on,t,bg)
+		span := max(12.0 as f32,w-83.0-2.0*gap-(if p.live { 44.0 } else { 0.0 })); name := card::nickname(p.id,p.name[..])
+		label_at(c,m.f_r,ui::rect(x+68.0,mid-(if p.note.len > 0 { 17.0 } else { 9.0 })*FS,span,19.0*FS),name,bg,if p.on { t.text_primary } else { mob_look::mix(bg,t.text_primary,0.5) })
+		if p.note.len > 0: label_at(c,m.f_sm,ui::rect(x+68.0,mid+2.0*FS,span,15.0*FS),p.note[..],bg,t.text_muted)
+		if p.live: label_at(c,m.f_xs,ui::rect(x+68.0+span,mid-8.0*FS,43.0,17.0*FS),"LIVE",bg,t.danger,1)
+		if ibtn_clear(c,ui::rect(right-2.0*gap,mid-gap*0.5,gap,gap),11,23.0,t.text_secondary): chat = p.id
+		else if ibtn_clear(c,ui::rect(right-gap,mid-gap*0.5,gap,gap),20,23.0,t.text_muted): friends::REMOVE = p.id
+		else if tapped(ui::rect(x,yy,w-12.0-2.0*gap,rh)): pick = p.id
+		yy += rh
+	pop_clip(c,f); TAP_OK = hold
+	if chat > 0: core::dm(s,chat); m.at_chat = true; m.shkind = 0; return
+	if pick > 0: m.profid = pick; friends::PROFILE = pick; card::begin(s,pick); m.ssc = 0; GLIDE = flow::Motion{}; return
+	if !overlay: return
+	if friends::REMOVE != 0: friend_prompt(c,m,s,f)
+	else if friends::PROFILE > 0: member_card(c,m,s,f,wx,wy)
 member_card(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	if !card::pump(s,m.profid): m.shkind = 0; return
 	if card::EDIT > 0: card_prompt(c,m,s,f,wx,wy); return
@@ -4054,7 +4160,7 @@ member_card(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	h0 := 157.0+(if role { 33.0 } else { 0.0 })+(if joined { 29.0 } else { 0.0 })+(if bio { 51.0 } else { 0.0 })+(if past { 31.0 } else { 0.0 })
 	total := h0+20.0+(if other { 165.0 } else { 0.0 })+(if card::PRIV { 173.0 } else { 0.0 })
 	h := min(f.h*0.94,total); y := f.y+f.h-h; box := ui::rect(x,y,w,h)
-	if tapped(f) && !inside(mpos(),box): m.shkind = 0; return
+	if tapped(f) && !inside(mpos(),box): back_action(m); return
 	ui::fill_rect(c,f,0.0,mob_look::cola(0,131)); ui::fill_rect(c,box,23.0,mob_look::col_opaque(bg))
 	drag_scroll(m,47,box,m.ssc,max(0,ceil(total-h) as int)); push_clip(c,box)
 	yy ~= y+16.0-m.ssc as f32
@@ -4064,7 +4170,7 @@ member_card(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		p := pic_of(m,card::INFO.banner[..],false)
 		if m.pics[p].st == 2: ui::draw_image(c,band,picture(m,p),ui::rgb(255,255,255))
 	yy += 72.0
-	draw_avatar(c,m,left,yy,57.0,id,name,user_avatar(s,id,card::INFO.avatar[..]))
+	draw_avatar(c,m,left,yy,57.0,id,name,user_avatar(s,id,card::INFO.avatar[..]),card::INFO.shape[..])
 	ui::fill_circle(c,ui::rect(left+40.0,yy+39.0,17.0,17.0),mob_look::col_opaque(bg))
 	ui::fill_circle(c,ui::rect(left+42.0,yy+41.0,13.0,13.0),mob_look::col_opaque(if card::INFO.online { if card::INFO.status[..] == "dnd" { t.danger } else if card::INFO.status[..] == "away" { t.warning } else { t.success } } else { t.text_muted }))
 	label_at(c,m.f_hd,ui::rect(left+69.0,yy+4.0,pw-72.0,22.0),name,bg,t.text_primary)
@@ -4111,8 +4217,8 @@ member_card(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 				if (i == 5 && !card::ROLES) || (i == 8 && !card::DEVICES): continue
 				if hbtn(c,m,ui::rect(left+(i%3) as f32*(cw+8.0),yy+(i/3) as f32*49.0,cw,41.0),names[i],if i == 1 { mob_look::mix(bg,t.danger,0.18) } else { dim },if i == 1 { t.danger } else { t.text_primary },8.0,true): choice = i
 	pop_clip(c,f)
-	if choice == 10: core::dm(s,id); m.shkind = 0
-	else if choice == 11: added := core::togglefriend(s,id); toast(m,if added < 0 { "Friends unavailable or list full" } else if added > 0 { "Added to Friends" } else { "Removed from Friends" })
+	if choice == 10: core::dm(s,id); m.at_chat = true; m.shkind = 0
+	else if choice == 11: added := core::togglefriend(s,id); friends::refresh(s); toast(m,if added < 0 { "Friends unavailable or list full" } else if added > 0 { "Added to Friends" } else { "Removed from Friends" })
 	else if choice == 12:
 		card::INPUT.resize(513,0); setbuf(card::INPUT[..],card::LEN,card::nickname(id,"")); card::EDIT = 1
 	else if choice == 13:
@@ -4473,6 +4579,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 8: channel_form(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 7: lookup_page(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 3: pin_sheet(c,m,SERVERS[active],frame); return
+	if kind == 50: friends_page(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 5: member_card(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 4:
 		if SERVERS[active].sparent > 0: thread_page(c,m,SERVERS[active],frame,wx,wy)
@@ -4803,7 +4910,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		sy0 += 46.0; shps := ["circle", "rounded", "hex", "diamond"]; shlb := ["Circle", "Rounded", "Hex", "Diamond"]; w4 := (pw - 18.0) / 4.0
 		for si 4:
 			on := mob_look::LOOK.avatar_shape[..] == shps[si]
-			if hbtn(c, m, ui::rect(px + si as f32 * (w4 + 6.0), sy0, w4, 30.0), shlb[si], if on { t.accent } else { t.bg_tertiary }, if on { on_acc } else { t.text_primary }, 8.0, on): mob_look::LOOK.avatar_shape = str(shps[si]); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
+			if hbtn(c, m, ui::rect(px + si as f32 * (w4 + 6.0), sy0, w4, 30.0), shlb[si], if on { t.accent } else { t.bg_tertiary }, if on { on_acc } else { t.text_primary }, 8.0, on): set_shape(m,SERVERS[active],shps[si])
 		sy0 += 38.0
 		if menu_row(c, m, ui::rect(px, sy0, pw, 44.0), 38, "Auto-Scroll Mode", mob_look::LOOK.auto_scroll[..], t.accent, t.text_primary) && !m.tdrag:
 			mob_look::LOOK.auto_scroll = if mob_look::LOOK.auto_scroll[..] == "hybrid" { str("always") } else if mob_look::LOOK.auto_scroll[..] == "always" { str("manual") } else { str("hybrid") }; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }

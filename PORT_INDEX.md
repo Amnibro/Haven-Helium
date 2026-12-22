@@ -27,7 +27,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `AccessibilityActivity.kt` | `053475ab04b8` | Partial | `access_page` · full-height page, preview, sizing sliders, radio choices, font licenses and reset. Compared API 35 at default and tested max text size, saved choices, readable font and reset. |
 | `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_lock` · credential-gated enrollment and removal, app-wide timeout, picker grace and private Recent Apps. Checked API 35 including direct overview. Older Android needs checks. |
 | `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |
-| `AvatarShaper.kt` | `3848e0f7325a` | Open | — |
+| `AvatarShaper.kt` | `3848e0f7325a` | Partial | `mob_images`, `mob_main`, `t_images` · per-person shapes, photo crop, alpha edges and fallback geometry |
 | `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
 | `BugReport.kt` | `f87efac8bbf6` | Open | — |
 | `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core`, `mob_actions` and `t_menus` cover channel defaults, timed mute, personal levels and server mute with DM exemption. Background push needs comparison. |
@@ -46,8 +46,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `EmojiData.kt` | `d66f0aec00ec` | Partial | `mob_emojidata`, `mob_emojis` · categories and shortcode lookup. |
 | `EmojiFavorites.kt` | `0b28a033b1f3` | Partial | `core.star`, `t_compose` · remote adoption, clear, offline refusal and ARM64 long press. |
 | `ForumPostDrafts.kt` | `e70b76398422` | Open | — |
-| `FriendsActivity.kt` | `affc20ecc904` | Open | — |
-| `FriendsManager.kt` | `6dd90b2f7d0d` | Open | — |
+| `FriendsActivity.kt` | `affc20ecc904` | Partial | `mob_main.friends_page` · open from You or DMs, profile, chat, removal with confirmation |
+| `FriendsManager.kt` | `6dd90b2f7d0d` | Partial | `mob_friends`, `core`, `t_friends` · account-scoped roster and cached labels, request permitted server members |
 | `GamesActivity.kt` | `15473b7cfe0b` | Open | — |
 | `GuildPageActivity.kt` | `f8d8a85b086f` | Open | — |
 | `HavenActivity.kt` | `6189e541c831` | Open | — |
@@ -92,7 +92,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `adapter/BotPartsUi.kt` | `1a6c61b19c2d` | Open | — |
 | `adapter/ChannelAdapter.kt` | `18f9f05a3708` | Partial | `mob_actions`, `mob_main` and `t_move` · grouped tree, pin and mention badges, sorting, mute control and visual selection. Verify voice rows separately. |
 | `adapter/ForumAdapter.kt` | `1e345f3be7e2` | Open | — |
-| `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Open | — |
+| `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Partial | `mob_friends`, `mob_main` · resolved offline names, status, dimming, actions, live badge |
 | `adapter/MemberAdapter.kt` | `08772c30ec2a` | Open | — |
 | `adapter/MessageAdapter.kt` | `47cf5f55e7e5` | Partial | `mob_main`, `mob_images`, `md` cover inline media, relative time and GIF playback. Bounded worker loads and scales photos independently of touch. Check role decorations, grouping and live edits. |
 | `adapter/OfficialBand.kt` | `d3838aaab030` | Open | — |
@@ -231,7 +231,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | File | Original blob | Status | Comparison evidence and remaining work |
 | --- | --- | --- | --- |
 | `activity_connect.xml` | `3d52d4bb2b73` | Open | — |
-| `activity_friends.xml` | `5f8b1ec683b7` | Open | — |
+| `activity_friends.xml` | `5f8b1ec683b7` | Partial | `friends_page` · count, headers, scroll, empty state, back |
 | `activity_games.xml` | `1aa4388dd9a8` | Open | — |
 | `activity_image_viewer.xml` | `e22f3834ba71` | Partial | `photo_bar` and `photo_view` match the fitted black canvas, top actions and count on two emulator sizes. Compared toolbar and swipe against the reference. |
 | `activity_login.xml` | `86f8f43aab9a` | Open | — |
@@ -243,7 +243,7 @@ Under `Haven-Mobile/src/main/res/layout/`
 | `dialog_ad_consent.xml` | `a277c92969a8` | Open | — |
 | `item_category_header.xml` | `bfbee17f3692` | Open | — |
 | `item_channel.xml` | `d50aa6cf83c1` | Partial | `draw_chan_row` · regular-density height, indentation, indicator, speaker, unread count and DM lock. |
-| `item_friend.xml` | `d54fb3a6b180` | Open | — |
+| `item_friend.xml` | `d54fb3a6b180` | Partial | `friends_page` · nickname, avatar and status, message and remove actions |
 | `item_inline_player.xml` | `da4b49763c66` | Open | — |
 | `item_member.xml` | `e8785652f90f` | Open | — |
 | `item_message.xml` | `6f20d388fc32` | Partial | `mob_main` · compared GIF widths and heights on phone and expanded screens. Check rich and grouped cards. |

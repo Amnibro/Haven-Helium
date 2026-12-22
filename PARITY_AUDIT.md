@@ -90,6 +90,12 @@ At both maximum sizes the original Helium implementation exhausted the Android a
 
 After installation the launcher sometimes replaced Haven with no crash report. The API 35 emulator reproduced this during a font overlay change. Android requested an activity restart with configuration mask `0x80000000` and SDL exited on the second `onCreate`. The original PID 3329 disappeared. Declaring `assetsPaths` and related display configuration changes on `HavenActivity` kept PID 3659 alive while enabling and disabling the same overlay. The packaged configuration mask was `0xd000ffff`. Both configurations delivered `onConfigurationChanged`. The same process also survived the transition to 2208 × 1768 and back.
 
+## Friends and avatar appearance, December 21
+
+Original Friends on the API 35 emulator showed an empty view, three offline rows and a remove dialog. The first Helium test used numeric placeholders for offline friends. The next build resolved names through the permitted member list and kept the test profile’s local nickname. Tapping a row opened that person's profile. Cancel preserved all three. Confirm removed the selected ID, the fixture stored the remaining two IDs and Message opened the correct empty DM. The expanded view retained both rows. No messages were sent. Helium scopes the cache to account and server to prevent numeric IDs on unrelated servers from crossing over.
+
+The shape picker now offers the original five choices through Avatar. The test server stored hex and You displayed a hexagon. Triangle remains local because the server normalizes that value to circle. Shape glyphs use drawn geometry after the test exposed a missing font character. Tests in t_images cover the masks, alpha preservation and center cropping. The picker and photo rendering still need comparison with actual profile images.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.
