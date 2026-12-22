@@ -86,6 +86,10 @@ On the isolated API 35 emulator I tested cold start, cancel, retry, authenticate
 Compared the original Accessibility activity and the new full-page Helium screen on the same API 35 emulator. Both text sliders have 80% to 200% steps. Message size is applied to messages and their input. The device preference survives a process restart. I exercised loose spacing, Atkinson Hyperlegible, high contrast, motion, large targets, the font license dialog and reset. Reset preserves Lite mode.
 At both maximum sizes the original Helium implementation exhausted the Android array reservation while building the font texture. Both adjusting and reopening at that size caused a process exit. The new raster budget is independent of layout sizes. I verified a cold open at maximum and entered a channel with both sizes at 200%. Some secondary labels have less room at large sizes and the preview line breaks still differ. Hardware accessibility services and the complete large-text screen set need further verification.
 
+## Android overlay change, December 21
+
+After installation the launcher sometimes replaced Haven with no crash report. The API 35 emulator reproduced this during a font overlay change. Android requested an activity restart with configuration mask `0x80000000` and SDL exited on the second `onCreate`. The original PID 3329 disappeared. Declaring `assetsPaths` and related display configuration changes on `HavenActivity` kept PID 3659 alive while enabling and disabling the same overlay. The packaged configuration mask was `0xd000ffff`. Both configurations delivered `onConfigurationChanged`. The same process also survived the transition to 2208 × 1768 and back.
+
 ## Android menus and settings, December 21
 
 [Source inventory](PORT_INDEX.md) tracks 200 Android Kotlin files, 26 layout XML files and 73 shared Kotlin files. The tables below identify code locations. Earlier coverage labels overstated equivalence. Screens, gestures and permissions need separate checks against the same account state.
