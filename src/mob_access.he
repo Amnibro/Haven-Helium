@@ -1,0 +1,59 @@
+namespace access
+use mob_look
+use os
+use math
+MODE ~= 0
+SLIDER ~= -1
+STEP ~= 0
+ABOUT ~= false
+LICENSE byte[>..] ~= []
+LIMIT ~= 0
+SCROLL ~= 0
+SYS ~= false
+DUE ~= 0.0
+clamped(v f32) f32: if v != v { 1.0 } else { floor(clamp(v,0.8,2.0)*10.0+0.5) as f32/10.0 }
+from(step int) f32: (8+clamp(step,0,12)) as f32/10.0
+step(v f32) int: (clamped(v)*10.0+0.5) as int-8
+font(system f32, app f32) f32: if app == 1.0 { system } else { clamp(system*clamped(app),0.5,max(2.0 as f32,system)) }
+spacing(i int) f32: 1.0+0.25*clamp(i,0,2) as f32
+index(s f32) int: if s > 1.375 { 2 } else if s > 1.125 { 1 } else { 0 }
+reduced(lite bool, mode int, system bool) bool: lite || mode == 1 || (mode == 0 && system)
+update():
+	mob_look::LOOK.reduce_motion = reduced(mob_look::LOOK.lite,MODE,SYS)
+reset():
+	mob_look::LOOK.ui_scale = 1.0; mob_look::LOOK.msg_scale = 1.0; mob_look::LOOK.line_sp = 1.0; mob_look::LOOK.readable = false
+	mob_look::LOOK.contrast = false; mob_look::LOOK.underline = true; mob_look::LOOK.large = false; MODE = 0; update()
+option(i int) bool:
+	if i == 3 { mob_look::LOOK.readable } else if i == 4 { mob_look::LOOK.contrast } else if i == 5 { mob_look::LOOK.underline } else if i == 6 { mob_look::LOOK.large } else { mob_look::LOOK.lite }
+set(i int, v bool):
+	if i == 3: mob_look::LOOK.readable = v
+	else if i == 4: mob_look::LOOK.contrast = v
+	else if i == 5: mob_look::LOOK.underline = v
+	else if i == 6: mob_look::LOOK.large = v
+	else: mob_look::LOOK.lite = v
+save(dir const byte[:]) bool:
+	update()
+	data byte[>..] ~= [1,step(mob_look::LOOK.ui_scale) as byte,step(mob_look::LOOK.msg_scale) as byte,index(mob_look::LOOK.line_sp) as byte,MODE as byte]
+	for i 5: data.push(if option(i+3) { 1 } else { 0 })
+	write_file_atomic(str(dir,"/accessibility")[..],data[..])
+load(dir const byte[:]):
+	data byte[>..] ~= []
+	if read_file(str(dir,"/accessibility")[..],data) && data.len == 10 && data[0] == 1 && data[4] <= 2:
+		mob_look::LOOK.ui_scale = from(data[1] as int); mob_look::LOOK.msg_scale = from(data[2] as int); mob_look::LOOK.line_sp = spacing(data[3] as int); MODE = data[4] as int
+		for i 5: set(i+3,data[i+5] == 1)
+	else:
+		MODE = if mob_look::LOOK.reduce_motion { 1 } else { 0 }
+		mob_look::LOOK.line_sp = if mob_look::LOOK.line_sp < 1.45 { 1.0 } else { 1.5 }
+	mob_look::HAS_ACTIVE = false; update()
+title(i int) const byte[:]:
+	t := ["App text size","Message text size","Line spacing","Readable font","High contrast","Underline links","Larger touch targets","Reduce motion","Font license (SIL OFL 1.1)","Reset to defaults"]
+	t[i]
+desc(i int) const byte[:]:
+	d := ["Scales all text in the app, on top of your phone's font size","Scales message text and the message box","","Use Atkinson Hyperlegible, a font designed for low vision","Stronger text, border and link colors on any theme","Show a line under links in messages","Makes small buttons at least 48dp so they are easier to tap","Pauses theme effects, animated GIFs and emoji, and animations","",""]
+	d[i]
+radio(i int, k int) const byte[:]:
+	labels := ["Normal","Relaxed","Loose","Follow system","On","Off"]
+	labels[k+(if i == 2 { 0 } else { 3 })]
+raster(density f32, fs f32, msg f32, readable bool) f32:
+	budget f32 := if readable { 2.17 } else { 2.47 }
+	max(0.25 as f32,min(density,budget/max(1.0 as f32,fs*max(1.0 as f32,msg))))

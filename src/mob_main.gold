@@ -11,6 +11,7 @@ use mob_activity
 use mob_profile
 use cam
 use mob_look
+use mob_access
 use mob_flow
 use mob_settings
 use mob_data
@@ -148,14 +149,15 @@ wrap_edge(f ui::Font, s const byte[:], mw f32) int:
 	end ~= edge
 	while end < n && s[end] != ' ': end += 1
 	if ui::text_width(f,s[last+1..end]) > mw { edge } else { last }
-draw_wrap(c ui::Context, f ui::Font, s const byte[:], x f32, y f32, mw f32, lh f32, bg u32, fg u32):
+draw_wrap(c ui::Context, f ui::Font, s const byte[:], x f32, y f32, mw f32, lh f32, bg u32, fg u32, paint bool = true) f32:
 	p ~= 0; cy ~= y
 	while p < s.len:
 		while p < s.len && s[p] == ' ': p += 1
 		if p >= s.len: break
 		e := p+wrap_edge(f,s[p..],mw)
-		ui::draw_text(c, ui::rect(x, cy, mw, lh), s[p..e], f, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
+		if paint && (!CLIP_ON || (cy+lh > CLIP_Y && cy < CLIP_Y+CLIP_H)): ui::draw_text(c, ui::rect(x, cy, mw, lh), s[p..e], f, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
 		cy += lh; p = if e < s.len && (s[e] == '\n' || s[e] == ' ') { e + 1 } else { e }
+	cy-y
 moved(i int, a int, b int) int: if i == a { b } else if i == b { a } else { i }
 move_server(m Mob&, a int, b int):
 	if a < 0 || b < 0 || a >= SERVERS.len || b >= SERVERS.len: return
@@ -406,10 +408,12 @@ prepare():
 scale(m Mob&) f32:
 	es := if ARG_SCALE.len > 0 { str(ARG_SCALE[..]) } else { envs("HN_SCALE") }; sv, sok := parse_flt(es[..]); ds := gfx::display_scale()
 	base := if sok && sv >= 1.0 && sv <= 4.0 { sv as f32 } else if ds > 0.0 { ds } else { 1.0 }
-	base * mob_look::LOOK.ui_scale
-fscale() f32:
+	base
+FS f32 ~= 1.0
+fscale() f32: FS
+readscale() f32:
 	es := if ARG_FSCALE.len > 0 { str(ARG_FSCALE[..]) } else { envs("HN_FSCALE") }; sv, sok := parse_flt(es[..])
-	if sok && sv >= 0.6 && sv <= 2.0 { sv as f32 } else { 1.0 }
+	access::font(if sok && sv >= 0.5 && sv <= 4.0 { sv as f32 } else { 1.0 },mob_look::LOOK.ui_scale)
 font_base() byte[>..]:
 	if ARG_FONTS.len > 0: return str(ARG_FONTS[..])
 	d := envs("HN_FONTS")
@@ -432,7 +436,7 @@ add_font_ex(m Mob&, idx int, px f32, merge_fb bool, ascii_only bool) ui::Font:
 	f
 FONTGEN ~= 0
 build_fonts(m Mob&, c ui::Context):
-	FONTGEN += 1
+	FONTGEN += 1; settings::WIDTH = 0.0
 	sc := scale(m); fs := fscale(); rd := mob_look::LOOK.readable; ms := mob_look::LOOK.msg_scale; em := if rd { 1.24 } else { 1.088 }
 	old := m.atl; m.last_sc = sc; m.last_fs = fs; m.last_rd = rd; m.last_ms = ms; m.last_ip = str(mob_look::LOOK.icon_pack[..]); m.fkeep.clear(); m.fb_ttf.clear()
 	b := font_base()
@@ -445,9 +449,9 @@ build_fonts(m Mob&, c ui::Context):
 	ic_fn := if mob_look::LOOK.icon_pack[..] == "line" { "haven_icons_line.ttf" } else if mob_look::LOOK.icon_pack[..] == "glyphs" { "haven_icons_glyphs.ttf" } else { "haven_icons_native.ttf" }
 	iic := load_ttf(m, ic_fn)
 	m.atl = ui::create_font_atlas()
-	m.f_r = add_font_ex(m, ir, 14.0 * fs * ms * em, true, false)
-	m.f_sb = add_font_ex(m, if isb >= 0 { isb } else { ib }, 14.0 * fs * ms * em, false, false)
-	m.f_b = add_font_ex(m, ib, 14.0 * fs * ms * em, false, false)
+	m.f_r = add_font_ex(m, ir, 14.0 * fs * em, true, false)
+	m.f_sb = add_font_ex(m, if isb >= 0 { isb } else { ib }, 14.0 * fs * em, false, false)
+	m.f_b = add_font_ex(m, ib, 14.0 * fs * em, false, false)
 	m.f_i = add_font_ex(m, ii, 14.0 * fs * ms * em, false, false)
 	m.f_m = add_font_ex(m, -1, 13.0 * fs * ms * em, false, false)
 	m.f_tb = add_font_ex(m, if im >= 0 { im } else if isb >= 0 { isb } else { ib }, 16.0 * fs * em, false, false)
@@ -464,8 +468,10 @@ build_fonts(m Mob&, c ui::Context):
 		m.f_ic24 = ui::add_font_from_memory(m.atl, m.fkeep[iic][..], 24.0, icg, IC_RANGES[..])
 		mob_icons::set_fonts(m.f_ic14, m.f_ic18, m.f_ic22, m.f_ic24)
 	else: mob_icons::set_fonts(ui::Font{0}, ui::Font{0}, ui::Font{0}, ui::Font{0})
-	m.mdf = md::Fonts{r: m.f_r, b: m.f_b, i: m.f_i, m: m.f_m}
-	ui::bake(m.atl, sc)
+	body := if ms == 1.0 { m.f_r } else { add_font_ex(m,ir,14.0*fs*ms*em,true,false) }
+	strong := if ms == 1.0 { m.f_b } else { add_font_ex(m,ib,14.0*fs*ms*em,false,false) }
+	m.mdf = md::Fonts{r: body, b: strong, i: m.f_i, m: m.f_m}
+	ui::bake(m.atl,access::raster(sc,fs,ms,rd))
 	clear_layout(m)
 	if c.id != 0:
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
@@ -830,7 +836,7 @@ hit_r(r ui::Rect) ui::Rect:
 	if !mob_look::LOOK.large: return r
 	nw := max(r.w, 48.0); nh := max(r.h, 48.0)
 	ui::rect(r.x - (nw - r.w) * 0.5, r.y - (nh - r.h) * 0.5, nw, nh)
-chan_row_h() f32: mob_look::tap(if mob_look::LOOK.density[..] == "compact" { 37.0 } else if mob_look::LOOK.density[..] == "spacious" { 51.0 } else { 44.0 })
+chan_row_h() f32: max(FS*21.0+12.0,mob_look::tap(if mob_look::LOOK.density[..] == "compact" { 37.0 } else if mob_look::LOOK.density[..] == "spacious" { 51.0 } else { 44.0 }))
 ibtn(c ui::Context, r ui::Rect, kind int, sz f32, bg u32, fg u32, rad f32) bool:
 	t := mob_look::theme(); hov := inside(mpos(), r)
 	fill u32 := if hov { mob_look::mix(bg, if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 0.08) } else { bg }
@@ -889,13 +895,17 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	if TAP_OK && gfx::mouse_pressed(1) && inside(mpos(), rr): m.ime_hit = true; start_ime(m, ime_k)
 	ui::layout_space_push(c, ui::rect(fx - wx + 4.0, fy - wy + 2.0, max(fw - 8.0, 20.0), max(fh - 4.0, 22.0)))
 	fl := (if enter { ui::EDIT_FIELD | ui::EDIT_SIG_ENTER } else { ui::EDIT_FIELD }) as int
+	body := enter && ime_k == 0 && (m.shkind == 0 || m.shkind == 4)
+	ft := if body { m.mdf.r } else { m.f_r }
+	pushed := body && ui::style_push_font(c,ft)
 	ev := entry::edit(c,fl,buf,bl,ui::FILTER_DEFAULT as int,ime_k == 4,ime_k == 0)
+	if pushed: ui::style_pop_font(c)
 	for icon entry::ICONS:
 		ix := fx + 14.0 + icon.x; sz := min(icon.w,fh - 8.0)
 		if ix < fx + 13.0 || ix + sz > fx + fw - 10.0: continue
 		ui::fill_rect(c,ui::rect(ix,fy + 4.0,icon.w + 1.0,fh - 8.0),0.0,mob_look::col_opaque(bg))
 		draw_emoji_sprite(c,m,buf[icon.a..icon.b],ix,fy + (fh - sz) * 0.5,sz,bg,t.text_primary)
-	if bl == 0: ui::draw_text(c, ui::rect(fx + 14.0, fy + (fh - 15.0 * fscale()) * 0.5, max(fw - 28.0, 20.0), 20.0), fit_text(m.f_r, hint, max(fw - 28.0, 20.0))[..], m.f_r, mob_look::col_opaque(bg), mob_look::col_opaque(t.text_muted))
+	if bl == 0: ui::draw_text(c, ui::rect(fx + 14.0, fy + (fh - ui::font_height(ft)) * 0.5, max(fw - 28.0, 20.0), ui::font_height(ft)+3.0), fit_text(ft, hint, max(fw - 28.0, 20.0))[..], ft, mob_look::col_opaque(bg), mob_look::col_opaque(t.text_muted))
 	ev
 user_avatar(s core::Srv&, uid int, av const byte[:]) const byte[:]:
 	if av.len > 0: return av
@@ -1058,6 +1068,7 @@ open_sheet(m Mob&, k int):
 	if k == 6: EMSEL = emojis::Picker{reaction:m.msgid > 0}
 	actions::SLOT = -1
 	GLIDE = flow::Motion{}
+	if k == 15: access::SLIDER = -1; access::ABOUT = false
 	if k == 9: m.tcat = 0
 	if k == 12: settings::start(); m.shkind = 0; m.sh_p = 0.0; m.sh_vis = 0; m.dleft_p = 0.0; m.dleft = false; m.mvel = 0.0; return
 	m.mvel = 0.0; m.mdrag = 0; m.shkind = k; m.ssc = 0; m.asc = 0
@@ -1156,7 +1167,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	else if s.rootmsg.len > 0: thread_title(c,m,s,s.rootmsg[0],x,y,w)
 	else: label_at(c,m.f_r,ui::rect(x+16.0,y+65.0,w-32.0,21.0),s.stitle[..],t.bg_tertiary,t.text_secondary)
 	count,item := core::staged(s,1); channel := core::find_chan(s,s.cur[..]); enabled := core::can_post(s,channel) && (!s.closed || s.can_manage || s.is_admin)
-	bottom := y+h-52.0
+	inputH := max(36.0 as f32,ui::font_height(m.mdf.r)+12.0); bottom := y+h-16.0-inputH
 	area := ui::rect(x,y+111.0,w,max(1.0,bottom-y-119.0-(if count > 0 { 37.0 } else { 0.0 })))
 	sizes f32[>..] ~= []; total ~= 0.0 as f32
 	if root >= 0: total += thread_row(c,m,s,s.msgs[root],x,0.0,w,false); sizes.push(total)
@@ -1203,8 +1214,8 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if s.highlight && s.official_api: official_button(c,m,s,ui::rect(ox,bottom,36.0,36.0)); ox += 40.0
 	if ibtn_clear(c,ui::rect(ox,bottom,36.0,36.0),9,22.0,t.text_secondary): m.msgid = 0; open_sheet(m,6); return
 	ox += 40.0
-	if !TAP_OK: label_at(c,m.f_r,ui::rect(ox,bottom,w-ox+x-57.0,36.0),if m.tdl > 0 { m.tdraft[..m.tdl] } else { "Reply in thread..." },t.bg_tertiary,t.text_muted); return
-	ev := field_box(c,m,wx,wy,ox,bottom,max(39.0,w+x-ox-57.0),36.0,m.tdraft[..],m.tdl,"Reply in thread...",0,true,7.0)
+	if !TAP_OK: label_at(c,m.mdf.r,ui::rect(ox,bottom,w-ox+x-57.0,inputH),if m.tdl > 0 { m.tdraft[..m.tdl] } else { "Reply in thread..." },t.bg_tertiary,t.text_muted); return
+	ev := field_box(c,m,wx,wy,ox,bottom,max(39.0,w+x-ox-57.0),inputH,m.tdraft[..],m.tdl,"Reply in thread...",0,true,7.0)
 	if ev & ui::EDIT_ACTIVE != 0:
 		image_paste(c,m,true); k := ui::ctx_get(c,"thread")
 		if k >= 0 && ui::CT[k].current >= 0: THREADCARET = entry::offset(m.tdraft[..m.tdl],ui::CT[k].ws[ui::CT[k].current].ed.cursor as int)
@@ -1363,6 +1374,7 @@ back_action(m Mob&) bool:
 	if m.gm.active >= 0: mob_games::save_best(m.gm, dir()[..]); m.gm.active = -1; return true
 	if m.ut.active >= 0: m.ut.active = -1; return true
 	if NESTED: thread_back(m); return true
+	if m.shkind == 15 && access::ABOUT: access::ABOUT = false; GLIDE = flow::Motion{}; return true
 	if m.shkind == 7 && LOOKUP.filter >= 0: LOOKUP.filter = -1; return true
 	if m.shkind == 5 && card::EDIT != 0: card::EDIT = 0; return true
 	if (m.shkind == 4 || m.shkind == 3) && m.at >= 0 && m.at < SERVERS.len: thread_close(m,SERVERS[m.at]); return true
@@ -1618,7 +1630,7 @@ md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	else:
 		k = m.lid.len; m.lid.push(ms.id); m.lfr.push(fr); m.limg.push(ids); m.lhash.push(h); m.lw.push(tw); m.lh.push(mh)
 	ms.fk = k; k
-lsp_mul() f32: fscale() * mob_look::LOOK.msg_scale * (mob_look::LOOK.line_sp / 1.32)
+lsp_mul() f32: fscale() * mob_look::LOOK.msg_scale * mob_look::LOOK.line_sp
 poll_count(ms core::Msg&) int: if ms.poll.len <= 2 { 0 } else { core::poll_n(ms) }
 parts_height(ms core::Msg&) f32:
 	if ms.parts.len < 12: return 0.0
@@ -2264,9 +2276,9 @@ focus_header(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool
 	n := core::find_chan(s,s.cur[..])
 	space := max(29.0,x+w-117.0-x0)
 	title := chan_title(s)
-	label_at(c,m.f_tb,ui::rect(x0,y+15.0,space,24.0),title[..],bg,t.text_primary)
+	label_at(c,m.f_tb,ui::rect(x0,y+max(7.0,25.0-10.0*FS),space,21.0*FS),title[..],bg,t.text_primary)
 	msg := if s.users.len == 0 { str("tap for info") } else { str(online_count(s)," online · tap for info") }
-	label_at(c,m.f_xs,ui::rect(x0,y+41.0,space,17.0),msg[..],bg,t.text_muted)
+	label_at(c,m.f_xs,ui::rect(x0,y+max(41.0,10.0+20.0*FS),space,14.0*FS),msg[..],bg,t.text_muted)
 	if n >= 0 && tapped(ui::rect(x0,y+4.0,space,57.0)): SHAREDEST = core::destination(s); open_sheet(m,48)
 	for j 2:
 		r := ui::rect(x+w-105.0+50.0*j as f32,y+12.0,43.0,43.0)
@@ -2276,7 +2288,7 @@ focus_header(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool
 			else: open_sheet(m,11)
 		if active: ui::stroke_circle(c,r,1.1,mob_look::col_opaque(t.accent))
 draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool) f32:
-	t := mob_look::theme(); focus := mob_look::LOOK.layout[..] == "amniview"; bh := if focus { 67.0 as f32 } else { 52.0 as f32 }
+	t := mob_look::theme(); focus := mob_look::LOOK.layout[..] == "amniview"; bh := if focus { max(67.0 as f32,17.0+31.0*FS) } else { max(52.0 as f32,14.0+31.0*FS) }
 	ui::fill_rect(c, ui::rect(x, y, w, bh), 0.0, mob_look::col_opaque(t.bg_primary))
 	ui::fill_rect(c, ui::rect(x, y + bh - 1.0, w, 1.0), 0.0, mob_look::col_opaque(t.border))
 	if actions::SELECT.len > 0 && !actions::selecting(s): actions::SELECT.clear()
@@ -2290,11 +2302,11 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		has_t := core::feed_dot(s,isdm)
 		rcnt := 5
 		tw0 := max(w - 72.0 - rcnt as f32 * 40.0, 56.0)
-		ui::draw_text(c, ui::rect(x + 56.0, y + (if isdm { 10.0 } else { 17.0 }), tw0, 20.0), fit_text(m.f_tb, ttl[..], tw0)[..], m.f_tb, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary))
+		ui::draw_text(c, ui::rect(x + 56.0, y + (if isdm { 8.0 } else { (bh-18.0*FS)*0.5 }), tw0, 20.0*FS), fit_text(m.f_tb, ttl[..], tw0)[..], m.f_tb, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary))
 		if isdm:
 			lk := core::lock(s) == 1
-			mob_icons::draw(c, 19, x + 61.0, y + 36.0, 12.0, if lk { t.success } else { t.text_muted })
-			ui::draw_text(c, ui::rect(x + 70.0, y + 31.0, 128.0, 14.0), if lk { "End-to-end encrypted" } else { "Direct message" }, m.f_xs, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(if lk { t.success } else { t.text_muted }))
+			mob_icons::draw(c, 19, x + 61.0, y + 11.0+25.0*FS, 12.0, if lk { t.success } else { t.text_muted })
+			label_at(c,m.f_xs,ui::rect(x+70.0,y+11.0+20.0*FS,tw0-14.0,14.0*FS),if lk { "End-to-end encrypted" } else { "Direct message" },t.bg_primary,if lk { t.success } else { t.text_muted })
 		if tapped(ui::rect(x + 54.0, y + 4.0, tw0, 44.0)): open_sheet(m, 2)
 		rx := x + w - 56.0
 		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 7, 24.0, t.text_secondary): m.dright = !m.dright; m.dleft = false
@@ -2349,7 +2361,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	ck := core::find_chan(s,s.cur[..])
 	if ck >= 0 && !core::can_post(s,ck): ACSHOW = false; return 0.0
 	count, k := core::staged(s); files := count > 0
-	t := mob_look::theme(); respond := m.edit == 0 && m.quote == 0 && m.reply > 0; extra := if respond { 44.0 } else if m.quote > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; focus := mob_look::LOOK.layout[..] == "amniview"; th := mob_look::tap(if focus { 59.0 } else { 56.0 }) + extra + (if files { 34.0 } else { 0.0 }); yy := y - th
+	t := mob_look::theme(); respond := m.edit == 0 && m.quote == 0 && m.reply > 0; extra := if respond { 44.0 } else if m.quote > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; focus := mob_look::LOOK.layout[..] == "amniview"; grow := max(0.0 as f32,ui::font_height(m.mdf.r)+12.0-38.0); th := grow + mob_look::tap(if focus { 59.0 } else { 56.0 }) + extra + (if files { 34.0 } else { 0.0 }); yy := y - th
 	if gfx::mouse_pressed(1) && inside(mpos(), ui::rect(x, yy, w, th)): m.ime_hit = true
 	ui::fill_rect(c, ui::rect(x, yy, w, th), 0.0, mob_look::col_opaque(t.bg_primary))
 	if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x, yy, w, 1.0), 0.0, mob_look::col_opaque(t.border))
@@ -2379,7 +2391,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 		if ibtn_clear(c,ui::rect(bx,by,28.0,28.0),20,18.0,t.text_muted): m.quote = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false
 		yy += extra
 	normal := ck >= 0 && !s.chans[ck].forum; dm := ck >= 0 && s.chans[ck].dm
-	ox ~= x+12.0
+	yy += grow*0.5; ox ~= x+12.0
 	if focus:
 		paper := ui::rect(ox,yy+8.0,43.0,43.0)
 		if ibtn(c,paper,26,23.0,t.bg_tertiary,t.text_primary,22.0): present_share(m,s)
@@ -2398,14 +2410,14 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if !focus && ibtn_clear(c,ui::rect(ox,yy+8.0,36.0,36.0),9,22.0,t.text_secondary): m.msgid = 0; open_sheet(m,6)
 	px := if focus { ox } else { ox+36.0 }; pw := max(x+w-(if focus { 101.0 } else { 52.0 })-px,40.0)
 	if focus:
-		ui::fill_rect(c,ui::rect(px,yy+7.0,pw+39.0,44.0),22.0,mob_look::col_opaque(t.bg_tertiary))
+		ui::fill_rect(c,ui::rect(px,yy+7.0-grow*0.5,pw+39.0,44.0+grow),22.0,mob_look::col_opaque(t.bg_tertiary))
 		if ibtn_clear(c,ui::rect(px+pw,yy+9.0,37.0,39.0),9,21.0,t.text_secondary): m.msgid = 0; open_sheet(m,6)
 	can_type := TAP_OK && m.shkind == 0
 	ac_touch := can_type && ACSHOW && inside(mpos(),ACBOX) && (gfx::mouse_down(1) || gfx::mouse_released(1))
 	if ac_touch: m.ime_hit = true
 	if HINTS.pending && can_type: offer_focus(c,m)
-	ACLEFT = px; ACEDGE = yy+7.0
-	ev := if can_type { field_box(c, m, wx, wy, px, yy + (if focus { 10.0 } else { 7.0 }), pw, 38.0, m.draft[..], m.dl, "Type a message...", 0, true, 13.0) } else { ui::fill_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), 1.0, mob_look::col_opaque(t.border)); 0 }
+	ACLEFT = px; ACEDGE = yy+7.0-grow*0.5
+	ev := if can_type { field_box(c, m, wx, wy, px, yy-grow*0.5 + (if focus { 10.0 } else { 7.0 }), pw, 38.0+grow, m.draft[..], m.dl, "Type a message...", 0, true, 13.0) } else { ui::fill_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(px, yy + 7.0, pw, 38.0), mob_look::rad(8.0), 1.0, mob_look::col_opaque(t.border)); 0 }
 	if ev & ui::EDIT_ACTIVE != 0:
 		image_paste(c,m,false); kc := ui::ctx_get(c,"caret")
 		if kc >= 0 && ui::CT[kc].current >= 0: CARET = entry::offset(m.draft[..m.dl],ui::CT[kc].ws[ui::CT[kc].current].ed.cursor as int); ACEND = entry::offset(m.draft[..m.dl],ui::CT[kc].ws[ui::CT[kc].current].ed.sel_start as int)
@@ -2444,7 +2456,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	if ch.level_rev != prefs::REVISION:
 		ch.badge = core::notification(s,ch.code[..],ch.dm,ch.deflevel,true)
 		ch.level_rev = prefs::REVISION
-	muted := ch.badge >= 2; rh := chan_row_h(); my_c := y + (rh - 20.0) * 0.5
+	muted := ch.badge >= 2; rh := chan_row_h(); my_c := y + (rh - 20.0*FS) * 0.5
 	r := if focus { ui::rect(x+10.0,y,w-20.0,rh) } else if card { ui::rect(x + 8.0 + ind, y, w - 16.0 - ind, rh) } else { ui::rect(x + ind, y, w - ind, rh) }
 	rbg u32 := if focus { if act { t.bg_tertiary } else { t.bg_primary } } else if act { t.bg_active } else if card { t.bg_card } else { t.bg_secondary }
 	if act:
@@ -2463,7 +2475,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 		cl := mob_look::col_opaque(if act { t.text_secondary } else { t.text_muted }); px := r.x+18.0; py := my_c+13.0
 		ui::stroke_line(c,px,py-9.0,px,py,1.1,cl); ui::stroke_line(c,px,py,px+7.0,py,1.1,cl)
 		ui::stroke_line(c,px+4.0,py-3.0,px+7.0,py,1.1,cl); ui::stroke_line(c,px+4.0,py+3.0,px+7.0,py,1.1,cl)
-	else: label_at(c,m.f_tb,ui::rect(r.x+15.0,my_c,21.0,20.0),"#",rbg,if act { t.text_secondary } else { t.text_muted })
+	else: label_at(c,m.f_tb,ui::rect(r.x+15.0,my_c,23.0,20.0*FS),"#",rbg,if act { t.text_secondary } else { t.text_muted })
 	rx ~= r.x+r.w-(if focus { 7.0 } else { 18.0 }); hit_m ~= false
 	mr := ui::rect(rx - 28.0, y + (rh - 28.0) * 0.5, 28.0, 28.0)
 	if !focus || ch.badge > 0: rx -= 30.0
@@ -2486,7 +2498,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	rw := max(rx-lx-(if starred { 27.0 } else { 4.0 }),17.0)
 	lit := !muted && ch.unread > 0; fg u32 := if act || lit { t.text_primary } else { t.text_secondary }
 	font := if lit { m.f_b } else { m.f_r }; txt := fit_text(font,ch.name[..],rw)
-	ui::draw_text(c,ui::rect(lx,y+(rh-18.0)*0.5,rw,19.0),txt[..],font,mob_look::col_opaque(rbg),mob_look::col_opaque(fg))
+	ui::draw_text(c,ui::rect(lx,y+(rh-18.0*FS)*0.5,rw,19.0*FS),txt[..],font,mob_look::col_opaque(rbg),mob_look::col_opaque(fg))
 	if starred:
 		px := lx+ui::text_width(font,txt[..])+7.0
 		if emoji: draw_emoji_sprite(c,m,"📌",px,y+(rh-15.0)*0.5,15.0,rbg,fg)
@@ -2874,7 +2886,7 @@ draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bo
 			n := finder::label(cnt); width := ui::text_width(m.f_xs,n[..])+8.0
 			ui::fill_rect(c,ui::rect(cx+7.0,r.y+3.0,width,15.0),8.0,mob_look::col_opaque(t.danger))
 			label_at(c,m.f_xs,ui::rect(cx+7.0,r.y+4.0,width,15.0),n[..],t.danger,mob_look::on_color(t.danger),1)
-		label_at(c,m.f_xs,ui::rect(r.x,r.y+37.0,r.w,15.0),settings::tile_name(i),if rail && act { t.bg_active } else { t.bg_secondary },fg,1)
+		label_at(c,m.f_xs,ui::rect(r.x,r.y+35.0,r.w,14.0*FS),settings::tile_name(i),if rail && act { t.bg_active } else { t.bg_secondary },fg,1)
 		if held(m,r): open_sheet(m,31)
 		else if tapped(r):
 			if i < 4:
@@ -3002,13 +3014,13 @@ focus_head(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool):
 		if ibtn(c,ui::rect(right,top,size,size),0xE043,22.0,if m.admin_mode { t.accent } else { t.bg_tertiary },if m.admin_mode { mob_look::on_accent(t) } else { t.text_primary },size*0.5): flip_admin(m,s)
 	pr := ui::rect(x+18.0,top,max(1.0,right-x-27.0),size)
 	if wide:
-		label_at(c,m.f_hd,ui::rect(pr.x,top+2.0,pr.w,23.0),sn[..],t.bg_primary,t.text_primary)
-		label_at(c,m.f_xs,ui::rect(pr.x,top+27.0,pr.w,15.0),str(online_count(s)," online")[..],t.bg_primary,t.text_muted)
+		label_at(c,m.f_hd,ui::rect(pr.x,top+(if FS > 1.3 { (size-21.0*FS)*0.5 } else { 2.0 }),pr.w,23.0*FS),sn[..],t.bg_primary,t.text_primary)
+		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x,top+27.0,pr.w,15.0*FS),str(online_count(s)," online")[..],t.bg_primary,t.text_muted)
 	else:
 		ui::fill_rect(c,pr,24.0,mob_look::col_opaque(t.bg_tertiary))
 		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0))
-		label_at(c,m.f_sb,ui::rect(pr.x+53.0,top+7.0,max(1.0,pr.w-77.0),19.0),sn[..],t.bg_tertiary,t.text_primary)
-		label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0),"Tap to add or switch",t.bg_tertiary,t.text_muted)
+		label_at(c,m.f_sb,ui::rect(pr.x+53.0,top+(if FS > 1.3 { (size-17.0*FS)*0.5 } else { 7.0 }),max(1.0,pr.w-77.0),19.0*FS),sn[..],t.bg_tertiary,t.text_primary)
+		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0*FS),"Tap to add or switch",t.bg_tertiary,t.text_muted)
 		mob_icons::draw(c,48,pr.x+pr.w-17.0,top+24.0,15.0,t.text_secondary)
 	if tapped(pr): open_sheet(m,17)
 focus_read(m Mob&, s core::Srv&, i int, jump bool, ring bool):
@@ -3242,7 +3254,9 @@ settings_do(c ui::Context, m Mob&, i int):
 	if i == 58 || i == 66: settings::choose(i); privacy::load_list(SERVERS[m.at],i); return
 	if (i == 63 || i == 64) && (!privacy::available(i) || privacy::REQUEST >= 0): return
 	if settings::toggle(i):
-		settings::flip(i); settings_save(c,m)
+		settings::flip(i)
+		if i == 0: a11y_save(c,m)
+		else: settings_save(c,m)
 		if i == 60 || i == 61: core::receipt_pref(SERVERS[m.at],if i == 60 { "read_receipts" } else { "channel_read_receipts" },if i == 60 { mob_look::LOOK.read_rcpt } else { mob_look::LOOK.chan_rcpt })
 		if i == 13: settings::tile_load(SERVERS[m.at]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { 0 })
 		return
@@ -3275,6 +3289,7 @@ settings_select(c ui::Context, m Mob&, i int, k int):
 	else if i == 17 && k == 0: pick_file(m,3)
 	else:
 		settings::apply(i,k)
+		if i == 1 || i == 2: a11y_save(c,m); settings::choose(-1); return
 		if i == 40: prefs::set(SERVERS[m.at],"global_notify_mode",if k == 2 { "muted" } else if k == 1 { "mentions" } else { "all" })
 		if i == 17: mob_look::LOOK.chat_bg.clear()
 		if i == 16: lang::load(langs::table(mob_look::LOOK.app_lang[..]))
@@ -3364,38 +3379,165 @@ setting_picker(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		else: label_at(c,m.f_r,ui::rect(dx+55.0,ry+13.0,dw-71.0,22.0),settings::label(i,k),t.bg_secondary,if i == 81 && k == 1 { t.danger } else if on { t.accent } else { t.text_primary })
 		if tapped(r): settings_select(c,m,i,k); break
 	pop_clip(c,ui::rect(x,y,w,h))
+toggle_mark(c ui::Context,bx f32,cy f32,on bool):
+	t := mob_look::theme(); bg u32 := t.bg_secondary
+	ui::fill_rect(c,ui::rect(bx,cy-7.0,31.0,14.0),7.0,mob_look::col_opaque(if on { mob_look::mix(bg,t.accent,0.44) } else { t.bg_tertiary }))
+	ui::fill_circle(c,ui::rect(bx+(if on { 14.0 } else { -3.0 }),cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted }))
+a11y_save(c ui::Context,m Mob&):
+	mob_look::HAS_ACTIVE = false; settings::WIDTH = 0.0; access::DUE = 0.0
+	if !access::save(dir()[..]): toast(m,"Could not save accessibility settings.")
+	settings_save(c,m)
+access_license(c ui::Context,m Mob&,frame ui::Rect):
+	t := mob_look::theme(); w := min(frame.w-48.0,517.0); h := frame.h*0.77; x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*0.5
+	bg u32 := t.bg_secondary; box := ui::rect(x,y,w,h)
+	ui::fill_rect(c,frame,0.0,ui::rgba(0,0,0,144)); ui::fill_rect(c,box,19.0,mob_look::col_opaque(bg))
+	fs := fscale(); lh := 17.0*fs
+	head := draw_wrap(c,m.f_hd,access::title(8),x+21.0,y+21.0,w-42.0,23.0*fs,bg,t.text_primary)
+	body := ui::rect(x+21.0,y+37.0+head,w-42.0,h-101.0-head)
+	settings_scroll(m,103,body,access::SCROLL,access::LIMIT)
+	push_clip(c,body)
+	end := draw_wrap(c,m.f_sm,access::LICENSE[..],body.x,body.y-access::SCROLL as f32,body.w,lh,bg,t.text_primary)
+	access::LIMIT = max(0,ceil(end-body.h) as int)
+	pop_clip(c,frame)
+	close := ui::rect(x+w-97.0,y+h-57.0,87.0,48.0)
+	label_at(c,m.f_tb,ui::rect(close.x,close.y+10.0,close.w,31.0),"OK",bg,t.accent,1)
+	if tapped(close) || (tapped(frame) && !inside(mpos(),box)): access::ABOUT = false; GLIDE = flow::Motion{}
+a11y_preview(c ui::Context,m Mob&,x f32,y f32,w f32,paint bool) f32:
+	t := mob_look::theme(); bg u32 := t.bg_secondary; lh := 17.0*lsp_mul()
+	link := "haven.example/help"; sample := "Messages will look like this. Links are easy to spot:"
+	if paint: label_at(c,m.mdf.b,ui::rect(x,y,w,lh),"Haven",bg,t.accent)
+	yy := y+lh
+	rows := draw_wrap(c,m.mdf.r,sample,x,yy,w,lh,bg,t.text_primary,paint)
+	ly := yy+rows
+	n := draw_wrap(c,m.mdf.r,link,x,ly,w,lh,bg,t.text_link,paint)
+	if paint && mob_look::LOOK.underline:
+		a ~= 0; top ~= ly
+		while a < link.len:
+			b := a+wrap_edge(m.mdf.r,link[a..],w); len := ui::text_width(m.mdf.r,link[a..b])
+			ui::fill_rect(c,ui::rect(x,top+lh-2.0,len,1.0),0.0,mob_look::col_opaque(t.text_link)); a = b; top += lh
+	lh+rows+n
+access_page(c ui::Context,m Mob&,frame ui::Rect):
+	t := mob_look::theme(); fs := fscale(); bg u32 := t.bg_secondary; ink := mob_look::col_opaque(t.text_secondary)
+	hold := TAP_OK; if access::ABOUT: TAP_OK = false
+	x := frame.x; y := frame.y; w := frame.w; h := frame.h; bar := max(58.0 as f32,32.0*fs+17.0); cy := y+bar*0.5
+	ui::fill_rect(c,frame,0.0,mob_look::col_opaque(t.bg_primary))
+	ui::stroke_line(c,x+21.0,cy,x+35.0,cy,2.0,ink)
+	for d [-7.0,7.0]: ui::stroke_line(c,x+21.0,cy,x+28.0,cy+d as f32,2.0,ink)
+	if tapped(ui::rect(x,y,54.0,bar)): back_action(m); return
+	label_at(c,m.f_hd,ui::rect(x+60.0,cy-12.0*fs,w-72.0,24.0*fs),"Accessibility",t.bg_primary,t.text_primary)
+	ui::fill_rect(c,ui::rect(x,y+bar,w,1.0),0.0,mob_look::col_opaque(t.border))
+	area := ui::rect(x,y+bar+1.0,w,h-bar-1.0); ax := x+30.0; aw := w-60.0; th := 20.0*fs; sh := 14.0*fs; ch := mob_look::tap(max(32.0 as f32,sh+15.0))
+	tops f32[11] ~= [0.0;11]; heights f32[11] ~= [0.0;11]; texts f32[10] ~= [0.0;10]; hints f32[10] ~= [0.0;10]
+	heads := ["PREVIEW","TEXT","DISPLAY","MOTION","MORE"]; starts := [0,1,5,8,9,11]
+	dy ~= 15.0 as f32
+	for j 5:
+		dy += 37.0+sh
+		for p starts[j]..starts[j+1]:
+			tops[p] = dy
+			if p == 0: heights[p] = 24.0+a11y_preview(c,m,ax,dy,aw,false)
+			else:
+				i := p-1; choice := i == 2 || i == 7; sw := i >= 3 && i <= 6
+				maxw := aw-(if sw { 48.0 } else { 0.0 })
+				texts[i] = draw_wrap(c,m.f_tb,access::title(i),ax,dy,maxw-(if i < 2 { 53.0*fs } else { 0.0 }),th,bg,t.text_primary,false)
+				if access::desc(i).len > 0: hints[i] = 4.0+draw_wrap(c,m.f_sm,access::desc(i),ax,dy,maxw,sh,bg,t.text_secondary,false)
+				size ~= 24.0+texts[i]+hints[i]
+				if choice:
+					used ~= 0.0 as f32; lines ~= 1
+					for k 3:
+						cw := min(aw,ui::text_width(m.f_sm,access::radio(i,k))+24.0)
+						if used+cw > aw && used > 0.0: used = 0.0; lines += 1
+						used += cw+8.0
+					size += 7.0+(ch+7.0)*lines as f32
+				if i < 2: size += 20.0
+				heights[p] = max(mob_look::tap(44.0),size)
+			dy += heights[p]
+		dy += 3.0
+	if access::SLIDER < 0: settings_scroll(m,102,area,m.ssc,max(0,ceil(dy+17.0-area.h) as int))
+	push_clip(c,area)
+	base := area.y-m.ssc as f32
+	for j 5:
+		first := starts[j]; last := starts[j+1]-1; yy := base+tops[first]; hh := tops[last]+heights[last]-tops[first]
+		label_at(c,m.f_xs,ui::rect(x+22.0,yy-sh-9.0,aw,sh),heads[j],t.bg_primary,t.text_muted)
+		card := ui::rect(x+15.0,yy,w-30.0,hh)
+		ui::fill_rect(c,card,15.0,mob_look::col_opaque(bg)); ui::stroke_rect(c,card,15.0,1.0,mob_look::col_opaque(t.border))
+	a11y_preview(c,m,ax,base+tops[0]+12.0,aw,true)
+	for i 10:
+		p := i+1; yy := base+tops[p]; hh := heights[p]; row := ui::rect(ax-7.0,yy,aw+14.0,hh)
+		if access::SLIDER != i && (yy+hh < area.y || yy > y+h): continue
+		sw := i >= 3 && i <= 6; maxw := aw-(if sw { 48.0 } else { 0.0 }); ty := yy+12.0
+		draw_wrap(c,m.f_tb,access::title(i),ax,ty,maxw-(if i < 2 { 53.0*fs } else { 0.0 }),th,bg,if i == 9 { t.danger } else { t.text_primary })
+		if hints[i] > 0.0: draw_wrap(c,m.f_sm,access::desc(i),ax,ty+texts[i]+4.0,maxw,sh,bg,t.text_secondary)
+		if i < 2:
+			sx := ax+15.0; span := aw-30.0; mid := yy+hh-23.0; track := ui::rect(ax,mid-21.0,aw,39.0); mp := mpos()
+			if TAP_OK && gfx::mouse_pressed(1) && inside(mp,track) && inside(mp,area):
+				access::SLIDER = i; GLIDE = flow::Motion{}; m.mdrag = 0
+			if access::SLIDER == i:
+				access::STEP = clamp(((mp.x-sx)*12.0/span+0.5) as int,0,12)
+				if !gfx::mouse_down(1):
+					access::SLIDER = -1
+					if TAP_OK: settings::apply(i+1,access::STEP); a11y_save(c,m)
+			v := if access::SLIDER == i { access::STEP } else { settings::selected(i+1) }; mark := sx+span*v as f32/12.0
+			label_at(c,m.f_tb,ui::rect(ax+aw-57.0*fs,ty,57.0*fs,th),str(80+10*v,"%")[..],bg,t.accent,2)
+			ui::fill_rect(c,ui::rect(sx,mid-1.0,span,2.0),1.0,mob_look::col_opaque(t.bg_tertiary))
+			ui::fill_rect(c,ui::rect(sx,mid-1.0,mark-sx,2.0),1.0,mob_look::col_opaque(t.accent))
+			ui::fill_circle(c,ui::rect(mark-7.0,mid-7.0,14.0,14.0),mob_look::col_opaque(t.accent))
+		else if i == 2 || i == 7:
+			xx ~= ax; by ~= ty+texts[i]+hints[i]+11.0
+			for k 3:
+				name := access::radio(i,k); cw := min(aw,ui::text_width(m.f_sm,name)+24.0)
+				if xx+cw > ax+aw && xx > ax: xx = ax; by += ch+7.0
+				r := ui::rect(xx,by,cw,ch); on := if i == 2 { access::index(mob_look::LOOK.line_sp) == k } else { access::MODE == k }
+				tint u32 := if on { mob_look::mix(t.bg_tertiary,t.accent,0.24) } else { t.bg_tertiary }
+				ui::fill_rect(c,r,ch*0.5,mob_look::col_opaque(tint))
+				if on: ui::stroke_rect(c,r,ch*0.5,1.0,mob_look::col_opaque(t.accent))
+				label_at(c,m.f_sm,ui::rect(xx,by+(ch-sh)*0.5,cw,sh),name,tint,t.text_primary,1)
+				if tapped(r):
+					if i == 2: mob_look::LOOK.line_sp = access::spacing(k)
+					else: access::MODE = k
+					a11y_save(c,m)
+				xx += cw+8.0
+		else if sw:
+			toggle_mark(c,ax+aw-41.0,yy+hh*0.5,access::option(i))
+			if tapped(row): access::set(i,!access::option(i)); a11y_save(c,m)
+		else if tapped(row):
+			if i == 8:
+				access::ABOUT = true; access::SCROLL = 0; access::LIMIT = 0; access::LICENSE.clear()
+				for name ["AtkinsonHyperlegible-OFL.txt","Archivo-OFL.txt"]:
+					data byte[>..] ~= []
+					if read_file(str(font_base(),"/",name)[..],data): access::LICENSE.append(data[..]); access::LICENSE.append("\n\n")
+			else: access::reset(); a11y_save(c,m); m.ssc = 0; GLIDE = flow::Motion{}
+	pop_clip(c,frame); TAP_OK = hold
+	if access::ABOUT: access_license(c,m,frame)
 settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 	t := mob_look::theme(); bg u32 := t.bg_secondary; y := area.y; x := area.x + 8.0; w := area.w - 16.0; h := area.h
 	sw := settings::toggle(i) || i == 53 || i == 73
 	multi := settings::multi(i); hint := settings::ROWS[i].lines.len
-	ty := if hint > 0 || multi { y + 8.0 } else { y + (h - 20.0) * 0.5 }
+	ty := if hint > 0 || multi { y + 8.0 } else { y + (h - 20.0*FS) * 0.5 }
 	avail := settings::available(i)
 	fg u32 := if !avail { t.text_muted } else if i == 62 || i == 63 || i == 81 { t.danger } else { t.text_primary }
 	lw ~= w
 	if sw:
 		on := if i == 73 { m.admin_mode } else if i == 53 { if ANDROID { appguard::ENABLED } else { mob_look::LOOK.app_lock } } else { settings::on(i) }
-		bx := x + w - 41.0; cy := y + h * 0.5
-		ui::fill_rect(c,ui::rect(bx,cy-7.0,31.0,14.0),7.0,mob_look::col_opaque(if on { mob_look::mix(bg,t.accent,0.44) } else { t.bg_tertiary }))
-		ui::fill_circle(c,ui::rect(bx+(if on { 14.0 } else { -3.0 }),cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted }))
+		toggle_mark(c,x+w-41.0,y+h*0.5,on)
 		lw -= 48.0
 	else if !multi && !settings::notice(i) && i != 34 && i != 81:
 		v := if !avail { str("Unavailable") } else if i == 44 { str(SERVERS[m.at].me[..]) } else if i == 45 { str(m.mystat[..]) } else { settings::summary(i) }
 		dot := i == 4 || i == 6; rw := min(w * 0.48,ui::text_width(m.f_sm,v[..]) + 4.0)
 		if dot: ui::fill_circle(c,ui::rect(x+w-rw-24.0,ty+1.0,18.0,18.0),mob_look::col_opaque(t.accent))
-		label_at(c,m.f_sm,ui::rect(x+w-rw,ty,w-(w-rw),20.0),v[..],bg,if !avail { t.text_muted } else if i == 4 || i == 16 || i == 11 { t.text_secondary } else { t.accent },2)
+		label_at(c,m.f_sm,ui::rect(x+w-rw,ty,w-(w-rw),20.0*FS),v[..],bg,if !avail { t.text_muted } else if i == 4 || i == 16 || i == 11 { t.text_secondary } else { t.accent },2)
 		lw -= rw + (if dot { 34.0 } else { 8.0 })
-	if !settings::notice(i): label_at(c,m.f_r,ui::rect(x,ty,lw,20.0),settings::ROWS[i].title[..],bg,fg)
+	if !settings::notice(i): label_at(c,m.f_r,ui::rect(x,ty,lw,20.0*FS),settings::ROWS[i].title[..],bg,fg)
 	for j hint:
 		yy := ty + (if settings::notice(i) { 0.0 } else { 19.0 }) + j as f32 * 14.0
-		label_at(c,m.f_sm,ui::rect(x,yy,w,14.0),settings::ROWS[i].lines[j][..],bg,t.text_muted)
+		label_at(c,m.f_sm,ui::rect(x,yy,w,14.0*FS),settings::ROWS[i].lines[j][..],bg,t.text_muted)
 	if multi:
-		n := settings::count(i); sel := settings::selected(i); bw := (w - (n-1) as f32 * 7.0) / n as f32; by := ty + 27.0 + hint as f32 * 14.0
+		n := settings::count(i); sel := settings::selected(i); bw := (w - (n-1) as f32 * 7.0) / n as f32; by := ty + 7.0 + (20.0+hint as f32*14.0)*FS
 		for k n:
-			r := ui::rect(x + k as f32 * (bw+7.0),by,bw,40.0); on := sel == k
+			r := ui::rect(x + k as f32 * (bw+7.0),by,bw,mob_look::tap(40.0)); on := sel == k
 			tint u32 := if on { mob_look::mix(t.bg_tertiary,t.accent,0.24) } else { t.bg_tertiary }
 			ui::fill_rect(c,r,10.0,mob_look::col_opaque(tint))
 			if on: ui::stroke_rect(c,r,10.0,1.0,mob_look::col_opaque(t.accent))
-			label_at(c,m.f_sm,ui::rect(r.x,r.y+10.0,r.w,20.0),settings::label(i,k),tint,if on { t.accent } else { t.text_secondary },1)
+			label_at(c,m.f_sm,ui::rect(r.x,r.y+(r.h-17.0*FS)*0.5,r.w,17.0*FS),settings::label(i,k),tint,if on { t.accent } else { t.text_secondary },1)
 			if tapped(r): settings_select(c,m,i,k)
 		if i == 15:
 			for k, j [23,3,7,29,4,50,17,19,24]: mob_icons::draw(c,k,x+(j as f32+0.5)*w/9.0,by+68.0,21.0,t.text_secondary)
@@ -3524,7 +3666,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	nav := if h >= 600.0 && w >= 720.0 && w > h { 240.0 as f32 } else { 0.0 as f32 }
 	area := ui::rect(x+nav,y+53.0,w-nav,max(1.0,h-53.0))
 	admin := actions::administrator(s)
-	settings::layout(area.w,m.f_sm,admin,m.admin_mode)
+	settings::layout(area.w,m.f_sm,admin,m.admin_mode,FS)
 	limit := max(0,(settings::HEIGHT-area.h) as int)
 	if settings::JUMP >= 0 && settings::JUMP < settings::NAV.len: settings::OFFSET = max(0,settings::NAV[settings::JUMP] as int - 8); settings::JUMP = -1
 	settings_scroll(m,89,area,settings::OFFSET,limit)
@@ -4328,6 +4470,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 0 || m.sh_p <= 0.01: return
 	t := mob_look::theme(); ep := ease_out(m.sh_p); on_acc u32 := mob_look::on_accent(t)
 	frame := ui::rect(x,y,w,h)
+	if kind == 15: access_page(c,m,frame); return
 	if kind == 17: focus_servers(c,m,frame); return
 	if kind == 49 || kind == 22: server_options(c,m,frame,kind == 49); return
 	if kind == 43: move_dialog(c,m,SERVERS[active],transfer::P,frame,wx,wy); return
@@ -4535,41 +4678,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		yy += 46.0
 		if hbtn(c, m, ui::rect(px, yy, pw, 42.0), "Update Password", t.accent, on_acc, 10.0, true) && m.pcul > 0 && m.pnwl > 0:
 			cur := str(bstr(m.pcur[..], m.pcul)); next := str(bstr(m.pnew[..], m.pnwl)); core::repass(SERVERS[active], cur[..], next[..]); m.pcul = 0; m.pnwl = 0; toast(m, "Updating password…")
-		pop_clip(c, ui::rect(x, y, w, h))
-	else if kind == 15:
-		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Accessibility", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 28.0
-		top_l := yy; bot_l := sy + sh - 12.0; lh := max(bot_l - top_l, 80.0); maxsc := max(0, (490.0 - lh) as int)
-		area := ui::rect(px, top_l, pw, lh); drag_scroll(m, 5, area, m.ssc, maxsc)
-		push_clip(c, area); yy = top_l - m.ssc as f32
-		ui::fill_rect(c, ui::rect(px, yy, pw, 54.0), mob_look::rad(10.0), mob_look::col_opaque(t.bg_primary))
-		ui::stroke_rect(c, ui::rect(px, yy, pw, 54.0), mob_look::rad(10.0), 1.0, mob_look::col_opaque(t.border))
-		draw_avatar(c, m, px + 10.0, yy + 10.0, 32.0, 1, "Haven", "")
-		ui::draw_text(c, ui::rect(px + 50.0, yy + 7.0, pw - 60.0, 18.0), "Haven Preview · Today at 3:25 PM", m.f_sb, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.accent))
-		ui::draw_text(c, ui::rect(px + 50.0, yy + 27.0, pw - 60.0, 20.0), "Readable text with crisp spacing.", m.f_r, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.text_primary))
-		yy += 62.0
-		ui::fill_rect(c, ui::rect(px, yy, pw, 40.0), 9.0, mob_look::col_opaque(t.bg_card))
-		ui::draw_text(c, ui::rect(px + 12.0, yy + 11.0, 140.0, 18.0), str("App Scale: ", (mob_look::LOOK.ui_scale * 100.0 + 0.5) as int, "%")[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-		if hbtn(c, m, ui::rect(px + pw - 86.0, yy + 5.0, 38.0, 30.0), "-", t.bg_tertiary, t.text_primary, 7.0, true): mob_look::LOOK.ui_scale = max(0.8, mob_look::LOOK.ui_scale - 0.1); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		if hbtn(c, m, ui::rect(px + pw - 42.0, yy + 5.0, 38.0, 30.0), "+", t.bg_tertiary, t.text_primary, 7.0, true): mob_look::LOOK.ui_scale = min(1.4, mob_look::LOOK.ui_scale + 0.1); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		yy += 46.0
-		ui::fill_rect(c, ui::rect(px, yy, pw, 40.0), 9.0, mob_look::col_opaque(t.bg_card))
-		ui::draw_text(c, ui::rect(px + 12.0, yy + 11.0, 150.0, 18.0), str("Message Size: ", (mob_look::LOOK.msg_scale * 100.0 + 0.5) as int, "%")[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-		if hbtn(c, m, ui::rect(px + pw - 86.0, yy + 5.0, 38.0, 30.0), "-", t.bg_tertiary, t.text_primary, 7.0, true): mob_look::LOOK.msg_scale = max(0.8, mob_look::LOOK.msg_scale - 0.1); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		if hbtn(c, m, ui::rect(px + pw - 42.0, yy + 5.0, 38.0, 30.0), "+", t.bg_tertiary, t.text_primary, 7.0, true): mob_look::LOOK.msg_scale = min(1.6, mob_look::LOOK.msg_scale + 0.1); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		yy += 46.0; sw := (pw - 12.0) / 3.0; lsv := [1.18 as f32, 1.32 as f32, 1.55 as f32]; lsl := ["Normal", "Relaxed", "Loose"]
-		for li 3:
-			on := abs(mob_look::LOOK.line_sp - lsv[li]) < 0.08
-			if hbtn(c, m, ui::rect(px + li as f32 * (sw + 6.0), yy, sw, 32.0), lsl[li], if on { t.accent } else { t.bg_tertiary }, if on { on_acc } else { t.text_primary }, 8.0, on): mob_look::LOOK.line_sp = lsv[li]; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		yy += 40.0
-		if switch_row(c, m, ui::rect(px, yy, pw, 42.0), "Readable Font", "Atkinson Hyperlegible", mob_look::LOOK.readable): mob_look::LOOK.readable = !mob_look::LOOK.readable; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		yy += 46.0
-		if switch_row(c, m, ui::rect(px, yy, pw, 42.0), "High Contrast", "Stronger borders & text", mob_look::LOOK.contrast): mob_look::LOOK.contrast = !mob_look::LOOK.contrast; mob_look::HAS_ACTIVE = false; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }; mob_look::apply_ui(c)
-		yy += 46.0
-		if switch_row(c, m, ui::rect(px, yy, pw, 42.0), "Underline Links", "Always underline URLs", mob_look::LOOK.underline): mob_look::LOOK.underline = !mob_look::LOOK.underline; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		yy += 46.0
-		if switch_row(c, m, ui::rect(px, yy, pw, 42.0), "Large Touch Targets", "48dp+ minimum hit targets", mob_look::LOOK.large): mob_look::LOOK.large = !mob_look::LOOK.large; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		yy += 46.0
-		if switch_row(c, m, ui::rect(px, yy, pw, 42.0), "Reduce Motion", "Disable animations & effects", mob_look::LOOK.reduce_motion): mob_look::LOOK.reduce_motion = !mob_look::LOOK.reduce_motion; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
 		pop_clip(c, ui::rect(x, y, w, h))
 	else if kind == 16:
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Network & Diagnostics", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
@@ -4782,7 +4890,7 @@ restore_account(c ui::Context,m Mob&):
 	if m.mode != 2 || m.restored || m.at < 0 || m.at >= SERVERS.len: return
 	active := m.at
 	if SERVERS[active].uid > 0 && SERVERS[active].chans.len > 0 && envs("HN_DEMO")[..] != "1":
-		m.restored = true; m.admin_mode = prefs::get(SERVERS[active], "mob.admin", "0")[..] == "1"; mob_look::load_pref(SERVERS[active]); actions::account(SERVERS[active]); settings::tile_load(SERVERS[active]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { m.tab }); mob_xlat::reset(SERVERS[active]); mob_look::apply_ui(c)
+		m.restored = true; m.admin_mode = prefs::get(SERVERS[active], "mob.admin", "0")[..] == "1"; mob_look::load_pref(SERVERS[active]); access::load(dir()[..]); access::DUE = 0.0; actions::account(SERVERS[active]); settings::tile_load(SERVERS[active]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { m.tab }); mob_xlat::reset(SERVERS[active]); mob_look::apply_ui(c)
 		if mob_look::LOOK.app_lang.len > 0: lang::load(langs::table(mob_look::LOOK.app_lang[..]))
 		lc := prefs::get(SERVERS[active], "last_channel", "")
 		if lc.len > 0 && core::find_chan(SERVERS[active], lc[..]) >= 0 && lc[..] != SERVERS[active].cur[..]: core::enter(SERVERS[active], lc[..])
@@ -4938,6 +5046,7 @@ main():
 	ANDROID = gfx::platform()[..] == "Android"
 	if ANDROID || gfx::platform()[..] == "iOS": core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/9.5.0\r\n")
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
+	access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
 	sheet::load(m.sh, defs::text()[..])
 	em ~= if ARG_EMOJI.len > 0 { str(ARG_EMOJI[..]) } else { envs("HN_EMOJI") }
@@ -4974,11 +5083,13 @@ main():
 		step_anim(m.dleft_p, m.dleft, dt); step_anim(m.dright_p, m.dright, dt); step_anim(m.sh_p, m.shkind != 0, dt)
 		if m.shkind == 0 && m.sh_p <= 0.01: m.sh_vis = 0
 		if m.sw_anim > 0.0: m.sw_anim = max(0.0, m.sw_anim - dt * 0.0045)
-		if mob_look::step_rgb(dt): mob_look::apply_ui(c)
 		mob_utils::tick(m.ut, dt, dir()[..], IS_MOB)
 		if m.ut.toast_msg.len > 0: msg := copy(m.ut.toast_msg); toast(m, msg[..]); m.ut.toast_msg.clear()
 		if m.ut.send_buf.len > 0 && SERVERS.len > 0 && m.at < SERVERS.len: core::say(SERVERS[m.at], m.ut.send_buf[..], m.reply); m.reply = 0; m.ut.send_buf.clear()
 		if m.ut.upload_path.len > 0 && SERVERS.len > 0 && m.at < SERVERS.len: attach(m, m.ut.upload_path[..]); m.ut.upload_path.clear()
+		if now >= access::DUE:
+			access::DUE = now+0.7; FS = readscale()
+			if ANDROID: access::SYS = envs("HN_REDUCED")[..] == "1"; access::update()
 		if m.last_sc != scale(m) || m.last_fs != fscale() || m.last_rd != mob_look::LOOK.readable || m.last_ms != mob_look::LOOK.msg_scale || m.last_ip[..] != mob_look::LOOK.icon_pack[..]: build_fonts(m, c)
 		foc := gfx::focused()
 		locked := m.ex.locked; protected := appguard::ENABLED
@@ -5048,17 +5159,18 @@ main():
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
 		if attention || arrived || rev != seen_rev: awake = now + (if media && !attention { 0.027 } else { 0.35 })
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
-		animate := foc && !m.ex.locked && (m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || mob_look::active_fx().len > 0 || mob_look::LOOK.theme[..] == "rgb" || (live && SERVERS[m.at].typers.len > 0))
+		animate := foc && !m.ex.locked && (m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
 		if live && SERVERS[m.at].token.len > 0 && now >= NEXTSAVE: NEXTSAVE = now+2.0; save_srv(m)
 		if ANDROID && (!foc || !surface()): sleep_ms(if media { 7 } else { 31 }); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
 		movie := !m.ex.locked && play_pics(m, last_frame, now)
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || now <= awake,media,!foc):
 			sleep_ms(if media { 7 } else if foc { 17 } else { 70 }); continue
-		drawn = now; last_frame = m.fno
+		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
+		drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false
 		sc := scale(m); CUR_SC = sc; sa := gfx::safe_area()
 		kb_s := envs("HN_KB"); kb_v, kb_ok := parse_flt(kb_s[..])
-		kb := if kb_ok && kb_v > 0.0 { (kb_v as f32) / mob_look::LOOK.ui_scale } else { 0.0 }
+		kb := if kb_ok && kb_v > 0.0 { kb_v as f32 } else { 0.0 }
 		sx := sa.x as f32 / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := max(120.0, sa.w as f32 / sc - kb)
 		bg := mob_look::theme().bg_primary
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()

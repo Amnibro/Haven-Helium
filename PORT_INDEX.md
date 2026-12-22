@@ -23,8 +23,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 
 | File | Original blob | Status | Comparison evidence and remaining work |
 | --- | --- | --- | --- |
-| `A11y.kt` | `9547a7af8c38` | Open | — |
-| `AccessibilityActivity.kt` | `053475ab04b8` | Open | — |
+| `A11y.kt` | `9547a7af8c38` | Partial | `mob_access`, `mob_look`, `t_access` · device settings, scale rules, line spacing, link display, reduced motion, contrast and text raster budget. Large sizes outside the checked screens still need review. |
+| `AccessibilityActivity.kt` | `053475ab04b8` | Partial | `access_page` · full-height page, preview, sizing sliders, radio choices, font licenses and reset. Compared API 35 at default and tested max text size, saved choices, readable font and reset. |
 | `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_lock` · credential-gated enrollment and removal, app-wide timeout, picker grace and private Recent Apps. Checked API 35 including direct overview. Older Android needs checks. |
 | `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |
 | `AvatarShaper.kt` | `3848e0f7325a` | Open | — |
