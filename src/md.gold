@@ -5,6 +5,7 @@ use std, ui, text.utf
 
 ```he
 use core
+use mob_links
 B := 1
 I := 2
 C := 4
@@ -17,6 +18,8 @@ K := 256
 P := 512
 E := 1024
 U := 2048
+SHORT := 4096
+MASK := 8192
 names byte[>..] ~= []
 LH := 21.0
 PH := 228.0
@@ -50,10 +53,17 @@ put(f Fonts&, t const byte[:], a int, b int, st int, la int, lb int, l Lay&, out
 			j ~= i
 			while j < b && t[j] == ' ': j += 1
 			k ~= j
-			while k < b && t[k] != ' ': k += 1
+			while k < b && t[k] != ' ':
+				k += 1
+				if k-j >= 37 && (k-j)%37 == 0 && k < b && t[k] & 192 != 128 && ui::text_width(ft,t[s0..k]) > l.w: break
 			ww := ui::text_width(ft, t[s0..k])
 			if ww > l.w && l.x == 0.0 && e == s0:
-				while k > j + 1 && (ui::text_width(ft, t[s0..k]) > l.w || (k < t.len && ((t[k] as int) & 192) == 128)): k -= 1
+				last ~= s0; u ~= s0
+				while u < k:
+					v := text::grapheme_end(t[..b],u)
+					if v <= u || u > s0 && ui::text_width(ft,t[s0..v]) > l.w: break
+					last = v; u = v
+				k = max(s0+1,last)
 				e = k; i = k; break
 			if l.x + ww > l.w: break
 			e = k; i = k
@@ -69,7 +79,7 @@ mark(t const byte[:], i int, b int) int:
 	if c == '*' || c == '_': return 10000 + I
 	if c == '`': return 10000 + C
 	0
-line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&):
+line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&, labels byte[>..]&):
 	i ~= a; s0 ~= a; st ~= base
 	while i < b:
 		c := t[i]; m := if (st & C) != 0 && c != '`' { 0 } else { mark(t, i, b) }; n := m / 10000; bit := m % 10000; edge := i == a || !word(t[i - 1]); plain := (st & C) == 0
@@ -78,12 +88,20 @@ line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&):
 		if n > 0: i += n; continue
 		if plain && (starts(t[i..b], "http://") || starts(t[i..b], "https://")):
 			j ~= i
-			while j < b && t[j] != ' ': j += 1
-			put(f, t, s0, i, st, 0, 0, l, out); put(f, t, i, j, st | L, i, j, l, out); i = j; s0 = i; continue
-		p := if plain && starts(t[i..b], "[file:") { find(t[i..b], "](") } else { -1 }; q := if p < 0 { -1 } else { find(t[i + p..b], ")") }
-		if q > 0:
-			u := i + p + 2; bar := find(t[u..i + p + q], "|")
-			put(f, t, s0, i, st, 0, 0, l, out); put(f, t, i + (if bar < 0 { 1 } else { 6 }), i + p, st | L, u, if bar < 0 { i + p + q } else { u + bar }, l, out); i = i + p + q + 1; s0 = i; continue
+			while j < b && t[j] > 32 && t[j] != '<' && t[j] != '>' && t[j] != '(' && t[j] != ')' && t[j] != '[' && t[j] != ']': j += 1
+			put(f,t,s0,i,st,0,0,l,out)
+			name := links::short_label(t[i..j]); start := labels.len; labels.append(name[..])
+			put(f,labels[..],start,labels.len,st | L | SHORT,i,j,l,out); i = j; s0 = i; continue
+		if plain && c == '[':
+			p ~= i+1
+			while p < b && t[p] != ']' && t[p] != '[': p += 1
+			if p > i+1 && p+2 < b && t[p] == ']' && t[p+1] == '(':
+				u := p+2; off := find(t[u..b],")")
+				if off > 0:
+					file := starts(t[i..p],"[file:"); bar := if file { find(t[u..u+off],"|") } else { -1 }
+					put(f,t,s0,i,st,0,0,l,out)
+					put(f,t,i+(if bar < 0 { 1 } else { 6 }),p,st | L | (if file { 0 } else { MASK }),u,u+(if bar < 0 { off } else { bar }),l,out)
+					i = u+off+1; s0 = i; continue
 		if plain && c == '@' && edge && i + 1 < b && word(t[i + 1]):
 			j ~= i + 1
 			while j < b && word(t[j]): j += 1
@@ -100,8 +118,8 @@ line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&):
 			frag(out, l, i, i + g, st | E, 0, 0); l.x += EW; i += g; s0 = i; continue
 		i += 1
 	put(f, t, s0, b, st, 0, 0, l, out)
-layout(f Fonts&, t const byte[:], w f32, out int[>..]&) f32:
-	out.clear(); l ~= Lay{w: w}; i ~= 0; code ~= false
+layout(f Fonts&, t const byte[:], w f32, out int[>..]&, labels byte[>..]&) f32:
+	labels.clear(); out.clear(); l ~= Lay{w: w}; i ~= 0; code ~= false
 	while i < t.len:
 		e ~= i
 		while e < t.len && t[e] != '\n': e += 1
@@ -111,10 +129,10 @@ layout(f Fonts&, t const byte[:], w f32, out int[>..]&) f32:
 		if kind == 1: put(f, t, i + 3, e - 3, K, 0, 0, l, out)
 		if kind == 2: put(f, t, i, e, K, 0, 0, l, out)
 		if kind == 3: frag(out, l, i, e, P, i, e); l.y += PH - LH
-		if kind == 4: line(f, t, i + 2, e, Q, l, out)
+		if kind == 4: line(f, t, i + 2, e, Q, l, out, labels)
 		if kind == 7: put(f, t, i + 9, e, L, i, e, l, out)
 		if kind == 5: put(f, t, i + find(s, "\"name\":\"") + 8, qend(t, i + find(s, "\"name\":\"") + 8, e), L, i, e, l, out)
-		if kind == 0: line(f, t, i + h, e, if h > 0 { B } else { 0 }, l, out)
+		if kind == 0: line(f, t, i + h, e, if h > 0 { B } else { 0 }, l, out, labels)
 		l.x = 0.0; l.y += LH; i = e + 1
 	max(l.y, LH)
 ```

@@ -1,0 +1,113 @@
+namespace identity
+use core
+use mob_links
+use json
+use net.sio
+struct Field { buf byte[>..] = [], n int = 0 }
+FIELDS Field[>..] ~= []
+UID ~= 0
+BASE byte[>..] ~= []
+MODE ~= -1
+FOCUS ~= -1
+SCROLL ~= 0
+WAIT ~= -1
+SENT ~= 0.0
+VALUES byte[>..] ~= []
+SITES links::Item[>..] ~= []
+SUPPORT ~= false
+BIO byte[>..] ~= []
+NAME byte[>..] ~= []
+ERROR byte[>..] ~= []
+STATUS := ["online","away","dnd","invisible"]
+LABELS := ["Online","Away","Do Not Disturb","Invisible"]
+same(s core::Srv&) bool: UID == s.uid && BASE[..] == s.base[..] && UID > 0
+reset():
+	UID = 0; MODE = -1; BASE.clear(); FIELDS.clear(); FOCUS = -1; WAIT = -1; SCROLL = 0; VALUES.clear(); ERROR.clear(); BIO.clear(); NAME.clear(); SUPPORT = false; SITES.clear()
+load(s core::Srv&):
+	reset()
+	if s.uid <= 0: return
+	UID = s.uid; BASE = copy(s.base)
+	d json::Doc ~= json::Doc{}; n,e := json::parse(s.info[..],d)
+	NAME = core::first(core::gs(d,n,"displayName"),copy(s.me),str(""))
+	if n < 0: return
+	BIO = core::gs(d,n,"bio")
+	k := json::member(d,n,"profileLinks"); SUPPORT = k >= 0
+	SITES = links::read(d,k)
+status_label(raw const byte[:]) const byte[:]:
+	for j STATUS.len: if raw == STATUS[j]: return LABELS[j]
+	LABELS[0]
+summary(i int) byte[>..]:
+	if i == 44: return copy(NAME)
+	if i == 46: return if BIO.len == 0 { str("Not set") } else { copy(BIO) }
+	if i == 51 && SITES.len > 0: return str(SITES.len,if SITES.len == 1 { " link" } else { " links" })
+	str("Not set")
+field(val const byte[:], len int):
+	f ~= Field{}; f.n = links::limit(val,len); f.buf = str(val[..f.n]); f.buf.resize(len*4+1,0)
+	FIELDS.push(f)
+add(label const byte[:], url const byte[:]):
+	if MODE != 51 || FIELDS.len >= 10: return
+	field(label,32); field(url,300)
+move(i int, dir int):
+	if MODE != 51 || i < 0 || i*2+1 >= FIELDS.len || WAIT >= 0: return
+	FOCUS = -1
+	if dir == 0: remove_at(FIELDS,2*i+1); remove_at(FIELDS,2*i); return
+	j := i+dir
+	if j < 0 || j*2+1 >= FIELDS.len: return
+	for n 2:
+		a := 2*i+n; b := 2*j+n
+		tmp ~= Field{buf:copy(FIELDS[a].buf),n:FIELDS[a].n}
+		FIELDS[a] = Field{buf:copy(FIELDS[b].buf),n:FIELDS[b].n}
+		FIELDS[b] = tmp
+begin(s core::Srv&, i int):
+	load(s)
+	if !same(s): return
+	MODE = i
+	if i == 44: field(NAME[..],64)
+	if i == 46: field(BIO[..],190)
+	if i == 51:
+		for j SITES.len: add(SITES[j].label[..],SITES[j].url[..])
+		if SITES.len == 0: add("","")
+		VALUES = links::data(SITES[..])
+value(i int) const byte[:]:
+	if i < 0 || i >= FIELDS.len: return ""
+	trim(FIELDS[i].buf[..FIELDS[i].n])
+payload() byte[>..]:
+	if MODE == 44 || MODE == 46:
+		v := value(0); cap := links::limit(v,if MODE == 44 { 64 } else { 190 })
+		if MODE == 44 && cap == 0: return str("")
+		return str(v[..cap])
+	rows links::Item[>..] ~= []
+	for i FIELDS.len/2:
+		l := value(i*2); u := value(i*2+1)
+		if l.len == 0 && u.len == 0: continue
+		site := links::item(l,u)
+		if site.url.len == 0: return str("")
+		rows.push(site)
+	links::data(rows[..])
+send(s core::Srv&, data const byte[:], ev const byte[:], ack const byte[:]) bool:
+	if !same(s) || s.st != core::S_LIVE || s.ss.len == 0: ERROR = str("Reconnect to save changes."); return false
+	if WAIT >= 0: return false
+	s.want = str(ack); WAIT = s.gotn; SENT = clock(); net::sio_emit(s.ss[0],ev,data); true
+save(s core::Srv&) bool:
+	if WAIT >= 0 || !same(s): return false
+	ERROR.clear()
+	v := payload()
+	if MODE == 44:
+		if v.len == 0: ERROR = str("Enter a display name."); return false
+		if v[..] == NAME[..]: return true
+		send(s,str("{\"username\":",core::jq(v[..]),"}")[..],"rename-user","renamed")
+	if MODE == 46:
+		if v[..] == BIO[..]: return true
+		send(s,str("{\"bio\":",core::jq(v[..]),"}")[..],"set-bio","bio-updated")
+	if MODE == 51:
+		if !SUPPORT: ERROR = str("Profile links are unavailable on this server."); return false
+		if v.len == 0: ERROR = str("Each link needs a label and an https:// address"); return false
+		if v[..] == VALUES[..]: return true
+		send(s,str("{\"links\":",v,"}")[..],"set-profile-links","profile-links-updated")
+	false
+pump(s core::Srv&) int:
+	if !same(s): load(s); return -1
+	if WAIT < 0: return 0
+	if s.gotn != WAIT: s.want.clear(); load(s); return 1
+	if s.st != core::S_LIVE || s.ss.len == 0 || clock()-SENT >= 7.0: s.want.clear(); WAIT = -1; ERROR = str("Could not save changes. Try again.")
+	0

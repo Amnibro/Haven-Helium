@@ -1,0 +1,41 @@
+into t_identity.he
+lang he
+use std
+```he
+use core
+use mob_identity
+use mob_profile
+check(ok bool, msg const byte[:]):
+	if !ok: print("FAIL ",msg); exit(1)
+	print("PASS ",msg)
+main():
+	s ~= core::Srv{base:str("https://a.test"),me:str("test"),uid:17}
+	s.info = str("{\"username\":\"test\",\"displayName\":\"T\",\"bio\":\"old\",\"profileTheme\":null,\"id\":17,\"profileLinks\":[{\"url\":\"https://a.test\",\"label\":\"Site\"},{\"url\":\"https://b.test\",\"label\":\"Blog\"}]}")
+	md json::Doc ~= json::Doc{}; m,err := json::parse("[{\"avatar_shape\":\"hex\"},{\"avatarShape\":\"diamond\"}]",md)
+	check(core::msg_of(md,json::element(md,m,0),17).shape[..] == "hex" && core::msg_of(md,json::element(md,m,1),17).shape[..] == "diamond","offline avatar shapes in both message formats")
+	identity::begin(s,51)
+	check(identity::summary(51)[..] == "2 links" && identity::save(s),"unchanged links close offline")
+	identity::move(1,-1)
+	check(identity::value(0) == "Blog" && identity::value(2) == "Site","move first and last together")
+	identity::move(0,1); identity::move(0,0); identity::add("",""); identity::add("X","http://x.test")
+	check(!identity::save(s) && identity::ERROR.len > 0 && identity::WAIT < 0 && identity::value(0) == "Blog","reject invalid input and retain editor")
+	identity::move(2,0)
+	check(identity::payload()[..] == "[{\"label\":\"Blog\",\"url\":\"https://b.test\"}]" && !identity::save(s),"skip blank row, no offline success")
+	for i 7: identity::add("Label","https://next.test")
+	check(identity::FIELDS.len == 10,"editor caps five pairs")
+	s.want = str("profile-links-updated"); identity::WAIT = s.gotn
+	core::on_event(s,"profile-links-updated","[{\"links\":[{\"label\":\"Saved\",\"url\":\"https://a.test/u\"}]}]")
+	check(identity::pump(s) == 1 && identity::SITES.len == 1 && identity::SITES[0].label[..] == "Saved","store server result")
+	core::on_event(s,"profile-theme-updated","[{\"theme\":{\"top\":\"#00aacc\",\"bottom\":\"#334455\"}}]")
+	check(find(s.info[..],"#00aacc") > 0,"apply theme")
+	core::on_event(s,"profile-theme-updated","[{\"theme\":null}]")
+	for i 47: core::on_event(s,"bio-updated","[{\"bio\":\"new\"}]")
+	identity::begin(s,46)
+	check(identity::value(0) == "new" && s.info.len < 300 && find(s.info[..],"#00aacc") < 0 && find(s.info[..],"old") < 0 && identity::SITES.len == 1,"patch preserves unrelated fields without unbounded stale copies")
+	core::on_event(s,"renamed","[{\"user\":{\"displayName\":\"Label\",\"username\":\"handle\"}}]")
+	identity::begin(s,44); check(identity::value(0) == "Label","prefill display name")
+	identity::WAIT = s.gotn; s.base = str("https://b.test"); s.info = str("{}")
+	check(identity::pump(s) == -1 && identity::FIELDS.len == 0 && !identity::SUPPORT && identity::SITES.len == 0,"switch clears links, edits and outstanding results")
+	v := card::decode("{\"id\":11,\"profileLinks\":[{\"label\":\"info\",\"url\":\"https://hello.test/\"},{\"label\":\"bad\",\"url\":\"data:bad\"}]}",11)
+	check(v.sites.len == 1 && v.sites[0].label[..] == "info","public profile drops malformed links")
+```

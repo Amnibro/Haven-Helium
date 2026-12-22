@@ -1,0 +1,140 @@
+into mob_links.he
+lang he
+namespace links
+use std, text.utf
+```he
+use json
+struct Item { label byte[>..] = [], url byte[>..] = [], host byte[>..] = [] }
+struct Parts { host byte[>..] = [], web bool = false, secure bool = false, user bool = false, port int = -1, start int = 0, end int = 0, invalid bool = false }
+struct Finding { host byte[>..] = [], reasons byte[>..][>..] = [], verdict int = 0 }
+space(cp int) bool: cp == 32 || cp >= 9 && cp <= 13 || cp >= 28 && cp <= 31 || cp == 160 || cp == 0x1680 || cp >= 0x2000 && cp <= 0x200a || cp == 0x2028 || cp == 0x2029 || cp == 0x202f || cp == 0x205f || cp == 0x3000
+bidi(cp int) bool: cp >= 0x202a && cp <= 0x202e || cp >= 0x2066 && cp <= 0x2069
+limit(raw const byte[:], units int) int:
+	i ~= 0; left ~= units
+	while i < raw.len && left > 0:
+		cp,n := text::utf8_next(raw,i)
+		if n <= 0: break
+		left -= if cp > 65535 { 2 } else { 1 }
+		if left < 0: break
+		i += n
+	i
+clean(raw const byte[:], address bool) byte[>..]:
+	i ~= 0; a ~= -1; b ~= 0; gap ~= false
+	while i < raw.len:
+		cp,n := text::utf8_next(raw,i)
+		if n <= 0: return str("")
+		if space(cp):
+			if a >= 0 && (address || cp < 32): gap = true
+		else:
+			if gap || cp < 32 || cp >= 127 && cp <= 159 || bidi(cp) || address && (cp == 0xfeff || cp == 92): return str("")
+			if a < 0: a = i
+			b = i+n
+		i += n
+	if a < 0 || limit(raw[a..b],if address { 300 } else { 32 }) < b-a: return str("")
+	str(raw[a..b])
+parts(raw const byte[:]) Parts:
+	p ~= Parts{}; i := find(raw,"://")
+	p.secure = i == 5 && lower(raw[..5])[..] == "https"; p.web = p.secure || i == 4 && lower(raw[..4])[..] == "http"
+	a ~= if i > 0 { i+3 } else { 0 }; b ~= a
+	while b < raw.len && raw[b] != '/' && raw[b] != '?' && raw[b] != '#' && raw[b] != '\\':
+		if raw[b] == '@': a = b+1; p.user = true
+		b += 1
+	p.start = a; p.end = b
+	if a >= b: p.invalid = true; return p
+	c ~= b; e ~= b
+	if raw[a] == '[':
+		close := find(raw[a..b],"]")
+		if close <= 1: p.invalid = true; return p
+		e = a+close; c = e+1; a += 1
+	else:
+		c = a
+		while c < b && raw[c] != ':': c += 1
+		e = c
+		while e > a && raw[e-1] == '.': e -= 1
+	if c < b:
+		n,ok := parse_int(raw[c+1..b])
+		if !ok || raw[c] != ':' || !isdigit(raw[c+1..b]) || n < 0 || n > 65535: p.invalid = true
+		else: p.port = n
+	p.host = lower(raw[a..e])
+	if p.host.len == 0: p.invalid = true
+	for i raw.len: if raw[i] <= 32 || raw[i] == 127 || raw[i] == '\\': p.invalid = true; break
+	p
+item(label const byte[:], url const byte[:]) Item:
+	l := clean(label,false); u := clean(url,true)
+	if l.len == 0 || u.len == 0: return Item{}
+	p := parts(u[..])
+	if !p.secure || p.user || p.invalid: return Item{}
+	Item{l,u,str(u[p.start..p.end])}
+read(d json::Doc&, n int) Item[>..]:
+	out Item[>..] ~= []
+	if n < 0 || json::kind(d,n) != json::K_ARR: return out
+	k ~= d.nodes[n].first; count ~= 0
+	while k >= 0 && count < 5:
+		l,ok := json::as_string(d,json::member(d,k,"label")); u,valid := json::as_string(d,json::member(d,k,"url"))
+		if ok && valid:
+			r := item(l[..],u[..])
+			if r.url.len > 0: out.push(r)
+		k = d.nodes[k].next; count += 1
+	out
+data(rows const Item[:]) byte[>..]:
+	out ~= str("[")
+	for i rows.len:
+		if i > 0: out.push(',')
+		out.append("{\"label\":"); json::format_string(out,rows[i].label[..]); out.append(",\"url\":"); json::format_string(out,rows[i].url[..]); out.push('}')
+	out.push(']'); out
+short_label(url const byte[:]) byte[>..]:
+	p := parts(url)
+	if !p.web || p.invalid: return str(url)
+	e ~= p.end
+	while e < url.len && url[e] != '?' && url[e] != '#': e += 1
+	path := if e > p.end && url[e-1] == '/' { e-1 } else { e }
+	host := lower(url[p.start..p.end])
+	a := if starts_with(host[..],"www.") { 4 } else { 0 }
+	b := if p.secure && ends_with(host[..],":443") { host.len-4 } else if !p.secure && ends_with(host[..],":80") { host.len-3 } else { host.len }
+	label := str(host[a..b],url[p.end..path])
+	if limit(label[..],50) < label.len: return str(label[..limit(label[..],49)],"…")
+	if e+1 < url.len && (url.len > e+2 || url[e+1] != '#'): return str(label[..],"…")
+	label
+domain(h const byte[:]) const byte[:]:
+	n ~= 0; i ~= h.len
+	while i > 0:
+		i -= 1
+		if h[i] == '.': n += 1
+		if n == 2: return h[i+1..h.len]
+	h
+shown(label const byte[:], host const byte[:]) byte[>..]:
+	i ~= 0
+	while i < label.len:
+		if !isalnum(label[i]): i += 1; continue
+		a := i; dots ~= 0; e ~= i
+		while i < label.len:
+			if isalnum(label[i]): e = i+1
+			else if label[i] == '.' && i == e && i+1 < label.len && isalnum(label[i+1]): dots += 1
+			else if label[i] != '-': break
+			i += 1
+		if dots > 0:
+			txt := lower(label[a..e])
+			if domain(txt[..]) != domain(host): return txt
+			break
+	str("")
+ip4(h const byte[:]) bool:
+	dots ~= 0; digits ~= 0
+	for i h.len:
+		if h[i] == '.' && digits > 0: dots += 1; digits = 0
+		else if isdigit(h[i]) && digits < 3: digits += 1
+		else: return false
+	dots == 3 && digits > 0
+assess(url const byte[:], label const byte[:], dm bool, trusted const byte[>..][:]) Finding:
+	p := parts(url); f ~= Finding{host:copy(p.host)}
+	different := shown(label,p.host[..])
+	if different.len > 0: f.reasons.push(str("The text says ",different," but the link goes to ",p.host,"."))
+	if !p.web || p.invalid: f.reasons.push(str("This address has an unusual format."))
+	if p.user: f.reasons.push(str("The real site follows the @ sign."))
+	if starts_with(p.host[..],"xn--") || find(p.host[..],".xn--") >= 0: f.reasons.push(str("Punycode can disguise a site name."))
+	if ip4(p.host[..]): f.reasons.push(str("The link goes to an IP address."))
+	if p.port != -1 && p.port != 80 && p.port != 443: f.reasons.push(str("Unusual port ",p.port,"."))
+	if f.reasons.len > 0: f.verdict = 2; return f
+	for i trusted.len: if trusted[i][..] == p.host[..]: return f
+	if dm: f.verdict = 1
+	f
+```

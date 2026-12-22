@@ -1,5 +1,6 @@
 namespace mob_extra
 use core
+use mob_links
 use mob_lock
 use mob_look
 use mob_icons
@@ -11,7 +12,7 @@ use gfx
 use math
 use net.http
 struct BotRule { trig byte[>..] = [], rep byte[>..] = [], on bool = true, cd int = 5, last real = 0.0 }
-struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg_host byte[>..] = [], lg_bad int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_gal bool = false, f_t byte[>..] = [], f_tl int = 0, f_b byte[>..] = [], f_bl int = 0, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [], up_sent byte[>..] = [], up_req net::Http[>..] = [] }
+struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_gal bool = false, f_t byte[>..] = [], f_tl int = 0, f_b byte[>..] = [], f_bl int = 0, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [], up_sent byte[>..] = [], up_req net::Http[>..] = [] }
 init(e Extra&, dir const byte[:]):
 	e.b_tr.resize(96, 0); e.b_rp.resize(256, 0); e.g_q.resize(96, 0); e.f_t.resize(128, 0); e.f_b.resize(512, 0)
 	load_trust(e, dir); load_bots(e, dir); load_up(e, dir)
@@ -28,19 +29,6 @@ url_enc(s const byte[:]) byte[>..]:
 		else if c == 32: o.push('+')
 		else: o.push('%'); o.push(hx[(c >> 4) & 15]); o.push(hx[c & 15])
 	o
-url_host(u const byte[:]) byte[>..]:
-	p := find(u, "://"); a := if p >= 0 { p + 3 } else { 0 }; b ~= a
-	while b < u.len && u[b] != '/' && u[b] != '?' && u[b] != '#': b += 1
-	at := find(u[a..b], "@"); s0 := if at >= 0 { a + at + 1 } else { a }
-	co := find(u[s0..b], ":"); e0 := if co >= 0 { s0 + co } else { b }
-	low_s(u[s0..e0])
-is_ip_host(h const byte[:]) bool:
-	if h.len == 0: return false
-	dots ~= 0
-	for i h.len:
-		if h[i] == '.': dots += 1
-		else if h[i] < '0' || h[i] > '9': return false
-	dots == 3
 load_trust(e Extra&, dir const byte[:]):
 	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
 	if !read_file(str(dir, "/trusted_hosts.json")[..], b): return
@@ -61,14 +49,6 @@ is_trusted(e Extra&, h const byte[:]) bool:
 trust_host(e Extra&, dir const byte[:], h const byte[:]):
 	if h.len == 0 || is_trusted(e, h): return
 	e.trust.push(str(h)); save_trust(e, dir)
-link_verdict(e Extra&, u const byte[:], srv_base const byte[:]) int:
-	h := url_host(u); sh := url_host(srv_base)
-	if h.len == 0 || h[..] == sh[..] || is_trusted(e, h[..]): return 0
-	p := find(u, "://"); a := if p >= 0 { p + 3 } else { 0 }; b ~= a
-	while b < u.len && u[b] != '/' && u[b] != '?' && u[b] != '#': b += 1
-	if find(u[a..b], "@") >= 0 || find(h[..], "xn--") >= 0 || is_ip_host(h[..]): return 2
-	if starts_with(u, "http://"): return 2
-	1
 apply_emote_words(msg const byte[:], names const byte[>..][:]) byte[>..]:
 	if !mob_look::LOOK.emote_words || msg.len == 0 || names.len == 0 || msg[0] == '/': return str(msg)
 	o byte[>..] ~= []; i ~= 0; in_c ~= false
