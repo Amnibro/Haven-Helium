@@ -1,0 +1,367 @@
+into host_user.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use crypto.hash
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_voice
+use host_chan
+use host_on
+var STALE int[>..<]
+HEX := "'#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]'"
+jkind(s const byte[:]) byte[>..]: txt(q("SELECT CASE WHEN json_valid(?1) THEN json_type(?1) ELSE '' END", s))
+seen_with(uid int) bool: sees(uid) || has(q("SELECT 1 FROM channel_members m JOIN channels c ON c.id=m.channel_id WHERE m.user_id=?1 AND ((c.role_gate IS NULL AND EXISTS(SELECT 1 FROM messages x WHERE x.user_id=?2 AND x.channel_id=c.id)) OR (c.is_dm=1 AND EXISTS(SELECT 1 FROM channel_members t WHERE t.channel_id=c.id AND t.user_id=?2)))", UID, uid))
+plain(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c lower(s):
+		at := find("013457@$!|", [c][:])
+		x ~= c as byte
+		if at >= 0: x = "oieastasii"[at] as byte
+		if wordc(x) && x != '_' || x >= 128: o.push(x)
+	o
+REFUSED := "That name is not allowed on this server"
+name_refused(name const byte[:]) bool:
+	mine := plain(name)
+	for w split(replace(setting("blocked_name_words"), ",", "\n"), "\n"): k := plain(trim(w)); if jslen(k) >= 2 && contains(mine, k) { return true }
+	false
+PROFILE := "SELECT u.id,u.username,COALESCE(u.display_name,u.username) AS displayName,NULLIF(u.avatar,'') AS avatar,COALESCE(u.avatar_shape,'circle') AS avatarShape,NULLIF(u.border,'') AS border,CASE WHEN json_valid(u.border_transform) AND json_array_length(u.border_transform)>0 THEN u.border_transform END AS borderTransform$j,COALESCE(u.animate_profile,'trigger') AS animateProfile,CASE WHEN u.status='invisible' AND u.id<>?2 THEN 'offline' ELSE COALESCE(NULLIF(u.status,''),'online') END AS status,COALESCE(u.status_text,'') AS statusText,COALESCE(u.bio,'') AS bio,CASE WHEN u.banner_color GLOB "
+badge_sql() byte[>..]: str("WITH s AS (SELECT CAST(julianday('now')-julianday((SELECT created_at FROM users WHERE id=?1)) AS INTEGER) AS age,COALESCE((SELECT messages FROM badge_stats WHERE user_id=?1),0) AS said,COALESCE((SELECT forum_likes FROM badge_stats WHERE user_id=?1),0) AS liked), b AS (SELECT x.*,r.name AS role_name,EXISTS(SELECT 1 FROM badge_hidden WHERE user_id=?1 AND badge_id=x.id) AS hid,CASE x.kind WHEN 'account_age' THEN s.age WHEN 'messages' THEN s.said WHEN 'forum_likes' THEN s.liked END AS got FROM s JOIN badges x LEFT JOIN roles r ON r.id=x.role_id WHERE x.enabled=1) SELECT id,name,description,icon_type AS iconType,icon,kind,CASE WHEN got IS NOT NULL THEN threshold END AS threshold$o,CASE WHEN kind='role' THEN COALESCE(role_name,'') END AS roleName$o,CASE WHEN ?1=?2 THEN CASE WHEN hid THEN 'true' ELSE 'false' END END AS hidden$r FROM b WHERE CASE WHEN got IS NOT NULL THEN got>=threshold AND threshold=(SELECT MAX(t.threshold) FROM b t WHERE t.kind=b.kind AND t.got>=t.threshold) WHEN kind='role' THEN EXISTS(SELECT 1 FROM user_roles WHERE user_id=?1 AND channel_id IS NULL AND role_id=b.role_id) ELSE EXISTS(SELECT 1 FROM user_badges WHERE user_id=?1 AND badge_id=b.id) END AND (hid=0 OR ?1=?2) ORDER BY position,id")
+get_profile():
+	uid := if isint("userId") { pi("userId") } else { ack_err("Invalid request"); return }
+	if !has(q("SELECT 1 FROM users WHERE id=?1", uid)) || !seen_with(uid): ack_err("Member not found"); return
+	cid := num(q("SELECT id FROM channels WHERE code=?1 AND is_dm=0", SK[ME].cur))
+	card ~= row(q(str(PROFILE, HEX, " THEN lower(u.banner_color) WHEN COALESCE(u.avatar,'')<>'' AND u.avatar_color GLOB ", HEX, " THEN lower(u.avatar_color) END AS bannerColor,NULLIF(u.banner,'') AS banner,CASE WHEN u.profile_theme_top GLOB ", HEX, " AND u.profile_theme_bottom GLOB ", HEX, " THEN json_object('top',lower(u.profile_theme_top),'bottom',lower(u.profile_theme_bottom)) END AS profileTheme$j,CASE WHEN json_valid(u.profile_links) THEN u.profile_links ELSE '[]' END AS profileLinks$j,CASE WHEN u.birthday_hidden<>0 OR u.birthday_hidden IS NULL THEN NULL WHEN u.birthday_hide_year=0 THEN NULLIF(u.birthday,'') ELSE NULLIF(substr(u.birthday,6),'') END AS birthday,(?3<>0 AND (u.status IS NOT 'invisible' OR u.id=?2)) AS online$b,u.created_at AS createdAt FROM users u WHERE u.id=?1")[..], uid, UID, online(uid)))
+	past byte[>..] ~= []
+	for n list(q("SELECT h.name FROM display_name_history h JOIN users u ON u.id=h.user_id WHERE h.user_id=?1 AND LOWER(h.name)<>LOWER(COALESCE(u.display_name,u.username)) ORDER BY h.id DESC LIMIT 5", uid)): if !name_refused(n) { past.append(if past.len > 0 { "," } else { "" }); past.append(qs(n)) }
+	card.pop()
+	card.append(str(",\"roles\":", rows(q("WITH a AS (SELECT r.id,r.name,MAX(CASE WHEN ur.channel_id IS NULL THEN r.level ELSE COALESCE(ur.custom_level,r.level) END) AS level,r.color,r.color2,r.color_shimmer,COALESCE(r.show_on_profile,1) AS shown FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?1 AND (ur.channel_id IS NULL OR ur.channel_id IN (?2,(SELECT parent_channel_id FROM channels WHERE id=?2))) GROUP BY r.id) SELECT id,name,level,color,color2,color_shimmer,shown=0 AS hiddenOnProfile$t FROM a WHERE (shown<>0 OR ?3<>0) AND NOT (name='User' AND level<=1 AND (SELECT count(*) FROM a)>1) ORDER BY level DESC", uid, cid, can("manage_roles"))), ",\"badges\":", rows(q(badge_sql()[..], uid, UID)), ",\"pastNames\":[", past, "],\"activity\":null}"))
+	out("user-profile", card)
+	ack(card);
+rename():
+	odd := "Display name must be 2-20 characters"
+	name := squash(trim(ps("username")))
+	n ~= 0
+	for c name: if (c & 0xC0) != 0x80 { n++ }
+	if n < 2 || n > 20: err(odd); return
+	shown ~= false
+	for c name:
+		if c < 128 && !wordc(c) && c != ' ': err("Letters, numbers, emoji, underscores, and spaces only"); return
+		shown = shown || c >= 128 || wordc(c) && c != '_'
+	if !shown: err("Letters, numbers, emoji, underscores, and spaces only"); return
+	old := copy(SK[ME].disp)
+	if name == old: return
+	if !SK[ME].admin && num(q("SELECT display_name_locked FROM users WHERE id=?1", UID)) != 0: err("A moderator set your display name, so you cannot change it yourself"); return
+	if mod_refused(name, "profile", 0): return
+	if !SK[ME].admin && name_refused(name): err(REFUSED); return
+	if has(q("SELECT 1 FROM users WHERE id<>?1 AND (LOWER(display_name)=LOWER(?2) OR LOWER(username)=LOWER(?2))", UID, name)): err("That display name is already taken on this server"); return
+	run(q("DELETE FROM display_name_history WHERE user_id=?1 AND (LOWER(name)=LOWER(?2) OR LOWER(name)=(SELECT LOWER(COALESCE(display_name,username)) FROM users WHERE id=?1))", UID, name))
+	run(q("INSERT INTO display_name_history(user_id,name) SELECT id,COALESCE(display_name,username) FROM users WHERE id=?1 AND LOWER(COALESCE(display_name,username))<>LOWER(?2)", UID, name))
+	run(q("DELETE FROM display_name_history WHERE user_id=?1 AND id NOT IN (SELECT id FROM display_name_history WHERE user_id=?1 ORDER BY id DESC LIMIT 5)", UID))
+	run(q("UPDATE users SET display_name=?2 WHERE id=?1", UID, name))
+	for &s SK: if s.live && s.uid == UID { s.disp = copy(name) }
+	presence_all(UID)
+	for &v VU: if v.uid == UID { v.name = copy(name) }
+	for v VU: if v.uid == UID { voice_sync(v.code) }
+	out("renamed", str("{\"token\":", qs(token_for(UID)), ",\"user\":{\"id\":", UID, ",\"username\":", qs(SK[ME].name), ",\"isAdmin\":", yes(SK[ME].admin), ",\"displayName\":", qs(name), "},\"oldName\":", qs(old), "}"))
+	if SK[ME].cur.len > 0: emit_but(chan_room(SK[ME].cur), "user-renamed", str("{\"channelCode\":", qs(SK[ME].cur), ",\"oldName\":", qs(old), ",\"newName\":", qs(name), "}"))
+	for p partners(): to_user(p, "dm-name-updated", str("{\"userId\":", UID, ",\"newName\":", qs(name), "}"))
+	audit("user_rename", "user", UID, name, str("{\"oldName\":", qs(old), ",\"newName\":", qs(name), "}"));
+partners() int[>..]: nums(q("SELECT DISTINCT b.user_id FROM channel_members a JOIN channels c ON c.id=a.channel_id AND c.is_dm=1 JOIN channel_members b ON b.channel_id=c.id AND b.user_id<>?1 WHERE a.user_id=?1", UID))
+set_links():
+	n := nd("links")
+	most := json::count(RQ, n)
+	if json::kind(RQ, n) != json::K_ARR || most > 5: err("Invalid profile links"); return
+	o byte[>..] ~= []
+	say byte[>..] ~= []
+	for i most:
+		e := json::element(RQ, n, i)
+		label := trim(sub(e, "label"))
+		url := trim(sub(e, "url"))
+		fine ~= label.len > 0 && jslen(label) <= 32 && starts_with(lower(url), "https://") && url.len > 8 && url.len <= 300 && find(url, "@") < 0
+		for c label: if c < 32 || c == 127 { fine = false }
+		for c url: if c <= 32 || c == 127 { fine = false }
+		if !fine: err("Invalid profile links"); return
+		o.append(str(if i > 0 { "," } else { "" }, "{\"label\":", qs(label), ",\"url\":", qs(url), "}"))
+		say.append(str(label, " ", url, "\n"))
+	if most > 0 && mod_refused(say, "profile", 0): return
+	run(q("UPDATE users SET profile_links=?2 WHERE id=?1", UID, str("[", o, "]")))
+	out("profile-links-updated", str("{\"links\":[", o, "]}"));
+sub(n int, k const byte[:]) const byte[:]: v, ok := json::as_string(RQ, json::member(RQ, n, k)); if ok { v } else { "" }
+curve(n int) byte[>..]:
+	x := sub(n, "x")
+	y := sub(n, "y")
+	if sub(n, "kty") != "EC" || sub(n, "crv") != "P-256" || x.len != 43 || y.len != 43: return copy("")
+	for c str(x, y): if !(wordc(c) || c == '-') { return copy("") }
+	str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":", qs(x), ",\"y\":", qs(y), "}")
+key_of(col const byte[:], uid int) byte[>..]: t := txt(q(str("SELECT ", col, " FROM users WHERE id=?1")[..], uid)); if t.len > 0 { t } else { copy("null") }
+half(j const byte[:]) byte[>..]: txt(q("SELECT CASE WHEN json_valid(?1) THEN json_extract(?1,'$.x')||'.'||json_extract(?1,'$.y') ELSE '' END", j))
+stale(uid int) bool: contains(STALE, uid)
+fresh(uid int):
+	i ~= STALE.len - 1; while i >= 0: if STALE[i] == uid { STALE.remove_at(i) }; i--
+	;
+keys_json(uid int) byte[>..]: row(q("SELECT id AS userId,CASE WHEN json_valid(public_key) THEN public_key END AS jwk$j,NULLIF(pq_public_key,'') AS pqPublicKey$o,NULLIF(pq_signing_key,'') AS pqSigningKey$o FROM users WHERE id=?1", uid))
+spread():
+	for i SK.len: if i != ME && SK[i].live && SK[i].uid == UID { to_sock(i, "e2e-key-sync", "") }
+	j := keys_json(UID)
+	for p partners(): to_user(p, "public-key-result", j)
+	;
+publish_key():
+	jwk := curve(nd("jwk"))
+	if jwk.len == 0: err("Invalid public key format"); return
+	had := key_of("public_key", UID)
+	differs := had != "null" && half(had) != half(jwk)
+	if differs && !pb("force"):
+		if !stale(UID): STALE.push(UID)
+		out("public-key-conflict", str("{\"existing\":", had, "}"))
+		return
+	run(q("UPDATE users SET public_key=?2 WHERE id=?1", UID, jwk))
+	if differs: fresh(UID)
+	SK[ME].proven = true
+	out("public-key-published", "")
+	if differs: spread()
+	;
+b64len(s const byte[:]) int:
+	for c, i s: if !(wordc(c) && c != '_' || c == '+' || c == '/' || c == '=' && i >= s.len - 2) { return -1 }
+	if s.len % 4 != 0 { -1 } else { s.len / 4 * 3 - (if ends_with(s, "==") { 2 } else if ends_with(s, "=") { 1 } else { 0 }) }
+rid() byte[>..]: if isstr("rid") { str("\"rid\":", qs(jscut(ps("rid"), 64))) } else { copy("") }
+boxed(a const byte[:], b const byte[:]) byte[>..]: str("{", a, (if a.len > 0 && b.len > 0 { "," } else { "" }), b, "}")
+publish_pq():
+	k := copy(ps("pqPublicKey"))
+	s := copy(ps("pqSigningKey"))
+	if b64len(k) != 1568 || b64len(s) != 2592: err("Invalid post-quantum key format"); return
+	safe := copy(ps("pqEncryptedKey"))
+	salt := copy(ps("pqKeySalt"))
+	if (ph("pqEncryptedKey") || ph("pqKeySalt")) && (safe.len == 0 || safe.len > 4096 || salt.len == 0 || salt.len > 128): err("Invalid post-quantum key backup"); return
+	k0 := txt(q("SELECT pq_public_key FROM users WHERE id=?1", UID))
+	s0 := txt(q("SELECT pq_signing_key FROM users WHERE id=?1", UID))
+	had := k0.len > 0 || s0.len > 0
+	moved := had && (k0 != k || s0 != s)
+	old := str("\"existing\":", if had { str("{\"pqPublicKey\":", or_null(k0), ",\"pqSigningKey\":", or_null(s0), "}") } else { copy("null") })
+	if (stale(UID) || had && !SK[ME].proven) && (moved || safe.len > 0): out("pq-keys-conflict", boxed(boxed_in(old, rid()), "\"stale\":true")); return
+	if moved && !pb("force"): out("pq-keys-conflict", boxed(old, rid())); return
+	run(q("UPDATE users SET pq_public_key=?2,pq_signing_key=?3,pq_encrypted_key=COALESCE(NULLIF(?4,''),pq_encrypted_key),pq_key_salt=COALESCE(NULLIF(?5,''),pq_key_salt) WHERE id=?1", UID, k, s, safe, salt))
+	fp byte[>..] ~= []
+	hex_encode(fp, crypto::sha256(unb64u(s)[..])[..])
+	run(q("INSERT OR IGNORE INTO user_pq_signing_keys(user_id,fp,key_b64) VALUES(?1,?2,?3)", UID, fp, s))
+	out("pq-keys-published", boxed(rid(), ""))
+	if moved || !had: spread()
+	;
+boxed_in(a const byte[:], b const byte[:]) byte[>..]: str(a, (if a.len > 0 && b.len > 0 { "," } else { "" }), b)
+store_key():
+	k := ps("encryptedKey")
+	salt := ps("salt")
+	if !isstr("encryptedKey") || !isstr("salt"): err("Invalid encrypted key data"); return
+	if k.len > 4096 || salt.len > 128: err("Encrypted key data too large"); return
+	run(q("UPDATE users SET encrypted_private_key=?2,e2e_key_salt=?3 WHERE id=?1", UID, k, salt))
+	if isbool("separatePassphrase"): run(q("UPDATE users SET e2e_passphrase=?2 WHERE id=?1", UID, pb("separatePassphrase")))
+	out("encrypted-key-stored", "");
+publish_signing():
+	jwk := curve(nd("jwk"))
+	if jwk.len == 0: err("Invalid signing key format"); return
+	safe := copy(ps("backup"))
+	if ph("backup") && (safe.len == 0 || safe.len > 4096): err("Invalid signing key backup"); return
+	had := key_of("signing_key", UID)
+	differs := had == "null" || half(had) != half(jwk)
+	pin := key_of("public_key", UID)
+	claim := nd("ecdh")
+	old := if ph("ecdh") { pin != "null" && half(pin) != str(sub(claim, "x"), ".", sub(claim, "y")) } else { stale(UID) || had != "null" && !SK[ME].proven }
+	kept := str("\"existing\":", had)
+	if old && (differs || safe.len > 0): out("signing-key-conflict", boxed(boxed_in(kept, rid()), "\"stale\":true")); return
+	if had != "null" && differs && !pb("force"): out("signing-key-conflict", boxed(kept, rid())); return
+	run(q("UPDATE users SET signing_key=?2,signing_backup=COALESCE(NULLIF(?3,''),signing_backup) WHERE id=?1", UID, jwk, safe))
+	run(q("INSERT OR IGNORE INTO user_signing_keys(user_id,fp,jwk) VALUES(?1,?2,?3)", UID, half(jwk), jwk))
+	out("signing-key-published", boxed(rid(), ""));
+get_signing():
+	uid := if isint("userId") { pi("userId") } else { 0 }
+	if uid == 0: return
+	pq := rows_text(q("SELECT json_group_array(key_b64) FROM (SELECT key_b64 FROM user_pq_signing_keys WHERE user_id=?1 ORDER BY rowid)", uid))
+	s := txt(q("SELECT pq_signing_key FROM users WHERE id=?1", uid))
+	out("signing-key-result", str("{\"userId\":", uid, ",\"jwk\":", key_of("signing_key", uid), ",\"keys\":", rows_text(q("SELECT json_group_array(json(jwk)) FROM (SELECT jwk FROM user_signing_keys WHERE user_id=?1 ORDER BY rowid)", uid)), (if s.len > 0 { str(",\"pqSigningKey\":", qs(s)) } else { copy("") }), (if pq.len > 2 { str(",\"pqKeys\":", pq) } else { copy("") }), "}"));
+colors() byte[>..]:
+	list := rows_text(q(str("SELECT json_group_array(json_object('id',json_extract(j,'$.id'),'name',json_extract(j,'$.name'),'color',json_extract(j,'$.color'),'color2',json_extract(j,'$.color2'),'color_shimmer',COALESCE(json_extract(j,'$.color_shimmer'),0))) ", ROLES, " WHERE COALESCE(json_extract(j,'$.transparent'),0)=0 AND COALESCE(json_extract(j,'$.color'),'')<>''")[..], UID, 0))
+	mine := num(q("SELECT CAST(value AS INTEGER) FROM user_preferences WHERE user_id=?1 AND key='name_color_role'", UID))
+	str("{\"choices\":", list, ",\"chosen\":", (if mine > 0 && has(q("SELECT 1 FROM json_each(?1) WHERE json_extract(value,'$.id')=?2", list, mine)) { str(mine) } else { copy("null") }), "}")
+prefer(key const byte[:], v const byte[:]): run(q("INSERT INTO user_preferences(user_id,key,value) VALUES(?1,?2,?3) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value", UID, key, v));
+set_color():
+	id := if ph("roleId") { pi("roleId", -1) } else { 0 }
+	if id != 0 && !has(q("SELECT 1 FROM json_each(?1,'$.choices') WHERE json_extract(value,'$.id')=?2", colors(), id)): ack_err("not-held"); return
+	if id == 0 { run(q("DELETE FROM user_preferences WHERE user_id=?1 AND key='name_color_role'", UID)) } else { prefer("name_color_role", str(id)) }
+	presence_all(UID)
+	for v VU: if v.uid == UID { voice_sync(v.code) }
+	ack(colors());
+PREFS := " theme:200 hide_score_badge:50 hide_nsfw:50 effects:400 share_activity:50 share_game_activity:50 share_music_activity:50 promo_seen_desktop:50 promo_seen_android:50 recovery_notice_seen:50 android_banner_seen:50 timezone:50 time_format:50 channel_order:20000 server_mute:50 muted_users:6000 media_group_layout:50 emoji_favorites:1700 dm_sort:50 dm_order:20000 read_receipts:50 channel_read_receipts:50 dms_first:50 friends:4000 pinned_dms:4000 "
+pref_max(key const byte[:]) int:
+	at := if key.len > 0 && find(key, " ") < 0 && find(key, ":") < 0 { find(PREFS, str(" ", key, ":")) } else { -1 }
+	if at < 0: return 0
+	from := at + key.len + 2
+	n, ok := parse_int(PREFS[from..find(PREFS, " ", from)])
+	if ok { n } else { 0 }
+people_list(v const byte[:], most int) byte[>..]: if jkind(v) != "array" { copy("") } else { rows_text(q("SELECT json_group_array(n) FROM (SELECT CAST(value AS INTEGER) n,MIN(key) k FROM json_each(?1) WHERE type IN ('integer','text') AND CAST(value AS INTEGER)>0 AND CAST(value AS INTEGER)<>?2 GROUP BY n ORDER BY k LIMIT ?3)", v, UID, most)) }
+dm_list(v const byte[:], most int) byte[>..]:
+	if jkind(v) != "array": return copy("")
+	o := rows_text(q("SELECT json_group_array(v) FROM (SELECT j.value v,MIN(j.key) k FROM json_each(?1) j JOIN channels c ON c.code=j.value AND c.is_dm=1 JOIN channel_members m ON m.channel_id=c.id AND m.user_id=?2 GROUP BY j.value ORDER BY k LIMIT ?3)", v, UID, most))
+	if o.len > 2 { o } else { copy("") }
+tidy_pref(key const byte[:], v const byte[:]) byte[>..]:
+	either := key == "read_receipts" || key == "channel_read_receipts" || key == "dms_first"
+	if either: return if v == "on" || v == "off" { copy(v) } else { copy("") }
+	if key == "server_mute": return if v == "all" || v == "mentions" { copy(v) } else { copy("") }
+	if key == "media_group_layout": return if v == "grid" || v == "stacked" { copy(v) } else { copy("") }
+	if key == "dm_sort": return if v == "recent" || v == "alpha" || v == "manual" { copy(v) } else { copy("") }
+	if key == "friends": return people_list(v, 300)
+	if key == "muted_users": return people_list(v, 500)
+	if key == "pinned_dms": return dm_list(v, 50)
+	if key == "dm_order": return dm_list(v, 500)
+	if key == "channel_order": return if jkind(v) != "object" { copy("") } else { txt(q("SELECT json_object('cats',json((SELECT json_group_array(value) FROM (SELECT value FROM json_each(?1,'$.cats') WHERE type='text' AND length(value) BETWEEN 1 AND 60 ORDER BY key LIMIT 200))),'ch',json((SELECT json_group_object(k,json(l)) FROM (SELECT o.key AS k,(SELECT json_group_array(value) FROM (SELECT value FROM json_each(o.value) WHERE type='text' AND length(value)=8 AND lower(value) NOT GLOB '*[^a-f0-9]*' ORDER BY key LIMIT 500)) AS l FROM json_each(?1,'$.ch') o WHERE o.type='array' AND length(o.key) BETWEEN 1 AND 60 LIMIT 200))))", v)) }
+	if key == "emoji_favorites":
+		if jkind(v) != "array": return copy("")
+		o byte[>..] ~= []
+		n ~= 0
+		for e list(q("SELECT value FROM (SELECT value,MIN(key) k FROM json_each(?1) WHERE type='text' GROUP BY value) ORDER BY k", v)): if n < 40 && (usable(e) || e.len > 2 && e.len <= 70 && e[0] == ':' && e[e.len - 1] == ':') { o.append(if n > 0 { "," } else { "" }); o.append(qs(e)); n++ }
+		return str("[", o, "]")
+	copy(v)
+set_pref():
+	key := copy(trim(ps("key")))
+	v := copy(trim(ps("value")))
+	most := pref_max(key)
+	if most == 0 || v.len == 0 || jslen(v) > most: return
+	if key == "theme" && starts_with(v, "file:"): out("preference-refused", str("{\"key\":", qs(key), ",\"value\":", qs(v), "}")); return
+	keep := tidy_pref(key, v)
+	if keep.len == 0: return
+	prefer(key, keep)
+	out("preference-saved", str("{\"key\":", qs(key), ",\"value\":", qs(keep), "}"))
+	if key == "hide_score_badge" || starts_with(key, "share_"): presence(SK[ME].cur)
+	;
+blocked_ids() byte[>..]: rows_text(q("SELECT json_group_array(blocked_id) FROM (SELECT blocked_id FROM user_blocks WHERE blocker_id=?1 ORDER BY created_at,blocked_id)", UID))
+shun(add bool):
+	uid := if isint("userId") { pi("userId") } else { ack_err("Invalid user"); return }
+	if add:
+		if uid == UID: ack_err("You can't block yourself"); return
+		if !has(q("SELECT 1 FROM users WHERE id=?1", uid)): ack_err("User not found"); return
+		if num(q("SELECT count(*) FROM user_blocks WHERE blocker_id=?1 AND blocked_id<>?2", UID, uid)) >= 1000: ack_err("You can block up to 1000 people"); return
+		run(q("INSERT OR IGNORE INTO user_blocks(blocker_id,blocked_id) VALUES(?1,?2)", UID, uid))
+	else: run(q("DELETE FROM user_blocks WHERE blocker_id=?1 AND blocked_id=?2", UID, uid))
+	ids := blocked_ids()
+	to_user(UID, "blocked-users-updated", str("{\"blockedIds\":", ids, "}"))
+	ack(str("{\"success\":true,\"blockedIds\":", ids, "}"));
+auto_delete():
+	days := pi("days", -1)
+	if !contains([0, 1, 7, 30, 90, 365][:], days): ack_err("Pick Off, 1 day, 7 days, 30 days, 90 days or 1 year"); return
+	if days > 0:
+		if !setting_on("allow_self_purge"): ack_err("This server does not allow deleting your messages automatically"); return
+		if SK[ME].guest: ack_err("Guest accounts cannot do this"); return
+		if ps("password").len == 0: ack_err("Password is required"); return
+		if !check_pw(ps("password"), txt(q("SELECT password_hash FROM users WHERE id=?1", UID))): ack_err("Incorrect password"); return
+	run(q("UPDATE users SET auto_delete_days=?2 WHERE id=?1", UID, days))
+	ack(str("{\"success\":true,\"autoDeleteDays\":", days, "}"))
+	to_user(UID, "data-controls-updated", str("{\"autoDeleteDays\":", days, "}"));
+all_members():
+	mod := can("kick_user") || can("ban_user")
+	all := mod || can("view_all_members")
+	cid := if all { 0 } else { cid_of(ps("channelCode")) }
+	if !all && !(cid > 0 && !is_dm(cid) && access(cid) && can("view_channel_members", cid)): ack_err("Permission denied"); return
+	boss := SK[ME].admin
+	audits := all || can("view_audit_log")
+	near := "(?4<>0 OR (EXISTS(SELECT 1 FROM channel_members WHERE channel_id=c.id AND user_id=?1) AND c.role_gate IS NULL))"
+	extra := if mod { str(",json((SELECT json_group_array(json_patch(json_object('id',c.id,'name',c.name),CASE WHEN ?4 THEN json_object('code',c.code) ELSE '{}' END)) FROM channel_members x JOIN channels c ON c.id=x.channel_id WHERE x.user_id=u.id AND c.is_dm=0 AND ", near, ")) AS channelList$j") } else { copy("") }
+	people := rows(q(str("SELECT u.id,u.username,COALESCE(u.display_name,u.username) AS displayName,u.is_admin AS isAdmin$b,(EXISTS(SELECT 1 FROM json_each(?3) WHERE value=u.id) AND NOT (u.status IS 'invisible' AND u.id<>?1 AND ?5=0)) AS online$b,EXISTS(SELECT 1 FROM bans WHERE user_id=u.id) AS banned$b,(SELECT json_group_array(json_object('id',r.id,'name',r.name,'level',r.level,'color',r.color,'color2',r.color2,'color_shimmer',r.color_shimmer)) FROM (SELECT DISTINCT r.* FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=u.id ORDER BY r.level DESC) r) AS roles$j,(SELECT count(*) FROM channel_members x JOIN channels c ON c.id=x.channel_id WHERE x.user_id=u.id AND c.is_dm=0) AS channels", extra, ",NULLIF(u.avatar,'') AS avatar,COALESCE(u.avatar_shape,'circle') AS avatarShape,CASE WHEN u.status IS 'invisible' AND u.id<>?1 AND ?5=0 THEN 'offline' ELSE COALESCE(NULLIF(u.status,''),'online') END AS status,COALESCE(u.status_text,'') AS statusText,u.created_at AS createdAt FROM users u WHERE ?2=0 OR EXISTS(SELECT 1 FROM channel_members WHERE channel_id=?2 AND user_id=u.id) ORDER BY u.created_at DESC")[..], UID, cid, arr(online_ids()[..]), boss, audits))
+	total := num(q("SELECT count(*) FROM users u WHERE ?1=0 OR EXISTS(SELECT 1 FROM channel_members WHERE channel_id=?1 AND user_id=u.id)", cid))
+	places := if mod { str(",\"allChannels\":", rows(q("SELECT c.id,c.name,CASE WHEN ?2 THEN c.code END AS code$o,c.parent_channel_id AS parentId FROM channels c WHERE c.is_dm=0 AND (?2<>0 OR (EXISTS(SELECT 1 FROM channel_members WHERE channel_id=c.id AND user_id=?1) AND c.role_gate IS NULL)) ORDER BY c.position,c.name", UID, boss))) } else { copy("") }
+	ack(str("{\"members\":", people, ",\"total\":", total, ",\"channelOnly\":", yes(cid > 0), places, ",\"callerPerms\":{\"isAdmin\":", yes(boss), ",\"canMod\":", yes(mod), ",\"canPromote\":", yes(can("promote_user")), ",\"canKick\":", yes(can("kick_user")), ",\"canBan\":", yes(can("ban_user")), ",\"canInvite\":", yes(can("invite_users") || can("manage_server")), "}}"));
+push_token():
+	t := trim(ps("token"))
+	if t.len == 0 || t.len > 4096: return
+	run(q("DELETE FROM fcm_tokens WHERE token=?1 AND user_id<>?2", t, UID))
+	run(q("INSERT INTO fcm_tokens(user_id,token,scope,push_p256dh,push_auth) VALUES(?1,?2,?3,NULLIF(?4,''),NULLIF(?5,'')) ON CONFLICT(user_id,token) DO UPDATE SET scope=excluded.scope,push_p256dh=excluded.push_p256dh,push_auth=excluded.push_auth", UID, t, if ps("scope") == "mentions" { "mentions" } else { "all" }, sub(nd("pushKey"), "p256dh"), sub(nd("pushKey"), "auth")));
+user_event(ev const byte[:]) bool:
+	if ev == "get-user-profile": get_profile(); return true
+	if ev == "rename-user": rename(); return true
+	if ev == "get-all-members": all_members(); return true
+	if ev == "set-profile-links": set_links(); return true
+	if ev == "publish-public-key": publish_key(); return true
+	if ev == "publish-pq-keys": publish_pq(); return true
+	if ev == "store-encrypted-key": store_key(); return true
+	if ev == "publish-signing-key": publish_signing(); return true
+	if ev == "get-signing-key": get_signing(); return true
+	if ev == "set-preference": set_pref(); return true
+	if ev == "block-user": shun(true); return true
+	if ev == "unblock-user": shun(false); return true
+	if ev == "set-auto-delete-messages": auto_delete(); return true
+	if ev == "get-name-color": ack(colors()); return true
+	if ev == "set-name-color": set_color(); return true
+	if ev == "register-fcm-token": push_token(); return true
+	if ev == "get-preferences": out("preferences", txt(q("SELECT json_group_object(key,value) FROM user_preferences WHERE user_id=?1", UID))); return true
+	if ev == "get-data-controls": ack(str("{\"allowSelfPurge\":", yes(setting_on("allow_self_purge")), ",\"autoDeleteDays\":", num(q("SELECT auto_delete_days FROM users WHERE id=?1", UID)), ",\"isGuest\":", yes(SK[ME].guest), "}")); return true
+	if ev == "get-blocked-users": ack(str("{\"users\":", rows(q("SELECT u.id,u.username,COALESCE(u.display_name,u.username) AS displayName,NULLIF(u.avatar,'') AS avatar FROM user_blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=?1 ORDER BY b.created_at,b.blocked_id", UID)), "}")); return true
+	if ev == "search-upload-tags": ack("{\"tags\":[]}"); return true
+	if ev == "unregister-fcm-token": run(q("DELETE FROM fcm_tokens WHERE user_id=?1 AND token=?2", UID, trim(ps("token")))); return true
+	if ev == "set-push-scope": if ps("scope") == "all" || ps("scope") == "mentions" { run(q("UPDATE fcm_tokens SET scope=?3 WHERE user_id=?1 AND token=?2", UID, trim(ps("token")), ps("scope"))) }; return true
+	if ev == "get-high-scores":
+		game := if isstr("game") { trim(ps("game")) } else { "flappy" }
+		out("high-scores", str("{\"game\":", qs(game), ",\"leaderboard\":", rows(q("SELECT hs.user_id,COALESCE(u.display_name,u.username) AS username,hs.score FROM high_scores hs JOIN users u ON u.id=hs.user_id WHERE hs.game=?1 AND hs.score>0 AND NOT EXISTS(SELECT 1 FROM user_preferences up WHERE up.user_id=u.id AND up.key='hide_score_badge' AND up.value='true') ORDER BY hs.score DESC LIMIT 50", game)), "}"))
+		return true
+	if ev == "get-recovery-notice-state":
+		show := !SK[ME].guest && !has(q("SELECT 1 FROM account_recovery_codes WHERE user_id=?1 AND used=0", UID)) && !has(q("SELECT 1 FROM user_preferences WHERE user_id=?1 AND key='recovery_notice_seen' AND value='true'", UID))
+		out("recovery-notice-state", str("{\"show\":", yes(show), "}"))
+		return true
+	if ev == "delete-preference":
+		key := trim(ps("key"))
+		if key.len == 0 || !contains(" timezone time_format channel_order server_mute muted_users friends media_group_layout dm_sort dm_order pinned_dms ", str(" ", key, " ")): return true
+		run(q("DELETE FROM user_preferences WHERE user_id=?1 AND key=?2", UID, key))
+		out("preference-deleted", str("{\"key\":", qs(key), "}"))
+		return true
+	if ev == "set-official-mode":
+		if !isbool("enabled"): ack("{\"ok\":false,\"error\":\"Invalid request\"}"); return true
+		run(q("UPDATE users SET official_mode=?2 WHERE id=?1", UID, pb("enabled")))
+		to_user(UID, "official-mode-changed", str("{\"officialMode\":", yes(pb("enabled")), "}"))
+		ack(str("{\"ok\":true,\"officialMode\":", yes(pb("enabled")), "}"))
+		return true
+	if ev == "set-avatar-shape":
+		shape := ps("shape")
+		keep := if contains(" circle rounded squircle hex diamond ", str(" ", shape, " ")) && shape.len > 0 { shape } else { "circle" }
+		run(q("UPDATE users SET avatar_shape=?2 WHERE id=?1", UID, keep))
+		presence_all(UID)
+		out("avatar-shape-updated", str("{\"shape\":", qs(keep), "}"))
+		return true
+	if ev == "set-status":
+		st := ps("status")
+		keep := if st == "away" || st == "dnd" || st == "invisible" { copy(st) } else { copy("online") }
+		say := if jslen(ps("statusText")) <= 128 { copy(trim(ps("statusText"))) } else { copy("") }
+		if say.len > 0 && mod_refused(say, "profile", 0): return true
+		run(q("UPDATE users SET status=?2,status_text=?3 WHERE id=?1", UID, keep, say))
+		presence_all(UID)
+		out("status-updated", str("{\"status\":", qs(keep), ",\"statusText\":", qs(say), "}"))
+		return true
+	if ev == "set-bio":
+		if !isstr("bio"): return true
+		bio := clean(jscut(trim(ps("bio")), 190))
+		if bio.len > 0 && mod_refused(bio, "profile", 0): return true
+		run(q("UPDATE users SET bio=?2 WHERE id=?1", UID, bio))
+		out("bio-updated", str("{\"bio\":", qs(bio), "}"))
+		return true
+	if ev == "get-public-key":
+		uid := if isint("userId") { pi("userId") } else { n, ok := parse_int(ps("userId")); if ok { n } else { 0 } }
+		if uid == 0: return true
+		j := keys_json(uid)
+		out("public-key-result", if j.len > 4 { j } else { str("{\"userId\":", uid, ",\"jwk\":null}") })
+		return true
+	if ev == "store-pq-backup":
+		k := ps("pqEncryptedKey")
+		salt := ps("pqKeySalt")
+		if k.len == 0 || k.len > 4096 || salt.len == 0 || salt.len > 128: err("Invalid post-quantum key backup"); return true
+		if stale(UID): err("Encryption key out of sync: sync it before changing backup"); return true
+		run(q("UPDATE users SET pq_encrypted_key=?2,pq_key_salt=?3 WHERE id=?1", UID, k, salt))
+		out("pq-backup-stored", "")
+		return true
+	if ev == "get-encrypted-key":
+		out("encrypted-key-result", row(q("SELECT NULLIF(encrypted_private_key,'') AS encryptedKey,NULLIF(e2e_key_salt,'') AS salt,COALESCE(public_key,'')<>'' AS hasPublicKey$b,CASE WHEN json_valid(public_key) THEN public_key END AS publicKey$j,CASE WHEN json_valid(signing_key) THEN signing_key END AS signingKey$j,NULLIF(signing_backup,'') AS signingBackup,CASE WHEN COALESCE(encrypted_private_key,'')<>'' AND COALESCE(e2e_key_salt,'')<>'' THEN 'present' ELSE 'empty' END AS state,NULLIF(pq_public_key,'') AS pqPublicKey$o,NULLIF(pq_signing_key,'') AS pqSigningKey$o,NULLIF(pq_encrypted_key,'') AS pqEncryptedKey$o,NULLIF(pq_key_salt,'') AS pqKeySalt$o FROM users WHERE id=?1", UID)))
+		return true
+	false
+```

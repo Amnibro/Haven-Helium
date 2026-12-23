@@ -1,0 +1,176 @@
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_chan
+use host_user
+namespace host
+SECRET := " giphy_api_key klipy_api_key tenor_api_key server_code registration_token turn_password turnstile_secret_key auto_translate_api_key auto_translate_endpoint audit_events_channel blocked_name_words voice_relay_mode voice_relay_port voice_relay_workers voice_relay_address "
+HIDDEN := " ferry_bot_token import_authors_cleared fcm_hide_default_applied jwt_secret "
+SWITCH := " auto_away_enabled keep_self_destructed_attachments automod_enabled automod_scan_edits automod_scan_profile automod_scan_dms automod_block_ip_urls automod_block_punycode automod_block_obfuscated automod_preview_allowlist_only automod_ban_ip media_proxy_enabled fcm_enabled fcm_hide_content member_list_needs_permission bots_see_message_text unicode_emoji_auto_update registration_captcha_enabled registration_rate_limit_enabled cleanup_enabled auto_backup_enabled tunnel_enabled setup_wizard_complete update_banner_admin_only update_channel_early allow_self_purge hide_disabled_channel_badges admin_password_reset_enabled role_icon_sidebar role_icon_chat role_icon_after_name welcome_attach_avatar login_show_icon login_show_banner registration_token_enabled invites_bypass_registration_token automod_ai_enabled auto_translate_enabled guests_enabled guests_allow_voice voice_ice_disabled voice_force_relay "
+RANGE := " deleted_retention_days:1:3650 auto_away_visible_minutes:1:60 auto_away_hidden_minutes:1:60 message_log_days:0:90 automod_link_exempt_level:0:100 automod_link_min_account_hours:0:8760 automod_new_account_post_minutes:0:10080 voice_relay_port:1024:65527 voice_relay_workers:1:8 registration_rate_limit_per_hour:1:100000 max_invite_uses:0:100000 cleanup_max_age_days:0:3650 cleanup_max_size_mb:0:100000 cleanup_max_uploads_mb:0:10000000 max_upload_mb:1:102400 max_attachments:1:50 max_tags_per_attachment:1:20 max_tag_len:1:50 max_poll_options:2:25 max_message_chars:200:100000 max_sound_kb:256:10240 max_avatar_mb:1:10 max_banner_mb:1:20 max_emoji_kb:64:1024 max_sticker_kb:256:10240 session_duration_days:0:365 idle_signout_hours:0:8760 auto_backup_retention:1:50 banner_default_height:80:400 banner_default_offset:0:100 "
+PICK := " automod_link_mode:off|allowlist|blocklist role_gate_notice:0|1 oidc_enabled:0|1 oidc_create_users:0|1 voice_relay_mode:off|builtin referrer_policy:no-referrer|origin|origin-when-cross-origin|same-origin|strict-origin|strict-origin-when-cross-origin member_visibility:all|online|none auto_backup_interval_hours:6|12|24|168|720 preferred_gif_search:|klipy|giphy|tenor tunnel_provider:localtunnel|cloudflared category_layout:list|tabs media_group_layout:grid|stacked channel_sort_mode:manual|alpha|created|oldest|dynamic channel_cat_sort:az|za|manual default_locale:|en|fr|de|es|pl|ru|uk|zh|pt|fa|ja|ko auto_translate_default_lang:en|fr|de|es|pl|ru|uk|zh|pt|fa|ja|ko auto_translate_provider:ollama|libretranslate|openai birch_cross_server_presence:true|false default_theme:|haven|discord|matrix|tron|halo|lotr|cyberpunk|nord|dracula|bloodborne|darksouls|eldenring|ice|abyss|minecraft|ffx|zelda|fallout|scripture|chapel|gospel|midnightpurple|crt|win95|rgb|daylight|cloudy|lemonade|strawberry "
+WIDTH := " turnstile_site_key:200 turnstile_secret_key:200 giphy_api_key:100 klipy_api_key:100 tenor_api_key:100 server_name:32 server_title:40 server_icon:300 server_banner:300 custom_tos:50000 welcome_message:500 login_message:500 login_css:20000 vanity_code:32 oidc_issuer_url:500 oidc_client_id:200 oidc_scopes:200 oidc_button_label:40 auto_translate_endpoint:500 auto_translate_model:170 auto_translate_api_key:500 turn_url:200 turn_username:200 turn_password:200 stun_urls:4100 guest_channels:5000 default_join_channels:7000 channel_cat_order:50000 channel_tag_sorts:50000 category_short_names:50000 channel_templates:50000 published_themes:50000 automod_words:100000 automod_escalation:500 blocked_upload_extensions:2000 auto_backup_sections:100 ios_latest_version:20 audit_events_channel:8 voice_relay_address:253 channel_creator_role:20 "
+listed_in(all const byte[:], key const byte[:]) bool: find(all, str(" ", key, " ")) >= 0
+rule(all const byte[:], key const byte[:]) byte[>..]:
+	at := find(all, str(" ", key, ":"))
+	if at < 0: return copy("")
+	from := at + key.len + 2
+	copy(all[from..find(all, " ", from)])
+has_rule(all const byte[:], key const byte[:]) bool: find(all, str(" ", key, ":")) >= 0
+word_groups(v const byte[:]) byte[>..]: if jkind(v) != "array" { copy("") } else { txt(q("SELECT CASE WHEN count(*)>50 OR SUM(type<>'object')>0 THEN '' ELSE COALESCE((SELECT json_group_array(json_object('name',n,'strikes',s,'words',json(w))) FROM (SELECT COALESCE(NULLIF(substr(trim(COALESCE(json_extract(g.value,'$.name'),'')),1,40),''),'group '||(g.key+1)) n,MIN(100,MAX(1,CAST(COALESCE(json_extract(g.value,'$.strikes'),1) AS INTEGER))) s,(SELECT json_group_array(x) FROM (SELECT DISTINCT substr(trim(value),1,60) x FROM json_each(g.value,'$.words') WHERE trim(value)<>'' LIMIT 300)) w FROM json_each(?1) g) WHERE w<>'[]'),'[]') END FROM json_each(?1)", v)) }
+endings(v const byte[:], ok bool&) byte[>..]:
+	o byte[>..] ~= []
+	n ~= 0
+	ok = true
+	for part split(replace(replace(replace(lower(v), ",", " "), ";", " "), "\n", " "), " "):
+		e ~= copy(trim(part))
+		if starts_with(e, "*."): e = copy(e[2..])
+		else if starts_with(e, "."): e = copy(e[1..])
+		if e.len == 0: continue
+		if e.len > 15: ok = false
+		for c e: if !wordc(c) || c == '_' { ok = false }
+		if find(str(",", o, ","), str(",", e, ",")) < 0: o.append(if n > 0 { "," } else { "" }); o.append(e); n++
+	if n > 100: ok = false
+	o
+plan_ok(v const byte[:]) bool: jkind(v) == "object" && has(q("SELECT 1 FROM (SELECT CAST(json_extract(?1,'$.windowHours') AS REAL) w,CAST(json_extract(?1,'$.muteMinutes') AS REAL) m,CAST(json_extract(?1,'$.warnAt') AS REAL) a,CAST(json_extract(?1,'$.muteAt') AS REAL) b,CAST(json_extract(?1,'$.banAt') AS REAL) c) WHERE w BETWEEN 1 AND 8760 AND m BETWEEN 1 AND 43200 AND a BETWEEN 0 AND 1000 AND b BETWEEN 0 AND 1000 AND c BETWEEN 0 AND 1000 AND NOT (b<>0 AND a<>0 AND b<a) AND NOT (c<>0 AND b<>0 AND c<b)", v))
+local_path(v const byte[:]) bool:
+	if !starts_with(v, "/uploads/") || v.len < 10 || find(v, "..") >= 0: return false
+	for c v[9..]: if !(wordc(c) || c == '.' || c == '-') { return false }
+	true
+fits(key const byte[:], v byte[>..]&) bool:
+	if listed_in(SWITCH, key): return v == "true" || v == "false"
+	if has_rule(PICK, key): return find(v, "|") < 0 && find(str("|", rule(PICK, key), "|"), str("|", v, "|")) >= 0
+	if has_rule(RANGE, key):
+		b := split(rule(RANGE, key), ":")
+		n, ok := parse_int(v)
+		lo, x := parse_int(b[0])
+		hi, y := parse_int(b[1])
+		fine := ok && x && y && n >= lo && n <= hi
+		if fine: v = str(n)
+		else if key == "message_log_days": err("Logging keeps messages for 0 to 90 days.")
+		else if key == "voice_relay_port": err("The relay port must be a number from 1024 to 65527.")
+		return fine
+	most, known := parse_int(rule(WIDTH, key))
+	if !known || jslen(v) > most: return false
+	if key == "blocked_upload_extensions":
+		ok ~= true
+		v = endings(v, ok)
+		if !ok: err("Blocked file types: list types like exe, bat, dll (letters and digits, up to 100).")
+		return ok
+	if key == "automod_words": v = word_groups(v); return v.len > 0
+	if key == "automod_escalation": return plan_ok(v)
+	if v.len == 0: return true
+	if key == "server_icon" || key == "server_banner": return local_path(v)
+	if key == "audit_events_channel": return is_code(v)
+	if key == "giphy_api_key" || key == "klipy_api_key" || key == "tenor_api_key": return v.len >= 10
+	if key == "channel_cat_order" || key == "default_join_channels" || key == "published_themes" || key == "channel_templates": return jkind(v) == "array"
+	if key == "channel_tag_sorts" || key == "category_short_names": return jkind(v) == "object"
+	if key == "turn_url": return starts_with(lower(v), "turn:") || starts_with(lower(v), "turns:")
+	if key == "stun_urls": for u split(replace(v, ",", "\n"), "\n"): if trim(u).len > 0 && !starts_with(lower(trim(u)), "stun:") && !starts_with(lower(trim(u)), "stuns:") { return false }
+	if key == "auto_translate_endpoint": return starts_with(lower(v), "http://") || starts_with(lower(v), "https://")
+	if key == "oidc_issuer_url": return starts_with(lower(v), "https://")
+	if key == "channel_creator_role" && v != "default" && v != "none":
+		n, ok := parse_int(v)
+		return ok && has(q("SELECT 1 FROM roles WHERE id=?1", n)) && SK[ME].admin
+	if key == "guest_channels": for p split(v, ","): if num(q("SELECT id FROM channels WHERE id=?1", trim(p))) == 0 { return false }
+	if key == "vanity_code":
+		if v.len < 3: return false
+		for c v: if !(wordc(c) || c == '-') { return false }
+		if has(q("SELECT 1 FROM channels WHERE code=?1 UNION ALL SELECT 1 FROM invite_codes WHERE code=?1 UNION ALL SELECT 1 FROM server_settings WHERE key='server_code' AND value=?1", v)): err("That code is already in use. Pick another."); return false
+	true
+save_setting(key const byte[:], v const byte[:]): run(q("INSERT INTO server_settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, v));
+gifs() byte[>..]: yes(has(q("SELECT 1 FROM server_settings WHERE key IN ('giphy_api_key','klipy_api_key','tenor_api_key') AND value<>''")))
+upload_mb(uid int) int: max(setting_int("max_upload_mb", 25), num(q("SELECT MAX(r.max_upload_mb) FROM roles r JOIN user_roles u ON u.role_id=r.id WHERE u.user_id=?1 AND u.channel_id IS NULL", uid)))
+tell_setting(key const byte[:], v const byte[:]):
+	j := str("{\"key\":", qs(key), ",\"value\":", qs(v), "}")
+	if listed_in(SECRET, key) { emit("admins", "server-setting-changed", j) } else { to_all("server-setting-changed", j) }
+get_settings():
+	j ~= txt(q("SELECT json_group_object(key,value) FROM server_settings WHERE instr(?1,' '||key||' ')=0 AND (?2<>0 OR instr(?3,' '||key||' ')=0)", HIDDEN, SK[ME].admin, SECRET))
+	j = txt(q("SELECT json_set(?1,'$.published_themes','[]','$.default_theme',CASE WHEN COALESCE(json_extract(?1,'$.default_theme'),'') LIKE 'file:%' THEN '' ELSE COALESCE(json_extract(?1,'$.default_theme'),'') END,'$.server_name_effective',COALESCE(json_extract(?1,'$.server_name'),''),'$.max_upload_mb_effective',?2,'$.gif_search_available',?3)", j, str(upload_mb(UID)), gifs()))
+	out("server-settings", str(j, ",{}"));
+set_setting():
+	if !can("manage_server"): err("Only admins can change server settings"); return
+	key := copy(trim(ps("key")))
+	v ~= copy(trim(ps("value")))
+	if key.len == 0 || find(key, " ") >= 0 || find(key, ":") >= 0: return
+	boss := SK[ME].admin
+	if !boss && starts_with(key, "voice_relay_"): err("Only the server admin can change the voice relay."); return
+	if !boss && (key == "message_log_days" || key == "audit_events_channel"): err("Only the server admin can change logging."); return
+	if !boss && key == "bots_see_message_text": err("Only the server admin can let bots see message text."); return
+	if !boss && starts_with(key, "oidc_"): err("Only the server admin can change single sign-on."); return
+	if !boss && key == "login_css": err("Only the server admin can change the login page CSS."); return
+	if key == "voice_force_relay" && v == "true" && setting("turn_url").len == 0: err("Set a TURN server under Voice & Connectivity first. Relay-only voice cannot work without one."); return
+	if !fits(key, v): return
+	if !boss && key == "automod_link_exempt_level": n, ok := parse_int(v); if !ok || n > level(UID) { return }
+	old := setting(key)
+	save_setting(key, v)
+	tell_setting(key, v)
+	if key == "server_name": tell_setting("server_name_effective", v)
+	if key == "max_upload_mb": for i SK.len { if SK[i].live && !SK[i].dead { to_sock(i, "server-setting-changed", str("{\"key\":\"max_upload_mb_effective\",\"value\":\"", upload_mb(SK[i].uid), "\"}")) } }
+	if find(key, "_api_key") > 0: to_all("server-setting-changed", str("{\"key\":\"gif_search_available\",\"value\":\"", gifs(), "\"}"))
+	if key == "member_visibility" || key == "member_list_needs_permission": for c list(q("SELECT code FROM channels")): presence(c)
+	if starts_with(key, "channel_") || starts_with(key, "category_") || key == "role_gate_notice": lists()
+	if old != v: audit("setting_change", "setting", 0, key, str("{\"key\":", qs(key), (if listed_in(SECRET, key) { copy("") } else { str(",\"from\":", qs(old), ",\"to\":", qs(v)) }), "}"));
+menu_roles(entries byte[>..]&, lines byte[>..]&) byte[>..]:
+	n := nd("roles")
+	most := if json::kind(RQ, n) == json::K_ARR { min(json::count(RQ, n), 20) } else { 0 }
+	mine := level(UID)
+	used byte[>..] ~= []
+	used.push('|')
+	for i most:
+		e := json::element(RQ, n, i)
+		id, ok := json::as_i64(RQ, json::member(RQ, e, "roleId"))
+		face := sub(e, "emoji")
+		if !ok || id <= 0 || !usable(face) || find(used, str("|", id, "|")) >= 0 || find(used, str("|", face, "|")) >= 0: continue
+		name := txt(q("SELECT name FROM roles WHERE id=?1", id))
+		if name.len == 0: continue
+		if !SK[ME].admin && num(q("SELECT level FROM roles WHERE id=?1", id)) >= mine: return str(name, " is not below your level (", mine, ")")
+		if !SK[ME].admin && has(q("SELECT 1 FROM role_permissions WHERE role_id=?1 AND allowed=1 AND (permission IN ('transfer_admin','manage_roles','manage_server','delete_channel','view_all_channels') OR NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=permission OR value='*'))", id, perms(UID, true))): return str("You can't hand out ", name)
+		used.append(str(id, "|", face, "|"))
+		entries.append(str(if entries.len > 0 { "," } else { "" }, "{\"roleId\":", id, ",\"emoji\":", qs(face), "}"))
+		lines.append(str("\n", face, " ", name))
+	copy(if entries.len == 0 { "Pick at least one role with an emoji" } else { "" })
+make_menu():
+	if !can("manage_roles") && !can("promote_user"): ack_err("You lack permission to hand out roles"); return
+	c ~= ch_of(ps("code"))
+	if c.id == 0 || c.dm: ack_err("Channel not found"); return
+	title := if jslen(ps("title")) <= 120 { clean(trim(ps("title"))) } else { copy("") }
+	entries byte[>..] ~= []
+	lines byte[>..] ~= []
+	why := menu_roles(entries, lines)
+	if why.len > 0: ack_err(why); return
+	if !access(c.id): ack_err("Not a member of this channel"); return
+	if muted(UID).len > 0: ack_err("You are in a timeout"); return
+	if c.ro && !can("read_only_override", c.id): ack_err("This channel is read-only"); return
+	if young_refused(c.id): ack_err("New accounts have to wait before posting"); return
+	text := str("🎭 ", (if title.len > 0 { title[..] } else { "Pick your roles" }), lines)
+	if mod_refused(text, "message", c.id): ack_err("That message was blocked"); return
+	p ~= default<Post>()
+	p.text = copy(text)
+	id := save_post(c, UID, p)
+	run(q("INSERT INTO role_menus(message_id,channel_id,created_by,title,data) VALUES(?1,?2,?3,?4,?5)", id, c.id, UID, title, str("{\"roles\":[", entries, "]}")))
+	run(q("INSERT OR IGNORE INTO reactions(message_id,user_id,emoji) SELECT ?1,?2,json_extract(value,'$.emoji') FROM json_each(?3)", id, UID, str("[", entries, "]")))
+	announce(c, id, false)
+	ack(str("{\"success\":true,\"messageId\":", id, "}"))
+	audit("role_menu_create", "channel", c.id, txt(q("SELECT name FROM channels WHERE id=?1", c.id)), str("{\"messageId\":", id, ",\"roles\":[", entries, "]}"));
+menu_pick(id int, face const byte[:], add bool):
+	rid := num(q("SELECT json_extract(j.value,'$.roleId') FROM role_menus r,json_each(r.data,'$.roles') j WHERE r.message_id=?1 AND json_extract(j.value,'$.emoji')=?2", id, face))
+	if rid == 0 || !has(q("SELECT 1 FROM roles WHERE id=?1", rid)): return
+	held := has(q("SELECT 1 FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, rid))
+	if held == add: return
+	if add { run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) VALUES(?1,?2,NULL,?1)", UID, rid)) } else { run(q("DELETE FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, rid)) }
+	sync_gate(UID)
+	to_user(UID, "roles-updated", str("{\"roles\":", roles_of(UID), ",\"effectiveLevel\":", level(UID), ",\"permissions\":", perms(UID, false), "}"))
+	presence_all(UID)
+	lists()
+	toast(str(if add { "You now have " } else { "Removed " }, txt(q("SELECT name FROM roles WHERE id=?1", rid))));
+set_event(ev const byte[:]) bool:
+	if ev == "get-server-settings": get_settings(); return true
+	if ev == "update-server-setting": set_setting(); return true
+	if ev == "create-role-menu": make_menu(); return true
+	false

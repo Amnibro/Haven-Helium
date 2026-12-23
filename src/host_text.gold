@@ -1,0 +1,265 @@
+into host_text.he
+lang he
+
+## Text rules
+What a message may hold: cleaning, pings, attachments, sealed text, slash commands, time-outs.
+
+```he
+namespace host
+use std
+use json
+use crypto.rand
+use host_base
+use host_io
+use host_perm
+var TD json::Doc
+units(c byte) int: if c >= 240 { 2 } else if c >= 128 && c < 192 { 0 } else { 1 }
+jslen(s const byte[:]) int:
+	n ~= 0
+	for c s: n += units(c)
+	n
+jscut(s const byte[:], most int) const byte[:]:
+	n ~= 0
+	for c, i s:
+		if units(c) > 0 && n + units(c) > most: return s[..i]
+		n += units(c)
+	s
+wordc(c byte) bool: c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+skip_ws(s const byte[:], from int) int:
+	j ~= from
+	while j < s.len && is_space(s[j]): j++
+	j
+squash(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for w words(s):
+		if o.len > 0: o.push(' ')
+		o.append(w)
+	o
+cut_tag(s const byte[:], name const byte[:], pair bool) byte[>..]:
+	low := lower(s)
+	open := str("<", name)
+	shut byte[>..] ~= []
+	if pair: format(shut, "</", name)
+	shut.push('>')
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		a := find(low[..], open[..], i)
+		if a < 0: break
+		p := a + open.len
+		e := if p < s.len && (is_space(s[p]) || s[p] == '>') { find(low[..], shut[..], p + 1) } else { -1 }
+		stop := if e < 0 { a + 1 } else { a }
+		o.append(s[i..stop])
+		i = if e < 0 { a + 1 } else { e + shut.len }
+	o.append(s[min(i, s.len)..])
+	o
+on_end(s const byte[:], from int) int:
+	j ~= skip_ws(s, from)
+	if j >= s.len || s[j] != '=': return 0
+	j = skip_ws(s, j + 1)
+	if j >= s.len || s[j] != '"' && s[j] != '\'': return 0
+	j++
+	while j < s.len && s[j] != '"' && s[j] != '\'': j++
+	if j < s.len { j + 1 } else { 0 }
+cut_on(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		j ~= i
+		if i + 2 < s.len && lower(s[i]) == 'o' && lower(s[i + 1]) == 'n' && (i == 0 || !wordc(s[i - 1])):
+			j = i + 2
+			while j < s.len && wordc(s[j]): j++
+			j = if j > i + 2 { on_end(s, j) } else { i }
+		if j <= i: o.push(s[i])
+		i = if j > i { j } else { i + 1 }
+	o
+cut_js(s const byte[:]) byte[>..]:
+	low := lower(s)
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		a := find(low[..], "javascript", i)
+		if a < 0: break
+		e := skip_ws(s, a + 10)
+		hit := e < s.len && s[e] == ':'
+		stop := if hit { a } else { a + 1 }
+		o.append(s[i..stop])
+		i = if hit { e + 1 } else { a + 1 }
+	o.append(s[min(i, s.len)..])
+	o
+clean_once(s const byte[:]) byte[>..]:
+	a := cut_tag(s, "script", true)
+	b := cut_tag(a[..], "iframe", true)
+	c := cut_tag(b[..], "object", true)
+	d := cut_tag(c[..], "embed", false)
+	e := cut_tag(d[..], "style", true)
+	f := cut_tag(e[..], "meta", false)
+	g := cut_tag(f[..], "form", true)
+	h := cut_tag(g[..], "link", false)
+	k := cut_on(h[..])
+	cut_js(k[..])
+clean(s0 const byte[:]) byte[>..]:
+	s ~= copy(s0)
+	if find(s0, '<') < 0 && find(s0, '=') < 0 && find(s0, ':') < 0: return s
+	for k 8:
+		t := clean_once(s[..])
+		if t == s: return s
+		s = copy(t)
+	s.clear()
+	s
+begins(s const byte[:], p const byte[:]) bool: s.len >= p.len && lower(s[..p.len]) == p && (s.len == p.len || !wordc(s[p.len]))
+pinged(s const byte[:], names const byte[:]) bool:
+	if begins(s, "everyone") || begins(s, "here"): return true
+	for n split(names, '\n'):
+		if n.len > 0 && begins(s, n): return true
+	false
+ping_safe(s const byte[:], cid int) byte[>..]:
+	if find(s, '@') < 0 || can("mention_everyone", cid): return copy(s)
+	names := txt(q("SELECT group_concat(n,char(10)) FROM (SELECT lower(trim(name)) AS n FROM roles WHERE trim(name)<>'' ORDER BY length(name) DESC)"))
+	o byte[>..] ~= []
+	for c, i s:
+		o.push(c)
+		if c == '@' && (i == 0 || s[i - 1] != '@' && !wordc(s[i - 1])) && pinged(s[i + 1..], names[..]): o.push(226); o.push(128); o.push(139)
+	o
+pathc(c byte) bool: wordc(c) || c == '-' || c == '.'
+picture_line(l0 const byte[:]) bool:
+	low := lower(l0)
+	l := if starts_with(low[..], "spoiler-img:") { l0[12..] } else { l0 }
+	if l.len < 10 || lower(l[..9]) != "/uploads/": return false
+	slash := find(l, "/", 9)
+	for c, i l[9..]:
+		if !(pathc(c) || c == '/' && i + 9 == slash && i > 0): return false
+		if c == '.' && i + 9 < slash: return false
+	l[l.len - 1] != '/'
+file_line(l0 const byte[:]) bool:
+	l := if starts_with(l0, "spoiler-img:") { l0[12..] } else { l0 }
+	if !starts_with(l, "[file:") || l[l.len - 1] != ')': return false
+	a := find(l, ']')
+	if a < 7 || !starts_with(l[a..], "](/uploads/"): return false
+	bar := find(l, "|", a)
+	if bar <= a + 11 || bar + 1 >= l.len - 1: return false
+	for c l[a + 11..bar]:
+		if is_space(c) || c == ')': return false
+	find(l[bar + 1..l.len - 1], ')') < 0
+media_line(l0 const byte[:]) bool: l := trim(l0); l.len > 0 && (picture_line(l) || file_line(l))
+media_count(s const byte[:]) int:
+	n ~= 0
+	for l split(s, '\n'): n += if media_line(l) { 1 } else { 0 }
+	n
+media_only(s const byte[:]) bool:
+	n ~= 0
+	for l split(s, '\n'):
+		if trim(l).len > 0:
+			if !media_line(l): return false
+			n++
+	n > 0
+typed(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for l split(s, '\n'): if !media_line(l) { o.append(l); o.push('\n') }
+	o
+is_v(d json::Doc&, n int, k const byte[:]) bool: json::kind(d, json::member(d, n, k)) == json::K_STR
+sealed(s const byte[:]) int:
+	if s.len < 10 || s[0] != '{': return 0
+	n, e := json::parse(s, TD)
+	if n < 0 || e.len > 0 || !is_v(TD, n, "iv") || !is_v(TD, n, "ct"): return 0
+	v := node_int(TD, json::member(TD, n, "v"), 0)
+	whole, has_e := json::as_i64(TD, json::member(TD, n, "e"))
+	if v == 1 || v == 2 || v == 3 && has_e && is_v(TD, n, "sig") || v == 4 && is_v(TD, n, "kem") && is_v(TD, n, "sw") { v } else { 0 }
+max_chars() int: n := setting_int("max_message_chars", 2000); if n > 0 { n } else { 2000 }
+ceiling() int: n := max_chars(); max(n * 4 + 7168, n + 4000)
+size_refusal(s const byte[:], cid int, topic bool) byte[>..]:
+	most := max_chars()
+	long := str("Message too long (max ", most, " characters)")
+	if sealed(s) > 0 && (cid == 0 || num(q("SELECT is_dm OR COALESCE(encrypted,0) FROM channels WHERE id=?1", cid)) != 0): return if jslen(s) > most * 4 + 7168 { long } else { copy("") }
+	n := media_count(s)
+	limit := if topic { 50 } else { min(10, clamp(setting_int("max_attachments", 10), 1, 50)) }
+	if n > limit: return str("Too many attachments in one message (max ", limit, ")")
+	t := typed(s)
+	if jslen(if n > 0 { trim(t[..]) } else { s }) > most || jslen(s) > most + n * 400 { long } else { copy("") }
+up_rel(s const byte[:]) const byte[:]:
+	if !starts_with(s, "/uploads/"): return ""
+	r := s[9..]
+	i ~= 0
+	from ~= 0
+	good ~= 0
+	while i <= r.len:
+		if i == r.len || !pathc(r[i]):
+			if i > from && r[from..i] != "." && r[from..i] != "..": good = i
+			if i == r.len || r[i] != '/' || i == from || find(r[from..i], '.') >= 0: break
+			from = i + 1
+		i++
+	if starts_with(r, "bot-audio/") || starts_with(r, "deleted-attachments/") || starts_with(r, "stickers/") { "" } else { r[..good] }
+up_exact(s const byte[:]) bool: r := up_rel(s); r.len > 0 && r.len + 9 == s.len
+up_all(s const byte[:]) byte[][>..]:
+	o byte[][>..] ~= []
+	i ~= find(s, "/uploads/")
+	while i >= 0:
+		r := up_rel(s[i..])
+		if r.len > 0: o.push(r)
+		i = find(s, "/uploads/", i + 9)
+	o
+forged(s const byte[:]) bool:
+	if !starts_with(s, "[file:") || s[s.len - 1] != ')' || find(s, '\n') >= 0: return false
+	a := find(s, "](")
+	b := if a > 0 { find(s, "|", a) } else { -1 }
+	b > a + 2 && b < s.len - 2 && !up_exact(s[a + 2..b])
+hush(s const byte[:]) int:
+	i ~= skip_ws(s, 0)
+	if s.len < i + 8 || lower(s[i..i + 7]) != "@silent": return 0
+	i += 7
+	if s[i] == '\r' && i + 1 < s.len && s[i + 1] == '\n': i += 2
+	else if s[i] == '\n': i++
+	else if s[i] == ' ' || s[i] == '\t':
+		while i < s.len && (s[i] == ' ' || s[i] == '\t'): i++
+	else: return 0
+	if trim(s[i..]).len > 0 { i } else { 0 }
+muted(uid int) byte[>..]:
+	n := num(q("SELECT (strftime('%s',expires_at)-strftime('%s','now')+59)/60 FROM mutes WHERE user_id=?1 AND expires_at>datetime('now') ORDER BY expires_at DESC LIMIT 1", uid))
+	if n > 0 { str("You are in a timeout for ", n, " more minute", if n != 1 { "s" } else { "" }) } else { copy("") }
+dice(n int) int:
+	b := crypto::random_bytes(4)
+	((b[0] as int) << 24 | (b[1] as int) << 16 | (b[2] as int) << 8 | b[3] as int) % n
+roll(who const byte[:], arg0 const byte[:]) byte[>..]:
+	arg := lower(if arg0.len > 0 { arg0 } else { "1d6" })
+	d := find(arg[..], 'd')
+	n0, okn := parse_int(arg[..max(d, 0)])
+	s0, oks := parse_int(arg[d + 1..])
+	if d < 0 || d > 2 || arg.len - d > 5 || d > 0 && !okn || !oks || s0 < 0: return str("🎲 ", who, " rolled: **", dice(6) + 1, "**")
+	n := min(if d == 0 { 1 } else { n0 }, 20)
+	sides := min(s0, 1000)
+	o ~= str("🎲 ", who, " rolled ", n, "d", sides, ": [")
+	total ~= 0
+	for i n:
+		r := dice(max(sides, 1)) + 1
+		total += r
+		format(o, if i > 0 { ", " } else { "" }, r)
+	format(o, "] = **", total, "**")
+	o
+slash(s const byte[:], who const byte[:]) byte[>..], bool:
+	if s.len < 2 || s[0] != '/': return copy(""), false
+	i ~= 1
+	while i < s.len && wordc(s[i]) && !(s[i] >= '0' && s[i] <= '9') && s[i] != '_': i++
+	if i == 1 || i < s.len && !is_space(s[i]): return copy(""), false
+	c := lower(s[1..i])
+	arg := trim(s[i..])
+	gap := if arg.len > 0 { " " } else { "" }
+	if c == "shrug": return str(arg, gap, "¯\\_(ツ)_/¯"), false
+	if c == "tableflip": return str(arg, gap, "(╯°□°)╯︵ ┻━┻"), false
+	if c == "unflip": return str(arg, gap, "┬─┬ ノ( ゜-゜ノ)"), false
+	if c == "lenny": return str(arg, gap, "( ͡° ͜ʖ ͡°)"), false
+	if c == "disapprove": return str(arg, gap, "ಠ_ಠ"), false
+	if c == "bbs": return str("🕐 ", who, " will be back soon"), false
+	if c == "boobs": return copy("( . Y . )"), false
+	if c == "butt": return copy("( . )( . )"), false
+	if c == "brb": return str("⏳ ", who, " will be right back"), false
+	if c == "afk": return str("💤 ", who, " is away from keyboard"), false
+	if c == "flip": return str("🪙 ", who, " flipped a coin: **", if dice(2) == 0 { "Heads" } else { "Tails" }, "**!"), false
+	if c == "roll": return roll(who, arg), false
+	if c == "wave": return str("👋 ", who, " waves", gap, arg), false
+	if arg.len == 0: return copy(""), false
+	if c == "me": return str("_", who, " ", arg, "_"), false
+	if c == "spoiler": return str("||", arg, "||"), false
+	if c == "hug": return str("🤗 ", who, " hugs ", arg), false
+	if c == "tts": return if can("use_tts") { str(jscut(arg, 500), if jslen(arg) > 500 { "…" } else { "" }) } else { copy("_You do not have permission to use TTS._") }, can("use_tts")
+	return copy(""), false
+```

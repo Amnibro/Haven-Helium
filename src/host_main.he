@@ -1,0 +1,58 @@
+use std
+use os
+use json
+use net.httpd
+use net.httpd_wire
+use net.sock
+use db.sqlite
+use host_base
+use host_io
+use host_perm
+use host_voice
+use host_on
+use host_msg
+use host_find
+use host_auth
+use host_api
+use host_own
+opt(k const byte[:], alt const byte[:]) byte[>..]: v byte[>..] ~= []; if env(k, v) && v.len > 0 { v } else { copy(alt) }
+main() int:
+	dir := opt("HOST_DIR", "./haven-host")
+	port, port_ok := parse_int(opt("HOST_PORT", "3000")[..])
+	if !host::open_db(dir[..]): write_stderr("Could not open the server's data\n"); return 3
+	host::first_run(str(dir, "/first.json")[..])
+	host::SV = net::httpd_listen(net::addr(opt("HOST_BIND", "0.0.0.0")[..], if port_ok { port } else { 3000 }), net::HttpdCfg{max_body: 107 << 20, max_conns: 512, max_tx: 107 << 20, max_file: 107 << 20, idle_ms: 70000, ..})
+	if host::SV.fd < 0: write_stderr("That port is already in use\n"); return 4
+	write_stdout(str("ready ", host::SV.port, "\n"))
+	ev ~= default<net::HttpdEv>()
+	t_ten ~= 0
+	t_hour ~= host::now_ms()
+	bye ~= 0
+	while bye == 0 || host::now_ms() < bye:
+		net::httpd_tick(host::SV, 20)
+		while net::httpd_next(host::SV, ev):
+			if ev.kind == net::HD_REQUEST:
+				if starts_with(ev.req.path[..], "/socket.io/"): host::io_http(ev.conn, ev.req)
+				else: host::rest(ev.conn, ev.req)
+			else if ev.kind == net::HD_MESSAGE:
+				i := host::by_conn(ev.conn)
+				if i >= 0 && !ev.binary: host::wire(i, ev.msg[..], ev.conn)
+			else if ev.kind == net::HD_CLOSED: host::hung_up(ev.conn)
+		host::timers()
+		host::fetches()
+		for i host::SK.len: if host::SK[i].on { host::poll_flush(i) }
+		now := host::now_ms()
+		if now - t_ten >= 10000:
+			t_ten = now
+			host::sweep_hits()
+			host::sweep_miss()
+			host::sweep_msgs()
+			host::send_due()
+			host::sweep_rooms()
+		if now - t_hour >= 3600000: t_hour = now; host::auto_purge()
+		host::voice_tick()
+		host::beat()
+		if bye == 0 && (host::STOP || file_exists(str(dir, "/stop")[..])): bye = now + 700
+	delete_file(str(dir, "/stop")[..])
+	db::sql_exec(host::DB, "PRAGMA wal_checkpoint(TRUNCATE)")
+	0

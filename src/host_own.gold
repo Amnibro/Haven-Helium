@@ -1,0 +1,893 @@
+into host_own.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use net.httpd
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_voice
+use host_music
+use host_chan
+struct Crew { id int, add bool, cut bool, boss bool }
+HELD := "This channel holds protected messages. Unprotect them first, or ask the admin."
+KEPT := "(m.is_archived=1 OR EXISTS(SELECT 1 FROM messages pkr WHERE pkr.thread_id=m.id AND pkr.is_archived=1))"
+TREE_OF := "(SELECT id FROM channels WHERE id=?1 OR parent_channel_id=?1)"
+SWITCHES := ["streams", "music", "media", "voice", "text", "read_only", "soundboard", "forum", "calendar", "overview", "bracket", "docs", "private", "nsfw", "reactions", "forum_blog", "forum_blog_pics_only"]
+SWITCH_COLS := ["streams_enabled", "music_enabled", "media_enabled", "voice_enabled", "text_enabled", "read_only", "soundboard_enabled", "is_forum", "is_calendar", "is_overview", "is_bracket", "is_docs", "is_private", "is_nsfw", "reactions_enabled", "forum_blog", "forum_blog_pics_only"]
+SWITCH_NAMES := ["Screen sharing", "Music sharing", "Media uploads", "Voice chat", "Text chat", "Read-only mode", "Soundboard", "Forum mode", "Calendar", "undefined", "undefined", "undefined", "Private", "NSFW", "Reactions", "Blog mode", "Comments on pictures only"]
+FUNCS := ["text", "media", "reactions", "read_only", "voice", "streams", "music", "soundboard"]
+FUNC_COLS := ["text_enabled", "media_enabled", "reactions_enabled", "read_only", "voice_enabled", "streams_enabled", "music_enabled", "soundboard_enabled"]
+pn(k const byte[:], no int = 0) int:
+	if !isstr(k): return pi(k, no)
+	n, ok := parse_int(trim(ps(k)))
+	if ok { n } else { no }
+col(cid int, c const byte[:]) byte[>..]: txt(q(str("SELECT ", c, " FROM channels WHERE id=?1")[..], cid))
+bitc(cid int, c const byte[:]) bool: num(q(str("SELECT ", c, " FROM channels WHERE id=?1")[..], cid)) != 0
+put_col(cid int, c const byte[:], v const byte[:]): run(q(str("UPDATE channels SET ", c, "=?2 WHERE id=?1")[..], cid, v));
+top(cid int) int: num(q("SELECT parent_channel_id FROM channels WHERE id=?1", cid))
+reach_in(cid int) bool: SK[ME].admin || access(cid)
+owns(cid int) bool: SK[ME].admin || may(UID, "manage_channel_settings", cid) && access(cid)
+runs_subs(up int) bool: SK[ME].admin || up > 0 && can("manage_sub_channels", up) || can("create_channel", up)
+spot(k const byte[:] = "code") int:
+	code := trim(ps(k))
+	if !is_code(code): return -1
+	cid := cid_of(code)
+	if cid > 0 && !is_dm(cid) { cid } else { 0 }
+settable(msg const byte[:]) int:
+	cid := spot()
+	if cid < 0: return 0
+	if cid == 0: err("Channel not found"); return 0
+	if !owns(cid): err(msg); return 0
+	cid
+logged(cid int, key const byte[:], v const byte[:]): audit("channel_setting_update", "channel", cid, col(cid, "name"), str("{\"setting\":", qs(key), ",\"value\":", v, "}"));
+cut_off(uid int, cid int, deep bool, why const byte[:]):
+	for code list(q("SELECT code FROM channels WHERE id=?1 OR (?2 AND parent_channel_id=?1)", cid, deep)):
+		for i SK.len:
+			if !SK[i].live || SK[i].uid != uid: continue
+			leave(i, chan_room(code))
+			leave(i, voice_room(code))
+			if SK[i].cur == code: SK[i].cur.clear()
+		at := vfind(code, uid)
+		if at >= 0:
+			s := VU[at].sock
+			voice_out(at)
+			if s >= 0: to_sock(s, "voice-kicked", str("{\"channelCode\":", qs(code), ",\"reason\":", qs(why), "}"))
+	;
+clear_voice(code const byte[:]):
+	i ~= VU.len - 1
+	while i >= 0:
+		if i < VU.len && VU[i].code == code:
+			s := VU[i].sock
+			if s >= 0: to_sock(s, "voice-channel-gone", str("{\"code\":", qs(code), "}"))
+			voice_out(i)
+		i--
+	;
+rename_channel():
+	code := copy(trim(ps("code")))
+	if !is_code(code): return
+	name := copy(trim(ps("name")))
+	if name.len == 0 || jslen(name) > 50: err("Channel name must be 1-50 characters"); return
+	if !name_ok(name): err("Channel name contains invalid characters"); return
+	cid := spot()
+	if cid <= 0 || !reach_in(cid): err("Channel not found"); return
+	up := top(cid)
+	if !can(if up > 0 { "rename_sub_channel" } else { "rename_channel" }, if up > 0 { up } else { cid }): err("You don't have permission to rename channels"); return
+	old := col(cid, "name")
+	run(q("UPDATE channels SET name=?2,former_names=(SELECT json_group_array(v) FROM (SELECT v FROM (SELECT ?3 AS v,-1 AS k UNION ALL SELECT value,key FROM json_each(CASE WHEN json_valid(channels.former_names) THEN channels.former_names ELSE '[]' END)) WHERE v<>'' AND lower(v)<>lower(?2) GROUP BY v ORDER BY min(k) LIMIT 10)) WHERE id=?1", cid, name, old))
+	lists()
+	audit("channel_rename", "channel", cid, name, str("{\"code\":", qs(code), ",\"oldName\":", qs(old), ",\"newName\":", qs(name), "}"))
+delete_channel(sub bool):
+	code := copy(trim(ps("code")))
+	cid := cid_of(code)
+	up := if cid > 0 { top(cid) } else { 0 }
+	if sub:
+		if cid == 0 && !is_code(code): return
+		if up == 0: err("Sub-channel not found"); return
+		if !SK[ME].admin && (!access(cid) || !can("delete_channel", cid) && !can("manage_sub_channels", up)): err("You don't have permission to delete sub-channels"); return
+	else:
+		own := cid > 0 && has(q("SELECT 1 FROM channels WHERE id=?1 AND is_temp_voice=1 AND created_by=?2", cid, UID))
+		if !SK[ME].admin && !own && !can("delete_channel", cid): err("Only admins can delete channels"); return
+		if cid == 0: return
+		if is_dm(cid): err("Channel not found"); return
+	if has(q(str("SELECT 1 FROM messages m WHERE m.channel_id IN ", TREE_OF, " AND ", KEPT)[..], cid)): err(HELD); return
+	name := col(cid, "name")
+	kids := rows(q("SELECT code,name FROM channels WHERE parent_channel_id=?1", cid))
+	run(q("INSERT INTO audit_log(actor_id,actor_username,action,target_type,target_id,target_name,details) SELECT ?2,(SELECT username FROM users WHERE id=?2),'channel_delete','channel',id,name,json_object('code',code,'parent_channel_id',?1,'deleted_with_parent',?3) FROM channels WHERE parent_channel_id=?1", cid, UID, code))
+	audit("channel_delete", "channel", cid, name, if sub { str("{\"code\":", qs(code), ",\"sub_channel\":true}") } else { str("{\"code\":", qs(code), ",\"parent_channel_id\":", if up > 0 { str(up) } else { copy("null") }, ",\"sub_channels\":", kids, "}") })
+	drop_channel(cid)
+	if sub: err("Sub-channel deleted")
+	;
+leave_channel():
+	code := copy(trim(ps("code")))
+	if !is_code(code): ack_err("Invalid code"); return
+	cid := cid_of(code)
+	if cid == 0: ack_err("Channel not found"); return
+	if SK[ME].admin: ack_err("Admins cannot leave channels"); return
+	if is_dm(cid): ack_err("Use Delete DM instead"); return
+	run(q(str("DELETE FROM channel_members WHERE user_id=?2 AND channel_id IN ", TREE_OF)[..], cid, UID))
+	cut_off(UID, cid, true, "You left this channel")
+	presence(code)
+	my_list()
+	ack("{\"success\":true}")
+set_topic():
+	cid := spot()
+	if cid <= 0 || !reach_in(cid): return
+	if !can("set_channel_topic", cid): err("You don't have permission to set channel topics"); return
+	t := if jslen(ps("topic")) <= 256 { clean(trim(ps("topic"))) } else { copy("") }
+	if t.len > 0 && mod_refused(t, "channel", cid): return
+	put_col(cid, "topic", t)
+	logged(cid, "topic", qs(t))
+	code := code_of(cid)
+	emit(chan_room(code), "channel-topic-changed", str("{\"code\":", qs(code), ",\"topic\":", qs(t), "}"))
+category(own int) byte[>..]:
+	want := copy(jscut(trim(ps("category")), 30))
+	was := txt(q("SELECT category FROM channels WHERE category IS NOT NULL AND id<>?1 AND category=?2 COLLATE NOCASE LIMIT 1", own, want))
+	if was.len > 0 { was } else { want }
+set_category():
+	cid := spot()
+	if cid < 0: return
+	if cid == 0: err("Channel not found"); return
+	if !runs_subs(top(cid)): err("You don't have permission to set categories"); return
+	v := category(cid)
+	run(q("UPDATE channels SET category=NULLIF(?2,'') WHERE id=?1", cid, v))
+	lists()
+	toast(if v.len > 0 { str("Category set to \"", v, "\"") } else { copy("Category removed") })
+plain_set(ev const byte[:]) bool:
+	if ev == "set-slow-mode":
+		n := pn("interval", -1)
+		if !is_code(trim(ps("code"))): return true
+		if n < 0 || n > 3600: err("Slow mode interval must be 0-3600 seconds"); return true
+		cid := settable("You don't have permission to set slow mode")
+		if cid == 0: return true
+		put_col(cid, "slow_mode_interval", str(n))
+		logged(cid, "slow_mode_seconds", str(n))
+		lists()
+		code := code_of(cid)
+		emit(chan_room(code), "slow-mode-updated", str("{\"code\":", qs(code), ",\"interval\":", n, "}"))
+		toast(if n > 0 { str("Slow mode set to ", n, "s") } else { copy("Slow mode disabled") })
+		return true
+	if ev == "set-notification-type":
+		t := copy(ps("type"))
+		if !is_code(trim(ps("code"))): return true
+		if t != "default" && t != "announcement": err("Invalid notification type"); return true
+		cid := settable("You don't have permission to change channel notification type")
+		if cid == 0: return true
+		put_col(cid, "notification_type", t)
+		logged(cid, "notification_type", qs(t))
+		lists()
+		toast(if t == "default" { "🔔 Channel notifications reset to default" } else { "📢 Channel set to announcement mode" })
+		return true
+	if ev == "set-channel-default-notify":
+		m := copy(ps("mode"))
+		if !is_code(trim(ps("code"))): return true
+		if !contains(" all mentions muted ", str(" ", m, " ")) || m.len == 0: err("Invalid notification level"); return true
+		cid := spot()
+		if cid == 0: err("Channel not found"); return true
+		if !SK[ME].admin: err("Only the server admin can change the default notification level"); return true
+		put_col(cid, "default_notify", m)
+		logged(cid, "default_notify", qs(m))
+		lists()
+		return true
+	if ev == "set-voice-user-limit":
+		n0 := pn("limit", -1)
+		if !is_code(trim(ps("code"))): return true
+		if n0 < 0 || n0 > 99: err("Voice user limit must be 0 (unlimited) or 2 to 99"); return true
+		n := if n0 == 1 { 0 } else { n0 }
+		cid := settable("You don't have permission to change the voice user limit")
+		if cid == 0: return true
+		put_col(cid, "voice_user_limit", str(n))
+		logged(cid, "voice_user_limit", str(n))
+		lists()
+		toast(if n >= 2 { str("👥 Voice limit set to ", n) } else { copy("👥 Voice user limit removed") })
+		return true
+	if ev == "set-voice-bitrate":
+		n := pn("bitrate", -1)
+		if !is_code(trim(ps("code"))): return true
+		if !contains([0, 32, 64, 96, 128, 256, 512][:], n): err("Invalid bitrate value"); return true
+		cid := settable("You don't have permission to change voice bitrate")
+		if cid == 0: return true
+		put_col(cid, "voice_bitrate", str(n))
+		logged(cid, "voice_bitrate", str(n))
+		lists()
+		code := code_of(cid)
+		emit(voice_room(code), "voice-bitrate-updated", str("{\"code\":", qs(code), ",\"bitrate\":", n, "}"))
+		toast(if n > 0 { str("🎙️ Voice bitrate set to ", n, " kbps") } else { copy("🎙️ Voice bitrate set to auto") })
+		return true
+	if ev == "toggle-welcome-channel":
+		if !SK[ME].admin: err("Only admins can change welcome message settings"); return true
+		cid := settable("")
+		if cid == 0: return true
+		on := !bitc(cid, "show_welcome")
+		put_col(cid, "show_welcome", if on { "1" } else { "0" })
+		logged(cid, "welcome_messages", yes(on))
+		lists()
+		toast(if on { "👋 New-member welcome messages will post in this channel" } else { "Welcome messages disabled for this channel" })
+		return true
+	if ev == "toggle-cleanup-exempt":
+		if !SK[ME].admin: err("Only admins can change cleanup exemptions"); return true
+		cid := settable("")
+		if cid == 0: return true
+		on := !bitc(cid, "cleanup_exempt")
+		put_col(cid, "cleanup_exempt", if on { "1" } else { "0" })
+		logged(cid, "cleanup_exempt", yes(on))
+		lists()
+		toast(if on { "🛡️ Channel exempt from auto-cleanup" } else { "Cleanup protection removed" })
+		return true
+	if ev == "set-sort-alphabetical":
+		m := ps("mode")
+		n := if m == "alpha" || pb("enabled") { 1 } else if m == "created" { 2 } else if m == "oldest" { 3 } else if m == "dynamic" { 4 } else { 0 }
+		cid := settable("You don't have permission to change sort settings")
+		if cid > 0: put_col(cid, "sort_alphabetical", str(n)); lists()
+		return true
+	false
+set_expiry():
+	cid := settable("You don't have permission to set self-destruct timers")
+	if cid == 0: return
+	wipe := ps("mode") == "clear"
+	n := pn("hours", 0)
+	h := if n > 0 { max(1, min(720, n)) } else { 0 }
+	if h > 0 && !wipe && !SK[ME].admin:
+		if !can("delete_channel", cid): err("You don't have permission to delete this channel"); return
+		if bitc(cid, "cleanup_exempt"): err("This channel is exempt from cleanup. Only the admin can set a deletion timer on it."); return
+	at := if h > 0 { iso(h * 3600) } else { copy("") }
+	run(q("UPDATE channels SET expires_at=NULLIF(?2,''),auto_delete_mode=?3,auto_delete_interval_hours=NULLIF(?4,0) WHERE id=?1", cid, at, if wipe { "clear" } else { "delete" }, h))
+	logged(cid, "self_destruct", qs(if h > 0 { str(if wipe { "clear" } else { "delete" }, " at ", at) } else { copy("off") }))
+	lists()
+	toast(if h == 0 { copy("⏱️ Self-destruct timer removed") } else if wipe { str("⏱️ Channel will clear messages every ", h, "h") } else { str("⏱️ Channel will self-destruct in ", h, "h") })
+set_afk():
+	n := pn("timeout", -1)
+	sub := copy(trim(ps("subCode")))
+	cid := spot()
+	if cid < 0 || n < 0 || n > 1440: return
+	if cid == 0 || top(cid) > 0: err("Channel not found or is a sub-channel"); return
+	if !can("manage_channel_settings", cid): err("You don't have permission to change AFK settings"); return
+	away := sub == "__leave__"
+	if sub.len > 0 && !away:
+		if !is_code(sub): return
+		if !has(q("SELECT 1 FROM channels WHERE code=?1 AND parent_channel_id=?2", sub, cid)): err("Sub-channel not found or does not belong to this channel"); return
+	run(q("UPDATE channels SET afk_sub_code=NULLIF(?2,''),afk_timeout_minutes=?3 WHERE id=?1", cid, sub, n))
+	logged(cid, "afk", qs(if sub.len > 0 { str(n, " min") } else { copy("off") }))
+	lists()
+	toast(if sub.len == 0 || n == 0 { copy("💤 AFK sub-channel disabled") } else if away { str("💤 Idle people leave voice after ", n, " min") } else { str("💤 AFK sub-channel set (", n, "min timeout)") })
+flip():
+	if !is_code(trim(ps("code"))): return
+	p := copy(trim(ps("permission")))
+	at ~= -1
+	for s, i SWITCHES: if p == s { at = i }
+	if at < 0: err("Invalid permission"); return
+	cid := settable("You don't have permission to toggle channel permissions")
+	if cid == 0: return
+	code := code_of(cid)
+	on := !bitc(cid, SWITCH_COLS[at])
+	if at < 2 && on && !bitc(cid, "voice_enabled"): err("Enable voice first: streams and music require voice"); return
+	if on && at >= 7 && at <= 11: run(q("UPDATE channels SET is_forum=0,is_calendar=0,is_overview=0,is_bracket=0,is_docs=0 WHERE id=?1", cid))
+	put_col(cid, SWITCH_COLS[at], if on { "1" } else { "0" })
+	for f FUNCS: if p == f { run(q("UPDATE channels SET type_id=NULL WHERE id=?1", cid)) }
+	if p == "private" && on:
+		for uid online_ids(): if !admin(uid) && !member(uid, cid) { cut_off(uid, cid, false, "This channel is private now") }
+	if p == "voice" && !on: run(q("UPDATE channels SET streams_enabled=0,music_enabled=0 WHERE id=?1", cid)); clear_voice(code)
+	lists()
+	emit(chan_room(code), "channel-permission-updated", str("{\"code\":", qs(code), ",\"permission\":", qs(p), ",\"enabled\":", yes(on), "}"))
+	logged(cid, p, yes(on))
+	toast(str(SWITCH_NAMES[at], " ", if on { "enabled" } else { "disabled" }, " for this channel"))
+next_spot(up int) int: num(q("SELECT COALESCE(MAX(position),-1)+1 FROM channels WHERE COALESCE(parent_channel_id,0)=?1 AND is_dm=0", up))
+reorder():
+	n := nd("order")
+	if n < 0 || json::count(RQ, n) > 500: return
+	o := raw(n)
+	ups := nums(q("SELECT DISTINCT COALESCE(parent_channel_id,0) FROM channels WHERE is_dm=0 AND code IN (SELECT json_extract(value,'$.code') FROM json_each(?1))", o))
+	if !runs_subs(if ups.len == 1 { ups[0] } else { 0 }): err("You don't have permission to reorder channels"); return
+	run(q("UPDATE channels SET position=(SELECT CAST(json_extract(j.value,'$.position') AS INTEGER) FROM json_each(?1) j WHERE json_extract(j.value,'$.code')=channels.code LIMIT 1) WHERE is_dm=0 AND code IN (SELECT json_extract(value,'$.code') FROM json_each(?1) WHERE json_type(value,'$.position') IN ('integer','real'))", o))
+	lists()
+reparent():
+	no := "You don't have permission to move channels"
+	cid := spot()
+	if cid < 0: return
+	if cid == 0: err("Channel not found"); return
+	was := top(cid)
+	rise := !ph("newParentCode")
+	name := col(cid, "name")
+	if (rise || was == 0) && !can("create_channel"): err(no); return
+	to ~= 0
+	if rise:
+		if was == 0: err("Channel is already top-level"); return
+		if !can("manage_sub_channels", was): err("You don't have permission to promote this channel"); return
+	else:
+		to = spot("newParentCode")
+		if to < 0: return
+		if to == 0: err("Target parent not found"); return
+		if top(to) > 0: err("Cannot nest channels more than one level deep"); return
+		if to == cid: err("Cannot move a channel under itself"); return
+		if has(q("SELECT 1 FROM channels WHERE parent_channel_id=?1", cid)): err("Cannot make a channel with sub-channels into a sub-channel. Move or remove its sub-channels first."); return
+		if was == to: err("Channel is already under that parent"); return
+		if !can("manage_sub_channels", to) || was > 0 && !can("manage_sub_channels", was): err(no); return
+		if was == 0 && !can("delete_channel", cid): err("You don't have permission to move a top-level channel under another"); return
+	run(q("UPDATE channels SET parent_channel_id=NULLIF(?2,0),position=?3,category=NULL WHERE id=?1", cid, to, next_spot(to)))
+	lists()
+	err(if to > 0 { str("\"", name, "\" moved under \"", col(to, "name"), "\"") } else { str("\"", name, "\" promoted to top-level channel") })
+nudge():
+	cid := spot()
+	way := ps("direction")
+	if cid <= 0 || way != "up" && way != "down": return
+	up := top(cid)
+	if !runs_subs(up): err("You don't have permission to reorder channels"); return
+	kin := nums(q("SELECT id FROM channels WHERE COALESCE(parent_channel_id,0)=?1 AND is_dm=0 ORDER BY position,id", up))
+	at ~= -1
+	for k, i kin: if k == cid { at = i }
+	to := if way == "up" { at - 1 } else { at + 1 }
+	if at < 0 || to < 0 || to >= kin.len: return
+	for k, i kin: run(q("UPDATE channels SET position=?2 WHERE id=?1", k, if i == at { to } else if i == to { at } else { i }))
+	lists()
+turn_code(cid int):
+	old := code_of(cid)
+	new := new_code()
+	run(q("UPDATE channels SET code=?2,code_rotation_counter=0,code_last_rotated=CURRENT_TIMESTAMP WHERE id=?1", cid, new))
+	run(q("UPDATE channels SET afk_sub_code=?2 WHERE afk_sub_code=?1", old, new))
+	run(q("UPDATE user_channel_prefs SET channel_code=?2,updated_at=CURRENT_TIMESTAMP WHERE channel_code=?1", old, new))
+	run(q("UPDATE server_settings SET value=?2 WHERE key='audit_events_channel' AND value=?1", old, new))
+	for &m ROOMS: m.room = if m.room == hash(chan_room(old)) { hash(chan_room(new)) } else if m.room == hash(voice_room(old)) { hash(voice_room(new)) } else { m.room }
+	for &s SK: if s.cur == old { s.cur = copy(new) }
+	for &v VU: if v.code == old { v.code = copy(new) }
+	for &v VW: if v.code == hash(old) { v.code = hash(new) }
+	for &d DK: if d.code == old { d.code = copy(new) }
+	emit2(new, "channel-code-rotated", str("{\"channelId\":", cid, ",\"oldCode\":", qs(old), ",\"newCode\":", qs(new), "}"));
+turn_codes(): for cid nums(q("SELECT id FROM channels WHERE code_mode='dynamic' AND code_rotation_type='time' AND is_dm=0 AND datetime(code_last_rotated,'+'||COALESCE(NULLIF(code_rotation_interval,0),60)||' minutes')<=datetime('now')")): turn_code(cid); lists()
+code_joined(cid int):
+	if !has(q("SELECT 1 FROM channels WHERE id=?1 AND code_mode='dynamic' AND code_rotation_type='joins'", cid)): return
+	run(q("UPDATE channels SET code_rotation_counter=COALESCE(code_rotation_counter,0)+1 WHERE id=?1", cid))
+	if has(q("SELECT 1 FROM channels WHERE id=?1 AND code_rotation_counter>=COALESCE(NULLIF(code_rotation_interval,0),5)", cid)): turn_code(cid)
+	;
+hide_codes(cid int):
+	ids := nums(q(str("SELECT id FROM channels WHERE id IN ", TREE_OF, " AND is_dm=0 AND (is_private=1 OR code_visibility='private')")[..], cid))
+	for id ids: turn_code(id)
+	if ids.len > 0: lists()
+	;
+fresh_code():
+	if !SK[ME].admin: err("Only admins can rotate channel codes"); return
+	cid := pi("channelId")
+	if cid <= 0 || !has(q("SELECT 1 FROM channels WHERE id=?1 AND is_dm=0", cid)): return
+	turn_code(cid)
+	logged(cid, "invite_code", "\"new code\"")
+code_rules():
+	cid := pi("channelId")
+	if cid <= 0 || !has(q("SELECT 1 FROM channels WHERE id=?1 AND is_dm=0", cid)): return
+	if !owns(cid): err("You don't have permission to change channel code settings"); return
+	v := ps("code_visibility")
+	m := ps("code_mode")
+	t := ps("code_rotation_type")
+	n := pn("code_rotation_interval", 0)
+	did ~= 0
+	if v == "public" || v == "private": put_col(cid, "code_visibility", v); did++
+	if m == "static" || m == "dynamic": put_col(cid, "code_mode", m); did++
+	if t == "time" || t == "joins": put_col(cid, "code_rotation_type", t); did++
+	if n >= 1 && n <= 10000: put_col(cid, "code_rotation_interval", str(n)); did++
+	if did == 0: return
+	if m == "dynamic": run(q("UPDATE channels SET code_rotation_counter=0,code_last_rotated=CURRENT_TIMESTAMP WHERE id=?1", cid))
+	logged(cid, "invite_code", qs(str(col(cid, "code_visibility"), ", ", col(cid, "code_mode"))))
+	code := code_of(cid)
+	emit(chan_room(code), "channel-code-settings-updated", str("{\"channelId\":", cid, ",\"channelCode\":", qs(code), ",\"settings\":", row(q("SELECT id,code_visibility,code_mode,code_rotation_type,code_rotation_interval FROM channels WHERE id=?1", cid)), "}"))
+	err("Channel code settings updated")
+grant_refusal(role int, who int) byte[>..]:
+	if admin(who): return copy("")
+	name := txt(q("SELECT name FROM roles WHERE id=?1", role))
+	if name.len == 0: return copy("Role not found")
+	mine := level(who)
+	if num(q("SELECT level FROM roles WHERE id=?1", role)) >= mine: return str(name, " is not below your level (", mine, ")")
+	lack := txt(q("SELECT group_concat(permission,', ') FROM (SELECT permission FROM role_permissions WHERE role_id=?1 AND allowed=1 AND (permission IN ('transfer_admin','manage_roles','manage_server','delete_channel','view_all_channels') OR (?2 NOT LIKE '%\"*\"%' AND permission NOT IN (SELECT value FROM json_each(?2)))))", role, perms(who, true)))
+	if lack.len > 0: return str(name, " carries permissions you do not have (", lack, ")")
+	out_ := num(q("SELECT EXISTS(SELECT 1 FROM role_channel_access WHERE role_id=?1 AND channel_id NOT IN (SELECT channel_id FROM channel_members WHERE user_id=?2))", role, who)) != 0
+	if out_: return str(name, " opens channels you are not in")
+	for c nums(q("SELECT c.id FROM channels c WHERE c.role_gate IS NOT NULL AND c.is_dm=0 AND EXISTS(SELECT 1 FROM json_each(c.role_gate,'$.roles') WHERE value=?1)", role)): if !member(who, c) || !gate_ok(who, c) { return str(name, " opens channels you are not in") }
+	copy("")
+set_default_role():
+	if !can("manage_roles"): err("You don't have permission to set a default role"); return
+	cid := spot()
+	if cid < 0: return
+	if cid == 0 || !reach_in(cid): err("Channel not found"); return
+	was := num(q("SELECT r.id FROM channels c JOIN roles r ON r.id=c.default_role_id WHERE c.id=?1", cid))
+	if was > 0:
+		why := grant_refusal(was, UID)
+		if why.len > 0: err(why); return
+	r := pn("roleId", if ph("roleId") { -1 } else { 0 })
+	if r < 0: err("Invalid role"); return
+	if r > 0:
+		if !has(q("SELECT 1 FROM roles WHERE id=?1", r)): err("Role not found"); return
+		if !SK[ME].admin && num(q("SELECT level FROM roles WHERE id=?1", r)) >= level(UID): err(str("You can only use roles below your level (", level(UID), ")")); return
+		why := grant_refusal(r, UID)
+		if why.len > 0: err(why); return
+	run(q("UPDATE channels SET default_role_id=NULLIF(?2,0) WHERE id=?1", cid, r))
+	if r > 0:
+		run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) SELECT user_id,?2,?1,?3 FROM channel_members WHERE channel_id=?1", cid, r, UID))
+		for uid nums(q("SELECT user_id FROM channel_members WHERE channel_id=?1", cid)): role_reach(r, uid)
+	lists()
+	code := code_of(cid)
+	body := str("{\"code\":", qs(code), ",\"roleId\":", if r > 0 { str(r) } else { copy("null") }, "}")
+	emit(chan_room(code), "channel-default-role-updated", body)
+	toast(if r > 0 { "Default role set" } else { "Default role cleared" })
+	audit("channel_default_role_set", "channel", cid, "", body)
+shut(cid int) bool: num(q("SELECT c.is_private=1 OR COALESCE(c.code_visibility,'')='private' OR COALESCE(p.is_private,0)=1 OR COALESCE(p.code_visibility,'')='private' FROM channels c LEFT JOIN channels p ON p.id=c.parent_channel_id WHERE c.id=?1", cid), 1) != 0
+made(cid int) bool: has(q("SELECT 1 FROM channels WHERE created_by=?2 AND id IN (?1,(SELECT parent_channel_id FROM channels WHERE id=?1))", cid, UID))
+gate_in() byte[>..]: txt(q("SELECT CASE WHEN count(*)>0 THEN json_object('mode',?1,'roles',json_group_array(id)) END FROM (SELECT r.id FROM json_each(?2) j JOIN roles r ON r.id=j.value GROUP BY r.id ORDER BY min(j.key))", if ps("mode") == "all" { "all" } else { "any" }, arr(ints("roles", 50))))
+set_gate(cid int, g const byte[:]):
+	run(q("UPDATE channels SET role_gate=NULLIF(?2,'') WHERE id=?1", cid, g))
+	code := code_of(cid)
+	if g.len == 0: run(q("UPDATE channel_members SET via_role_gate=0 WHERE channel_id=?1", cid))
+	if g.len > 0:
+		for uid nums(q("SELECT id FROM users WHERE is_admin=0")):
+			if gate_ok(uid, cid) { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id,via_role_gate) VALUES(?1,?2,1)", cid, uid)) } else { run(q("DELETE FROM channel_members WHERE channel_id=?1 AND user_id=?2 AND via_role_gate=1", cid, uid)); cut_off(uid, cid, false, "This channel needs a role you do not hold") }
+	for i SK.len: if SK[i].live && !SK[i].admin && member(SK[i].uid, cid) && gate_ok(SK[i].uid, cid) { join(i, chan_room(code)) }
+	lists()
+	presence(code)
+	emit(chan_room(code), "channel-role-gate-updated", str("{\"code\":", qs(code), ",\"roleGate\":", if g.len > 0 { copy(g) } else { copy("null") }, "}"));
+ask_gate():
+	cid := spot()
+	if cid < 0: return
+	if cid == 0: ack_err("Channel not found"); return
+	if !owns(cid): ack_err("You don't have permission to change who can open this channel"); return
+	if !SK[ME].admin && shut(cid): ack_err("Only the admin can change who can open a private channel"); return
+	from := txt(q("SELECT s.name FROM channels c JOIN subservers s ON s.id=c.subserver_id WHERE c.id=?1 AND s.role_gate IS NOT NULL", cid))
+	if from.len > 0: ack_err(str("This channel takes its required roles from the ", from, " sub-server")); return
+	g := gate_in()
+	set_gate(cid, g)
+	body := if g.len > 0 { copy(g) } else { copy("null") }
+	ack(str("{\"success\":true,\"roleGate\":", body, "}"))
+	audit("channel_role_gate", "channel", cid, code_of(cid), str("{\"roleGate\":", body, "}"))
+creator_role(cid int):
+	pick := setting("channel_creator_role")
+	if SK[ME].admin || pick == "none": return
+	role := if pick.len == 0 || pick == "default" { num(q("SELECT id FROM roles WHERE scope='channel' ORDER BY level DESC LIMIT 1")) } else { num(q("SELECT id FROM roles WHERE id=CAST(?1 AS INTEGER)", pick)) }
+	if role > 0: run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) VALUES(?1,?2,?3,NULL)", UID, role, cid))
+	;
+create_sub():
+	up := spot("parentCode")
+	if up < 0: return
+	if up == 0 || !reach_in(up): err("Parent channel not found"); return
+	if !can("manage_sub_channels", up): err("You don't have permission to create sub-channels"); return
+	name := copy(trim(ps("name")))
+	if name.len == 0 || jslen(name) > 50: err("Sub-channel name must be 1-50 characters"); return
+	if !name_ok(name): err("Channel name contains invalid characters"); return
+	if top(up) > 0: err("Cannot create sub-channels inside sub-channels"); return
+	priv := pb("isPrivate")
+	h := if pb("temporary") { pn("duration") } else { 0 }
+	until := if h > 0 { iso(min(720, h) * 3600) } else { copy("") }
+	run(q("INSERT INTO channels(code,name,created_by,parent_channel_id,position,is_private,expires_at) VALUES(?1,?2,?3,?4,?5,?6,NULLIF(?7,''))", new_code(), name, UID, up, next_spot(up), priv, until))
+	id := last()
+	run(q("UPDATE channels SET category=NULLIF(?2,''),subserver_id=(SELECT subserver_id FROM channels WHERE id=?3),role_gate=(SELECT s.role_gate FROM channels p JOIN subservers s ON s.id=p.subserver_id WHERE p.id=?3) WHERE id=?1", id, category(id), up))
+	if priv { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", id, UID)) } else { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT ?1,user_id FROM channel_members WHERE channel_id=?2", id, up)) }
+	creator_role(id)
+	audit("channel_create", "channel", id, name, str("{\"parent\":", qs(col(up, "name")), ",\"isPrivate\":", yes(priv), ",\"temporary\":", yes(until.len > 0), "}"))
+	run(q("INSERT OR IGNORE INTO role_channel_access(role_id,channel_id,grant_on_promote,revoke_on_demote) SELECT role_id,?1,grant_on_promote,revoke_on_demote FROM role_channel_access WHERE channel_id=?2", id, up))
+	run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT DISTINCT a.channel_id,ur.user_id FROM user_roles ur JOIN role_channel_access a ON a.role_id=ur.role_id WHERE a.channel_id=?1 AND a.grant_on_promote<>0", id))
+	lists()
+create_temp():
+	if !can("create_temp_channel"): err("You don't have permission to create temporary channels"); return
+	name := copy(trim(ps("name")))
+	if name.len == 0: err("Channel name required"); return
+	if jslen(name) > 50: err("Channel name too long (max 50)"); return
+	if !name_ok(name): err("Channel name contains invalid characters"); return
+	if num(q("SELECT count(*) FROM channels WHERE created_by=?1 AND expires_at IS NOT NULL", UID)) >= 3: err("You already have the maximum number of temporary channels (3)"); return
+	code := new_code()
+	run(q("INSERT INTO channels(name,code,created_by,is_private,expires_at,voice_enabled,is_temp_voice) VALUES(?1,?2,?3,0,?4,1,1)", name, code, UID, iso(86400)))
+	id := last()
+	run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT ?1,id FROM users", id))
+	for i SK.len: if SK[i].live { join(i, chan_room(code)) }
+	to_all("temp-channel-created", row(q("SELECT id,name,code,code AS display_code,created_by,'' AS topic,0 AS is_dm,0 AS is_private,expires_at,1 AS voice_enabled,1 AS is_temp_voice FROM channels WHERE id=?1", id)))
+	out("temp-channel-join-voice", str("{\"code\":", qs(code), "}"))
+invite_in():
+	to := pi("targetUserId")
+	cid := pi("channelId")
+	if to <= 0 || cid <= 0: err("Invalid invite data"); return
+	if to == UID: return
+	if !SK[ME].admin && !member(UID, cid): err("You are not a member of that channel"); return
+	if !has(q("SELECT 1 FROM channels WHERE id=?1 AND is_dm=0", cid)): err("Channel not found"); return
+	if shut(cid) && !SK[ME].admin && !made(cid) && !can("kick_user", cid): err("Only the channel creator or moderators can invite people to private channels"); return
+	name := txt(q("SELECT username FROM users WHERE id=?1 AND id NOT IN (SELECT user_id FROM bans)", to))
+	if name.len == 0: err("User not found"); return
+	if !SK[ME].admin && has(q("SELECT 1 FROM users WHERE id=?1 AND is_guest=1", to)): err("Guests can only use the channels the admin opened to them"); return
+	chan := col(cid, "name")
+	if member(to, cid): err(str(name, " is already in #", chan)); return
+	run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", cid, to))
+	if top(cid) == 0: run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT id,?2 FROM channels WHERE parent_channel_id=?1 AND is_private=0", cid, to))
+	auto_roles(to)
+	for i SK.len:
+		if !SK[i].live || SK[i].uid != to: continue
+		to_sock(i, "channels-list", channels_json(to, SK[i].admin, i, false))
+		to_sock(i, "toast", str("{\"message\":", qs(str(SK[ME].name, " invited you to #", chan)), ",\"type\":\"info\"}"))
+	toast(str("Invited ", name, " to #", chan))
+take_out(cid int, uid int, quiet bool):
+	code := code_of(cid)
+	run(q(str("DELETE FROM channel_members WHERE user_id=?2 AND channel_id IN ", TREE_OF)[..], cid, uid))
+	run(q(str("DELETE FROM user_roles WHERE user_id=?2 AND channel_id IN ", TREE_OF)[..], cid, uid))
+	run(q(str("DELETE FROM user_role_perms WHERE user_id=?2 AND allowed=1 AND channel_id IN ", TREE_OF)[..], cid, uid))
+	cut_off(uid, cid, true, "You were removed from this channel")
+	for i SK.len:
+		if !SK[i].live || SK[i].uid != uid: continue
+		to_sock(i, "channels-list", channels_json(uid, SK[i].admin, i, false))
+		to_sock(i, "toast", str("{\"message\":", qs(str("You were removed from #", col(cid, "name"))), ",\"type\":\"warning\"}"))
+	if !quiet: presence(code)
+	;
+put_out():
+	uid := pi("userId")
+	cid := pi("channelId")
+	if uid <= 0 || cid <= 0: ack_err("Invalid data"); return
+	if uid == UID: ack_err("You can't remove yourself"); return
+	if is_dm(cid) || code_of(cid).len == 0 || !reach_in(cid): ack_err("Channel not found"); return
+	if !can("kick_user", cid): ack_err("You don't have permission to remove users from channels"); return
+	if !SK[ME].admin && level(uid, cid) >= level(UID, cid): ack_err("You can't remove a user with equal or higher rank"); return
+	name := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	if name.len == 0: ack_err("User not found"); return
+	chan := col(cid, "name")
+	if !member(uid, cid): ack_err(str(name, " is not in #", chan)); return
+	take_out(cid, uid, false)
+	hide_codes(cid)
+	ack("{\"success\":true}")
+	audit("channel_member_remove", "user", uid, txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", uid)), str("{\"channel\":", qs(chan), "}"))
+	err(str("Removed ", name, " from #", chan))
+add_all():
+	cid := spot()
+	if cid < 0: ack_err("Invalid channel"); return
+	if !can("invite_users") && !can("manage_server"): ack_err("You don't have permission to add members"); return
+	if cid == 0 || !reach_in(cid): ack_err("Channel not found"); return
+	if bitc(cid, "is_private") || !SK[ME].admin && shut(cid): ack_err("A private channel stays invite-only"); return
+	n := run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT ?1,id FROM users WHERE id NOT IN (SELECT user_id FROM bans) AND (?2 OR is_guest=0)", cid, SK[ME].admin))
+	if n > 0: lists(); presence(code_of(cid)); audit("channel_add_all_members", "channel", cid, col(cid, "name"), str("{\"added\":", n, "}"))
+	ack(str("{\"success\":true,\"added\":", n, "}"))
+crew(cid int) Crew:
+	none := Crew{id: 0, add: false, cut: false, boss: false}
+	if cid <= 0 || is_dm(cid) || !reach_in(cid): return none
+	if SK[ME].admin: return Crew{id: cid, add: true, cut: true, boss: true}
+	hid := shut(cid)
+	boss := hid && made(cid)
+	kick := can("kick_user", cid)
+	add := if hid { boss || kick } else { can("invite_users") || can("manage_server") }
+	if add || kick { Crew{id: cid, add: add, cut: true, boss: boss} } else { none }
+cuttable(c Crew&, uid int, mine int) bool: c.cut && uid != UID && (SK[ME].admin || !has(q("SELECT 1 FROM users WHERE id=?1 AND (is_admin=1 OR is_guest=1)", uid)) && (c.boss || level(uid, c.id) < mine))
+crew_list():
+	c := crew(spot())
+	if c.id == 0: ack_err("You don't have permission to manage members here"); return
+	mine := level(UID, c.id)
+	cut int[>..] ~= []
+	for uid nums(q("SELECT user_id FROM channel_members WHERE channel_id=?1", c.id)): if cuttable(c, uid, mine) { cut.push(uid) }
+	boss := SK[ME].admin
+	shown := "(?2 OR COALESCE(r.show_on_profile,1)<>0)"
+	people := rows(q(str("SELECT u.id,u.username,COALESCE(NULLIF(u.display_name,''),u.username) AS displayName,(SELECT COALESCE(json_group_array(role_id),'[]') FROM (SELECT ur.role_id FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.channel_id IS NULL AND ", shown, ")) AS roles$j,m.user_id IS NOT NULL AS inChannel$b,u.id IN (SELECT value FROM json_each(?4)) AS removable$b FROM users u LEFT JOIN channel_members m ON m.user_id=u.id AND m.channel_id=?1 WHERE u.id NOT IN (SELECT user_id FROM bans) AND (?2 OR u.is_guest=0) AND (?3 OR m.user_id IS NOT NULL) ORDER BY lower(COALESCE(u.display_name,u.username))")[..], c.id, boss, c.add, arr(cut)))
+	roles := rows(q(str("SELECT r.id,r.name,r.color FROM roles r WHERE ", shown, " AND ?1>0 AND EXISTS(SELECT 1 FROM user_roles ur WHERE ur.role_id=r.id AND ur.channel_id IS NULL) ORDER BY r.level DESC,r.name")[..], c.id, boss))
+	ack(str("{\"channel\":", row(q("SELECT code,name FROM channels WHERE id=?1", c.id)), ",\"users\":", people, ",\"roles\":", roles, ",\"canAdd\":", yes(c.add), "}"))
+where_in():
+	uid := pi("userId")
+	if uid <= 0 || !has(q("SELECT 1 FROM users WHERE id=?1", uid)): ack_err("User not found"); return
+	o byte[>..] ~= []
+	for cid nums(q("SELECT id FROM channels WHERE is_dm=0 ORDER BY position,name")):
+		c := crew(cid)
+		in_ := member(uid, cid)
+		add := c.id > 0 && c.add && !in_
+		cut := c.id > 0 && in_ && cuttable(c, uid, level(UID, cid))
+		if !add && !cut && !(in_ && reach_in(cid) && sees_members(UID, cid)): continue
+		if o.len > 0: o.push(',')
+		o.append(row(q("SELECT code,name,parent_channel_id IS NOT NULL AS sub$b,?2 AS inChannel$b,?3 AS canAdd$b,?4 AS canRemove$b FROM channels WHERE id=?1", cid, in_, add, cut)))
+	ack(str("{\"channels\":[", o, "]}"))
+crew_change():
+	add := ints("add", 10000)
+	cut := ints("remove", 10000)
+	if add.len == 0 && cut.len == 0: ack_err("Invalid request"); return
+	c := crew(spot())
+	if c.id == 0 || add.len > 0 && !c.add || cut.len > 0 && !c.cut: ack_err("You don't have permission to manage members here"); return
+	name := col(c.id, "name")
+	sub := top(c.id) > 0
+	came int[>..] ~= []
+	for uid add:
+		if !has(q("SELECT 1 FROM users WHERE id=?1 AND id NOT IN (SELECT user_id FROM bans) AND (?2 OR is_guest=0)", uid, SK[ME].admin)): continue
+		if run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", c.id, uid)) == 0: continue
+		if !sub: run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT id,?2 FROM channels WHERE parent_channel_id=?1 AND is_private=0", c.id, uid))
+		came.push(uid)
+	mine := level(UID, c.id)
+	went ~= 0
+	for uid cut: if member(uid, c.id) && cuttable(c, uid, mine) { take_out(c.id, uid, true); went++ }
+	if came.len > 0:
+		note := str("{\"message\":", qs(str(SK[ME].disp, " added you to #", name)), ",\"type\":\"info\"}")
+		for uid came: to_user(uid, "toast", note)
+		audit("channel_add_members", "channel", c.id, name, str("{\"added\":", came.len, "}"))
+	if went > 0: hide_codes(c.id); audit("channel_remove_members", "channel", c.id, name, str("{\"removed\":", went, "}"))
+	if came.len > 0 || went > 0: lists(); presence(code_of(c.id))
+	ack(str("{\"success\":true,\"added\":", came.len, ",\"removed\":", went, "}"))
+forum_look():
+	cid := spot()
+	if cid < 0: ack_err("Invalid channel"); return
+	if cid == 0: ack_err("Channel not found"); return
+	if !owns(cid): ack_err("You don't have permission to set the forum layout"); return
+	v0 := ps("view")
+	v := if v0 == "gallery" || v0 == "feed" { copy(v0) } else { copy("list") }
+	s0 := ps("shape")
+	s := if s0.len > 0 && contains(" square square-fit 4:3 3:4 3:2 2:3 16:9 9:16 ", str(" ", s0, " ")) { copy(s0) } else { copy("square") }
+	lock := pb("locked")
+	l := txt(q("SELECT json_object('view',?1,'tile',json(CASE WHEN ?2 IS NULL OR ?2='null' OR typeof(?2+0)='text' THEN '11' ELSE (SELECT CASE WHEN x=CAST(x AS INTEGER) THEN CAST(CAST(x AS INTEGER) AS TEXT) ELSE CAST(x AS TEXT) END FROM (SELECT min(28.0,max(7.0,round((?2+0)*2)/2)) AS x)) END),'shape',?3,'locked',json(?4),'at',?5)", v, if ph("tile") { raw(nd("tile")) } else { copy("11") }, s, yes(lock), now_ms()))
+	put_col(cid, "forum_layout", l)
+	lists()
+	code := code_of(cid)
+	emit(chan_room(code), "forum-layout-updated", str("{\"code\":", qs(code), ",\"layout\":", l, "}"))
+	logged(cid, "forum_layout", qs(if lock { str(v, " (locked)") } else { copy(v) }))
+	ack(str("{\"success\":true,\"layout\":", l, "}"))
+forum_tags():
+	cid := settable("You don't have permission to edit forum tags")
+	if cid == 0: return
+	n := nd("tags")
+	have byte[][>..] ~= []
+	o byte[>..] ~= []
+	names byte[>..] ~= []
+	if json::kind(RQ, n) == json::K_ARR:
+		for i json::count(RQ, n):
+			t := json::element(RQ, n, i)
+			w, plain_ := json::as_string(RQ, t)
+			v, ok := json::as_string(RQ, json::member(RQ, t, "name"))
+			e, em := json::as_string(RQ, json::member(RQ, t, "emoji"))
+			name := copy(jscut(trim(if plain_ { w } else if ok { v } else { "" }), 30))
+			face := if em && !plain_ { copy(jscut(trim(e), 8)) } else { copy("") }
+			low := txt(q("SELECT lower(?1)", name))
+			dup ~= name.len == 0
+			for h have: if h == low { dup = true }
+			if dup || have.len >= 20: continue
+			have.push(low)
+			o.append(str(if o.len > 0 { "," } else { "" }, "{\"name\":", qs(name), if face.len > 0 { str(",\"emoji\":", qs(face)) } else { copy("") }, "}"))
+			names.append(str(if names.len > 0 { "," } else { "" }, qs(name)))
+	run(q("UPDATE channels SET forum_tags=NULLIF(?2,'[]') WHERE id=?1", cid, str("[", o, "]")))
+	lists()
+	code := code_of(cid)
+	emit(chan_room(code), "forum-tags-updated", str("{\"code\":", qs(code), ",\"tags\":[", o, "]}"))
+	logged(cid, "forum_tags", str("[", names, "]"))
+forum_vote_mode():
+	cid := spot()
+	if cid < 0: ack_err("Invalid channel"); return
+	m := copy(ps("mode"))
+	if m != "off" && m != "likes" && m != "both": ack_err("Invalid setting"); return
+	if cid == 0: ack_err("Channel not found"); return
+	if !owns(cid): ack_err("You don't have permission to change this channel's settings"); return
+	put_col(cid, "forum_votes", if m == "off" { "0" } else if m == "likes" { "1" } else { "2" })
+	lists()
+	code := code_of(cid)
+	emit(chan_room(code), "forum-votes-mode", str("{\"code\":", qs(code), ",\"mode\":", qs(m), "}"))
+	ack(str("{\"success\":true,\"mode\":", qs(m), "}"))
+types_json(only int = 0) byte[>..]:
+	f byte[>..] ~= []
+	for n, i FUNCS: f.append(str(if i > 0 { "," } else { "" }, "'", n, "',", if i >= 5 { "COALESCE(json_extract(t.functions,'$.voice'),0)<>0 AND " } else { "" }, "COALESCE(json_extract(t.functions,'$.", n, "'),0)<>0"))
+	rows(q(str("SELECT t.id,t.name,t.icon,json_object(", f, ") AS functions$j,(SELECT count(*) FROM channels c WHERE c.type_id=t.id AND c.is_dm=0) AS channelCount FROM channel_types t WHERE ?1=0 OR t.id=?1 ORDER BY t.position,t.id")[..], only))
+send_types(): to_all("channel-types", str("{\"types\":", types_json(), "}"));
+type_name(id int) byte[>..]: if id > 0 { txt(q("SELECT name FROM channel_types WHERE id=?1", id)) } else { copy("") }
+wear_type(cid int, t int):
+	code := code_of(cid)
+	for f, i FUNCS:
+		if t == 0: continue
+		on := num(q("SELECT COALESCE(json_extract(functions,?2),0)<>0 AND (?3<5 OR COALESCE(json_extract(functions,'$.voice'),0)<>0) FROM channel_types WHERE id=?1", t, str("$.", f), i)) != 0
+		if on == bitc(cid, FUNC_COLS[i]): continue
+		put_col(cid, FUNC_COLS[i], if on { "1" } else { "0" })
+		if f == "voice" && !on: clear_voice(code)
+		emit(chan_room(code), "channel-permission-updated", str("{\"code\":", qs(code), ",\"permission\":", qs(f), ",\"enabled\":", yes(on), "}"))
+	run(q("UPDATE channels SET type_id=NULLIF(?2,0) WHERE id=?1", cid, t))
+save_type():
+	if !can("manage_server"): ack_err("You need Manage Server to change channel types"); return
+	name := squash(trim(ps("name")))
+	icon := copy(trim(ps("icon")))
+	if name.len == 0: ack_err("Give the type a name"); return
+	if jslen(name) > 32: ack_err("The name can be at most 32 characters"); return
+	if icon.len == 0: ack_err("Pick an icon for the sidebar"); return
+	if jslen(icon) > 24: ack_err("The icon can be at most 12 characters"); return
+	for c str(name, icon): if c < 32 || c == 127 { ack_err("Invalid characters"); return }
+	f byte[>..] ~= []
+	src := if ph("functions") { raw(nd("functions")) } else { copy("{}") }
+	voice := has(q("SELECT 1 FROM json_each(?1) WHERE key='voice' AND value NOT IN (0,'')", src))
+	for n, i FUNCS: f.append(str(if i > 0 { "," } else { "" }, qs(n), ":", if (i < 5 || voice) && has(q("SELECT 1 FROM json_each(?1) WHERE key=?2 AND value NOT IN (0,'')", src, n)) { "1" } else { "0" }))
+	id ~= if isint("id") { pi("id") } else { 0 }
+	if id > 0:
+		if type_name(id).len == 0: ack_err("That channel type no longer exists"); return
+		run(q("UPDATE channel_types SET name=?2,icon=?3,functions=?4 WHERE id=?1", id, name, icon, str("{", f, "}")))
+		for cid nums(q("SELECT id FROM channels WHERE type_id=?1 AND is_dm=0", id)): wear_type(cid, id)
+		audit("channel_type_edit", "channel_type", 0, name, "")
+	else:
+		if num(q("SELECT count(*) FROM channel_types")) >= 50: ack_err("A server can have at most 50 channel types"); return
+		run(q("INSERT INTO channel_types(name,icon,functions,position) VALUES(?1,?2,?3,(SELECT COALESCE(MAX(position),-1)+1 FROM channel_types))", name, icon, str("{", f, "}")))
+		id = last()
+		audit("channel_type_create", "channel_type", 0, name, "")
+	send_types()
+	lists()
+	t := types_json(id)
+	ack(str("{\"ok\":true,\"type\":", t[1..t.len - 1], "}"))
+drop_type():
+	if !can("manage_server"): ack_err("You need Manage Server to change channel types"); return
+	id := if isint("id") { pi("id") } else { 0 }
+	name := type_name(id)
+	if name.len == 0: ack_err("That channel type no longer exists"); return
+	run(q("UPDATE channels SET type_id=NULL WHERE type_id=?1", id))
+	run(q("DELETE FROM channel_types WHERE id=?1", id))
+	audit("channel_type_delete", "channel_type", 0, name, "")
+	send_types()
+	lists()
+	ack("{\"ok\":true}")
+pick_type():
+	cid := spot()
+	if cid < 0: ack_err("Invalid channel"); return
+	if cid == 0: ack_err("Channel not found"); return
+	if !owns(cid): ack_err("You don't have permission to change this channel's functions"); return
+	t := if ph("typeId") { pi("typeId", -1) } else { 0 }
+	if t != 0 && type_name(t).len == 0: ack_err("That channel type no longer exists"); return
+	wear_type(cid, t)
+	audit("channel_type_set", "channel", cid, col(cid, "name"), qs(if t > 0 { type_name(t) } else { copy("none") }))
+	send_types()
+	lists()
+	ack("{\"ok\":true}")
+sub_sees(id int) bool: SK[ME].admin || num(q("SELECT CASE WHEN role_gate IS NULL THEN 1 WHEN json_extract(role_gate,'$.mode')='all' THEN NOT EXISTS(SELECT 1 FROM json_each(role_gate,'$.roles') WHERE value NOT IN (SELECT role_id FROM user_roles WHERE user_id=?2 AND channel_id IS NULL)) ELSE EXISTS(SELECT 1 FROM json_each(role_gate,'$.roles') WHERE value IN (SELECT role_id FROM user_roles WHERE user_id=?2 AND channel_id IS NULL)) END FROM subservers WHERE id=?1", id, UID)) != 0
+sub_json(id int, boss bool) byte[>..]: row(q(str("SELECT id,name,COALESCE(icon,'') AS icon,position,role_gate IS NOT NULL AS gated$b", if boss { ",role_gate AS roleGate$j" } else { "" }, " FROM subservers WHERE id=?1")[..], id))
+sub_find() int: id := if isint("id") { pi("id") } else { 0 }; if id > 0 && has(q("SELECT 1 FROM subservers WHERE id=?1", id)) && sub_sees(id) { id } else { 0 }
+sub_text(name const byte[:], icon const byte[:]) byte[>..]: if trim(name).len == 0 { copy("Give the sub-server a name") } else if jslen(trim(name)) > 40 { copy("Names can be up to 40 characters") } else if jslen(trim(icon)) > 16 || contains(icon, "<") || contains(icon, ">") { copy("Pick one emoji") } else { copy("") }
+sub_event(ev const byte[:]) bool:
+	boss := can("manage_server")
+	if ev == "subserver-list":
+		o byte[>..] ~= []
+		for id nums(q("SELECT id FROM subservers ORDER BY position,id")): if sub_sees(id) { o.append(str(if o.len > 0 { "," } else { "" }, sub_json(id, boss))) }
+		ack(str("{\"ok\":true,\"canManage\":", yes(boss), ",\"subservers\":[", o, "]}"))
+		return true
+	if ev != "subserver-create" && ev != "subserver-update" && ev != "subserver-delete" && ev != "channel-set-subserver": return false
+	if !boss: ack_err("You need Manage Server to change sub-servers"); return true
+	if ev == "subserver-create":
+		name := clean(ps("name"))
+		icon := clean(ps("icon"))
+		why := sub_text(name, icon)
+		if why.len > 0: ack_err(why); return true
+		if num(q("SELECT count(*) FROM subservers")) >= 50: ack_err("A server can have up to 50 sub-servers"); return true
+		run(q("INSERT INTO subservers(name,icon,position) VALUES(?1,?2,(SELECT COALESCE(MAX(position),-1)+1 FROM subservers))", trim(name), trim(icon)))
+		id := last()
+		to_all("subservers-changed", "")
+		ack(str("{\"ok\":true,\"subserver\":", sub_json(id, true), "}"))
+		return true
+	if ev == "channel-set-subserver":
+		cid := spot()
+		if cid <= 0 || !reach_in(cid): ack_err("Channel not found"); return true
+		if top(cid) > 0: ack_err("A sub-channel stays with its parent channel. Move the parent instead"); return true
+		to := if ph("subserverId") { pi("subserverId", -1) } else { 0 }
+		if to != 0 && (!has(q("SELECT 1 FROM subservers WHERE id=?1", to)) || !sub_sees(to)): ack_err("Sub-server not found"); return true
+		if num(q("SELECT subserver_id FROM channels WHERE id=?1", cid)) == to: ack("{\"ok\":true}"); return true
+		g := txt(q("SELECT role_gate FROM subservers WHERE id=?1", to))
+		if g.len > 0 && !SK[ME].admin && has(q(str("SELECT 1 FROM channels WHERE is_private=1 AND id IN ", TREE_OF)[..], cid)): ack_err("Only the admin can put required roles on a private channel"); return true
+		run(q(str("UPDATE channels SET subserver_id=NULLIF(?2,0) WHERE is_dm=0 AND id IN ", TREE_OF)[..], cid, to))
+		if g.len > 0: for x nums(q(str("SELECT id FROM channels WHERE id IN ", TREE_OF)[..], cid)) { set_gate(x, g) }
+		lists()
+		ack("{\"ok\":true}")
+		return true
+	id := sub_find()
+	if id == 0: ack_err("Sub-server not found"); return true
+	if ev == "subserver-delete":
+		run(q("UPDATE channels SET subserver_id=NULL WHERE subserver_id=?1", id))
+		run(q("DELETE FROM subservers WHERE id=?1", id))
+		lists()
+		to_all("subservers-changed", "")
+		ack("{\"ok\":true}")
+		return true
+	name := if nd("name") >= 0 { clean(ps("name")) } else { txt(q("SELECT name FROM subservers WHERE id=?1", id)) }
+	icon := if nd("icon") >= 0 { clean(ps("icon")) } else { txt(q("SELECT icon FROM subservers WHERE id=?1", id)) }
+	why := sub_text(name, icon)
+	if why.len > 0: ack_err(why); return true
+	if nd("roles") >= 0:
+		g := gate_in()
+		new := g != txt(q("SELECT role_gate FROM subservers WHERE id=?1", id))
+		if new && g.len > 0 && !SK[ME].admin && has(q("SELECT 1 FROM channels WHERE subserver_id=?1 AND is_private=1", id)): ack_err("Only the admin can put required roles on a private channel"); return true
+		run(q("UPDATE subservers SET role_gate=NULLIF(?2,'') WHERE id=?1", id, g))
+		if new: for x nums(q("SELECT id FROM channels WHERE subserver_id=?1 AND is_dm=0", id)) { set_gate(x, g) }
+	run(q("UPDATE subservers SET name=?2,icon=?3 WHERE id=?1", id, trim(name), trim(icon)))
+	to_all("subservers-changed", "")
+	ack(str("{\"ok\":true,\"subserver\":", sub_json(id, true), "}"))
+	true
+merge_refusal(a int, b int) byte[>..]:
+	blog := "is_forum=1 AND forum_blog=1"
+	if a == 0 || b == 0: return copy("Channel not found")
+	if a == b: return copy("Pick a different channel to merge into")
+	if is_dm(a) || is_dm(b): return copy("Direct messages cannot be merged")
+	if bitc(a, "is_forum") != bitc(b, "is_forum"): return copy("A forum can only be merged into another forum")
+	if bitc(a, "is_calendar") || bitc(b, "is_calendar"): return copy("A calendar cannot be merged")
+	if bitc(a, blog) != bitc(b, blog): return copy("A blog forum can only be merged into another blog forum")
+	if !bitc(b, "text_enabled"): return copy("Turn text on in the channel you merge into first")
+	if has(q("SELECT 1 FROM channels WHERE parent_channel_id=?1", a)): return copy("Move or merge this channel's sub-channels first")
+	copy("")
+merge(doit bool):
+	if !SK[ME].admin: ack_err("Only the admin can merge channels"); return
+	from := copy(trim(ps("fromCode")))
+	to := copy(trim(ps("toCode")))
+	if !is_code(from) || !is_code(to): ack_err("Invalid channels"); return
+	a := cid_of(from)
+	b := cid_of(to)
+	why := merge_refusal(a, b)
+	if why.len > 0: ack_err(why); return
+	if !doit: ack(str("{\"counts\":", row(q("SELECT (SELECT count(*) FROM messages WHERE channel_id=?1) AS messages,0 AS duplicates,(SELECT count(*) FROM webhooks WHERE channel_id=?1) AS webhooks,(SELECT count(*) FROM scheduled_messages WHERE channel_id=?1) AS scheduled,(SELECT count(*) FROM role_menus WHERE channel_id=?1) AS roleMenus,0 AS ferryLinks", a)), ",\"repostCount\":0,\"reposts\":[]}")); return
+	name := col(a, "name")
+	edge_ := latest_top(b)
+	run(q("CREATE TEMP TABLE IF NOT EXISTS merged(user_id INTEGER PRIMARY KEY,there INTEGER)"))
+	run(q("DELETE FROM merged"))
+	run(q("INSERT INTO merged SELECT user_id,last_read_message_id FROM read_positions WHERE channel_id=?1", a))
+	for t ["webhooks", "scheduled_messages", "role_menus"]: run(q(str("UPDATE ", t, " SET channel_id=?2 WHERE channel_id=?1")[..], a, b))
+	tops := txt(q("SELECT json_group_array(id) FROM messages WHERE channel_id=?1 AND thread_id IS NULL", a))
+	n := run(q("UPDATE messages SET channel_id=?2 WHERE channel_id=?1", a, b))
+	run(q("UPDATE pinned_messages SET channel_id=?2 WHERE channel_id=?1", a, b))
+	run(q("UPDATE messages SET tags=(SELECT NULLIF(json_group_array(x.value),'[]') FROM json_each(messages.tags) x WHERE x.value IN (SELECT json_extract(f.value,'$.name') FROM channels c,json_each(COALESCE(c.forum_tags,'[]')) f WHERE c.id=?2)) WHERE id IN (SELECT value FROM json_each(?1)) AND json_valid(tags)", tops, b))
+	run(q("UPDATE read_positions SET last_read_message_id=CASE WHEN last_read_message_id>=?2 THEN ?3 ELSE max(last_read_message_id,COALESCE((SELECT there FROM merged m WHERE m.user_id=read_positions.user_id),0)) END WHERE channel_id=?1", b, edge_, latest_top(b)))
+	run(q("DELETE FROM channel_members WHERE channel_id=?1", a))
+	run(q("DELETE FROM channels WHERE id=?1", a))
+	lists()
+	into := col(b, "name")
+	emit2(from, "channel-merged", str("{\"code\":", qs(from), ",\"into\":", qs(to), ",\"name\":", qs(into), "}"))
+	forget_room(from)
+	emit(chan_room(to), "messages-received", str("{\"channelCode\":", qs(to), ",\"fromChannel\":", qs(from), ",\"messageIds\":[]}"))
+	audit("channel_merge", "channel", b, into, str("{\"fromChannel\":", qs(name), ",\"fromCode\":", qs(from), ",\"moved\":", n, ",\"duplicates\":0,\"reposts\":0}"))
+	ack(str("{\"success\":true,\"moved\":", n, ",\"duplicates\":0,\"reposts\":0}"))
+wipe_room(cid int, why const byte[:]):
+	code := code_of(cid)
+	old := list(q(str("SELECT m.content FROM messages m WHERE m.channel_id=?1 AND m.content LIKE '%/uploads/%' AND NOT ", KEPT)[..], cid))
+	run(q(str("DELETE FROM messages WHERE id IN (SELECT m.id FROM messages m WHERE m.channel_id=?1 AND NOT ", KEPT, ")")[..], cid))
+	release(old, 0)
+	emit(chan_room(code), "channel-messages-cleared", str("{\"code\":", qs(code), ",\"reason\":", qs(why), "}"))
+	lists()
+sweep_rooms():
+	for cid nums(q("SELECT id FROM channels WHERE expires_at IS NOT NULL AND expires_at<=?1", iso())):
+		if col(cid, "auto_delete_mode") == "clear":
+			run(q("UPDATE channels SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','+'||COALESCE(NULLIF(auto_delete_interval_hours,0),24)||' hours') WHERE id=?1", cid))
+			wipe_room(cid, "auto-clear")
+		else if has(q(str("SELECT 1 FROM messages m WHERE m.channel_id IN ", TREE_OF, " AND ", KEPT)[..], cid)): run(q("UPDATE channels SET expires_at=NULL,is_temp_voice=0 WHERE id=?1", cid)); wipe_room(cid, "auto-clear")
+		else: drop_channel(cid)
+	turn_codes()
+delete_dm():
+	code := copy(trim(ps("code")))
+	if !is_code(code): return
+	if !pb("confirmed"): ack_or("Deleting a conversation removes it for everyone in it. Please update your app so it asks before deleting."); return
+	cid := cid_of(code)
+	if cid == 0 || !is_dm(cid): ack_or("DM not found"); return
+	in_ := member(UID, cid)
+	if !in_ && !SK[ME].admin: ack_or("Not authorized"); return
+	if has(q(str("SELECT 1 FROM messages m WHERE m.channel_id=?1 AND ", KEPT)[..], cid)): ack_or("This conversation holds protected messages. Unprotect them first, or ask the admin."); return
+	if bitc(cid, "is_group"):
+		if !in_: for uid nums(q("SELECT user_id FROM channel_members WHERE channel_id=?1", cid)) { to_user(uid, "group-dm-deleted", str("{\"code\":", qs(code), "}")) }
+		audit("channel_delete", "channel", cid, col(cid, "name"), str("{\"group\":true,\"code\":", qs(code), "}"))
+	else if !in_: audit("dm_delete", "channel", cid, txt(q("SELECT group_concat(COALESCE(u.display_name,u.username),', ') FROM channel_members m JOIN users u ON u.id=m.user_id WHERE m.channel_id=?1", cid)), "")
+	drop_channel(cid)
+	ack("{\"success\":true}")
+ack_or(msg const byte[:]): if ACK >= 0 { ack_err(msg) } else { err(msg) };
+own_event(ev const byte[:]) bool:
+	if plain_set(ev) || sub_event(ev): return true
+	if ev == "rename-channel": rename_channel(); return true
+	if ev == "delete-channel": delete_channel(false); return true
+	if ev == "delete-sub-channel": delete_channel(true); return true
+	if ev == "leave-channel": leave_channel(); return true
+	if ev == "set-channel-topic": set_topic(); return true
+	if ev == "set-channel-category": set_category(); return true
+	if ev == "set-channel-expiry": set_expiry(); return true
+	if ev == "set-channel-afk": set_afk(); return true
+	if ev == "toggle-channel-permission": flip(); return true
+	if ev == "reorder-channels": reorder(); return true
+	if ev == "reparent-channel": reparent(); return true
+	if ev == "move-channel": nudge(); return true
+	if ev == "rotate-channel-code": fresh_code(); return true
+	if ev == "update-channel-code-settings": code_rules(); return true
+	if ev == "set-channel-default-role": set_default_role(); return true
+	if ev == "set-channel-role-gate": ask_gate(); return true
+	if ev == "create-sub-channel": create_sub(); return true
+	if ev == "create-temp-channel": create_temp(); return true
+	if ev == "invite-to-channel": invite_in(); return true
+	if ev == "remove-from-channel": put_out(); return true
+	if ev == "add-all-members": add_all(); return true
+	if ev == "get-channel-add-members": crew_list(); return true
+	if ev == "get-member-channels": where_in(); return true
+	if ev == "update-channel-members": crew_change(); return true
+	if ev == "set-forum-layout": forum_look(); return true
+	if ev == "set-forum-tags": forum_tags(); return true
+	if ev == "set-forum-votes": forum_vote_mode(); return true
+	if ev == "get-channel-types": ack(str("{\"types\":", types_json(), "}")); return true
+	if ev == "save-channel-type": save_type(); return true
+	if ev == "delete-channel-type": drop_type(); return true
+	if ev == "set-channel-type": pick_type(); return true
+	if ev == "merge-channels-preview": merge(false); return true
+	if ev == "merge-channels": merge(true); return true
+	if ev == "delete-dm": delete_dm(); return true
+	false
+```

@@ -1,0 +1,435 @@
+into host_auth.he
+lang he
+
+```he
+namespace host
+use std
+use crypto.hash
+use crypto.rand
+use json
+use net.httpd
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_chan
+use host_user
+use host_on
+var CN int = 0
+var IP byte[>..]
+var HDR byte[>..]
+struct Miss { key uint, ip uint, at int }
+var MISS Miss[>..<]
+struct Step { uid int, step int }
+var STEPS Step[>..]
+WINDOW := 900000
+TERMS := "You must accept the Terms of Service & Release of Liability Agreement"
+ADULT := "You must confirm that you are 18 years of age or older"
+TAKEN := "{\"error\":\"Registration could not be completed: invalid username\",\"code\":\"username_unavailable\"}"
+SPENT := "This invite link has reached its use limit."
+HOLD := "Too many wrong passwords for this account. Wait a few minutes and try again."
+say(st int, body const byte[:]): net::httpd_respond(SV, CN, st, str("Content-Type: application/json; charset=utf-8\r\n", HDR)[..], body);
+no(st int, msg const byte[:]) bool:
+	say(st, str("{\"error\":", qs(msg)[..], "}")[..])
+	false
+misses(key uint, ip uint, span int = WINDOW) int:
+	now := now_ms()
+	n ~= 0
+	for m MISS: if m.key == key && (ip == 0 || m.ip == ip) && now - m.at < span { n++ }
+	n
+miss(key uint, ip uint): MISS.push(Miss{key: key, ip: ip, at: now_ms()});
+forgive(key uint, ip uint):
+	j ~= MISS.len - 1; while j >= 0: if MISS[j].key == key && (ip == 0 || MISS[j].ip == ip) { MISS.remove_at(j) }; j--
+	;
+sweep_miss():
+	now := now_ms()
+	j ~= MISS.len - 1; while j >= 0: if now - MISS[j].at > 3600000 { MISS.remove_at(j) }; j--
+	;
+pw_key(uid int) uint: hash(str("pw ", uid)[..])
+blocked(uid int) bool:
+	ip := hash(IP[..])
+	misses(pw_key(uid), ip) >= 10 || misses(pw_key(uid), 0) >= 20 && !has(q("SELECT 1 FROM user_ips WHERE user_id=?1 AND ip=?2", uid, IP))
+pw_try(uid int, pw const byte[:], wrong const byte[:] = "Incorrect password") bool:
+	if blocked(uid): return no(429, HOLD)
+	if check_pw(pw, txt(q("SELECT password_hash FROM users WHERE id=?1", uid))[..]): forgive(pw_key(uid), hash(IP[..])); return true
+	miss(pw_key(uid), hash(IP[..]))
+	no(401, wrong)
+hurried() bool:
+	k := hash(str("auth ", IP)[..])
+	if misses(k, 0) >= 20: no(429, "Too many attempts. Try again in a few minutes."); return true
+	miss(k, 0)
+	false
+signed(r net::HttpdReq&) int:
+	UID = 0
+	h := net::httpd_header(r, "Authorization")
+	if h.len < 8 || lower(h[..7]) != "bearer ": return 0
+	w ~= who_token(trim(h[7..]))
+	if stands(w).len > 0: return 0
+	UID = w.uid
+	UID
+named(uid int, pass bool) byte[>..]: row(q(str("SELECT id,username,is_admin AS isAdmin$b,COALESCE(display_name,username) AS displayName", if pass { ",COALESCE(e2e_passphrase,0) AS e2ePassphrase$b" } else { "" }, " FROM users WHERE id=?1")[..], uid))
+bump(uid int) int:
+	run(q("UPDATE users SET password_version=COALESCE(password_version,1)+1 WHERE id=?1", uid))
+	num(q("SELECT password_version FROM users WHERE id=?1", uid))
+sign_out(uid int, why const byte[:]): later(T_OUT, str(uid, " ", why)[..], 500);
+signed_out(key const byte[:]):
+	at := key.find(' ')
+	uid, ok := parse_int(key[..max(at, 0)])
+	if !ok: return
+	v := num(q("SELECT COALESCE(password_version,1) FROM users WHERE id=?1", uid))
+	for i SK.len: if SK[i].live && !SK[i].dead && SK[i].uid == uid && SK[i].pwv < v { to_sock(i, "force-logout", str("{\"reason\":", qs(key[at + 1..])[..], "}")[..]); kick(i) }
+	;
+undo_temp(uid int):
+	run(q("UPDATE users SET temp_password_hash=NULL,must_change_password=0 WHERE id=?1", uid))
+	bump(uid)
+	sign_out(uid, "sessions_revoked");
+terms_ok(v0 const byte[:]) bool:
+	v := trim(v0)
+	dots ~= 0
+	run_ ~= 0
+	for c v:
+		if c == '.': if run_ == 0 { return false }; dots++; run_ = 0
+		else if c >= '0' && c <= '9': run_++; if run_ > 3 { return false }
+		else: return false
+	run_ > 0 && dots <= 2
+asked_name() byte[>..]: copy(jscut(trim(ps("username")), 20))
+name_fit(name const byte[:]) bool:
+	if jslen(name) < 3: return no(400, "Username must be 3-20 characters")
+	for c name: if !wordc(c) { return no(400, "Username: letters, numbers, underscores only") }
+	true
+agreed() bool: if !terms_ok(ps("eulaVersion")) { no(400, TERMS) } else if !pb("ageVerified") { no(400, ADULT) } else { true }
+note_terms(uid int): run(q("INSERT OR IGNORE INTO eula_acceptances(user_id,version,ip_address,age_verified) VALUES(?1,?2,?3,1)", uid, trim(ps("eulaVersion")), IP));
+TOP := "COALESCE((SELECT MAX(l.id) FROM messages l WHERE l.channel_id=c.id AND l.thread_id IS NULL),0)"
+settle(uid int):
+	run(q(str("INSERT INTO read_positions(user_id,channel_id,last_read_message_id) SELECT ?1,c.id,", TOP, " FROM channels c WHERE c.is_dm=0 ON CONFLICT DO NOTHING")[..], uid))
+	run(q("INSERT INTO thread_reads(user_id,thread_id,last_read_reply_id) SELECT ?1,m.id,COALESCE((SELECT MAX(r.id) FROM messages r WHERE r.thread_id=m.id),0) FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.thread_id IS NULL AND c.is_forum<>0 ON CONFLICT DO NOTHING", uid));
+greet(uid int, name const byte[:]):
+	t := setting("welcome_message")
+	if trim(t[..]).len == 0: return
+	total := num(q("SELECT COUNT(*) FROM users WHERE is_bot=0 AND COALESCE(is_guest,0)=0"))
+	a := replace(trim(t[..]), "{user}", name)
+	b := replace(a[..], "{total}", str(total)[..])
+	text := jscut(b[..], 500)
+	pic := if setting_on("welcome_attach_avatar") { txt(q("SELECT avatar FROM users WHERE id=?1", uid)) } else { copy("") }
+	for cid nums(q("SELECT id FROM channels WHERE is_dm=0 AND show_welcome=1")):
+		run(q("INSERT INTO messages(channel_id,user_id,content,type,persona_avatar) VALUES(?1,?2,?3,'welcome',NULLIF(?4,''))", cid, uid, text, pic))
+		id := last()
+		code := code_of(cid)
+		emit(chan_room(code[..]), "welcome-message", str("{\"channelCode\":", qs(code[..])[..], ",\"message\":{\"id\":", id, ",\"user_id\":", uid, ",\"content\":", qs(text)[..], ",\"type\":\"welcome\",\"persona_avatar\":", or_null(pic[..])[..], ",\"welcomeName\":", qs(name)[..], ",\"created_at\":", qs(iso()[..])[..], "}}")[..])
+	;
+invite_why(code const byte[:]) byte[>..]:
+	id := num(q("SELECT id FROM invite_codes WHERE code=?1", code))
+	if id == 0: return copy("Invalid invite link.")
+	if num(q("SELECT enabled FROM invite_codes WHERE id=?1", id)) == 0: return copy("This invite link has been disabled.")
+	if num(q("SELECT expires_at IS NOT NULL AND datetime(expires_at)<=CURRENT_TIMESTAMP FROM invite_codes WHERE id=?1", id)) != 0: return copy("This invite link has expired.")
+	if num(q("SELECT max_uses>0 AND spent>=max_uses FROM invite_codes WHERE id=?1", id)) != 0: return copy(SPENT)
+	copy("")
+add_user(name const byte[:], pw const byte[:]) int:
+	run(q("INSERT INTO users(username,password_hash,is_admin) VALUES(?1,?2,0)", name, hash_pw(pw)))
+	uid := last()
+	crown(uid)
+	settle(uid)
+	auto_roles(uid)
+	uid
+first_run(path const byte[:]):
+	b byte[>..] ~= []
+	if setting("server_fingerprint").len == 0: h := hexid(16); save_setting("server_fingerprint", str(h[..8], "-", h[8..12], "-4", h[13..16], "-a", h[17..20], "-", h[20..32])[..])
+	if !read_file(path, b): return
+	delete_file(path)
+	RP = load(b[..])
+	name := ps("name")
+	if has(q("SELECT 1 FROM users")) || name.len == 0: return
+	OWNER = copy(name)
+	uid := add_user(name, ps("password"))
+	UID = uid
+	note_terms(uid)
+	title := trim(ps("server"))
+	label := if title.len > 0 { copy(title) } else { str(name, "'s server") }
+	save_setting("server_name", label)
+	save_setting("setup_wizard_complete", "true")
+	save_setting("registration_token_enabled", "true")
+	save_setting("registration_token", hexid(12)[..])
+	save_setting("invites_bypass_registration_token", "true")
+	run(q("INSERT INTO invite_codes(code,label,created_by) VALUES(?1,'Phone invite',?2)", hexid(5), uid))
+	run(q("INSERT INTO channels(code,name,created_by) VALUES(?1,'general',?2)", new_code(), uid))
+	run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", last(), uid));
+register():
+	name := asked_name()
+	pw := ps("password")
+	if name.len == 0 || pw.len == 0: no(400, "Username and password required"); return
+	if !agreed() || !name_fit(name[..]): return
+	if name_refused(name[..]): no(400, REFUSED); return
+	if jslen(pw) < 8 || jslen(pw) > 128: no(400, "Password must be 8-128 characters"); return
+	if contains(lower(pw), lower(name[..])): no(400, "Password must not contain your username"); return
+	code := trim(ps("inviteCode"))
+	via ~= false
+	if setting("registration_token_enabled") == "true":
+		if setting("invites_bypass_registration_token") == "true" && code.len > 0:
+			why := invite_why(code)
+			if why.len > 0: no(403, why[..]); return
+			via = true
+		else:
+			t := setting("registration_token")
+			if trim(t[..]).len == 0: no(403, "Registration is restricted. Ask the server admin for an invite."); return
+			if trim(ps("registrationToken")) != trim(t[..]): no(403, "Invalid or missing registration token."); return
+	if setting("whitelist_enabled") == "true" && !has(q("SELECT 1 FROM whitelist WHERE username=?1", name)): no(403, "Registration is restricted. Your username is not on the whitelist."); return
+	cap := hash("signups")
+	if setting("registration_rate_limit_enabled") == "true" && misses(cap, 0, 3600000) >= max(1, setting_int("registration_rate_limit_per_hour", 20)): no(429, "This server is temporarily limiting new sign-ups. Please try again later."); return
+	crowned := has(q("SELECT 1 FROM users WHERE is_admin=1"))
+	if has(q("SELECT 1 FROM users WHERE username=?1", name)) || lower(name[..]) == "admin" && crowned: say(400, TAKEN); return
+	if via && run(q("UPDATE invite_codes SET spent=spent+1 WHERE code=?1 AND (max_uses<=0 OR spent<max_uses)", code)) == 0: no(403, SPENT); return
+	uid := add_user(name[..], pw)
+	miss(cap, 0)
+	if via: run(q("INSERT OR IGNORE INTO invite_code_uses(invite_code_id,user_id) SELECT id,?2 FROM invite_codes WHERE code=?1", code, uid))
+	note_terms(uid)
+	greet(uid, name[..])
+	UID = uid
+	audit("user_register", "user", uid, name[..], str("{\"userId\":", uid, ",\"username\":", qs(name[..])[..], "}")[..])
+	say(200, str("{\"token\":", qs(token_for(uid)[..])[..], ",\"user\":", named(uid, false)[..], "}")[..]);
+login():
+	name := asked_name()
+	pw := ps("password")
+	if name.len == 0 || pw.len == 0: no(400, "Username and password required"); return
+	if !agreed(): return
+	uid := num(q("SELECT id FROM users WHERE username=?1 AND is_bot=0", name))
+	if uid == 0: no(401, "Invalid credentials"); return
+	if blocked(uid): no(429, HOLD); return
+	ok := check_pw(pw, txt(q("SELECT password_hash FROM users WHERE id=?1", uid))[..])
+	temp := txt(q("SELECT temp_password_hash FROM users WHERE id=?1", uid))
+	used := !ok && temp.len > 0 && check_pw(pw, temp[..])
+	if !ok && !used: miss(pw_key(uid), hash(IP[..])); no(401, "Invalid credentials"); return
+	forgive(pw_key(uid), hash(IP[..]))
+	if has(q("SELECT 1 FROM bans WHERE user_id=?1", uid)): say(403, str("{\"error\":\"You have been banned from this server\",\"banned\":true,\"reason\":", qs(trim(txt(q("SELECT reason FROM bans WHERE user_id=?1", uid))[..]))[..], ",\"canAppeal\":true}")[..]); return
+	crown(uid)
+	undo := ok && temp.len > 0
+	if num(q("SELECT totp_enabled FROM users WHERE id=?1", uid)) != 0:
+		now := now_ms() / 1000
+		t := sign_jwt(str("{\"id\":", uid, ",\"purpose\":\"totp_challenge\",\"mustChangePassword\":", yes(used), ",\"cancelTempReset\":", yes(undo), ",\"iat\":", now, ",\"exp\":", now + 300, "}")[..])
+		say(200, str("{\"requiresTOTP\":true,\"challengeToken\":", qs(t[..])[..], "}")[..])
+		return
+	if undo: undo_temp(uid)
+	note_terms(uid)
+	welcome_in(uid, used);
+welcome_in(uid int, must bool): say(200, str("{\"token\":", qs(token_for(uid)[..])[..], ",\"user\":", named(uid, true)[..], ",\"mustChangePassword\":", yes(must), "}")[..]);
+guest_in():
+	if setting("guests_enabled") != "true": no(403, "Guest access is disabled on this server"); return
+	name := asked_name()
+	if name.len == 0: no(400, "Username required"); return
+	if !name_fit(name[..]): return
+	low := lower(name[..])
+	if low == "admin" || OWNER.len > 0 && low == lower(OWNER[..]): no(400, "That username is reserved"); return
+	if name_refused(name[..]): no(400, REFUSED); return
+	if !agreed(): return
+	if has(q("SELECT 1 FROM bans b JOIN users u ON u.id=b.user_id WHERE u.username=?1", name)): no(403, "That username is banned from this server"); return
+	old := num(q("SELECT is_guest FROM users WHERE username=?1", name), -1)
+	if old == 0: no(409, "That username is taken by a registered member"); return
+	if old > 0: no(409, "That username is currently in use. Try another"); return
+	run(q("INSERT INTO users(username,password_hash,is_admin,is_guest) VALUES(?1,'!',0,1)", name))
+	uid := last()
+	list_ := setting("guest_channels")
+	for w split(list_[..], ","): n, ok := parse_int(trim(w)); if ok && n > 0 { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT id,?2 FROM channels WHERE id=?1 AND is_dm=0", n, uid)) }
+	settle(uid)
+	note_terms(uid)
+	now := now_ms() / 1000
+	t := sign_jwt(str("{\"id\":", uid, ",\"username\":", qs(name[..])[..], ",\"isAdmin\":false,\"isGuest\":true,\"displayName\":", qs(name[..])[..], ",\"pwv\":1,\"iat\":", now, ",\"exp\":", now + 43200, "}")[..])
+	say(200, str("{\"token\":", qs(t[..])[..], ",\"user\":{\"id\":", uid, ",\"username\":", qs(name[..])[..], ",\"isAdmin\":false,\"isGuest\":true,\"displayName\":", qs(name[..])[..], "}}")[..]);
+change_pw():
+	a := ps("currentPassword")
+	b := ps("newPassword")
+	if a.len == 0 || b.len == 0: no(400, "Current and new password required"); return
+	if jslen(b) < 8 || jslen(b) > 128: no(400, "New password must be 8-128 characters"); return
+	if contains(lower(b), lower(txt(q("SELECT username FROM users WHERE id=?1", UID))[..])): no(400, "Password must not contain your username"); return
+	if !pw_try(UID, a, "Current password is incorrect"): return
+	run(q("UPDATE users SET password_hash=?2 WHERE id=?1", UID, hash_pw(b)))
+	bump(UID)
+	say(200, str("{\"message\":\"Password changed successfully\",\"token\":", qs(token_for(UID)[..])[..], "}")[..])
+	sign_out(UID, "password_changed");
+change_required():
+	a := ps("oldPassword")
+	b := ps("newPassword")
+	if num(q("SELECT must_change_password FROM users WHERE id=?1", UID)) == 0: no(403, "No password change is pending for this account"); return
+	if a.len > 0:
+		if blocked(UID): no(429, HOLD); return
+		if !check_pw(a, txt(q("SELECT password_hash FROM users WHERE id=?1", UID))[..]): miss(pw_key(UID), hash(IP[..])); say(401, "{\"error\":\"Old password did not match\",\"code\":\"old_password_invalid\"}"); return
+	if a.len == 0 && (jslen(b) < 8 || jslen(b) > 128): no(400, "Password must be 8 to 128 characters"); return
+	if a.len == 0: run(q("UPDATE users SET password_hash=?2 WHERE id=?1", UID, hash_pw(b)))
+	undo_temp(UID)
+	say(200, str("{\"token\":", qs(token_for(UID)[..])[..], ",\"user\":", named(UID, true)[..], ",\"preserved\":", yes(a.len > 0), "}")[..]);
+revoke():
+	if ps("password").len == 0: no(400, "Password required"); return
+	if !pw_try(UID, ps("password"), "Password is incorrect"): return
+	bump(UID)
+	say(200, str("{\"message\":\"Other sessions signed out\",\"token\":", qs(token_for(UID)[..])[..], "}")[..])
+	sign_out(UID, "sessions_revoked");
+B32 := "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+to_b32(b const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	acc ~= 0
+	n ~= 0
+	for c b:
+		acc = (acc << 8 | c as int) & 0xFFFF
+		n += 8
+		while n >= 5: n -= 5; o.push(B32[acc >> n & 31] as byte)
+	if n > 0: o.push(B32[acc << (5 - n) & 31] as byte)
+	o
+from_b32(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	acc ~= 0
+	n ~= 0
+	for c s:
+		v := if c >= 'A' && c <= 'Z' { (c - 'A') as int } else if c >= '2' && c <= '7' { (c - '2') as int + 26 } else { -1 }
+		if v >= 0:
+			acc = (acc << 5 | v) & 0xFFFFF
+			n += 5
+			if n >= 8: n -= 8; o.push((acc >> n & 255) as byte)
+	o
+otp(key const byte[:], step int) byte[>..]:
+	m byte[>..] ~= []
+	for i 8: m.push((step >> (56 - 8 * i) & 255) as byte)
+	h := crypto::hmac(crypto::SHA1, key, m[..])
+	o := (h[19] & 15) as int
+	v := ((h[o] & 127) as int << 24 | h[o + 1] as int << 16 | h[o + 2] as int << 8 | h[o + 3] as int) % 1000000
+	t := str(1000000 + v)
+	copy(t[1..])
+otp_ok(uid int, code const byte[:]) bool:
+	if code.len != 6: return false
+	key := from_b32(txt(q("SELECT totp_secret FROM users WHERE id=?1", uid))[..])
+	at := now_ms() / 30000
+	seen ~= -1
+	for s, i STEPS: if s.uid == uid { seen = i }
+	for d in -1..2:
+		if same(otp(key[..], at + d)[..], code):
+			if seen >= 0 && STEPS[seen].step >= at + d: return false
+			if seen < 0: STEPS.push(Step{uid: uid, step: at + d})
+			else: STEPS[seen].step = at + d
+			return true
+	false
+tight(s const byte[:]) byte[>..]: o byte[>..] ~= []; for c s { if c > ' ' { o.push(c) } }; o
+new_codes(n int) byte[][>..]:
+	o byte[][>..] ~= []
+	for i n:
+		h := upper(hexid(4)[..])
+		o.push(str(h[..4], "-", h[4..]))
+	o
+json_list(xs byte[][>..]&) byte[>..]:
+	o byte[>..] ~= []
+	for x, i xs: o.append(if i > 0 { "," } else { "[" }); o.append(qs(x[..]))
+	if xs.len == 0: o.push('[')
+	o.push(']')
+	o
+sha_hex(s const byte[:]) byte[>..]: d := crypto::sha256(s); o byte[>..] ~= []; hex_encode(o, d[..]); o
+spare_codes(uid int) byte[>..]:
+	codes ~= new_codes(8)
+	run(q("DELETE FROM totp_backup_codes WHERE user_id=?1", uid))
+	for c codes: run(q("INSERT INTO totp_backup_codes(user_id,code_hash) VALUES(?1,?2)", uid, sha_hex(c[..])))
+	json_list(codes)
+totp_on() bool: num(q("SELECT totp_enabled FROM users WHERE id=?1", UID)) != 0
+totp_setup():
+	if totp_on(): no(400, "2FA is already enabled"); return
+	key := to_b32(crypto::random_bytes(20)[..])
+	run(q("UPDATE users SET totp_secret=?2 WHERE id=?1", UID, key))
+	link := str("otpauth://totp/Haven:", txt(q("SELECT username FROM users WHERE id=?1", UID))[..], "?issuer=Haven&secret=", key[..], "&algorithm=SHA1&digits=6&period=30")
+	say(200, str("{\"base32Secret\":", qs(key[..])[..], ",\"otpauthUri\":", qs(link[..])[..], ",\"qrDataUrl\":\"\"}")[..]);
+totp_verify():
+	code := tight(ps("code"))
+	if code.len == 0: no(400, "Verification code required"); return
+	if totp_on(): no(400, "2FA is already enabled"); return
+	if ps("password").len == 0: no(400, "Enter your password to turn on 2FA"); return
+	if !pw_try(UID, ps("password")): return
+	if txt(q("SELECT totp_secret FROM users WHERE id=?1", UID)).len == 0: no(400, "No 2FA setup in progress. Start setup first."); return
+	if !otp_ok(UID, code[..]): no(401, "Invalid code. Make sure your authenticator app is synced and try again."); return
+	run(q("UPDATE users SET totp_enabled=1 WHERE id=?1", UID))
+	bump(UID)
+	say(200, str("{\"success\":true,\"backupCodes\":", spare_codes(UID)[..], ",\"token\":", qs(token_for(UID)[..])[..], "}")[..])
+	sign_out(UID, "totp_enabled");
+totp_off():
+	if ps("password").len == 0: no(400, "Password required to disable 2FA"); return
+	if !totp_on(): no(400, "2FA is not enabled"); return
+	if !pw_try(UID, ps("password")): return
+	run(q("UPDATE users SET totp_enabled=0,totp_secret=NULL WHERE id=?1", UID))
+	run(q("DELETE FROM totp_backup_codes WHERE user_id=?1", UID))
+	say(200, "{\"success\":true}");
+totp_again():
+	if ps("password").len == 0: no(400, "Password required"); return
+	if !totp_on(): no(400, "2FA is not enabled"); return
+	if !pw_try(UID, ps("password")): return
+	say(200, str("{\"success\":true,\"backupCodes\":", spare_codes(UID)[..], "}")[..]);
+totp_check():
+	t := ps("challengeToken")
+	code := tight(ps("code"))
+	if t.len == 0 || code.len == 0: no(400, "Challenge token and code required"); return
+	b := read_jwt(t)
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(if b.len > 0 { b[..] } else { "{}" }, d)
+	p, p_ok := json::as_string(d, json::member(d, r, "purpose"))
+	if !p_ok || p != "totp_challenge" || node_int(d, json::member(d, r, "exp"), 0) * 1000 < now_ms(): no(401, "Invalid or expired challenge. Please log in again."); return
+	uid := node_int(d, json::member(d, r, "id"), 0)
+	if num(q("SELECT totp_enabled=1 AND COALESCE(totp_secret,'')<>'' FROM users WHERE id=?1", uid)) == 0: no(401, "Invalid credentials"); return
+	k := hash(str("totp ", uid)[..])
+	if misses(k, 0) >= 10: no(429, "Too many wrong codes. Wait a few minutes and log in again."); return
+	ok ~= otp_ok(uid, code[..])
+	if !ok:
+		c := replace(upper(code[..])[..], "-", "")
+		if c.len == 8: ok = run(q("UPDATE totp_backup_codes SET used=1 WHERE user_id=?1 AND used=0 AND code_hash=?2", uid, sha_hex(str(c[..4], "-", c[4..])[..]))) > 0
+	if !ok: miss(k, 0); no(401, "Invalid code"); return
+	forgive(k, 0)
+	u, u_ok := json::as_bool(d, json::member(d, r, "cancelTempReset"))
+	m, m_ok := json::as_bool(d, json::member(d, r, "mustChangePassword"))
+	if u_ok && u: undo_temp(uid)
+	welcome_in(uid, m_ok && m);
+rescue_codes():
+	if ps("password").len == 0: no(400, "Password required"); return
+	if !pw_try(UID, ps("password")): return
+	codes ~= new_codes(8)
+	run(q("DELETE FROM account_recovery_codes WHERE user_id=?1", UID))
+	for c codes: run(q("INSERT INTO account_recovery_codes(user_id,code_hash) VALUES(?1,?2)", UID, sha_hex(c[..])))
+	say(200, str("{\"codes\":", json_list(codes)[..], "}")[..]);
+rescue():
+	name := asked_name()
+	code := upper(trim(ps("code")))
+	pw := ps("newPassword")
+	if name.len == 0 || code.len == 0 || pw.len == 0: no(400, "Username, recovery code, and new password required"); return
+	if jslen(pw) < 8 || jslen(pw) > 128: no(400, "New password must be 8-128 characters"); return
+	uid := num(q("SELECT id FROM users WHERE username=?1", name))
+	if uid == 0: no(401, "Invalid username or recovery code"); return
+	if blocked(uid): no(429, HOLD); return
+	if !has(q("SELECT 1 FROM account_recovery_codes WHERE user_id=?1 AND used=0 AND code_hash=?2", uid, sha_hex(code[..]))): miss(pw_key(uid), hash(IP[..])); no(401, "Invalid username or recovery code"); return
+	run(q("UPDATE users SET password_hash=?2,totp_secret=NULL,totp_enabled=0,public_key=NULL,encrypted_private_key=NULL,e2e_key_salt=NULL,e2e_secret=NULL,e2e_passphrase=0,pq_public_key=NULL,pq_signing_key=NULL,pq_encrypted_key=NULL,pq_key_salt=NULL,temp_password_hash=NULL,must_change_password=0 WHERE id=?1", uid, hash_pw(pw)))
+	bump(uid)
+	run(q("DELETE FROM totp_backup_codes WHERE user_id=?1", uid))
+	run(q("DELETE FROM account_recovery_codes WHERE user_id=?1", uid))
+	sign_out(uid, "password_changed")
+	say(200, "{\"success\":true}");
+sign_up_info():
+	mb := setting_int("max_avatar_mb", 2)
+	say(200, str("{\"requiresToken\":", yes(setting("registration_token_enabled") == "true" && setting("registration_token").len > 0), ",\"invitesBypassToken\":", yes(setting("invites_bypass_registration_token") == "true"), ",\"captchaEnabled\":false,\"turnstileSiteKey\":\"\",\"maxAvatarMb\":", if mb >= 1 && mb <= 10 { mb } else { 2 }, "}")[..]);
+auth_route(r net::HttpdReq&, p const byte[:]):
+	post := r.method == "POST"
+	if p == "registration-info": sign_up_info(); return
+	open := among(" login register guest-login totp/validate recover-account ", p)
+	if post && hurried(): return
+	if !open && signed(r) == 0: no(401, "Unauthorized"); return
+	if p == "user-servers" && !post:
+		blob := ps("blob")
+		if r.method == "GET": say(200, str("{\"blob\":", or_null(txt(q("SELECT encrypted_servers FROM users WHERE id=?1", UID))[..])[..], "}")[..])
+		else if blob.len > 65536: no(400, "Server list too large")
+		else: run(q("UPDATE users SET encrypted_servers=NULLIF(?2,'') WHERE id=?1", UID, blob)); say(200, "{\"ok\":true}")
+	else if !post && p == "totp/status": say(200, str("{\"enabled\":", yes(totp_on()), ",\"backupCodesRemaining\":", num(q("SELECT COUNT(*) FROM totp_backup_codes WHERE user_id=?1 AND used=0", UID)), "}")[..])
+	else if !post && p == "recovery-codes/status": say(200, str("{\"count\":", num(q("SELECT COUNT(*) FROM account_recovery_codes WHERE user_id=?1 AND used=0", UID)), "}")[..])
+	else if !post: no(404, "Not found")
+	else if p == "login": login()
+	else if p == "register": register()
+	else if p == "guest-login": guest_in()
+	else if p == "change-password": change_pw()
+	else if p == "change-password-required": change_required()
+	else if p == "revoke-sessions": revoke()
+	else if p == "recover-account": rescue()
+	else if p == "recovery-codes/generate": rescue_codes()
+	else if p == "totp/validate": totp_check()
+	else if p == "totp/setup": totp_setup()
+	else if p == "totp/verify-setup": totp_verify()
+	else if p == "totp/disable": totp_off()
+	else if p == "totp/regenerate-backup": totp_again()
+	else: no(404, "Not found")
+	;
+```

@@ -1,0 +1,256 @@
+into host_chan.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use dictionary
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_voice
+use host_music
+struct Fail { uid int, at int }
+var FAILS Fail[>..<]
+STAMP := "CASE WHEN x LIKE '%Z' THEN x ELSE replace(x,' ','T')||'Z' END"
+audit(act const byte[:], kind const byte[:], id int, name const byte[:], detail const byte[:]): run(q("INSERT INTO audit_log(actor_id,actor_username,action,target_type,target_id,target_name,details) VALUES(?1,(SELECT username FROM users WHERE id=?1),?2,?3,?4,?5,?6)", UID, act, kind, id, name, detail));
+new_code() byte[>..]:
+	while true:
+		c := hexid(4)
+		if !has(q("SELECT 1 FROM channels WHERE code=?1 UNION ALL SELECT 1 FROM server_settings WHERE key IN ('server_code','vanity_code') AND value=?1 UNION ALL SELECT 1 FROM invite_codes WHERE code=?1", c)): return c
+	copy("")
+name_ok(s const byte[:]) bool:
+	for c s: if !(c >= 128 || wordc(c) || contains(" -!?.,'&+#*\t", [c][:])) { return false }
+	true
+role_reach(role int, uid int): run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT a.channel_id,?2 FROM role_channel_access a JOIN roles r ON r.id=a.role_id WHERE a.role_id=?1 AND a.grant_on_promote=1 AND r.link_channel_access=1", role, uid));
+auto_roles(uid int):
+	for r nums(q("SELECT id FROM roles WHERE auto_assign=1")):
+		run(q("INSERT INTO user_roles(user_id,role_id,channel_id,granted_by) SELECT ?1,?2,NULL,NULL WHERE NOT EXISTS(SELECT 1 FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL)", uid, r))
+		role_reach(r, uid)
+	;
+chan_role(cid int, uid int):
+	r := num(q("SELECT default_role_id FROM channels WHERE id=?1", cid))
+	if r > 0: run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) VALUES(?1,?2,?3,NULL)", uid, r, cid)); role_reach(r, uid)
+	;
+my_list():
+	l := channels_json(UID, SK[ME].admin, ME, false)
+	for i SK.len:
+		if !SK[i].live || SK[i].dead || SK[i].uid != UID: continue
+		if i != ME: for m room_of(ME) { rejoin(i, m) }
+		to_sock(i, "channels-list", l)
+	;
+create_channel():
+	if !can("create_channel"): err("You don't have permission to create channels"); return
+	name := copy(trim(ps("name")))
+	if name.len == 0: err("Channel name required"); return
+	if jslen(name) > 50: err("Channel name too long (max 50)"); return
+	if !name_ok(name): err("Channel name contains invalid characters"); return
+	priv := pb("isPrivate")
+	all := pb("addAllMembers") && !priv && (can("invite_users") || can("manage_server"))
+	hours := if pb("temporary") { pi("duration") } else { 0 }
+	until := if hours > 0 { iso(min(720, hours) * 3600) } else { copy("") }
+	view ~= ""
+	for k, i ["isForum", "isDocs", "isBracket", "isCalendar", "isOverview"]: if pb(k) { view = ["is_forum", "is_docs", "is_bracket", "is_calendar", "is_overview"][i] }
+	enc := pb("encrypted")
+	if enc && view.len > 0: err("End-to-end encryption is only available on standard text channels"); return
+	if enc && !has(q("SELECT 1 FROM users WHERE id=?1 AND is_guest=0 AND public_key<>'' AND signing_key<>''", UID)): err("Cannot create an encrypted channel until your encryption keys are ready"); return
+	sub := if ph("subserverId") { pi("subserverId", -1) } else { 0 }
+	if sub != 0 && !has(q("SELECT 1 FROM subservers WHERE id=?1", sub)): err("Sub-server not found"); return
+	code := new_code()
+	run(q("INSERT INTO channels(code,name,created_by,is_private,expires_at,encrypted,subserver_id) VALUES(?1,?2,?3,?4,NULLIF(?5,''),?6,NULLIF(?7,0))", code, name, UID, priv, until, enc, sub))
+	id := last()
+	if view.len > 0: run(q(str("UPDATE channels SET ", view, "=1 WHERE id=?1")[..], id))
+	topic := if jslen(ps("topic")) <= 256 { clean(trim(ps("topic"))) } else { copy("") }
+	if topic.len > 0 && !mod_refused(topic, "channel", id): run(q("UPDATE channels SET topic=?2 WHERE id=?1", id, topic))
+	if pb("readOnly"): run(q("UPDATE channels SET read_only=1 WHERE id=?1", id))
+	if pb("announcement"): run(q("UPDATE channels SET notification_type='announcement' WHERE id=?1", id))
+	if pi("slowMode") > 0: run(q("UPDATE channels SET slow_mode_interval=?2 WHERE id=?1", id, min(3600, pi("slowMode"))))
+	if isbool("mediaEnabled") && !pb("mediaEnabled"): run(q("UPDATE channels SET media_enabled=0 WHERE id=?1", id))
+	if isbool("voiceEnabled") && !pb("voiceEnabled"): run(q("UPDATE channels SET voice_enabled=0 WHERE id=?1", id))
+	run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", id, UID))
+	if num(q("SELECT count(*) FROM channels WHERE is_dm=0")) == 1: run(q("UPDATE channels SET show_welcome=1 WHERE id=?1", id))
+	if all: run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT ?1,id FROM users", id))
+	pick := setting("channel_creator_role")
+	if !SK[ME].admin && pick != "none":
+		role := if pick.len == 0 || pick == "default" { num(q("SELECT id FROM roles WHERE scope='channel' ORDER BY level DESC LIMIT 1")) } else { num(q("SELECT id FROM roles WHERE id=CAST(?1 AS INTEGER)", pick)) }
+		if role > 0: run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) VALUES(?1,?2,?3,NULL)", UID, role, id))
+	gate := txt(q("SELECT role_gate FROM subservers WHERE id=?1", sub))
+	if gate.len > 2: run(q("UPDATE channels SET role_gate=?2 WHERE id=?1", id, gate))
+	j := row(q("SELECT id,name,code,code AS display_code,created_by,'' AS topic,0 AS is_dm,is_private,expires_at,is_forum,is_calendar,is_overview,is_bracket,is_docs,encrypted,subserver_id,role_gate FROM channels WHERE id=?1", id))
+	join(ME, chan_room(code))
+	out("channel-created", j)
+	lists()
+	audit("channel_create", "channel", id, name, str("{\"code\":", qs(code), ",\"isPrivate\":", yes(priv), ",\"expiresAt\":", or_null(until), "}"))
+	if all: for i SK.len { if SK[i].live && SK[i].uid != UID && (SK[i].admin || gate_ok(SK[i].uid, id)) { join(i, chan_room(code)); to_sock(i, "channel-created", j) } }
+	;
+refuse_join(msg const byte[:]): FAILS.push(Fail{uid: UID, at: now_ms()}); err(msg);
+let_in(ids const byte[:]) int:
+	want := if ids.len > 2 { copy(ids) } else { setting("default_join_channels") }
+	open := "parent_channel_id IS NULL AND is_dm=0 AND is_private=0 AND COALESCE(code_visibility,'')<>'private'"
+	n ~= 0
+	for cid nums(q(str("SELECT id FROM channels WHERE ", open, " AND (length(?1)<3 OR id IN (SELECT CAST(value AS INTEGER) FROM json_each(CASE WHEN json_valid(?1) THEN ?1 ELSE '[]' END)))")[..], want)):
+		for x nums(q("SELECT id FROM channels WHERE id=?1 OR (parent_channel_id=?1 AND is_private=0)", cid)): run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", x, UID)); chan_role(x, UID); n++
+	n
+invited(n int, word const byte[:]) byte[>..]: str(word, " accepted: joined ", n, " channel", if n != 1 { "s" } else { "" })
+use_invite(code const byte[:], uid int) byte[>..]:
+	id := num(q("SELECT id FROM invite_codes WHERE code=?1", code))
+	if num(q("SELECT enabled FROM invite_codes WHERE id=?1", id)) == 0: return copy("This invite link has been disabled.")
+	if num(q("SELECT expires_at IS NOT NULL AND datetime(expires_at)<=CURRENT_TIMESTAMP FROM invite_codes WHERE id=?1", id)) != 0: return copy("This invite link has expired.")
+	if num(q("SELECT max_uses>0 AND spent>=max_uses AND NOT EXISTS(SELECT 1 FROM invite_code_uses WHERE invite_code_id=?1 AND user_id=?2) FROM invite_codes WHERE id=?1", id, uid)) != 0: return copy("This invite link has reached its use limit.")
+	copy("")
+spend_invite(code const byte[:], uid int):
+	id := num(q("SELECT id FROM invite_codes WHERE code=?1", code))
+	if run(q("INSERT OR IGNORE INTO invite_code_uses(invite_code_id,user_id) VALUES(?1,?2)", id, uid)) > 0: run(q("UPDATE invite_codes SET spent=spent+1 WHERE id=?1", id))
+	;
+toast(msg const byte[:]): out("toast", str("{\"message\":", qs(msg), ",\"type\":\"success\"}"));
+join_channel():
+	if SK[ME].guest: err("Guests cannot join channels by code"); return
+	code := copy(trim(ps("code")))
+	if code.len == 0: err("Invalid channel code"); return
+	i ~= FAILS.len - 1; while i >= 0: if now_ms() - FAILS[i].at > 600000 { FAILS.remove_at(i) }; i--
+	n ~= 0
+	for f FAILS: if f.uid == UID { n++ }
+	if n >= 20: err("Too many invalid codes — try again in a few minutes"); return
+	if has(q("SELECT 1 FROM invite_codes WHERE code=?1", code)):
+		why := use_invite(code, UID)
+		if why.len > 0: err(why); return
+		got := let_in(txt(q("SELECT channels FROM invite_codes WHERE code=?1", code)))
+		spend_invite(code, UID)
+		my_list()
+		toast(invited(got, "Invite"))
+		return
+	if setting("vanity_code") == code: got := let_in(""); my_list(); toast(invited(got, "Invite")); return
+	if !is_code(code): refuse_join("Invalid channel code format"); return
+	if setting("server_code") == code: got := let_in(""); my_list(); err(invited(got, "Server code")); return
+	no := "Invalid channel code. Double-check it"
+	cid := cid_of(code)
+	if cid == 0 || is_dm(cid): refuse_join(no); return
+	was := member(UID, cid)
+	parent := num(q("SELECT parent_channel_id FROM channels WHERE id=?1", cid))
+	hid := num(q("SELECT is_private=1 OR COALESCE(code_visibility,'')='private' FROM channels WHERE id=?1", cid)) != 0
+	mine := num(q("SELECT created_by FROM channels WHERE id=?1", cid)) == UID
+	if !was && !SK[ME].admin && parent == 0 && num(q("SELECT is_private FROM channels WHERE id=?1", cid)) != 0 && !mine: err(no); return
+	if !was && !SK[ME].admin && parent != 0 && (hid || !member(UID, parent)): refuse_join(no); return
+	if !SK[ME].admin && !gate_ok(UID, cid): err("This channel needs a role you do not hold"); return
+	if !was: run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", cid, UID)); auto_roles(UID); chan_role(cid, UID)
+	if parent == 0: for s nums(q("SELECT id FROM channels WHERE parent_channel_id=?1 AND is_private=0", cid)) { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", s, UID)); chan_role(s, UID) }
+	join(ME, chan_room(code))
+	if !was: code_joined(cid)
+	if !was: emit(chan_room(code), "user-joined", str("{\"channelCode\":", qs(code), ",\"user\":{\"id\":", UID, ",\"username\":", qs(SK[ME].disp), "}}"))
+	out("channel-joined", row(q("SELECT id,name,code,CASE WHEN ?2 THEN '••••••••' ELSE code END AS display_code,created_by,COALESCE(topic,'') AS topic,is_dm FROM channels WHERE id=?1", cid, hid && !SK[ME].admin && !mine && !can("kick_user", cid))))
+	my_list();
+enter_channel():
+	code := copy(trim(ps("code")))
+	cid := cid_of(code)
+	if cid == 0: return
+	if !member(UID, cid):
+		if !SK[ME].admin || is_dm(cid): err("Not a member of this channel"); return
+		run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", cid, UID))
+	if !SK[ME].admin && !is_dm(cid) && !gate_ok(UID, cid): err("This channel needs a role you do not hold"); return
+	was := copy(SK[ME].cur)
+	SK[ME].cur = copy(code)
+	if was.len > 0 && was != code: presence(was)
+	join(ME, chan_room(code))
+	presence(code);
+sees(uid int) bool: uid == UID || !setting_on("member_list_needs_permission") || can("view_channel_members") || can("view_all_members") || can("kick_user") || has(q("SELECT 1 FROM channel_members a JOIN channel_members b ON b.channel_id=a.channel_id JOIN channels c ON c.id=a.channel_id WHERE a.user_id=?1 AND b.user_id=?2 AND c.is_dm=0 AND c.role_gate IS NULL", UID, uid)) && num(q("SELECT EXISTS(SELECT 1 FROM user_role_perms WHERE user_id=?1 AND permission='view_channel_members' AND allowed=1)", UID)) != 0
+dm_json(id int, code const byte[:], own bool, uid int, flag bool) byte[>..]: str("{\"id\":", id, ",\"code\":", qs(code), ",\"name\":\"DM\",\"is_dm\":1,", (if flag { str("\"is_self_dm\":", if own { 1 } else { 0 }, ",") } else { copy("") }), "\"dm_target\":{\"id\":", uid, ",\"username\":", qs(txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", uid))), "}}")
+start_dm():
+	if SK[ME].guest: err("Guests cannot send direct messages"); return
+	to := if isint("targetUserId") { pi("targetUserId") } else { 0 }
+	if to == 0: return
+	own := to == UID
+	if !has(q("SELECT 1 FROM users u LEFT JOIN bans b ON b.user_id=u.id WHERE u.id=?1 AND b.id IS NULL", to)): err("User not found"); return
+	old := num(q("SELECT c.id FROM channels c WHERE c.is_dm=1 AND COALESCE(c.is_group,0)=0 AND EXISTS(SELECT 1 FROM channel_members WHERE channel_id=c.id AND user_id=?1) AND EXISTS(SELECT 1 FROM channel_members WHERE channel_id=c.id AND user_id=?2) AND (SELECT COUNT(*) FROM channel_members WHERE channel_id=c.id)=?3", UID, to, if own { 1 } else { 2 }))
+	if old > 0: out("dm-opened", dm_json(old, code_of(old), own, to, true)); return
+	if !own:
+		if has(q("SELECT 1 FROM user_blocks WHERE (blocker_id=?1 AND blocked_id=?2) OR (blocker_id=?2 AND blocked_id=?1)", UID, to)): err("You can't send messages to this person."); return
+		if young_refused(0): return
+		if !sees(to): err("You cannot message this person yet."); return
+		if !SK[ME].admin && num(q("SELECT COUNT(*) FROM channels WHERE created_by=?1 AND is_dm=1 AND COALESCE(is_group,0)=0 AND COALESCE(is_self_dm,0)=0 AND created_at>=datetime('now','-1 hours')", UID)) >= 20: err("You have started a lot of new conversations in the last hour. Try again later."); return
+	code := new_code()
+	run(q("INSERT INTO channels(name,code,created_by,is_dm,is_self_dm) VALUES('DM',?1,?2,1,?3)", code, UID, own))
+	id := last()
+	run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", id, UID))
+	if !own: run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", id, to))
+	join(ME, chan_room(code))
+	out("dm-opened", dm_json(id, code, own, to, true))
+	if !own: for i SK.len { if SK[i].live && SK[i].uid == to { join(i, chan_room(code)); to_sock(i, "dm-opened", dm_json(id, code, false, UID, false)) } }
+	;
+receipts(uid int, dm bool) bool: txt(q("SELECT value FROM user_preferences WHERE user_id=?1 AND key=?2", uid, if dm { "read_receipts" } else { "channel_read_receipts" })) == "on"
+other(cid int, uid int) int: num(q("SELECT m.user_id FROM channel_members m JOIN channels c ON c.id=m.channel_id WHERE c.id=?1 AND c.is_dm=1 AND COALESCE(c.is_group,0)=0 AND m.user_id<>?2 LIMIT 1", cid, uid))
+receipt(cid int, reader int, up bool, viewer int) byte[>..]:
+	top := latest_top(cid)
+	read := min(top, num(q("SELECT last_read_message_id FROM read_positions WHERE user_id=?1 AND channel_id=?2", reader, cid)))
+	kept := num(q("SELECT last_id FROM dm_delivered WHERE user_id=?1 AND channel_id=?2", reader, cid))
+	mine := num(q("SELECT MAX(id) FROM messages WHERE channel_id=?1 AND thread_id IS NULL AND user_id=?2", cid, viewer))
+	at := if mine > 0 && read >= mine { txt(q(str("SELECT ", replace(STAMP, "x", "MIN(read_at)"), " FROM read_marks WHERE user_id=?1 AND channel_id=?2 AND upto_id>=?3")[..], reader, cid, mine)) } else { copy("") }
+	str("{\"code\":", qs(code_of(cid)), ",\"read\":", read, ",\"delivered\":", max(read, if up { top } else { kept }), (if at.len > 0 { str(",\"readAt\":", qs(at)) } else { copy("") }), "}")
+tell(cid int, reader int):
+	to := other(cid, reader)
+	if to > 0 && receipts(to, true) && receipts(reader, true): to_user(to, "dm-receipt", receipt(cid, reader, true, to))
+	;
+delivered_marks(uid int): run(q("INSERT INTO dm_delivered(user_id,channel_id,last_id) SELECT ?1,c.id,COALESCE((SELECT MAX(id) FROM messages WHERE channel_id=c.id AND thread_id IS NULL),0) FROM channels c JOIN channel_members m ON m.channel_id=c.id AND m.user_id=?1 WHERE c.is_dm=1 AND COALESCE(c.is_group,0)=0 AND (SELECT count(*) FROM channel_members WHERE channel_id=c.id)=2 ON CONFLICT(user_id,channel_id) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)", uid));
+delivered(uid int):
+	delivered_marks(uid)
+	for cid nums(q("SELECT channel_id FROM dm_delivered WHERE user_id=?1", uid)): tell(cid, uid)
+	;
+seen(cid int, id int):
+	dm := is_dm(cid)
+	if !receipts(UID, dm): return
+	upto := min(id, num(q("SELECT MAX(id) FROM messages WHERE channel_id=?1", cid)))
+	if upto > num(q("SELECT MAX(upto_id) FROM read_marks WHERE user_id=?1 AND channel_id=?2", UID, cid)):
+		run(q("INSERT INTO read_marks(user_id,channel_id,upto_id) VALUES(?1,?2,?3)", UID, cid, upto))
+		run(q("DELETE FROM read_marks WHERE user_id=?1 AND channel_id=?2 AND id<(SELECT id FROM read_marks WHERE user_id=?1 AND channel_id=?2 ORDER BY id DESC LIMIT 1 OFFSET 99)", UID, cid))
+	if dm: tell(cid, UID)
+	;
+get_receipt():
+	if flood("receipt", 40): ack_err("Slow down a little"); return
+	code := copy(ps("code"))
+	cid := cid_of(code)
+	to := if cid > 0 && member(UID, cid) { other(cid, UID) } else { 0 }
+	if to == 0: ack("{\"off\":true}"); return
+	ack(if receipts(UID, true) && receipts(to, true) { receipt(cid, to, online(to), UID) } else { str("{\"code\":", qs(code), ",\"off\":true}") });
+get_readers():
+	if flood("receipt", 40): ack_err("Slow down a little"); return
+	id := if isint("messageId") { pi("messageId") } else { 0 }
+	cid := num(q("SELECT m.channel_id FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id=?1 AND m.thread_id IS NULL AND m.user_id=?2 AND (c.is_dm=0 OR c.is_group=1)", id, UID))
+	if cid == 0 || !member(UID, cid): ack_err("Only your own messages in channels and group chats show who saw them"); return
+	dm := is_dm(cid)
+	if !receipts(UID, dm): ack(str("{\"messageId\":", id, ",\"off\":true}")); return
+	sql := str("FROM read_marks r JOIN users u ON u.id=r.user_id JOIN channel_members cm ON cm.channel_id=r.channel_id AND cm.user_id=r.user_id JOIN user_preferences p ON p.user_id=u.id AND p.key=?3 AND p.value='on' WHERE r.channel_id=?1 AND r.upto_id>=?2 AND r.user_id<>?4 GROUP BY u.id")
+	key := if dm { "read_receipts" } else { "channel_read_receipts" }
+	ack(str("{\"messageId\":", id, ",\"readers\":", rows(q(str("SELECT u.id,u.username,COALESCE(u.display_name,u.username) AS displayName,", replace(STAMP, "x", "MIN(r.read_at)"), " AS readAt ", sql, " ORDER BY MIN(r.read_at),lower(u.username) LIMIT 100")[..], cid, id, key, UID)), ",\"more\":", yes(num(q(str("SELECT count(*) FROM (SELECT 1 ", sql, ")")[..], cid, id, key, UID)) > 100), "}"));
+forget_room(code const byte[:]):
+	a := hash(chan_room(code))
+	b := hash(voice_room(code))
+	i ~= VU.len - 1; while i >= 0: if VU[i].code == code { VU.remove_at(i) }; i--
+	i = VW.len - 1; while i >= 0: if VW[i].code == hash(code) { VW.remove_at(i) }; i--
+	i = ROOMS.len - 1; while i >= 0: if ROOMS[i].room == a || ROOMS[i].room == b { ROOMS.remove_at(i) }; i--
+	for &s SK: if s.cur == code { s.cur.clear() }
+	music_end(code);
+drop_channel(cid int):
+	codes := list(q("SELECT code FROM channels WHERE id=?1 OR parent_channel_id=?1 ORDER BY id=?1 DESC", cid))
+	old := list(q("SELECT m.content FROM messages m JOIN channels c ON c.id=m.channel_id WHERE (c.id=?1 OR c.parent_channel_id=?1) AND m.content LIKE '%/uploads/%'", cid))
+	run(q("DELETE FROM channels WHERE id=?1 OR parent_channel_id=?1", cid))
+	for code codes:
+		emit2(code, "channel-deleted", str("{\"code\":", qs(code), "}"))
+		forget_room(code)
+	release(old, 0)
+	lists();
+temp_gone(code const byte[:]):
+	cid := cid_of(code)
+	if vsize(code) == 0 && num(q("SELECT is_temp_voice FROM channels WHERE id=?1", cid)) != 0: drop_channel(cid)
+	;
+chan_event(ev const byte[:]) bool:
+	if ev == "create-channel": create_channel(); return true
+	if ev == "join-channel": join_channel(); return true
+	if ev == "enter-channel": enter_channel(); return true
+	if ev == "start-dm": start_dm(); return true
+	if ev == "get-dm-receipt": get_receipt(); return true
+	if ev == "get-message-readers": get_readers(); return true
+	music_event(ev)
+```

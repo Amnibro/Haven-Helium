@@ -1,0 +1,140 @@
+into host_mod.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_chan
+var MD json::Doc
+strike_level() int: setting_int("automod_link_exempt_level", 50)
+born(uid int) int: num(q("SELECT CAST(strftime('%s',created_at) AS INTEGER)*1000 FROM users WHERE id=?1", uid))
+young_wait(uid int, cid int) int:
+	most := setting_int("automod_new_account_post_minutes", 0)
+	if !setting_on("automod_enabled") || most <= 0 || admin(uid): return 0
+	left := most * 60000 - (now_ms() - born(uid))
+	if left <= 0 || (strike_level() >= 0 && level(uid, cid) >= strike_level()): return 0
+	max(1, (left + 59999) / 60000)
+young_text(n int) byte[>..]: if n >= 120 { str("New accounts can post in about ", (n + 59) / 60, " hours.") } else { str("New accounts can post in ", n, " minute", if n == 1 { "" } else { "s" }, ".") }
+young_refused(cid int) bool:
+	n := young_wait(UID, cid)
+	if n == 0: return false
+	t := young_text(n)
+	out("new-account-wait", str("{\"minutes\":", n, ",\"message\":", qs(t)[..], "}"))
+	err(t[..])
+	true
+edge(s const byte[:], i int) bool: i < 0 || i >= s.len || !(wordc(s[i]) || s[i] >= 128)
+word_at(t const byte[:], w0 const byte[:]) int:
+	w := squash(lower(w0)[..])
+	if w.len == 0: return -1
+	at ~= 0
+	while at + w.len <= t.len:
+		k := find(t[at..], w[..])
+		if k < 0: return -1
+		if edge(t, at + k - 1) && edge(t, at + k + w.len): return at + k
+		at = at + k + 1
+	-1
+hosts_in(s const byte[:]) byte[][>..]:
+	o byte[][>..] ~= []
+	t := lower(s)
+	at ~= 0
+	while at < t.len:
+		a := find(t[at..], "://")
+		b := find(t[at..], "www.")
+		if a < 0 && b < 0: break
+		from := if a >= 0 && (b < 0 || a < b) { at + a + 3 } else { at + b }
+		to ~= from
+		while to < t.len && (wordc(t[to]) || t[to] == '-' || t[to] == '.' || t[to] == '@' || t[to] == ':' || t[to] >= 128): to++
+		h ~= copy(t[from..to])
+		whole := copy(h)
+		for w split(whole[..], '@'): h = copy(w)
+		c := find(h, ':')
+		h2 ~= copy(if c >= 0 { h[..c] } else { h[..] })
+		if starts_with(h2, "www."): h2 = copy(h2[4..])
+		while h2.len > 0 && h2[h2.len - 1] == '.': h2.pop()
+		if find(h2, '.') > 0: o.push(copy(h2))
+		at = max(to, from + 1)
+	o
+listed(h const byte[:], mode const byte[:]) bool: has(q("SELECT 1 FROM automod_domains WHERE mode=?1 AND (domain=?2 OR (include_subdomains<>0 AND ?2 LIKE '%.'||domain))", mode, h))
+struct Verdict { rule byte[>..], host byte[>..], bit byte[>..], msg byte[>..], weight int }
+judge(text const byte[:], surface const byte[:], cid int) Verdict:
+	v ~= default<Verdict>()
+	v.weight = 1
+	if !setting_on("automod_enabled") || trim(text).len == 0 || SK[ME].admin: return v
+	if surface == "edit" && setting("automod_scan_edits")[..] == "false" || surface == "dm" && setting("automod_scan_dms")[..] == "false" || surface == "profile" && setting("automod_scan_profile")[..] == "false": return v
+	if strike_level() >= 0 && level(UID, cid) >= strike_level(): return v
+	if surface != "dm":
+		low := squash(lower(text)[..])
+		raw_words := setting("automod_words")
+		root, e := json::parse(raw_words[..], MD)
+		if raw_words.len > 0 && e.len == 0:
+			for i json::count(MD, root):
+				g := json::element(MD, root, i)
+				ws := json::member(MD, g, "words")
+				nm, nok := json::as_string(MD, json::member(MD, g, "name"))
+				for j json::count(MD, ws):
+					w, ok := json::as_string(MD, json::element(MD, ws, j))
+					at := if ok { word_at(low[..], w) } else { -1 }
+					heavy := clamp(node_int(MD, json::member(MD, g, "strikes"), 1), 1, 100)
+					if at >= 0 && (v.rule.len == 0 || heavy > v.weight):
+						v.rule = copy("word")
+						v.weight = heavy
+						v.bit = copy(jscut(w, 60))
+						v.msg = str("That message has a word this server does not allow (", if nok && nm.len > 0 { jscut(nm, 40) } else { "words" }, ").")
+		if v.rule.len > 0: return v
+	hs := hosts_in(text)
+	if hs.len == 0: return v
+	left := setting_int("automod_link_min_account_hours", 0) * 3600000 - (now_ms() - born(UID))
+	mode := setting("automod_link_mode")
+	gif ~= true
+	for h hs: if !(ends_with(h, "giphy.com") || ends_with(h, "tenor.com") || ends_with(h, "klipy.com")) { gif = false }
+	if left > 0 && !gif:
+		n := max(1, (left + 3599999) / 3600000)
+		v.rule = copy("link_new_account")
+		v.msg = str("New accounts can't post links yet. Try again in about ", n, " hour", if n == 1 { "" } else { "s" }, ".")
+		return v
+	if mode[..] != "allowlist" && mode[..] != "blocklist": return v
+	for h hs:
+		if v.rule.len == 0 && (listed(h, "deny") || mode[..] == "allowlist" && !listed(h, "allow")):
+			v.rule = copy("link_blocked")
+			v.host = copy(h)
+			v.bit = copy(jscut(h, 200))
+			v.msg = str("Links to ", h, " aren't allowed on this server.")
+	v
+punish(v Verdict&, cid int):
+	run(q("INSERT INTO automod_infractions(user_id,rule,channel_id,host,excerpt,weight) VALUES(?1,?2,NULLIF(?3,0),NULLIF(?4,''),?5,?6)", UID, v.rule[..], cid, v.host[..], v.bit[..], v.weight))
+	if starts_with(v.rule, "link_") && now_ms() - born(UID) >= 7 * 86400000: return
+	plan := setting("automod_escalation")
+	root, e := json::parse(plan[..], MD)
+	ok := plan.len > 0 && e.len == 0
+	hours := if ok { max(1, node_int(MD, json::member(MD, root, "windowHours"), 24)) } else { 24 }
+	mute_at := if ok { node_int(MD, json::member(MD, root, "muteAt"), 0) } else { 3 }
+	mins := if ok { max(1, node_int(MD, json::member(MD, root, "muteMinutes"), 60)) } else { 60 }
+	ban_at := if ok { node_int(MD, json::member(MD, root, "banAt"), 0) } else { 0 }
+	n := num(q("SELECT COALESCE(SUM(weight),0) FROM automod_infractions WHERE user_id=?1 AND created_at>=datetime('now','-'||?2||' hours')", UID, hours))
+	boss := num(q("SELECT id FROM users WHERE is_admin=1 ORDER BY id LIMIT 1"))
+	why := str("Auto-mod: ", v.rule, if v.host.len > 0 { str(" (", v.host, ")") } else { copy("") })
+	if boss == 0: return
+	if ban_at > 0 && n >= ban_at:
+		run(q("INSERT OR REPLACE INTO bans(user_id,banned_by,reason) VALUES(?1,?2,?3)", UID, boss, why[..]))
+		audit("automod_ban", "user", UID, SK[ME].disp[..], str("{\"strikes\":", n, "}"))
+		out("banned", str("{\"reason\":", qs(why)[..], "}"))
+		kick_user(UID)
+	else if mute_at > 0 && n >= mute_at:
+		run(q("INSERT INTO mutes(user_id,muted_by,reason,expires_at) VALUES(?1,?2,?3,datetime('now','+'||?4||' minutes'))", UID, boss, why[..], mins))
+		out("muted", str("{\"duration\":", mins, ",\"reason\":", qs(why)[..], "}"))
+		audit("automod_mute", "user", UID, SK[ME].disp[..], str("{\"minutes\":", mins, ",\"strikes\":", n, "}"))
+	;
+mod_refused(text const byte[:], surface const byte[:], cid int) bool:
+	v := judge(text, surface, cid)
+	if v.rule.len == 0: return false
+	out("automod-refused", str("{\"surface\":", qs(surface)[..], "}"))
+	err(v.msg[..])
+	audit("automod_block", "user", UID, SK[ME].disp[..], str("{\"rule\":", qs(v.rule)[..], ",\"surface\":", qs(surface)[..], "}"))
+	punish(v, cid)
+	true
+```

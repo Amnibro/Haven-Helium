@@ -1,0 +1,193 @@
+use std
+use crypto.rand
+use json
+use host_base
+use host_io
+use host_perm
+use host_voice
+use host_msg
+use host_chan
+use host_user
+use host_set
+use host_group
+use host_find
+use host_auth
+use host_own
+namespace host
+VERSION := "4.33.0-beta.4"
+T_LEFT := 8
+T_OUT := 9
+struct Who { uid int, pwv int, name byte[>..] }
+struct Door { key uint, n int, bad int, until int }
+var DOOR Door[>..<]
+var JD json::Doc
+var OWNER byte[>..]
+QUIET := " voice-offer voice-answer voice-ice-candidate voice-e2ee-key stream-viewer-joined stream-viewer-left screen-share-stopped visibility-change "
+BROWSE := " enter-channel get-messages mark-read get-channel-members request-voice-users get-voice-counts get-channels "
+KEYS := " get-group-keys get-group-roster get-public-key get-signing-key get-group-invites get-encrypted-key "
+among(all const byte[:], ev const byte[:]) bool: contains(all, str(" ", ev, " "))
+who_token(t const byte[:]) Who:
+	w ~= default<Who>()
+	b := read_jwt(t)
+	if b.len == 0: return w
+	JD.nodes.clear()
+	JD.pool.clear()
+	r, e := json::parse(b[..], JD)
+	if e.len > 0 || json::member(JD, r, "purpose") >= 0 || json::member(JD, r, "scope") >= 0: return w
+	x := node_int(JD, json::member(JD, r, "exp"), 0)
+	if x > 0 && x * 1000 < now_ms(): return w
+	n, ok := json::as_string(JD, json::member(JD, r, "username"))
+	w.uid = node_int(JD, json::member(JD, r, "id"), 0)
+	w.pwv = max(node_int(JD, json::member(JD, r, "pwv"), 1), 1)
+	w.name = if ok { copy(n) } else { copy("") }
+	w
+stands(w Who&) byte[>..]:
+	if w.uid <= 0: return copy("Invalid token")
+	if has(q("SELECT 1 FROM bans WHERE user_id=?1", w.uid)): return copy("You have been banned from this server")
+	if !has(q("SELECT 1 FROM users WHERE id=?1 AND username=?2 AND COALESCE(password_version,1)<=?3", w.uid, w.name, w.pwv)): return copy("Session expired")
+	copy("")
+token_for(uid int) byte[>..]:
+	days := setting_int("session_duration_days", 0)
+	now := now_ms() / 1000
+	sign_jwt(str(row(q("SELECT id,username,is_admin AS isAdmin$b,COALESCE(display_name,username) AS displayName,COALESCE(password_version,1) AS pwv FROM users WHERE id=?1", uid))[..^1], ",\"iat\":", now, if days > 0 && days < 366 { str(",\"exp\":", now + days * 86400) } else { "" }, "}")[..])
+crown(uid int):
+	if has(q("SELECT 1 FROM users WHERE is_admin=1")) || lower(txt(q("SELECT username FROM users WHERE id=?1", uid))[..]) != (if OWNER.len > 0 { lower(OWNER[..]) } else { copy("admin") }): return
+	run(q("UPDATE users SET is_admin=1 WHERE id=?1", uid))
+	run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) SELECT ?1,r.id,NULL,NULL FROM roles r WHERE (r.id=(SELECT CAST(value AS INTEGER) FROM server_settings WHERE key='admin_role_id') OR r.auto_assign=1) AND NOT EXISTS(SELECT 1 FROM user_roles x WHERE x.user_id=?1 AND x.role_id=r.id AND x.channel_id IS NULL)", uid));
+door(ip const byte[:]) int:
+	k := hash(ip)
+	now := now_ms()
+	i ~= DOOR.len - 1; while i >= 0: if now > DOOR[i].until { DOOR.remove_at(i) }; i--
+	for d, j DOOR: if d.key == k { return j }
+	DOOR.push(Door{key: k, n: 0, bad: 0, until: now + 60000})
+	DOOR.len - 1
+me_json(uid int) byte[>..]:
+	str(row(q("SELECT u.id,u.username,u.is_admin AS isAdmin$b,0 AS botCreator$b,0 AS botAccount$b,0 AS isSso$b,COALESCE(u.e2e_passphrase,0) AS e2ePassphrase$b,COALESCE(u.display_name,u.username) AS displayName,NULLIF(u.avatar,'') AS avatar,COALESCE(u.avatar_shape,'circle') AS avatarShape,NULLIF(u.border,'') AS border,CASE WHEN json_valid(u.border_transform) THEN CASE WHEN json_array_length(u.border_transform)>0 THEN u.border_transform END END AS borderTransform$j,COALESCE(u.animate_profile,'trigger') AS animateProfile,?2 AS version,COALESCE(u.status,'online') AS status,COALESCE(u.status_text,'') AS statusText,COALESCE(u.bio,'') AS bio,lower(NULLIF(u.banner_color,'')) AS bannerColor,CASE WHEN u.avatar<>'' THEN lower(NULLIF(u.avatar_color,'')) END AS avatarColor,NULLIF(u.banner,'') AS banner,CASE WHEN u.profile_theme_top<>'' AND u.profile_theme_bottom<>'' THEN json_object('top',lower(u.profile_theme_top),'bottom',lower(u.profile_theme_bottom)) END AS profileTheme$j,CASE WHEN json_valid(u.profile_links) THEN u.profile_links ELSE '[]' END AS profileLinks$j,NULLIF(u.birthday,'') AS birthday,u.birthday_set_at AS birthdaySetAt,COALESCE(u.birthday_hide_year,1) AS birthdayHideYear$b,COALESCE(u.birthday_hidden,1) AS birthdayHidden$b,(SELECT COALESCE(json_group_object(CAST(target_id AS TEXT),nickname),'{}') FROM user_nicknames WHERE owner_id=u.id) AS nicknames$j,(SELECT COALESCE(json_group_array(blocked_id),'[]') FROM user_blocks WHERE blocker_id=u.id) AS blockedUserIds$j,COALESCE(u.official_mode,0) AS officialMode$b FROM users u WHERE u.id=?1", uid, VERSION))[..^1], ",\"roles\":", roles_of(uid)[..], ",\"effectiveLevel\":", level(uid), ",\"permissions\":", perms(uid, false)[..], ",\"globalPermissions\":", perms(uid, true)[..], ",\"features\":[\"highlight_messages\",\"official_mode\",\"member_sessions\",\"dm_storage\",\"unicode_emoji_names\",\"dm_receipts\",\"channel_read_receipts\",\"seen_by_time\"]}")
+enter() byte[>..]:
+	j := door(SK[ME].ip[..])
+	DOOR[j].n++
+	DOOR[j].bad++
+	if DOOR[j].n > 120 || DOOR[j].bad > 20: return copy("Rate limited: too many connections")
+	if has(q("SELECT 1 FROM ip_bans WHERE ip=?1", SK[ME].ip)): return copy("Your IP has been banned from this server")
+	if ps("token").len == 0: return copy("Authentication required")
+	w ~= who_token(ps("token"))
+	why := stands(w)
+	if why.len > 0: return why
+	DOOR[j].bad--
+	crown(w.uid)
+	run(q("UPDATE users SET status='online' WHERE id=?1 AND status='away'", w.uid))
+	SK[ME].uid = w.uid
+	SK[ME].pwv = w.pwv
+	SK[ME].name = copy(w.name)
+	SK[ME].disp = txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", w.uid))
+	SK[ME].admin = admin(w.uid)
+	SK[ME].guest = num(q("SELECT is_guest FROM users WHERE id=?1", w.uid)) != 0
+	SK[ME].deltas = pi("presenceDeltas") == 1
+	tab := ps("tabId")
+	fine ~= tab.len >= 8 && tab.len <= 64
+	for c tab: if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') { fine = false }
+	if fine: SK[ME].tab = copy(tab)
+	SK[ME].sid = b64u(crypto::random_bytes(15)[..])
+	SK[ME].live = true
+	UID = w.uid
+	put(ME, str("40{\"sid\":\"", SK[ME].sid[..], "\"}"))
+	if fine: for i SK.len { if i != ME && SK[i].live && !SK[i].dead && SK[i].uid == UID && SK[i].tab == tab { kick(i) } }
+	if SK[ME].admin: join(ME, "admins")
+	run(q("INSERT INTO user_ips(user_id,ip) VALUES(?1,?2) ON CONFLICT DO UPDATE SET last_seen=CURRENT_TIMESTAMP", UID, SK[ME].ip))
+	out("session-info", me_json(UID))
+	voice_hello(false)
+	out("search-config", "{\"minChars\":2,\"tokenizer\":\"unicode61\"}")
+	delivered(UID)
+	copy("")
+slowed(ev const byte[:]) bool:
+	e := copy(SK[ME].eid)
+	if among(QUIET, ev) || starts_with(ev, "relay:"): return false
+	if ev == "voice-speaking": return flood("voiceSpeaking", 100, e[..])
+	if ev == "webcam-started" || ev == "webcam-stopped": return flood("webcamLifecycle", 20, e[..])
+	if ev == "request-screen-renegotiate" || ev == "request-video-keyframe": return flood("screenRecovery", 12)
+	if ev == "voice-link-state": return flood("linkState", 57)
+	if ev == "screen-share-started":
+		if !flood("screenLifecycle", 12): return false
+		ack("{\"ok\":false,\"error\":\"rate_limited\"}")
+		return true
+	hit := if among(BROWSE, ev) { flood("browse", 400) } else if among(KEYS, ev) { flood("keys", 120) } else { flood("event", 60) }
+	if !hit: return false
+	if now_ms() - SK[ME].t_slow > 3000: SK[ME].t_slow = now_ms(); err("Slow down: too many requests")
+	ack("{\"ok\":false,\"error\":\"rate_limited\"}")
+	true
+device(ua const byte[:]) byte[>..]:
+	if ua.len == 0: return copy("Unknown device")
+	for os ["Android", "iOS"]:
+		at := find(ua, str("Haven-", os, "/"))
+		if at >= 0:
+			a := find(ua, "(", at)
+			z := if a >= 0 { find(ua, ")", a) } else { -1 }
+			semi := if z > a { find(ua, ";", a) } else { -1 }
+			model := if semi >= 0 && semi < z { trim(ua[semi + 1..z]) } else { "" }
+			return if model.len > 0 { str("Haven for ", os, " · ", model[..min(model.len, 60)]) } else { str("Haven for ", os) }
+	low := lower(ua)
+	b ~= "Browser"
+	for n, i ["safari/", "chrome/", "firefox/", "opr/", "edg/", "electron", "haven"]: if contains(low, n) { b = ["Safari", "Chrome", "Firefox", "Opera", "Edge", "Haven Desktop", "Haven Desktop"][i] }
+	o ~= ""
+	for n, i ["linux", "macintosh", "windows", "iphone", "ipad", "android"]: if contains(low, n) { o = ["Linux", "macOS", "Windows", "iOS", "iOS", "Android"][i] }
+	if o.len > 0 { str(b, " on ", o) } else { copy(b) }
+sessions():
+	o byte[>..] ~= []
+	for pass 2:
+		for s, i SK:
+			if !s.live || s.dead || s.uid != UID || (i == ME) != (pass == 0): continue
+			if o.len > 0: o.push(',')
+			o.append(str("{\"id\":", qs(s.sid)[..], ",\"current\":", yes(i == ME), ",\"device\":", qs(device(s.ua[..])[..])[..], ",\"ip\":", qs(s.ip)[..], ",\"since\":", s.since, "}"))
+	out("sessions-list", str("{\"sessions\":[", o[..], "]}"));
+event(ev const byte[:]):
+	if slowed(ev): return
+	if ev == "visibility-change": SK[ME].focus = if isbool("visible") { pb("visible") } else { SK[ME].focus }; return
+	if ev == "reply-ping": SK[ME].reping = if isbool("on") { pb("on") } else { SK[ME].reping }; return
+	if ev == "get-sessions": sessions(); return
+	if chan_event(ev): return
+	if user_event(ev): return
+	if set_event(ev): return
+	if group_event(ev): return
+	if find_event(ev): return
+	if msg_event(ev): return
+	if perm_event(ev): return
+	if voice_event(ev): return
+	if own_event(ev): return
+	;
+left(i int):
+	uid := SK[i].uid
+	was := SK[i].live
+	guest := SK[i].guest
+	voice_gone(i)
+	SK[i].live = false
+	if was:
+		presence_all(uid)
+		if SK[i].cur.len > 0: presence(SK[i].cur)
+		delivered_marks(uid)
+		if guest: later(T_LEFT, str(uid), 5000)
+	SK[i] = default<Sock>();
+guest_gone(uid int):
+	if online(uid): return
+	run(q("UPDATE messages SET user_id=NULL WHERE user_id=?1 AND is_archived=1 AND EXISTS(SELECT 1 FROM users WHERE id=?1 AND is_guest=1)", uid))
+	run(q("DELETE FROM users WHERE id=?1 AND is_guest=1", uid));
+timer(t Tm&):
+	k := t.kind
+	if k == T_ONLINE: flush_online(t.key)
+	else if k == T_LISTS: send_lists()
+	else if k == T_RING: call_timeout(t.key)
+	else if k == T_SCREEN: renegotiate(t.key, false)
+	else if k == T_CAM: renegotiate(t.key, true)
+	else if k == T_TEMP: temp_gone(t.key)
+	else if k == T_LEFT: n, ok := parse_int(t.key); if ok { guest_gone(n) }
+	else if k == T_OUT: signed_out(t.key)
+	;
+timers():
+	now := now_ms()
+	due Tm[>..] ~= []
+	i ~= TMS.len - 1; while i >= 0: if TMS[i].at <= now { due.push(TMS[i]); TMS.remove_at(i) }; i--
+	for &t due: ME = -1; UID = 0; ACK = -1; timer(t)
+	while GONE.len > 0:
+		g := GONE[GONE.len - 1]
+		GONE.resize(GONE.len - 1, 0)
+		left(g)
+	;

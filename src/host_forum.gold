@@ -1,0 +1,63 @@
+into host_forum.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use crypto.rand
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_msg
+KINDS := " request report bug feature chore idea docs showcase hobby chat discussion announcement "
+STATES := " planned in_progress blocked review complete "
+forum_unread(uid int, cid int) int: num(q("SELECT COUNT(*) FROM (SELECT 1 FROM messages m LEFT JOIN thread_reads tr ON tr.thread_id=m.id AND tr.user_id=?1 WHERE m.channel_id=?2 AND m.thread_id IS NULL AND NOT EXISTS(SELECT 1 FROM forum_topic_mutes f WHERE f.user_id=?1 AND f.topic_id=m.id) AND (CASE WHEN tr.thread_id IS NULL THEN (COALESCE(m.user_id,0)<>?1 OR EXISTS(SELECT 1 FROM messages r WHERE r.thread_id=m.id)) ELSE COALESCE((SELECT MAX(r.id) FROM messages r WHERE r.thread_id=m.id),0)>tr.last_read_reply_id END) LIMIT 100)", uid, cid))
+picked(all const byte[:], v const byte[:]) bool: v.len > 0 && contains(all, str(" ", v, " "))
+topics(cid int, lim int) byte[>..]:
+	sort := ps("sort")
+	key := if sort == "created" { "m.created_at" } else if sort == "top" { "(SELECT COALESCE(SUM(v.value),0) FROM forum_votes v WHERE v.message_id=m.id)" } else { "COALESCE((SELECT MAX(t.created_at) FROM messages t WHERE t.thread_id=m.id),m.created_at)" }
+	back := pi("after") > 0
+	at := if back { pi("after") } else { pi("before") }
+	keep := "m.channel_id=?1 AND m.thread_id IS NULL AND m.destruct_at IS NULL AND COALESCE(m.burn_seconds,0)=0 AND (COALESCE(json_array_length(?2,'$.tags'),0)=0 OR CASE WHEN json_extract(?2,'$.tagMode')='all' THEN NOT EXISTS(SELECT 1 FROM json_each(?2,'$.tags') w WHERE w.value NOT IN (SELECT value FROM json_each(COALESCE(m.tags,'[]')))) ELSE EXISTS(SELECT 1 FROM json_each(?2,'$.tags') w WHERE w.value IN (SELECT value FROM json_each(COALESCE(m.tags,'[]')))) END) AND COALESCE(json_extract(?2,'$.requestStatus'),'') IN ('',COALESCE(m.request_status,'')) AND COALESCE(json_extract(?2,'$.topicKind'),'') IN ('',COALESCE(m.topic_kind,''))"
+	page := str("SELECT m.id FROM messages m WHERE ", keep, " AND (?3=0 OR (", key, ",m.id)", if back { ">" } else { "<" }, "(SELECT ", key, ",m.id FROM messages m WHERE m.id=?3)) ORDER BY ", key, if back { " ASC,m.id ASC" } else { " DESC,m.id DESC" }, " LIMIT ?4")
+	want := raw(RP)
+	ids ~= nums(q(page[..], cid, want[..], at, lim))
+	if at == 0:
+		pins := nums(q(str("SELECT m.id FROM messages m WHERE ", keep, " AND m.id IN (SELECT message_id FROM pinned_messages WHERE channel_id=?1) ORDER BY ", key, " DESC,m.id DESC")[..], cid, want[..]))
+		both ~= copy(pins)
+		for i ids: if find(pins, i) < 0 { both.push(i) }
+		ids = copy(both)
+	rows(q(str(row_sql(true), "m.id IN (SELECT value FROM json_each(?2)) ORDER BY (SELECT key FROM json_each(?2) WHERE value=m.id)", if back { "" } else { " DESC" })[..], UID, arr(ids)[..]))
+tag_list(n int) byte[>..]:
+	o ~= copy("[")
+	seen byte[][>..] ~= []
+	for i json::count(RQ, n):
+		v, ok := json::as_string(RQ, json::element(RQ, n, i))
+		t := if ok { clean(jscut(squash(v), 30)) } else { copy("") }
+		dup ~= t.len == 0 || seen.len >= 8
+		for s seen: if s[..] == lower(t)[..] { dup = true }
+		if !dup: format(o, if seen.len > 0 { "," } else { "" }, qs(t)); seen.push(lower(t))
+	o.push(']')
+	o
+task_list(n int) byte[>..]:
+	o ~= copy("[")
+	for i min(json::count(RQ, n), 40):
+		e := json::element(RQ, n, i)
+		v, ok := json::as_string(RQ, json::member(RQ, e, "title"))
+		k, kok := json::as_string(RQ, json::member(RQ, e, "id"))
+		d, dok := json::as_bool(RQ, json::member(RQ, e, "done"))
+		t := if ok { clean(jscut(squash(v), 140)) } else { copy("") }
+		if t.len > 0: format(o, if o.len > 1 { "," } else { "" }, "{\"id\":", if kok && is_code(k) { qs(k) } else { qs(hexid(4)) }, ",\"title\":", qs(t), ",\"done\":", if dok && d { "true" } else { "false" }, "}")
+	o.push(']')
+	o
+topic_save(id int, cid int):
+	kind := if picked(KINDS, ps("topicKind")) { copy(ps("topicKind")) } else { copy("discussion") }
+	state := if picked(STATES, ps("requestStatus")) { copy(ps("requestStatus")) } else if picked(" request report bug feature chore idea docs ", kind) { copy("planned") } else { copy("") }
+	tags := tag_list(nd("tags"))
+	run(q("UPDATE messages SET title=NULLIF(?2,''),tags=NULLIF(?3,'[]'),request_status=NULLIF(?4,''),topic_kind=?5,subtasks=NULLIF(?6,'[]'),nsfw=?7 WHERE id=?1", id, clean(jscut(squash(ps("title")), 120))[..], tags[..], state[..], kind[..], task_list(nd("subtasks"))[..], pb("nsfw")))
+	n := run(q("UPDATE channels SET forum_tags=(SELECT json_group_array(json(v)) FROM (SELECT value v FROM json_each(COALESCE(channels.forum_tags,'[]')) UNION ALL SELECT json_object('name',t.value) FROM json_each(?2) t WHERE lower(t.value) NOT IN (SELECT lower(json_extract(value,'$.name')) FROM json_each(COALESCE(channels.forum_tags,'[]'))) LIMIT 40)) WHERE id=?1 AND EXISTS(SELECT 1 FROM json_each(?2) t WHERE lower(t.value) NOT IN (SELECT lower(json_extract(value,'$.name')) FROM json_each(COALESCE(channels.forum_tags,'[]'))))", cid, tags[..]))
+	if n > 0: lists()
+	;
+```

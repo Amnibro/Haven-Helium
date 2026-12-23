@@ -1,0 +1,144 @@
+into host_music.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_voice
+struct Song { uid int, id byte[>..], url byte[>..], title byte[>..], who byte[>..] }
+struct Deck { code byte[>..], song Song, on bool, pos f64, dur f64, at int, done int[>..], queue Song[>..<] }
+var DK Deck[>..<]
+deck(code const byte[:]) int:
+	for d, i DK: if d.code == code { return i }
+	-1
+song_json(s Song&) byte[>..]: str("{\"id\":", qs(s.id), ",\"url\":", qs(s.url), ",\"title\":", qs(s.title), ",\"userId\":", s.uid, ",\"username\":", qs(s.who), ",\"resolvedFrom\":null}")
+secs(x f64) byte[>..]: o byte[>..] ~= []; json::format_number(o, x); o
+place(d Deck&) f64:
+	p := max(0.0, d.pos + (if d.on { max(0, now_ms() - d.at) as f64 / 1000.0 } else { 0.0 }))
+	if d.dur > 0.0 { min(p, d.dur) } else { p }
+sync_json(d Deck&) byte[>..]: str("{\"isPlaying\":", yes(d.on), ",\"positionSeconds\":", secs(place(d)), ",\"durationSeconds\":", (if d.dur >= 0.0 { secs(d.dur) } else { copy("null") }), ",\"updatedAt\":", now_ms(), "}")
+queue_json(code const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	first byte[>..] ~= copy("null")
+	at := deck(code)
+	if at >= 0: for &s, i DK[at].queue: o.append(if i > 0 { "," } else { "" }); o.append(song_json(s)); if i == 0 { first = song_json(s) }
+	str("{\"channelCode\":", qs(code), ",\"queue\":[", o, "],\"upNext\":", first, "}")
+queue_tell(code const byte[:]): vtell(code, 0, "music-queue-update", queue_json(code));
+shared(d Deck&) byte[>..]: str("{\"userId\":", d.song.uid, ",\"username\":", qs(d.song.who), ",\"url\":", qs(d.song.url), ",\"title\":", qs(d.song.title), ",\"trackId\":", qs(d.song.id), ",\"channelCode\":", qs(d.code), ",\"resolvedFrom\":null,\"syncState\":", sync_json(d), "}")
+dup(s Song&) Song: Song{uid: s.uid, id: copy(s.id), url: copy(s.url), title: copy(s.title), who: copy(s.who)}
+begin(code const byte[:], s Song&):
+	at ~= deck(code)
+	if at < 0: DK.push(default<Deck>()); at = DK.len - 1; DK[at].code = copy(code)
+	DK[at].song = s
+	DK[at].on = true
+	DK[at].pos = 0.0
+	DK[at].dur = -1.0
+	DK[at].at = now_ms()
+	DK[at].done.clear()
+	vtell(code, 0, "music-shared", shared(DK[at]))
+	queue_tell(code);
+stopped(code const byte[:], uid int, who0 const byte[:]):
+	at := deck(code)
+	if at >= 0: DK.remove_at(at)
+	vtell(code, 0, "music-stopped", str("{\"userId\":", uid, ",\"username\":", qs(who0), ",\"channelCode\":", qs(code), "}"))
+	queue_tell(code);
+music_end(code const byte[:]):
+	at := deck(code)
+	if at >= 0: DK.remove_at(at)
+	;
+music_hello(code const byte[:]):
+	at := deck(code)
+	if at >= 0: out("music-shared", shared(DK[at]))
+	out("music-queue-update", queue_json(code));
+owner(code const byte[:], at int, why const byte[:]) bool:
+	if DK[at].song.uid == UID || can("manage_music_queue", cid_of(code)): return true
+	if why.len > 0: err(why)
+	false
+f64_of(k const byte[:], no f64) f64: v, ok := json::as_f64(RQ, nd(k)); if ok { v } else { no }
+share(code const byte[:]):
+	url := copy(ps("url"))
+	if url.len == 0 || url.len > 500: return
+	own := up_exact(url)
+	if !own && !starts_with(lower(url), "http://") && !starts_with(lower(url), "https://"): err("Invalid URL"); return
+	if num(q("SELECT music_enabled FROM channels WHERE code=?1", code), 1) == 0 && !SK[ME].admin: err("Music sharing is disabled in this channel"); return
+	if contains(url, "open.spotify.com/"): err("Could not resolve Spotify link to YouTube. Try sharing a YouTube link directly."); return
+	title := copy(jscut(trim(ps("title")), 200))
+	if title.len > 0 && mod_refused(title, "profile", 0): return
+	s := Song{uid: UID, id: hexid(12), url: url, title: if title.len > 0 { title } else { copy("Shared track") }, who: copy(SK[ME].disp)}
+	at := deck(code)
+	if at < 0: begin(code, s); return
+	if DK[at].queue.len >= 100: err("The queue is full (100 tracks)"); return
+	DK[at].queue.push(s)
+	queue_tell(code)
+	vtell(code, 0, "toast", str("{\"message\":", qs(str(s.who, " queued ", s.title)), ",\"type\":\"info\"}"));
+control(code const byte[:], at int):
+	act := copy(ps("action"))
+	if !among_acts(act) || !owner(code, at, if act == "play" || act == "pause" { "Only the requestor or a moderator can pause/resume playback" } else { "Only the requestor or a moderator can skip tracks" }): return
+	DK[at].pos = max(0.0, f64_of("positionSeconds", place(DK[at])))
+	DK[at].dur = if f64_of("durationSeconds", -1.0) >= 0.0 { f64_of("durationSeconds", -1.0) } else { DK[at].dur }
+	DK[at].on = if act == "play" { true } else if act == "pause" { false } else { DK[at].on }
+	DK[at].at = now_ms()
+	vtell(code, UID, "music-control", str("{\"action\":", qs(act), ",\"userId\":", UID, ",\"username\":", qs(SK[ME].disp), ",\"channelCode\":", qs(code), ",\"syncState\":", sync_json(DK[at]), "}"));
+among_acts(a const byte[:]) bool: a == "play" || a == "pause" || a == "next" || a == "prev" || a == "shuffle"
+seek(code const byte[:], at int):
+	if !owner(code, at, "Only the requestor or a moderator can seek"): return
+	dur := f64_of("durationSeconds", -1.0)
+	pct := f64_of("position", -1.0)
+	pos ~= f64_of("positionSeconds", -1.0)
+	if pos < 0.0:
+		if pct < 0.0 || pct > 100.0 || dur < 0.0: return
+		pos = dur * pct / 100.0
+	DK[at].pos = pos
+	DK[at].at = now_ms()
+	if dur >= 0.0: DK[at].dur = dur
+	now := place(DK[at])
+	vtell(code, UID, "music-seek", str("{", (if DK[at].dur > 0.0 { str("\"position\":", secs(now / DK[at].dur * 100.0), ",") } else { copy("") }), "\"positionSeconds\":", secs(now), ",\"durationSeconds\":", (if DK[at].dur >= 0.0 { secs(DK[at].dur) } else { copy("null") }), ",\"userId\":", UID, ",\"username\":", qs(SK[ME].disp), ",\"channelCode\":", qs(code), ",\"syncState\":", sync_json(DK[at]), "}"));
+finished(code const byte[:], at int):
+	if ps("trackId") != DK[at].song.id: return
+	boss := owner(code, at, if pb("isSkip") { "Only the requestor or a moderator can skip tracks" } else { "" })
+	if pb("isSkip") && !boss: return
+	if !boss:
+		if !contains(DK[at].done, UID): DK[at].done.push(UID)
+		dur := f64_of("durationSeconds", DK[at].dur)
+		if DK[at].done.len * 2 <= vsize(code) && (vfind(code, DK[at].song.uid) >= 0 && DK[at].dur <= 0.0 || dur <= 0.0 || f64_of("positionSeconds", 0.0) < dur - 3.0): return
+	if DK[at].queue.len > 0:
+		s ~= dup(DK[at].queue[0])
+		DK[at].queue.remove_at(0)
+		begin(code, s)
+		return
+	uid := DK[at].song.uid
+	who0 := copy(DK[at].song.who)
+	stopped(code, uid, who0);
+music_event(ev const byte[:]) bool:
+	if !starts_with(ev, "music-"): return false
+	if ev == "music-search": out("music-search-results", str("{\"results\":[],\"query\":", qs(ps("query")), ",\"offset\":", max(pi("offset"), 0), "}")); return true
+	code := copy(ps("code"))
+	if !is_code(code) || vfind(code, UID) < 0: return true
+	if ev == "music-share": share(code); return true
+	if ev == "music-share-playlist": err("Playlists are not available on this server. Share one song at a time."); return true
+	at := deck(code)
+	if at < 0: return true
+	if ev == "music-stop": if owner(code, at, "Only the requestor or a moderator can stop playback") { stopped(code, UID, SK[ME].disp) }; return true
+	if ev == "music-control": control(code, at); return true
+	if ev == "music-seek": seek(code, at); return true
+	if ev == "music-finished": finished(code, at); return true
+	if !can("manage_music_queue", cid_of(code)): err("You do not have permission to manage the music queue"); return true
+	if ev == "music-queue-remove":
+		i ~= DK[at].queue.len - 1; while i >= 0: if DK[at].queue[i].id == ps("entryId") { DK[at].queue.remove_at(i) }; i--
+	else if ev == "music-queue-shuffle":
+		i ~= DK[at].queue.len - 1; while i > 0: j := dice(i + 1) - 1; t := dup(DK[at].queue[i]); DK[at].queue[i] = dup(DK[at].queue[j]); DK[at].queue[j] = t; i--
+	else if ev == "music-queue-reorder":
+		o Song[>..<] ~= []
+		n := nd("entryIds")
+		for i json::count(RQ, n): v, ok := json::as_string(RQ, json::element(RQ, n, i)); if ok { for s DK[at].queue { if s.id == v { o.push(dup(s)) } } }
+		if o.len != DK[at].queue.len: return true
+		DK[at].queue = o
+	queue_tell(code)
+	true
+```

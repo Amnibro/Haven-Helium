@@ -1,0 +1,370 @@
+use std
+use os
+use json
+use net.httpd
+use net.httpd_wire
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_msg
+use host_chan
+use host_user
+use host_set
+use host_on
+use host_auth
+namespace host
+struct Part { name byte[>..], file byte[>..], mime byte[>..], val byte[>..], a int, b int, up bool }
+var PARTS Part[>..]
+NOPIC := "File content does not match image type"
+NOSTORE := "Failed to store the upload"
+SOUNDER := "Requires admin or Manage Soundboard permission"
+STICKER := "Requires admin or Manage Stickers permission"
+AOL := ["AOL - Door Open", "AOL - Door Close", "AOL - You've Got Mail", "AOL - Message", "AOL - Files Done"]
+AOLS := ["aol_door_open", "aol_door_close", "aol_got_mail", "aol_message", "aol_filesdone"]
+quoted(h const byte[:], k const byte[:]) const byte[:]:
+	key := str(" ", k, "=\"")
+	i := find(h, key[..])
+	if i < 0: return ""
+	s := h[i + key.len..]
+	e := find(s, '"')
+	if e < 0 { "" } else { s[..e] }
+split_form(r net::HttpdReq&):
+	PARTS.clear()
+	ct := net::httpd_header(r, "Content-Type")
+	at := find(ct, "boundary=")
+	if at < 0: return
+	b ~= ct[at + 9..]
+	cut := find(b, ';')
+	if cut >= 0: b = b[..cut]
+	b = trim(b)
+	if b.len > 1 && b[0] == '"': b = b[1..b.len - 1]
+	mark := str("\r\n--", b)
+	all := r.body[..]
+	i ~= find(all, mark[2..])
+	if i < 0 || b.len == 0: return
+	i += mark.len - 2
+	while i + 2 < all.len && all[i] == '\r' && PARTS.len < 24:
+		i += 2
+		h := find(all, "\r\n\r\n", i)
+		if h < 0: return
+		e := find(all, mark[..], h + 2)
+		if e < 0: return
+		p ~= default<Part>()
+		p.name.append(quoted(all[i..h], "name"))
+		p.up = find(all[i..h], "filename=\"") >= 0
+		p.file.append(quoted(all[i..h], "filename"))
+		for l split(all[i..h], "\r\n"): if l.len > 13 && lower(l[..13]) == "content-type:" { p.mime.append(lower(trim(l[13..]))) }
+		p.a = h + 4
+		p.b = max(e, h + 4)
+		if !p.up && p.b - p.a <= 16384: p.val.append(all[p.a..p.b])
+		PARTS.push(p)
+		i = e + mark.len
+	;
+form(k const byte[:]) byte[>..]:
+	for p PARTS: if !p.up && p.name == k { return copy(p.val[..]) }
+	copy("")
+got(r net::HttpdReq&, field const byte[:]) int:
+	split_form(r)
+	for p, i PARTS:
+		if p.up:
+			if p.name == field: return i
+			no(400, "Unexpected field")
+			return -1
+	no(400, "No file uploaded")
+	-1
+picture(b const byte[:]) const byte[:]:
+	if b.len > 2 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF: return ".jpg"
+	if b.len > 7 && b[0] == 0x89 && b[1..4] == "PNG": return ".png"
+	if b.len > 5 && b[..4] == "GIF8": return ".gif"
+	if b.len > 11 && b[..4] == "RIFF" && b[8..12] == "WEBP": return ".webp"
+	""
+ext_of(m const byte[:]) const byte[:]: if m == "image/jpeg" { ".jpg" } else if m == "image/png" { ".png" } else if m == "image/gif" { ".gif" } else if m == "image/webp" { ".webp" } else if m == "audio/mpeg" { ".mp3" } else if m == "audio/ogg" { ".ogg" } else if m == "audio/wav" { ".wav" } else if m == "audio/webm" { ".webm" } else { "" }
+noise(b const byte[:]) const byte[:]:
+	if b.len < 4: return ""
+	if b[..3] == "ID3" || b[0] == 0xFF && b[1] & 0xE0 == 0xE0: return ".mp3"
+	if b[..4] == "OggS": return ".ogg"
+	if b.len > 11 && b[..4] == "RIFF" && b[8..12] == "WAVE": return ".wav"
+	if b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3: return ".webm"
+	""
+store(dir const byte[:], ext const byte[:], d const byte[:]) byte[>..]:
+	n := str(dir, now_ms(), "-", hexid(8), ext)
+	if write_file(str(DIR, "/uploads/", n)[..], d): return n
+	no(500, NOSTORE)
+	copy("")
+own(uid int, rel const byte[:], bytes int, scope const byte[:]): run(q("INSERT OR REPLACE INTO upload_ownership(rel_path,user_id,bytes,scope) VALUES(?1,?2,?3,?4)", rel, uid, bytes, scope));
+take(r net::HttpdReq&, field const byte[:], most int, big const byte[:], bad const byte[:] = NOPIC, dir const byte[:] = "") byte[>..], int:
+	i := got(r, field)
+	if i < 0: return copy(""), 0
+	d := r.body[PARTS[i].a..PARTS[i].b]
+	loud := field == "sound"
+	e := ext_of(PARTS[i].mime[..])
+	if e.len == 0 || loud != starts_with(PARTS[i].mime[..], "audio/"): no(400, if loud { "Only audio files allowed (mp3, ogg, wav, webm)" } else { "Only images allowed (jpg, png, gif, webp)" }); return copy(""), 0
+	if d.len > most: no(400, big); return copy(""), 0
+	if (if loud { noise(d) } else { picture(d) }) != e: no(400, bad); return copy(""), 0
+	return store(dir, e, d), d.len
+rushed() bool:
+	if admin(UID): return false
+	k := hash(str("up ", IP)[..])
+	if misses(k, 0, 60000) >= 10: no(429, "Upload rate limit: try again in a minute"); return true
+	miss(k, 0)
+	false
+allowed(perm const byte[:], msg const byte[:]) bool: may(UID, perm) || no(403, msg)
+refresh(kind const byte[:]): to_all("library-updated", str("{\"kind\":\"", kind, "\"}")[..]);
+send_picture(r net::HttpdReq&):
+	mb := upload_mb(UID)
+	n, size := take(r, "image", mb << 20, str("Image too large (max ", mb, " MB)")[..])
+	if n.len == 0: return
+	own(UID, n[..], size, scope_of(""))
+	say(200, str("{\"url\":", qs(str("/uploads/", n)[..])[..], "}")[..]);
+scope_of(file const byte[:]) byte[>..]:
+	s := lower(trim(form("scope")[..]))
+	if s == "channel" || s == "dm" || s == "profile" { copy(s[..]) } else if file.len > 4 && lower(file[file.len - 4..]) == ".enc" { copy("dm") } else { copy("channel") }
+ending(name0 const byte[:]) byte[>..]:
+	n ~= name0.len
+	while n > 0 && (name0[n - 1] == '.' || name0[n - 1] <= ' '): n--
+	j ~= n - 1
+	while j > 0 && name0[j] != '.' && name0[j] != '/' && name0[j] != '\\': j--
+	if j <= 0 || name0[j] != '.' || n - j < 2 { copy("") } else { copy(lower(name0[j + 1..n])) }
+send_file(r net::HttpdReq&):
+	mb := upload_mb(UID)
+	i := got(r, "file")
+	if i < 0: return
+	d := r.body[PARTS[i].a..PARTS[i].b]
+	if d.len > mb << 20: no(400, str("File too large (max ", mb, " MB)")[..]); return
+	name := if PARTS[i].file.len > 0 { copy(PARTS[i].file[..]) } else { copy("file") }
+	e := ending(name[..])
+	ban := setting("blocked_upload_extensions")
+	if e.len > 0 && contains(str(",", ban, ","), str(",", e, ",")): no(400, str(".", e, " files can't be uploaded on this server")[..]); return
+	safe ~= e.len > 0 && e.len <= 15
+	for c e: if !wordc(c) || c == '_' { safe = false }
+	n := store("", if safe { str(".", e) } else { copy("") }, d)
+	if n.len == 0: return
+	own(UID, n[..], d.len, scope_of(name[..]))
+	mime := if PARTS[i].mime.len > 0 { copy(PARTS[i].mime[..]) } else { copy("application/octet-stream") }
+	say(200, str("{\"url\":", qs(str("/uploads/", n)[..])[..], ",\"originalName\":", qs(name[..])[..], ",\"fileSize\":", d.len, ",\"isImage\":", yes(starts_with(mime[..], "image/")), ",\"mimetype\":", qs(mime[..])[..], "}")[..]);
+shed(old const byte[:]): xs byte[][>..] ~= [copy(old)]; if old.len > 0 { release(xs, UID) };
+hexed(c const byte[:]) byte[>..]:
+	if c.len != 7 || c[0] != '#': return copy("")
+	for x lower(c[1..]): if !(x >= '0' && x <= '9' || x >= 'a' && x <= 'f') { return copy("") }
+	copy(lower(c))
+face_mb(key const byte[:], most int, no_ int) int: n := setting_int(key, no_); if n >= 1 && n <= most { n } else { no_ }
+send_face(r net::HttpdReq&, col const byte[:]):
+	mb := if col == "banner" { face_mb("max_banner_mb", 20, 5) } else { face_mb("max_avatar_mb", 10, 2) }
+	n, size := take(r, col, mb << 20, str(upper(col[..1])[..], col[1..], " must be under ", mb, " MB")[..])
+	if n.len == 0: return
+	url := str("/uploads/", n)
+	own(UID, n[..], size, "profile")
+	old := txt(q(str("SELECT ", col, " FROM users WHERE id=?1")[..], UID))
+	run(q(str("UPDATE users SET ", col, "=?2", if col == "border" { ",border_transform=NULL" } else { "" }, " WHERE id=?1")[..], UID, url))
+	if col == "avatar": run(q("UPDATE users SET avatar_color=NULLIF(?2,'') WHERE id=?1", UID, hexed(form("avatarColor")[..])))
+	shed(old[..])
+	if col == "avatar" && old.len == 0 && form("signup") == "1" && setting("welcome_attach_avatar") == "true":
+		for id nums(q("SELECT id FROM messages WHERE user_id=?1 AND type='welcome' AND persona_avatar IS NULL AND created_at>=datetime('now','-10 minutes')", UID)):
+			run(q("UPDATE messages SET persona_avatar=?2 WHERE id=?1", id, url))
+			code := txt(q("SELECT c.code FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id=?1", id))
+			emit(chan_room(code[..]), "welcome-avatar", str("{\"channelCode\":", qs(code[..])[..], ",\"messageId\":", id, ",\"avatar\":", qs(url[..])[..], "}")[..])
+	say(200, str("{\"url\":", qs(url[..])[..], "}")[..]);
+drop_face(col const byte[:]):
+	old := txt(q(str("SELECT ", col, " FROM users WHERE id=?1")[..], UID))
+	more := if col == "avatar" { ",avatar_color=NULL" } else if col == "border" { ",border_transform=NULL" } else { "" }
+	run(q(str("UPDATE users SET ", col, "=NULL", more, " WHERE id=?1")[..], UID))
+	shed(old[..])
+	say(200, "{\"ok\":true}");
+send_brand(r net::HttpdReq&, key const byte[:]):
+	icon := key == "server_icon"
+	n, size := take(r, "image", if icon { 2 << 20 } else { 4 << 20 }, if icon { "Server icon must be under 2 MB" } else { "Server banner must be under 4 MB" }, "Invalid image: only JPG, PNG, GIF, or WebP")
+	if n.len == 0: return
+	url := str("/uploads/", n)
+	save_setting(key, url[..])
+	audit("server_setting_update", "setting", 0, key, str("{\"key\":", qs(key)[..], ",\"value\":", qs(url[..])[..], "}")[..])
+	say(200, str("{\"url\":", qs(url[..])[..], "}")[..]);
+send_mark(r net::HttpdReq&, badge bool):
+	n, size := take(r, "icon", if badge { 256 << 10 } else { 512 << 10 }, if badge { "Badge icon must be under 256 KB" } else { "Role icon must be under 512 KB" }, "Invalid image", if badge { "badges/" } else { "" })
+	if n.len == 0: return
+	mark ~= copy("")
+	if badge: for p PARTS: if p.up { mark = str(",\"iconKey\":\"image:", sha_hex(r.body[p.a..p.b])[..], "\"") }
+	say(200, str("{\"path\":", qs(str("/uploads/", n)[..])[..], mark[..], "}")[..]);
+sound_name(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c trim(s): if c >= 128 || wordc(c) || c == '#' || c == '*' || c == '-' || c == ' ' && o.len > 0 && o[^1] != ' ' { o.push(c) }
+	copy(trim(jscut(o[..], 30)))
+short_name(s const byte[:], most int) byte[>..]: o byte[>..] ~= []; for c s { if c >= 128 || wordc(c) || c == '-' { o.push(c) } }; copy(jscut(o[..], most))
+stem(n0 const byte[:]) const byte[:]:
+	n ~= n0
+	a ~= find(n, '/'); while a >= 0: n = n[a + 1..]; a = find(n, '/')
+	e := find(n, '.')
+	if e > 0 { n[..e] } else { n }
+builtin_at(n const byte[:]) int: for a, i AOL { if a == n { return i } }; -1
+send_sound(r net::HttpdReq&):
+	n, size := take(r, "sound", setting_int("max_sound_kb", 1024) << 10, "File too large", "File content does not match audio type")
+	if n.len == 0: return
+	want := sound_name(form("name")[..])
+	name := if want.len > 0 { want } else { copy(stem(n[..])) }
+	run(q("INSERT OR REPLACE INTO custom_sounds(name,filename,uploaded_by) VALUES(?1,?2,?3)", name, n, UID))
+	audit("sound_add", "", 0, name[..], "")
+	refresh("sounds")
+	say(200, str("{\"name\":", qs(name[..])[..], ",\"url\":", qs(str("/uploads/", n)[..])[..], "}")[..]);
+sound_list():
+	o byte[>..] ~= []
+	o.append("{\"sounds\":[")
+	for a, i AOL:
+		if !has(q("SELECT 1 FROM disabled_builtin_sounds WHERE name=?1", a)):
+			v := num(q("SELECT volume FROM sound_volumes WHERE sound_name=?1", a), 100)
+			o.append(str(if o[^1] == '[' { "" } else { "," }, "{\"name\":", qs(a)[..], ",\"url\":\"/sounds/", AOLS[i], ".mp3\",\"builtin\":true", if v != 100 { str(",\"volume\":", v) } else { copy("") }, "}"))
+	more := rows(q("SELECT s.name,'/uploads/'||s.filename AS url,CASE WHEN v.volume<>100 THEN v.volume END AS volume$o FROM custom_sounds s LEFT JOIN sound_volumes v ON v.sound_name=s.name ORDER BY s.name"))
+	if more.len > 2: o.append(str(if o[^1] == '[' { "" } else { "," }, more[1..more.len - 1]))
+	else: o.push(']')
+	if more.len > 2: o.push(']')
+	o.push('}')
+	say(200, o[..]);
+sound_drop(name const byte[:]):
+	if builtin_at(name) >= 0: run(q("INSERT OR IGNORE INTO disabled_builtin_sounds(name) VALUES(?1)", name))
+	else:
+		f := txt(q("SELECT filename FROM custom_sounds WHERE name=?1", name))
+		run(q("DELETE FROM custom_sounds WHERE name=?1", name))
+		run(q("DELETE FROM sound_volumes WHERE sound_name=?1", name))
+		if f.len > 0: delete_file(str(DIR, "/uploads/", f)[..])
+	audit("sound_delete", "", 0, name, "")
+	refresh("sounds")
+	say(200, "{\"ok\":true}");
+sound_rename(old const byte[:]):
+	if builtin_at(old) >= 0: no(403, "Cannot rename built-in sounds"); return
+	name := sound_name(ps("newName"))
+	if name.len == 0: no(400, "Invalid new name"); return
+	if !has(q("SELECT 1 FROM custom_sounds WHERE name=?1", old)): no(404, "Sound not found"); return
+	if name != old && has(q("SELECT 1 FROM custom_sounds WHERE name=?1", name)): no(409, "Name already taken"); return
+	run(q("UPDATE custom_sounds SET name=?2 WHERE name=?1", old, name))
+	run(q("UPDATE OR REPLACE sound_volumes SET sound_name=?2 WHERE sound_name=?1", old, name))
+	audit("sound_rename", "", 0, name[..], str("{\"from\":", qs(old)[..], "}")[..])
+	refresh("sounds")
+	say(200, str("{\"ok\":true,\"name\":", qs(name[..])[..], "}")[..]);
+sound_volume(name const byte[:]):
+	v := pi("volume", -1)
+	if v < 0 || v > 100: no(400, "Volume must be a whole number from 0 to 100"); return
+	if builtin_at(name) < 0 && !has(q("SELECT 1 FROM custom_sounds WHERE name=?1", name)): no(404, "Sound not found"); return
+	run(q("DELETE FROM sound_volumes WHERE sound_name=?1", name))
+	if v != 100: run(q("INSERT INTO sound_volumes(sound_name,volume) VALUES(?1,?2)", name, v))
+	audit("sound_volume", "", 0, name, str("{\"volume\":", v, "}")[..])
+	refresh("sounds")
+	say(200, str("{\"ok\":true,\"name\":", qs(name)[..], ",\"volume\":", v, "}")[..]);
+send_emoji(r net::HttpdReq&):
+	n, size := take(r, "emoji", setting_int("max_emoji_kb", 256) << 10, "File too large")
+	if n.len == 0: return
+	want := short_name(form("name")[..], 32)
+	name := if want.len > 0 { want } else { short_name(stem(n[..]), 32) }
+	if jslen(name[..]) < 2: delete_file(str(DIR, "/uploads/", n)[..]); no(400, "Emoji names use letters, digits, _ and -, 2 to 32 characters"); return
+	run(q("INSERT OR REPLACE INTO custom_emojis(name,filename,uploaded_by) VALUES(?1,?2,?3)", name, n, UID))
+	audit("emoji_add", "", 0, name[..], "")
+	refresh("emojis")
+	say(200, str("{\"name\":", qs(name[..])[..], ",\"url\":", qs(str("/uploads/", n)[..])[..], "}")[..]);
+send_sticker(r net::HttpdReq&):
+	n, size := take(r, "sticker", setting_int("max_sticker_kb", 1024) << 10, "File too large", NOPIC, "stickers/")
+	if n.len == 0: return
+	want ~= copy("")
+	for c lower(trim(form("name")[..])): if wordc(c) || c == '-' { want.push(c) }
+	name := if want.len > 0 { copy(want[..min(want.len, 40)]) } else { copy(stem(n[..])) }
+	box := jscut(trim(form("pack_name")[..]), 40)
+	pack_ := if box.len > 0 { copy(box) } else { copy("General") }
+	run(q("INSERT OR REPLACE INTO stickers(name,pack_name,filename,uploaded_by) VALUES(?1,?2,?3,?4)", name, pack_, n[9..], UID))
+	audit("sticker_add", "", 0, name[..], str("{\"pack\":", qs(pack_[..])[..], "}")[..])
+	refresh("stickers")
+	say(200, str("{\"name\":", qs(name[..])[..], ",\"pack_name\":", qs(pack_[..])[..], ",\"url\":", qs(str("/uploads/", n)[..])[..], "}")[..]);
+lose(table const byte[:], dir const byte[:], name const byte[:], act const byte[:], kind const byte[:]):
+	f := txt(q(str("SELECT filename FROM ", table, " WHERE name=?1")[..], name))
+	if f.len > 0:
+		delete_file(str(DIR, "/uploads/", dir, f)[..])
+		run(q(str("DELETE FROM ", table, " WHERE name=?1")[..], name))
+		audit(act, "", 0, name, "")
+	refresh(kind)
+	say(200, "{\"ok\":true}");
+stickering() bool: may(UID, "manage_stickers") || may(UID, "manage_emojis") || no(403, STICKER)
+file_route(r net::HttpdReq&, p const byte[:]) bool:
+	post := r.method == "POST"
+	if post && starts_with(p, "upload"):
+		if signed(r) == 0: no(401, "Unauthorized"); return true
+		if rushed(): return true
+		if p == "upload" || p == "upload-file" || p == "upload-border": if !allowed("upload_files", "You don't have permission to upload files") { return true }
+		if p == "upload": send_picture(r)
+		else if p == "upload-file": send_file(r)
+		else if p == "upload-avatar" || p == "upload-banner" || p == "upload-border": send_face(r, p[7..])
+		else if p == "upload-server-icon" || p == "upload-server-banner": if admin(UID) { send_brand(r, if p == "upload-server-icon" { "server_icon" } else { "server_banner" }) } else { no(403, "Admin only") }
+		else if p == "upload-role-icon": if allowed("manage_roles", "Admin or manage_roles permission required") { send_mark(r, false) }
+		else if p == "upload-badge-icon": if allowed("manage_badges", "Requires admin or Manage Badges permission") { send_mark(r, true) }
+		else if p == "upload-sound": if allowed("manage_soundboard", SOUNDER) { send_sound(r) }
+		else if p == "upload-emoji": if allowed("manage_emojis", "Requires admin or Manage Emojis permission") { send_emoji(r) }
+		else if p == "upload-sticker": if stickering() { send_sticker(r) }
+		else: return false
+		return true
+	if post && (p == "remove-avatar" || p == "remove-banner" || p == "remove-border"): if signed(r) == 0 { no(401, "Unauthorized") } else { drop_face(p[7..]) }; return true
+	if !(starts_with(p, "sounds") || starts_with(p, "emojis") || starts_with(p, "sticker")): return false
+	if signed(r) == 0: no(401, "Unauthorized"); return true
+	get := r.method == "GET"
+	kill := r.method == "DELETE"
+	if get && p == "sounds": sound_list(); return true
+	if get && p == "emojis": say(200, str("{\"emojis\":", rows(q("SELECT name,'/uploads/'||filename AS url FROM custom_emojis ORDER BY name"))[..], "}")[..]); return true
+	if get && p == "stickers": say(200, str("{\"stickers\":", rows(q("SELECT id,name,pack_name,'/uploads/stickers/'||filename AS url FROM stickers ORDER BY pack_name COLLATE NOCASE,name COLLATE NOCASE"))[..], ",\"packs\":[]}")[..]); return true
+	if starts_with(p, "sticker-packs"): if stickering() { if get && p == "sticker-packs" { say(200, "{\"packs\":[]}") } else { no(404, "Unknown sticker pack") } }; return true
+	at := find(p, '/')
+	if at < 0 || at + 1 >= p.len: return false
+	name := p[at + 1..]
+	if p[..at] == "stickers" && kill: if stickering() { lose("stickers", "stickers/", name, "sticker_delete", "stickers") }; return true
+	if p[..at] == "emojis" && kill: if allowed("manage_emojis", "Requires admin or Manage Emojis permission") { lose("custom_emojis", "", name, "emoji_delete", "emojis") }; return true
+	if p[..at] != "sounds": return false
+	if !allowed("manage_soundboard", SOUNDER): return true
+	if kill: sound_drop(name); return true
+	if r.method == "PATCH": sound_rename(name); return true
+	if r.method == "PUT" && name.len > 7 && name[name.len - 7..] == "/volume": sound_volume(name[..name.len - 7]); return true
+	false
+MEDIA := " mp3:audio/mpeg ogg:audio/ogg oga:audio/ogg wav:audio/wav m4a:audio/mp4 aac:audio/aac flac:audio/flac opus:audio/ogg weba:audio/webm mp4:video/mp4 webm:video/webm mov:video/quicktime m4v:video/mp4 ogv:video/ogg "
+media_type(e const byte[:]) const byte[:]:
+	k := str(" ", e, ":")
+	i := find(MEDIA, k[..])
+	if e.len == 0 || i < 0: return ""
+	s := MEDIA[i + k.len..]
+	s[..find(s, ' ')]
+span(h const byte[:], size int) int, int:
+	if !starts_with(h, "bytes=") || find(h, ',') >= 0: return 0, size
+	d := find(h, '-')
+	if d < 0: return -1, 0
+	a, a_ok := parse_int(trim(h[6..d]))
+	b, b_ok := parse_int(trim(h[d + 1..]))
+	if !a_ok && !b_ok: return -1, 0
+	if !a_ok: return if b > 0 { max(size - b, 0) } else { -1 }, size
+	if a >= size || b_ok && b < a: return -1, 0
+	return a, if b_ok { min(b + 1, size) } else { size }
+serve(r net::HttpdReq&, d0 const byte[:], path const byte[:], size0 int, h0 const byte[:]):
+	size ~= size0
+	d byte[>..] ~= []
+	if d0.len > 0: size = d0.len
+	else if size <= 0: read_file(path, d); size = d.len
+	want := net::httpd_header(r, "Range")
+	a, b := span(want, size)
+	if a < 0: net::httpd_respond(SV, CN, 416, str(h0, "Content-Range: bytes */", size, "\r\n")[..], ""); return
+	h := if want.len > 0 && (a > 0 || b < size || starts_with(want, "bytes=")) { str(h0, "Content-Range: bytes ", a, "-", b - 1, "/", size, "\r\n") } else { copy(h0) }
+	st := if h.len > h0.len { 206 } else { 200 }
+	if d0.len > 0: net::httpd_respond(SV, CN, st, h[..], d0[a..b]); return
+	if d.len == 0: if !read_file_range(path, a, b - a, d) { net::httpd_respond(SV, CN, 404, "", ""); return }
+	else: if a > 0 || b < d.len { net::httpd_respond(SV, CN, st, h[..], d[a..b]); return }
+	net::httpd_respond(SV, CN, st, h[..], d[..]);
+SAFE := "Cache-Control: public, max-age=604800, immutable\r\nX-Content-Type-Options: nosniff\r\nAccept-Ranges: bytes\r\n"
+uploads(r net::HttpdReq&):
+	rel := if r.path.len > 9 { r.path[9..] } else { "" }
+	for s split(rel, "/"): if s.len == 0 || contains(s, "~") || contains(s, ":") || s[s.len - 1] == '.' || s[s.len - 1] == ' ' { net::httpd_respond(SV, CN, 404, "", ""); return }
+	path, ok := net::httpd_safe_path(str(DIR, "/uploads")[..], r.path[8..])
+	if !ok || is_dir(path[..]) || !file_exists(path[..]): net::httpd_respond(SV, CN, 404, "", ""); return
+	e := ending(rel)
+	pic := e == "jpg" || e == "jpeg" || e == "png" || e == "gif" || e == "webp"
+	m := media_type(e[..])
+	h := if pic { str(SAFE, "Access-Control-Allow-Origin: *\r\nCross-Origin-Resource-Policy: cross-origin\r\nVary: Origin\r\nContent-Type: ", net::httpd_mime(path[..]), "\r\n") } else if m.len > 0 { str(SAFE, "Content-Type: ", m, "\r\n") } else { str(SAFE, "Content-Disposition: attachment\r\nContent-Type: application/octet-stream\r\n") }
+	serve(r, "", path[..], num(q("SELECT bytes FROM upload_ownership WHERE rel_path=?1", rel)), h[..]);
+S1 := embed_file("host_sounds/aol_door_open.mp3")
+S2 := embed_file("host_sounds/aol_door_close.mp3")
+S3 := embed_file("host_sounds/aol_got_mail.mp3")
+S4 := embed_file("host_sounds/aol_message.mp3")
+S5 := embed_file("host_sounds/aol_filesdone.mp3")
+play(r net::HttpdReq&):
+	k ~= -1
+	for a, i AOLS: if r.path == str("/sounds/", a, ".mp3") { k = i }
+	if k < 0: net::httpd_respond(SV, CN, 404, "", ""); return
+	serve(r, if k == 0 { S1 } else if k == 1 { S2 } else if k == 2 { S3 } else if k == 3 { S4 } else { S5 }, "", 0, str(SAFE, "Access-Control-Allow-Origin: *\r\nContent-Type: audio/mpeg\r\n")[..]);

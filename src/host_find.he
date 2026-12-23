@@ -1,0 +1,311 @@
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_chan
+use host_forum
+namespace host
+FIELDS := ["from", "tag", "in", "has", "pinned", "before", "after", "during", "mentions", "reactions"]
+KINDS_OF := " image file link video audio "
+TREE := " IN (SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?1)) OR thread_id IN (SELECT value FROM json_each(?1)))"
+likes(ends const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for e split(ends, " "): format(o, if o.len > 0 { " OR " } else { "(" }, "m.content LIKE '%", e, "%'")
+	o.append(")")
+	o
+holds(kind const byte[:]) byte[>..]:
+	if kind == "image": return likes("/uploads/%.png /uploads/%.jpg /uploads/%.jpeg /uploads/%.gif /uploads/%.webp /uploads/%.svg")
+	if kind == "video": return likes("/uploads/%.mp4 /uploads/%.webm /uploads/%.mov youtube.com youtu.be")
+	if kind == "audio": return likes("/uploads/%.mp3 /uploads/%.wav /uploads/%.ogg /uploads/%.m4a /uploads/%.flac /uploads/%.aac /uploads/%.opus /uploads/%.weba")
+	if kind == "link" { likes("http:// https://") } else { likes("/uploads/") }
+is_day(s const byte[:]) bool:
+	if s.len != 10: return false
+	for c, i s: if (i == 4 || i == 7) && c != '-' || i != 4 && i != 7 && (c < '0' || c > '9') { return false }
+	true
+search():
+	all := trim(jscut(ps("query"), 300))
+	token := raw(nd("token"))
+	if all.len == 0: return
+	if flood("search", 10): out("search-throttled", str("{\"token\":", token, "}")); return
+	got byte[>..][>..] ~= []
+	for f FIELDS: got.push(copy(""))
+	code ~= false
+	rest byte[>..] ~= []
+	i ~= 0
+	while i < all.len:
+		hit ~= -1
+		if i == 0 || !wordc(all[i - 1]):
+			for f, k FIELDS: if all.len > i + f.len + 1 && lower(all[i..i + f.len]) == f && all[i + f.len] == ':' && all[i + f.len + 1] > 32 { hit = k }
+		if hit < 0: rest.push(all[i]); i++; continue
+		at ~= i + FIELDS[hit].len + 1
+		quote := hit == 1 && all[at] == '"' && find(all, "\"", at + 1) > at + 1
+		if quote: at++
+		end ~= at
+		while end < all.len && (if quote { all[end] != '"' } else { all[end] > 32 }): end++
+		if hit == 2 && all[at] == '#': code = true; at++
+		got[hit] = if hit == 3 || hit == 4 { lower(all[at..end]) } else { copy(all[at..end]) }
+		i = if quote { end + 1 } else { end }
+	words := trim(rest)
+	for k in 5..8: if !is_day(got[k]) { got[k] = copy("") }
+	for k in 8..10: if got[k] != "me" { got[k] = copy("") }
+	filters ~= copy("{")
+	for f, k FIELDS: format(filters, if k > 0 { "," } else { "" }, "\"", f, "\":", if got[k].len > 0 { qs(got[k]) } else { "null" })
+	format(filters, if code { ",\"inIsCode\":true}" } else { "}" })
+	none := str("{\"results\":[],\"total\":0,\"page\":1,\"query\":", qs(ps("query")), ",\"filters\":", filters, if ph("token") { str(",\"token\":", token) } else { copy("") }, "}")
+	any ~= false
+	for g got: if g.len > 0 { any = true }
+	if words.len > 0 && jslen(words) < 2 || words.len == 0 && !any: out("search-results", none); return
+	need byte[>..] ~= []
+	for w split(words, " "): if w.len > 0 { format(need, if need.len > 0 { " " } else { "" }, "\"", replace(w, "\"", "\"\""), "\"*") }
+	reach int[>..] ~= []
+	for c nums(q("SELECT c.id FROM channel_members cm JOIN channels c ON c.id=cm.channel_id WHERE cm.user_id=?1 AND c.is_dm=0 AND COALESCE(c.encrypted,0)=0 AND (?2='' OR CASE WHEN ?3<>0 THEN c.code=?2 ELSE c.name=?2 COLLATE NOCASE END)", UID, got[2], code)): if gate_ok(UID, c) { reach.push(c) }
+	if reach.len == 0: out("search-results", none); return
+	w ~= str("WHERE m.channel_id IN (SELECT value FROM json_each(?1)) AND ?2=?2 AND ?3=?3 AND ?4=?4", if need.len > 0 { " AND messages_fts MATCH ?2" } else { "" }, if got[0].len > 0 { " AND (u.username=json_extract(?3,'$.from') COLLATE NOCASE OR u.display_name=json_extract(?3,'$.from') COLLATE NOCASE)" } else { "" }, if got[4] == "true" { " AND m.id IN (SELECT message_id FROM pinned_messages)" } else { "" })
+	if contains(KINDS_OF, str(" ", got[3], " ")): format(w, " AND ", holds(got[3]))
+	if got[1].len > 0: w.append(" AND m.id IN (SELECT at.message_id FROM attachment_tags at JOIN upload_tags ut ON ut.id=at.tag_id WHERE substr(ut.name_norm,1,length(json_extract(?3,'$.tag')))=lower(json_extract(?3,'$.tag')))")
+	if got[5].len > 0: w.append(" AND m.created_at<json_extract(?3,'$.before')")
+	if got[6].len > 0: w.append(" AND m.created_at>=json_extract(?3,'$.after')")
+	if got[7].len > 0: w.append(" AND m.created_at>=json_extract(?3,'$.during') AND m.created_at<date(json_extract(?3,'$.during'),'+1 day')")
+	if got[8].len > 0: w.append(" AND m.content LIKE '%@'||(SELECT username FROM users WHERE id=?4)||'%'")
+	if got[9].len > 0: w.append(" AND m.user_id=?4 AND m.id IN (SELECT r.message_id FROM reactions r WHERE r.user_id<>?4)")
+	from := str(if need.len > 0 { " FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid" } else { " FROM messages m" }, " LEFT JOIN users u ON u.id=m.user_id LEFT JOIN channels c ON c.id=m.channel_id ", w)
+	page := max(1, pi("page"))
+	sort := ps("sort")
+	ids := arr(reach)
+	total := num(q(str("SELECT count(*)", from), ids, need, filters, UID))
+	found := rows(q(str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,COALESCE(u.display_name,u.username,m.webhook_username,'[Deleted User]') AS username,u.id AS user_id,c.name AS channel_name,c.code AS channel_code,(SELECT count(*) FROM messages t WHERE t.thread_id=m.id) AS thread_count,(SELECT NULLIF(json_group_array(DISTINCT ut.name),'[]') FROM attachment_tags at JOIN upload_tags ut ON ut.id=at.tag_id WHERE at.message_id=m.id) AS attachmentTags$r", from, " ORDER BY ", if sort == "oldest" { "m.created_at ASC,m.id ASC" } else if sort == "relevant" && need.len > 0 { "bm25(messages_fts)" } else { "m.created_at DESC,m.id DESC" }, " LIMIT 25 OFFSET ?5"), ids, need, filters, UID, (page - 1) * 25))
+	out("search-results", str("{\"results\":", found, ",\"total\":", total, ",\"page\":", page, ",\"query\":", qs(ps("query")), ",\"filters\":", filters, ",\"token\":", token, "}"));
+chosen() int[>..]:
+	o int[>..] ~= []
+	for x ints("messageIds"): if x > 0 && !contains(o, x) { o.push(x) }
+	o
+landing(c Ch&, tops const byte[:]) byte[>..]:
+	if !c.txt && !c.media: return copy("Text messages are disabled in that channel")
+	if c.txt && (c.media || SK[ME].admin): return copy("")
+	for t list(q(str("SELECT content FROM messages WHERE id", TREE), tops)):
+		if !c.txt && !media_only(t): return copy("Some of these messages have text, and text messages are disabled in that channel")
+		if !c.media && !SK[ME].admin && media_count(t) > 0: return copy("Some of these messages have files, and media uploads are disabled in that channel")
+	copy("")
+unhook(tops const byte[:], cid int): run(q(str("UPDATE messages SET reply_to=NULL WHERE id", TREE, " AND reply_to IS NOT NULL AND EXISTS(SELECT 1 FROM messages r WHERE r.id=messages.reply_to AND r.channel_id<>?2 AND r.id NOT IN (SELECT value FROM json_each(?1)) AND (r.thread_id IS NULL OR r.thread_id NOT IN (SELECT value FROM json_each(?1))))"), tops, cid));
+visible(c Ch&) bool: c.id > 0 && (SK[ME].admin && !c.dm || member(UID, c.id) && gate_ok(UID, c.id))
+may_land(c Ch&) byte[>..]: if SK[ME].admin { copy("") } else if c.ro && !can("read_only_override", c.id) { copy("That channel is read-only") } else { muted(UID) }
+movable(c Ch&) byte[>..]: if can("move_messages", c.id) { copy("") } else { copy("You need the Move Messages permission to move messages") }
+chan_name(cid int) byte[>..]: txt(q("SELECT name FROM channels WHERE id=?1", cid))
+move_over():
+	ids := chosen()
+	if ids.len == 0 || ids.len > 200: ack_err("Select between 1 and 200 messages"); return
+	a := trim(ps("fromChannel"))
+	b := trim(ps("toChannel"))
+	if a.len == 0 || b.len == 0 || a == b: ack_err("Invalid channels"); return
+	if !is_code(a) || !is_code(b): ack_err("Invalid channel codes"); return
+	from ~= ch_of(a)
+	to ~= ch_of(b)
+	if from.id == 0 || to.id == 0: ack_err("Channel not found"); return
+	if from.dm || to.dm: ack_err("Cannot move messages to or from DMs"); return
+	no ~= movable(from)
+	if no.len == 0 && !(visible(from) && visible(to)): no = copy("Channel not found")
+	if no.len == 0: no = may_land(to)
+	if no.len > 0: ack_err(no); return
+	j := arr(ids)
+	if num(q("SELECT count(*) FROM messages WHERE channel_id=?1 AND id IN (SELECT value FROM json_each(?2))", from.id, j)) != ids.len: ack_err("Some messages were not found in the source channel"); return
+	tops := nums(q("SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?1)) AND thread_id IS NULL ORDER BY id", j))
+	held := num(q("SELECT count(*) FROM messages WHERE id IN (SELECT value FROM json_each(?1)) AND thread_id IS NOT NULL AND thread_id NOT IN (SELECT value FROM json_each(?1))", j))
+	if tops.len == 0: ack_err("Those messages are replies in a thread that is staying put"); return
+	t := arr(tops)
+	if has(q(str("SELECT 1 FROM role_menus WHERE message_id", TREE), t)): ack_err("Role menus cannot be moved to another channel"); return
+	no = landing(to, t)
+	if no.len > 0: ack_err(no); return
+	brought := nums(q("SELECT id FROM messages WHERE thread_id IN (SELECT value FROM json_each(?1)) ORDER BY id", t))
+	unhook(t, to.id)
+	run(q(str("UPDATE pinned_messages SET channel_id=?2 WHERE message_id", TREE), t, to.id))
+	run(q("UPDATE messages SET channel_id=?2 WHERE id IN (SELECT value FROM json_each(?1)) OR thread_id IN (SELECT value FROM json_each(?1))", t, to.id))
+	if to.forum: run(q("UPDATE messages SET tags=(SELECT NULLIF(json_group_array(x.value),'[]') FROM json_each(messages.tags) x WHERE x.value IN (SELECT json_extract(f.value,'$.name') FROM channels c,json_each(COALESCE(c.forum_tags,'[]')) f WHERE c.id=?2)) WHERE id IN (SELECT value FROM json_each(?1)) AND json_valid(tags)", t, to.id))
+	emit(chan_room(from.code), "messages-moved", str("{\"channelCode\":", qs(from.code), ",\"messageIds\":", t, ",\"toChannel\":", qs(to.code), "}"))
+	emit(chan_room(to.code), "messages-received", str("{\"channelCode\":", qs(to.code), ",\"fromChannel\":", qs(from.code), ",\"messageIds\":", t, ",\"brought\":", arr(brought), "}"))
+	audit("messages_move", "channel", to.id, chan_name(to.id), str("{\"fromChannel\":", qs(chan_name(from.id)), ",\"messages\":", tops.len, ",\"broughtReplies\":", brought.len, ",\"messageIds\":", t, "}"))
+	ack(str("{\"success\":true,\"moved\":", tops.len, ",\"brought\":", brought.len, ",\"kept\":", held, "}"));
+move_in():
+	root := pi("rootId")
+	if root <= 0: ack_err("Invalid message"); return
+	from ~= ch_of(trim(ps("code")))
+	if !visible(from): ack_err("Channel not found"); return
+	to ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1", root)))
+	if !visible(to): ack_err("That message no longer exists"); return
+	if from.dm || to.dm: ack_err("Cannot move messages to or from DMs"); return
+	no ~= movable(from)
+	if no.len == 0 && from.id != to.id: no = may_land(to)
+	if no.len > 0: ack_err(no); return
+	ids := chosen()
+	if ids.len == 0 || ids.len > 200: ack_err("Select between 1 and 200 messages"); return
+	if contains(ids, root): ack_err("Pick a message that is not one of the selected ones"); return
+	above := num(q("SELECT thread_id FROM messages WHERE id=?1", root))
+	if above > 0: ack_err(if contains(ids, above) { "That message is in the thread of a selected message" } else { "That message is a reply in a thread, and threads cannot hold threads" }); return
+	j := arr(ids)
+	if num(q("SELECT count(*) FROM messages WHERE channel_id=?1 AND id IN (SELECT value FROM json_each(?2))", from.id, j)) != ids.len: ack_err("Some messages were not found in that channel"); return
+	if has(q("SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?1)) AND thread_id IS NOT NULL AND thread_id<>?2 AND thread_id NOT IN (SELECT value FROM json_each(?1))", j, root)): ack_err("Some selected messages are already replies in a thread"); return
+	tops := nums(q("SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?1)) AND thread_id IS NULL ORDER BY id", j))
+	if tops.len == 0: ack_err("Those messages are already in that thread"); return
+	t := arr(tops)
+	if has(q("SELECT 1 FROM messages WHERE id IN (SELECT value FROM json_each(?1)) AND poll_data IS NOT NULL", t)): ack_err("Polls cannot go into a thread"); return
+	if has(q("SELECT 1 FROM role_menus WHERE message_id IN (SELECT value FROM json_each(?1))", t)): ack_err("Role menus cannot go into a thread"); return
+	if from.id != to.id: no = landing(to, t)
+	if no.len > 0: ack_err(no); return
+	seen := nums(q("SELECT p.u FROM (SELECT user_id u,last_read_reply_id r FROM thread_reads WHERE thread_id=?1 UNION SELECT user_id,0 FROM messages WHERE id=?1 AND user_id IS NOT NULL AND user_id NOT IN (SELECT user_id FROM thread_reads WHERE thread_id=?1)) p WHERE NOT EXISTS(SELECT 1 FROM messages m WHERE m.thread_id=?1 AND m.id>p.r AND (m.user_id IS NULL OR m.user_id<>p.u))", root))
+	moved := nums(q("SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?1)) OR thread_id IN (SELECT value FROM json_each(?1)) ORDER BY id", t))
+	roots := nums(q("SELECT DISTINCT thread_id FROM messages WHERE thread_id IN (SELECT value FROM json_each(?1)) ORDER BY thread_id", t))
+	run(q("UPDATE messages SET reply_to=thread_id WHERE thread_id IN (SELECT value FROM json_each(?1)) AND reply_to IS NULL", t))
+	unhook(t, to.id)
+	run(q("UPDATE messages SET thread_id=?2,channel_id=?3 WHERE id IN (SELECT value FROM json_each(?1))", arr(moved), root, to.id))
+	if from.id != to.id: run(q("UPDATE pinned_messages SET channel_id=?2 WHERE message_id IN (SELECT id FROM messages WHERE thread_id=?1)", root, to.id))
+	run(q("DELETE FROM thread_reads WHERE thread_id IN (SELECT value FROM json_each(?1))", t))
+	run(q("DELETE FROM forum_topic_mutes WHERE topic_id IN (SELECT value FROM json_each(?1))", t))
+	for u seen: mark_thread(u, root, last_reply(root))
+	emit(chan_room(from.code), "messages-moved", str("{\"channelCode\":", qs(from.code), ",\"messageIds\":", t, ",\"toChannel\":", qs(to.code), ",\"toThread\":", root, "}"))
+	body := str("{\"channelCode\":", qs(to.code), ",\"fromChannel\":", qs(from.code), ",\"parentId\":", root, ",\"messageIds\":", arr(moved), ",\"absorbedRoots\":", arr(roots), "}")
+	emit(chan_room(to.code), "messages-threaded", body)
+	if from.id != to.id: emit(chan_room(from.code), "messages-threaded", body)
+	thread_moved(to, root)
+	audit("messages_move_to_thread", "channel", to.id, chan_name(to.id), str("{\"thread\":", root, ",\"fromChannel\":", qs(chan_name(from.id)), ",\"messages\":", tops.len, ",\"broughtReplies\":", moved.len - tops.len, ",\"messageIds\":", t, "}"))
+	ack(str("{\"success\":true,\"moved\":", tops.len, ",\"brought\":", moved.len - tops.len, ",\"toChannel\":", qs(to.code), "}"));
+move_out():
+	root := pi("parentId")
+	if root <= 0: ack_err("Invalid message"); return
+	c ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1", root)))
+	if !visible(c): ack_err("That thread no longer exists"); return
+	if c.dm: ack_err("Cannot move messages to or from DMs"); return
+	no := movable(c)
+	if no.len > 0: ack_err(no); return
+	ids := chosen()
+	if ids.len == 0 || ids.len > 200: ack_err("Select between 1 and 200 messages"); return
+	if contains(ids, root): ack_err("The message a thread starts from is already in the channel"); return
+	if num(q("SELECT thread_id FROM messages WHERE id=?1", root)) > 0: ack_err("That thread no longer exists"); return
+	j := arr(ids)
+	if num(q("SELECT count(*) FROM messages WHERE channel_id=?1 AND thread_id=?2 AND id IN (SELECT value FROM json_each(?3))", c.id, root, j)) != ids.len: ack_err("Some selected messages are no longer replies in this thread"); return
+	run(q("UPDATE messages SET thread_id=NULL WHERE id IN (SELECT value FROM json_each(?1))", j))
+	moved := arr(nums(q("SELECT value FROM json_each(?1) ORDER BY value", j)))
+	emit(chan_room(c.code), "messages-unthreaded", str("{\"channelCode\":", qs(c.code), ",\"parentId\":", root, ",\"messageIds\":", moved, "}"))
+	if !c.forum: thread_moved(c, root)
+	audit("messages_move_out_of_thread", "channel", c.id, chan_name(c.id), str("{\"thread\":", root, ",\"messages\":", ids.len, ",\"messageIds\":", moved, "}"))
+	ack(str("{\"success\":true,\"moved\":", ids.len, ",\"toChannel\":", qs(c.code), "}"));
+bulk():
+	code := trim(ps("code"))
+	if !is_code(code): ack_err("Bad channel"); return
+	ids ~= chosen()
+	if ids.len > 500: ids.resize(500, 0)
+	if ids.len == 0: ack_err("No items selected"); return
+	c ~= ch_of(code)
+	if c.id == 0: ack_err("Channel not found"); return
+	if !visible(c): ack_err("Not a member"); return
+	lost ~= 0
+	skipped ~= 0
+	held ~= 0
+	doomed int[>..] ~= []
+	others int[>..] ~= []
+	for id ids:
+		owner := num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1 AND channel_id=?2", id, c.id), -1)
+		if owner < 0: out("message-deleted", one(c.code, id)); lost++; continue
+		if kept(id) || kept_under(id): held++; skipped++; continue
+		if delete_refusal(c, owner).len > 0: skipped++; continue
+		doomed.push(id)
+		if owner != UID: others.push(id)
+	if doomed.len == 0 && lost > 0 && skipped == 0: ack(str("{\"success\":true,\"deleted\":", lost, ",\"skipped\":0,\"kept\":0}")); return
+	if doomed.len == 0: ack(str("{\"error\":", qs(if held > 0 && held == ids.len - lost { "This message is protected. Unprotect it first." } else { "You don't have permission to delete the selected items" }), ",\"deleted\":0,\"skipped\":", skipped, ",\"kept\":", held, "}")); return
+	who := rows_text(q("SELECT json_group_array(DISTINCT COALESCE(u.display_name,u.username)) FROM messages m JOIN users u ON u.id=m.user_id WHERE m.id IN (SELECT value FROM json_each(?1))", arr(others)))
+	for id doomed: erase(id)
+	if others.len > 0 && !c.dm: audit("messages_bulk_delete", "channel", c.id, chan_name(c.id), str("{\"count\":", others.len, ",\"authors\":", who, ",\"messageIds\":", arr(others[..min(others.len, 100)]), "}"))
+	for id doomed: gone(c, id)
+	ack(str("{\"success\":true,\"deleted\":", doomed.len + lost, ",\"skipped\":", skipped, ",\"kept\":", held, "}"));
+queued() byte[>..]: rows(q("SELECT s.id,s.content,s.send_at AS sendAt,c.code AS channelCode,c.name AS channelName FROM scheduled_messages s JOIN channels c ON c.id=s.channel_id WHERE s.user_id=?1 ORDER BY s.send_at", UID))
+schedule():
+	code := trim(ps("code"))
+	if !is_code(code): ack_err("Invalid channel"); return
+	text := trim(ps("content"))
+	if text.len == 0 || jslen(text) > ceiling(): ack_err("Nothing to send, or the message is too long"); return
+	at := txt(q("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?1)", ps("sendAt")))
+	if at.len == 0 || txt(q("SELECT CASE WHEN ?1<?2 OR ?1>?3 THEN 'no' ELSE '' END", at, iso(15), iso(2592000))).len > 0: ack_err("Pick a time in the future, up to 30 days away"); return
+	c ~= ch_of(code)
+	if c.id == 0: ack_err("Channel not found"); return
+	if c.dm || c.enc: ack_err("Scheduled sends are not available in direct messages"); return
+	no ~= size_refusal(text, c.id, c.forum)
+	if no.len == 0 && !member(UID, c.id) || !gate_ok(UID, c.id): no = copy("Not a member of this channel")
+	if no.len == 0: no = shape(c, text)
+	if no.len == 0: no = muted(UID)
+	if no.len > 0: ack_err(no); return
+	wait := young_wait(UID, c.id)
+	if wait > 0: ack(str("{\"error\":", qs(young_text(wait)), ",\"newAccountWait\":", wait, "}")); return
+	body := ping_safe(clean(text), c.id)
+	if body.len == 0: ack_err("Nothing to send"); return
+	if forged(body): ack_err("Attachments must be uploaded to this server"); return
+	if mod_refused(body, "message", c.id): ack_err("That message was blocked"); return
+	if num(q("SELECT count(*) FROM scheduled_messages WHERE user_id=?1", UID)) >= 25: ack_err("You already have 25 messages waiting to send"); return
+	run(q("INSERT INTO scheduled_messages(user_id,channel_id,content,send_at) VALUES(?1,?2,?3,?4)", UID, c.id, body, at))
+	ack(str("{\"success\":true,\"id\":", last(), ",\"sendAt\":", qs(at), ",\"items\":", queued(), "}"));
+send_due():
+	for id nums(q("SELECT id FROM scheduled_messages WHERE send_at<=?1 ORDER BY send_at LIMIT 20", iso())):
+		uid := num(q("SELECT user_id FROM scheduled_messages WHERE id=?1", id))
+		c ~= ch_id(num(q("SELECT channel_id FROM scheduled_messages WHERE id=?1", id)))
+		text := txt(q("SELECT content FROM scheduled_messages WHERE id=?1", id))
+		boss := admin(uid)
+		k := hash(str(uid, ":", c.id))
+		left := if c.slow <= 0 || boss || level(uid, c.id) >= 25 { 0 } else { SLOW.get(k, 0) + c.slow * 1000 - now_ms() }
+		if left > 0: run(q("UPDATE scheduled_messages SET send_at=?2 WHERE id=?1", id, iso((left + 999) / 1000))); continue
+		run(q("DELETE FROM scheduled_messages WHERE id=?1", id))
+		if c.id == 0 || !member(uid, c.id) || !gate_ok(uid, c.id) || has(q("SELECT 1 FROM bans WHERE user_id=?1", uid)) || muted(uid).len > 0: continue
+		if !c.txt && !media_only(text) || !c.media && !boss && media_count(text) > 0 || c.ro && !boss && !may(uid, "read_only_override", c.id): continue
+		p ~= default<Post>()
+		off := hush(text)
+		p.quiet = off > 0
+		p.text = copy(trim(text[off..]))
+		SLOW.insert(k, now_ms())
+		announce(c, save_post(c, uid, p), false)
+		to_user(uid, "scheduled-message-sent", str("{\"id\":", id, ",\"channelCode\":", qs(c.code), ",\"channelName\":", qs(chan_name(c.id)), "}"))
+	;
+purge(uid int, days int) int, int, byte[>..]:
+	cut := if days > 0 { txt(q("SELECT datetime('now',?1)", str("-", days, " days"))) } else { copy("") }
+	held := num(q("SELECT count(*) FROM messages m WHERE m.user_id=?1 AND (?2='' OR datetime(m.created_at)<?2) AND (COALESCE(m.is_archived,0)<>0 OR EXISTS(SELECT 1 FROM messages r WHERE r.thread_id=m.id AND r.is_archived=1))", uid, cut))
+	ids := nums(q("SELECT m.id FROM messages m WHERE m.user_id=?1 AND (?2='' OR datetime(m.created_at)<?2) AND COALESCE(m.is_archived,0)=0 AND NOT EXISTS(SELECT 1 FROM messages r WHERE r.thread_id=m.id AND r.is_archived=1)", uid, cut))
+	before := if cut.len > 0 { str(replace(cut, " ", "T"), "Z") } else { copy("") }
+	if ids.len == 0: return 0, held, before
+	rooms := list(q("SELECT DISTINCT c.code FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id IN (SELECT value FROM json_each(?1))", arr(ids)))
+	run(q("BEGIN"))
+	for id ids: erase(id)
+	run(q("COMMIT"))
+	for r rooms: emit(chan_room(r), "messages-purged", str("{\"channelCode\":", qs(r), ",\"userId\":", uid, if before.len > 0 { str(",\"before\":", qs(before)) } else { copy("") }, "}"))
+	run(q("INSERT INTO audit_log(actor_id,actor_username,action,target_type,target_id,target_name,details) SELECT CASE WHEN ?4<>0 THEN NULL ELSE id END,CASE WHEN ?4<>0 THEN NULL ELSE username END,CASE WHEN ?4<>0 THEN 'auto_delete_messages' ELSE 'self_purge_messages' END,'user',id,COALESCE(display_name,username),json_object('deleted',?2,'kept',?3,'channels',?5,'days',?6) FROM users WHERE id=?1", uid, ids.len, held, ME < 0, rooms.len, days))
+	return ids.len, held, before
+auto_purge(only int = 0):
+	if !setting_on("allow_self_purge"): return
+	for uid nums(q("SELECT id FROM users WHERE auto_delete_days IN (1,7,30,90,365) AND COALESCE(is_guest,0)=0 AND (?1=0 OR id=?1)", only)): n, held, at := purge(uid, num(q("SELECT auto_delete_days FROM users WHERE id=?1", uid)))
+	;
+purge_mine():
+	if !setting_on("allow_self_purge"): ack_err("This server does not allow deleting all your messages at once"); return
+	if SK[ME].guest: ack_err("Guest accounts cannot do this"); return
+	days := pi("olderThanDays")
+	if !(json::is_null(RQ, nd("olderThanDays")) || nd("olderThanDays") < 0 || isint("olderThanDays") && days >= 0 && days <= 3650): ack_err("olderThanDays must be a whole number of days from 1 to 3650"); return
+	if ps("password").len == 0: ack_err("Password is required"); return
+	if !check_pw(ps("password"), txt(q("SELECT password_hash FROM users WHERE id=?1", UID))): ack_err("Incorrect password"); return
+	n, held, at := purge(UID, days)
+	ack(str("{\"success\":true,\"deleted\":", n, ",\"kept\":", held, if at.len > 0 { str(",\"before\":", qs(at)) } else { copy("") }, "}"));
+find_event(ev const byte[:]) bool:
+	if ev == "search-messages": search(); return true
+	if ev == "delete-messages" || ev == "delete-channel-media": bulk(); return true
+	if ev == "move-messages": move_over(); return true
+	if ev == "move-messages-to-thread": move_in(); return true
+	if ev == "move-messages-out-of-thread": move_out(); return true
+	if ev == "schedule-message": schedule(); return true
+	if ev == "get-scheduled-messages": ack(str("{\"items\":", queued(), "}")); return true
+	if ev == "cancel-scheduled-message":
+		if !isint("id"): ack_err("Invalid request"); return true
+		run(q("DELETE FROM scheduled_messages WHERE id=?1 AND user_id=?2", pi("id"), UID))
+		ack(str("{\"success\":true,\"items\":", queued(), "}"))
+		return true
+	if ev == "self-purge-messages": purge_mine(); return true
+	if ev == "get-forum-unread":
+		c ~= ch_of(trim(ps("code")))
+		if c.id > 0 && c.forum && member(UID, c.id): to_user(UID, "forum-unread", str("{\"channelCode\":", qs(c.code), ",\"count\":", forum_unread(UID, c.id), "}"))
+		return true
+	false

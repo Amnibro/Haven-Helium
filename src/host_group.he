@@ -1,0 +1,240 @@
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_voice
+use host_chan
+use host_user
+namespace host
+struct Gr { id int, epoch int, maker int, dm bool, enc bool, priv bool, code byte[>..], name byte[>..] }
+NOKEY := " (u.is_guest<>0 OR u.public_key IS NULL OR u.signing_key IS NULL)"
+group_at(code const byte[:], any bool) Gr:
+	g ~= default<Gr>()
+	g.id = num(q("SELECT id FROM channels WHERE code=?1 AND ((is_dm=1 AND is_group=1) OR (?2<>0 AND (is_dm=1 OR encrypted=1)))", trim(code), any))
+	if g.id == 0: return g
+	g.epoch = num(q("SELECT key_epoch FROM channels WHERE id=?1", g.id))
+	g.maker = num(q("SELECT created_by FROM channels WHERE id=?1", g.id))
+	g.dm = is_dm(g.id)
+	g.enc = num(q("SELECT encrypted FROM channels WHERE id=?1", g.id)) != 0
+	g.priv = num(q("SELECT is_private FROM channels WHERE id=?1", g.id)) != 0
+	g.code = code_of(g.id)
+	g.name = txt(q("SELECT name FROM channels WHERE id=?1", g.id))
+	g
+holders(g Gr&) int[>..]: if g.dm { nums(q("SELECT user_id FROM channel_members WHERE channel_id=?1 ORDER BY user_id", g.id)) } else { nums(q("SELECT m.user_id FROM channel_members m JOIN users u ON u.id=m.user_id LEFT JOIN bans b ON b.user_id=m.user_id WHERE m.channel_id=?1 AND b.id IS NULL AND COALESCE(u.is_guest,0)=0 AND COALESCE(u.is_bot,0)=0 AND u.public_key IS NOT NULL AND u.signing_key IS NOT NULL ORDER BY m.user_id", g.id)) }
+waiting(id int) int[>..]: nums(q("SELECT user_id FROM dm_group_invites WHERE channel_id=?1 ORDER BY user_id", id))
+inside(g Gr&) bool:
+	if member(UID, g.id): return true
+	if g.dm || !g.enc || !SK[ME].admin || g.priv || has(q(str("SELECT 1 FROM users u WHERE u.id=?1 AND", NOKEY)[..], UID)): return false
+	run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", g.id, UID))
+	true
+names_in(table const byte[:], id int) byte[>..]: rows(q(str("SELECT u.id,COALESCE(u.display_name,u.username) AS username FROM users u JOIN ", table, " r ON r.user_id=u.id WHERE r.channel_id=?1 ORDER BY u.id")[..], id))
+group_json(g Gr&, more const byte[:] = "") byte[>..]: str("{\"id\":", g.id, ",\"code\":", qs(g.code), ",\"name\":", qs(g.name), ",\"is_dm\":1,\"is_group\":1,\"members\":", names_in("channel_members", g.id), ",\"pending\":", names_in("dm_group_invites", g.id), more, "}")
+me_name() byte[>..]: str("{\"id\":", UID, ",\"username\":", qs(SK[ME].disp), "}")
+notice(g Gr&, what const byte[:], who const int[:]):
+	body := str("{\"event\":", qs(what), ",\"by\":{\"id\":", UID, ",\"name\":", qs(SK[ME].disp), "},\"users\":", rows_text(q("SELECT json_group_array(json_object('id',j.value,'name',COALESCE(u.display_name,u.username,''))) FROM json_each(?1) j LEFT JOIN users u ON u.id=j.value", arr(who))), "}")
+	run(q("INSERT INTO messages(channel_id,user_id,content,type) VALUES(?1,?2,?3,'notice')", g.id, UID, body))
+	emit(chan_room(g.code), "group-notice", str("{\"channelCode\":", qs(g.code), ",\"message\":{\"id\":", last(), ",\"user_id\":", UID, ",\"content\":", qs(body), ",\"type\":\"notice\",\"created_at\":", qs(iso(0)), "}}"));
+picked(skip const int[:]) int[>..]:
+	o int[>..] ~= []
+	for x ints("userIds"): if x > 0 && !contains(o, x) && !contains(skip, x) { o.push(x) }
+	o
+unfit(ids const int[:], starting bool) bool:
+	j := arr(ids)
+	if num(q("SELECT count(*) FROM users u LEFT JOIN bans b ON b.user_id=u.id WHERE b.id IS NULL AND u.id IN (SELECT value FROM json_each(?1))", j)) != ids.len: err("One or more users were not found"); return true
+	if has(q("SELECT 1 FROM user_blocks WHERE (blocker_id=?1 AND blocked_id IN (SELECT value FROM json_each(?2))) OR (blocked_id=?1 AND blocker_id IN (SELECT value FROM json_each(?2)))", UID, j)): err("This person can't be added."); return true
+	names := txt(q(str("SELECT group_concat(n,', ') FROM (SELECT COALESCE(u.display_name,u.username) n FROM users u WHERE u.id IN (SELECT value FROM json_each(?1)) AND", NOKEY, " ORDER BY u.id)")[..], j))
+	if names.len > 0: err(if starting { str("Cannot start an encrypted group with ", names, ": no encryption key published yet") } else { str("Cannot add ", names, " to an encrypted group: no encryption key published yet") }); return true
+	false
+ask(g Gr&, ids const int[:]):
+	for x ids: run(q("INSERT OR IGNORE INTO dm_group_invites(channel_id,user_id,invited_by) VALUES(?1,?2,?3)", g.id, x, UID))
+	;
+tell_asked(g Gr&, ids const int[:]):
+	j := group_json(g, str(",\"invitedBy\":", me_name()))
+	for x ids: to_user(x, "group-dm-invite", j)
+	;
+start_group():
+	if SK[ME].guest: err("Guests cannot send direct messages"); return
+	ids ~= picked([UID][:])
+	others := copy(ids)
+	ids.push(UID)
+	if ids.len < 3: err("A group DM needs at least three people"); return
+	if ids.len > 50: err("Group DMs are limited to 50 people"); return
+	if unfit(ids, true): return
+	old := num(q("WITH r AS (SELECT channel_id,user_id FROM channel_members UNION SELECT channel_id,user_id FROM dm_group_invites) SELECT c.id FROM channels c WHERE c.is_dm=1 AND c.is_group=1 AND (SELECT count(*) FROM r WHERE r.channel_id=c.id)=?1 AND (SELECT count(*) FROM r WHERE r.channel_id=c.id AND r.user_id IN (SELECT value FROM json_each(?2)))=?1 LIMIT 1", ids.len, arr(ids)))
+	if old > 0:
+		g ~= group_at(code_of(old), false)
+		if !member(UID, old): out("group-dm-invite", group_json(g, ",\"existing\":true")); return
+		join(ME, chan_room(g.code))
+		out("group-dm-opened", group_json(g, ",\"existing\":true"))
+		return
+	if young_refused(0): return
+	if !SK[ME].admin && num(q("SELECT count(*) FROM channels WHERE created_by=?1 AND is_dm=1 AND is_group=1 AND created_at>=datetime('now','-1 hour')", UID)) >= 20: err("You have started a lot of new conversations in the last hour. Try again later."); return
+	name := trim(ps("name"))
+	code := new_code()
+	run(q("INSERT INTO channels(name,code,created_by,is_dm,is_group,key_epoch) VALUES(?1,?2,?3,1,1,0)", if name.len > 0 { jscut(name, 50) } else { "Group DM" }, code, UID))
+	run(q("INSERT INTO channel_members(channel_id,user_id) VALUES(?1,?2)", last(), UID))
+	g ~= group_at(code, false)
+	ask(g, others)
+	join(ME, chan_room(code))
+	out("group-dm-opened", group_json(g))
+	notice(g, "invited", others)
+	tell_asked(g, others);
+invite_group():
+	g ~= group_at(ps("code"), false)
+	if g.id == 0 || !member(UID, g.id): err("Group not found"); return
+	now ~= holders(g)
+	now.append(waiting(g.id))
+	ids := picked(now)
+	if ids.len == 0: return
+	if now.len + ids.len > 50: err("Group DMs are limited to 50 people"); return
+	if young_refused(0): return
+	if !SK[ME].admin && flood("groupInvites", 20): err("You have sent a lot of group invites in the last hour. Try again later."); return
+	if unfit(ids, false): return
+	ask(g, ids)
+	tell_asked(g, ids)
+	emit(chan_room(g.code), "group-dm-updated", group_json(g))
+	notice(g, "invited", ids);
+accept_group():
+	g ~= group_at(ps("code"), false)
+	if g.id == 0: err("Group not found"); return
+	if !contains(waiting(g.id), UID): err("No outstanding invite for this group"); return
+	run(q("DELETE FROM dm_group_invites WHERE channel_id=?1 AND user_id=?2", g.id, UID))
+	run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", g.id, UID))
+	for i SK.len: if SK[i].live && SK[i].uid == UID { join(i, chan_room(g.code)) }
+	out("group-dm-opened", group_json(g))
+	emit(chan_room(g.code), "group-dm-member-joined", str("{\"code\":", qs(g.code), ",\"user\":", me_name(), ",\"members\":", names_in("channel_members", g.id), "}"))
+	none int[>..] ~= []
+	notice(g, "joined", none);
+leave_group(g Gr&, uid int):
+	run(q("DELETE FROM channel_members WHERE channel_id=?1 AND user_id=?2", g.id, uid))
+	run(q("DELETE FROM dm_group_invites WHERE channel_id=?1 AND user_id=?2", g.id, uid))
+	run(q("DELETE FROM dm_group_rewrap_requests WHERE channel_id=?1 AND requester_id=?2", g.id, uid))
+	who := row(q("SELECT id,COALESCE(display_name,username) AS username FROM users WHERE id=?1", uid))
+	for i SK.len:
+		if !SK[i].live || SK[i].uid != uid: continue
+		if uid != UID: to_sock(i, "kicked", str("{\"channelCode\":", qs(g.code), ",\"group\":true,\"reason\":\"\"}"))
+		leave(i, chan_room(g.code))
+		to_sock(i, "channel-deleted", str("{\"code\":", qs(g.code), "}"))
+		to_sock(i, "group-dm-left", str("{\"code\":", qs(g.code), "}"))
+	for &v VU: if v.uid == uid && v.code == g.code && v.sock >= 0 { to_sock(v.sock, "voice-kicked", str("{\"channelCode\":", qs(g.code), ",\"reason\":\"You are no longer in this group\"}")) }
+	voice_leave(uid, g.code)
+	if holders(g).len > 0:
+		emit(chan_room(g.code), "group-dm-member-left", str("{\"code\":", qs(g.code), ",\"user\":", who, ",\"members\":", names_in("channel_members", g.id), "}"))
+		gone int[>..] ~= []
+		if uid != UID: gone.push(uid)
+		notice(g, if uid != UID { "removed" } else { "left" }, gone)
+	else: run(q("DELETE FROM channels WHERE id=?1", g.id))
+	lists()
+	if uid != UID: out("group-dm-member-removed", str("{\"code\":", qs(g.code), ",\"user\":", who, "}"))
+	;
+remove_member():
+	g ~= group_at(ps("code"), false)
+	uid := pi("userId")
+	if g.id == 0 || !member(UID, g.id): err("Group not found"); return
+	if uid == 0: return
+	if g.maker != UID: err("Only the person who started this group can remove people from it"); return
+	if uid == UID: err("Use Leave group to leave it yourself"); return
+	if !member(uid, g.id): err("That person is not in this group"); return
+	leave_group(g, uid);
+end_group():
+	g ~= group_at(ps("code"), false)
+	if g.id == 0: err("Group not found"); return
+	if !SK[ME].admin: err("Only the server admin can delete a group for everyone"); return
+	told ~= holders(g)
+	told.append(waiting(g.id))
+	if !contains(told, UID): told.push(UID)
+	for x told: to_user(x, "group-dm-deleted", str("{\"code\":", qs(g.code), "}"))
+	drop_channel(g.id)
+	audit("channel_delete", "channel", g.id, g.name, str("{\"group\":true,\"code\":", qs(g.code), "}"));
+epoch_clash(code const byte[:], n int): out("group-epoch-conflict", str("{\"code\":", qs(code), ",\"currentEpoch\":", n, "}"));
+publish_epoch():
+	g ~= group_at(ps("code"), true)
+	if g.id == 0: err("Channel not found"); return
+	if !inside(g): err("Not a member of this channel"); return
+	n := pi("epoch")
+	if n <= 0 || json::kind(RQ, nd("keys")) != json::K_ARR: err("Malformed epoch publication"); return
+	if n != g.epoch + 1: epoch_clash(g.code, g.epoch); return
+	want := arr(holders(g))
+	keys := raw(nd("keys"))
+	if rows_text(q("SELECT json_group_array(r) FROM (SELECT DISTINCT json_extract(value,'$.recipientId') r FROM json_each(?1) ORDER BY r)", keys)) != want: err("Epoch must contain exactly one key per current member"); return
+	if has(q("SELECT 1 FROM json_each(?1) WHERE COALESCE(json_type(value,'$.wrappedKey'),'')<>'text' OR length(json_extract(value,'$.wrappedKey')) NOT BETWEEN 1 AND 6144", keys)): err("Malformed wrapped key"); return
+	roster := if json::kind(RQ, nd("roster")) == json::K_ARR { raw(nd("roster")) } else { copy("[]") }
+	bad := "WHERE COALESCE(json_type(value,'$.ecdhJwk.x'),'')<>'text' OR COALESCE(json_type(value,'$.ecdhJwk.y'),'')<>'text' OR COALESCE(json_type(value,'$.signJwk.x'),'')<>'text' OR COALESCE(json_type(value,'$.signJwk.y'),'')<>'text' OR max(length(json_extract(value,'$.ecdhJwk.x')),length(json_extract(value,'$.ecdhJwk.y')),length(json_extract(value,'$.signJwk.x')),length(json_extract(value,'$.signJwk.y')))>100"
+	sig := ps("sig")
+	if sig.len == 0 || sig.len > 512 || rows_text(q("SELECT json_group_array(r) FROM (SELECT json_extract(value,'$.id') r FROM json_each(?1) ORDER BY r)", roster)) != want || has(q(str("SELECT 1 FROM json_each(?1) ", bad)[..], roster)): err("Epoch must be signed for exactly the current members"); return
+	pq := ps("pqSig")
+	digest := ps("pqRosterDigest")
+	if (pq.len > 0 || digest.len > 0) && (b64len(pq) != 4627 || digest.len == 0 || digest.len > 64): err("Malformed post-quantum epoch signature"); return
+	kept := rows_text(q("SELECT json_group_array(json_patch(json_patch(json_object('id',json_extract(value,'$.id'),'ecdhJwk',json_object('kty','EC','crv','P-256','x',json_extract(value,'$.ecdhJwk.x'),'y',json_extract(value,'$.ecdhJwk.y')),'signJwk',json_object('kty','EC','crv','P-256','x',json_extract(value,'$.signJwk.x'),'y',json_extract(value,'$.signJwk.y'))),CASE WHEN length(json_extract(value,'$.pqPublicKey'))=2092 THEN json_object('pqPublicKey',json_extract(value,'$.pqPublicKey')) ELSE '{}' END),CASE WHEN length(json_extract(value,'$.pqSigningKey'))=3456 THEN json_object('pqSigningKey',json_extract(value,'$.pqSigningKey')) ELSE '{}' END)) FROM json_each(?1)", roster))
+	run(q("INSERT INTO dm_group_keys(channel_id,epoch,recipient_id,wrapped_key,wrapped_by) SELECT ?1,?2,json_extract(value,'$.recipientId'),json_extract(value,'$.wrappedKey'),?3 FROM json_each(?4) WHERE 1 ON CONFLICT(channel_id,epoch,recipient_id) DO UPDATE SET wrapped_key=excluded.wrapped_key,wrapped_by=excluded.wrapped_by", g.id, n, UID, keys))
+	run(q("INSERT OR REPLACE INTO dm_group_epochs(channel_id,epoch,published_by,sig,roster,pq_sig,pq_roster_digest) VALUES(?1,?2,?3,?4,?5,NULLIF(?6,''),NULLIF(?7,''))", g.id, n, UID, sig, kept, pq, digest))
+	run(q("UPDATE channels SET key_epoch=?2 WHERE id=?1", g.id, n))
+	emit(chan_room(g.code), "group-epoch-published", str("{\"code\":", qs(g.code), ",\"epoch\":", n, "}"));
+group_keys():
+	g ~= group_at(ps("code"), true)
+	if g.id == 0: return
+	if !inside(g): err("Not a member of this channel"); return
+	keys := rows(q("SELECT k.epoch,k.wrapped_key AS wrappedKey,k.wrapped_by AS wrappedBy,e.published_by AS publishedBy,e.sig,e.roster AS roster$j,e.pq_sig AS pqSig,e.pq_roster_digest AS pqRosterDigest FROM dm_group_keys k LEFT JOIN dm_group_epochs e ON e.channel_id=k.channel_id AND e.epoch=k.epoch WHERE k.channel_id=?1 AND k.recipient_id=?2 AND k.epoch>?3 ORDER BY k.epoch", g.id, UID, pi("sinceEpoch")))
+	had := nums(q("SELECT recipient_id FROM dm_group_keys WHERE channel_id=?1 AND epoch=?2 ORDER BY recipient_id", g.id, g.epoch))
+	turn := g.epoch == 0 || !has(q("SELECT 1 FROM dm_group_epochs WHERE channel_id=?1 AND epoch=?2", g.id, g.epoch)) || arr(had) != arr(holders(g))
+	out("group-keys", str("{\"code\":", qs(g.code), ",\"currentEpoch\":", g.epoch, ",\"keys\":", keys, ",\"needsRotation\":", yes(turn), "}"));
+key_rows(ids const int[:]) byte[>..]: rows(q("SELECT id,COALESCE(display_name,username) AS username,CASE WHEN json_valid(public_key) THEN public_key END AS publicKey$j,CASE WHEN json_valid(signing_key) THEN signing_key END AS signingKey$j,NULLIF(pq_public_key,'') AS pqPublicKey,NULLIF(pq_signing_key,'') AS pqSigningKey FROM users WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id", arr(ids)))
+rewrap():
+	g ~= group_at(ps("code"), true)
+	if g.id == 0: return
+	if !inside(g): err("Not a member of this channel"); return
+	to := pi("recipientId")
+	n := pi("epoch")
+	key := ps("wrappedKey")
+	if to <= 0 || n <= 0 || !isstr("wrappedKey"): return
+	if !member(to, g.id): err("Recipient is not a member"); return
+	if key.len == 0 || key.len > 6144: err("Malformed wrapped key"); return
+	if !has(q("SELECT 1 FROM dm_group_rewrap_requests WHERE channel_id=?1 AND epoch=?2 AND requester_id=?3", g.id, n, to)): err("No outstanding rewrap request from that member"); return
+	pin := key_of("public_key", to)
+	if pin == "null" || pin != ps("recipientPublicKey"): out("public-key-conflict", str("{\"existing\":", pin, "}")); return
+	run(q("INSERT INTO dm_group_keys(channel_id,epoch,recipient_id,wrapped_key,wrapped_by) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(channel_id,epoch,recipient_id) DO UPDATE SET wrapped_key=excluded.wrapped_key,wrapped_by=excluded.wrapped_by", g.id, n, to, key, UID))
+	run(q("DELETE FROM dm_group_rewrap_requests WHERE channel_id=?1 AND epoch=?2 AND requester_id=?3", g.id, n, to))
+	to_user(to, "group-key-rewrapped", str("{\"code\":", qs(g.code), ",\"epoch\":", n, "}"))
+	emit_but(chan_room(g.code), "group-rewrap-fulfilled", str("{\"code\":", qs(g.code), ",\"userId\":", to, ",\"epoch\":", n, "}"));
+group_event(ev const byte[:]) bool:
+	if ev == "start-group-dm": start_group(); return true
+	if ev == "invite-group-dm": invite_group(); return true
+	if ev == "accept-group-dm": accept_group(); return true
+	if ev == "remove-group-member": remove_member(); return true
+	if ev == "delete-group-dm-for-everyone": end_group(); return true
+	if ev == "publish-group-epoch": publish_epoch(); return true
+	if ev == "get-group-keys": group_keys(); return true
+	if ev == "rewrap-group-key": rewrap(); return true
+	if ev == "leave-group-dm": g ~= group_at(ps("code"), false); if g.id > 0 && member(UID, g.id) { leave_group(g, UID) }; return true
+	if ev == "decline-group-dm":
+		g ~= group_at(ps("code"), false)
+		if g.id == 0: return true
+		run(q("DELETE FROM dm_group_invites WHERE channel_id=?1 AND user_id=?2", g.id, UID))
+		out("group-dm-declined", str("{\"code\":", qs(g.code), "}"))
+		return true
+	if ev == "get-group-invites":
+		o byte[>..] ~= []
+		for c list(q("SELECT c.code FROM dm_group_invites i JOIN channels c ON c.id=i.channel_id WHERE i.user_id=?1 AND c.is_group=1", UID)):
+			g ~= group_at(c, false)
+			who := row(q("SELECT i.invited_by AS id,COALESCE(u.display_name,u.username) AS username FROM dm_group_invites i LEFT JOIN users u ON u.id=i.invited_by WHERE i.channel_id=?1 AND i.user_id=?2", g.id, UID))
+			o.append(if o.len > 0 { "," } else { "" })
+			o.append(group_json(g, str(",\"invitedBy\":", who)))
+		out("group-dm-invites", str("{\"invites\":[", o, "]}"))
+		return true
+	if ev == "get-group-roster":
+		g ~= group_at(ps("code"), true)
+		if g.id == 0 || g.dm && !has(q("SELECT 1 FROM channels WHERE id=?1 AND is_group=1", g.id)) || !inside(g): return true
+		none int[>..] ~= []
+		out("group-roster", str("{\"code\":", qs(g.code), ",\"id\":", g.id, ",\"name\":", qs(g.name), ",\"epoch\":", g.epoch, ",\"encrypted\":", yes(g.enc), ",\"members\":", key_rows(holders(g)), ",\"pending\":", key_rows(if g.dm { waiting(g.id) } else { none }), "}"))
+		return true
+	if ev == "request-group-rewrap":
+		g ~= group_at(ps("code"), true)
+		if g.id == 0 || !inside(g): return true
+		run(q("INSERT OR IGNORE INTO dm_group_rewrap_requests(channel_id,epoch,requester_id) VALUES(?1,?2,?3)", g.id, g.epoch, UID))
+		emit_but(chan_room(g.code), "group-rewrap-requested", str("{\"code\":", qs(g.code), ",\"userId\":", UID, ",\"epoch\":", g.epoch, "}"))
+		return true
+	false

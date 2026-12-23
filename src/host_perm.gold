@@ -1,0 +1,218 @@
+into host_perm.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use db.sqlite
+use host_base
+use host_io
+use host_forum
+UP := "(SELECT parent_channel_id FROM channels WHERE id=?3)"
+T_ONLINE := 1
+T_LISTS := 2
+admin(uid int) bool: num(q("SELECT is_admin FROM users WHERE id=?1", uid)) != 0
+may(uid int, perm const byte[:], cid int = 0) bool: num(q("SELECT CASE WHEN u.is_admin THEN 1 ELSE COALESCE((SELECT MIN(allowed) FROM user_role_perms WHERE user_id=u.id AND permission=?2 AND (channel_id IS NULL OR channel_id IN (?3,(SELECT parent_channel_id FROM channels WHERE id=?3)))), EXISTS(SELECT 1 FROM role_permissions rp JOIN role_lineage rl ON rl.ancestor_id=rp.role_id JOIN roles r ON rl.role_id=r.id JOIN user_roles ur ON r.id=ur.role_id WHERE ur.user_id=u.id AND rp.permission=?2 AND rp.allowed=1 AND ((r.scope='server' AND ur.channel_id IS NULL) OR ur.channel_id IN (?3,(SELECT parent_channel_id FROM channels WHERE id=?3))))) END FROM users u WHERE u.id=?1", uid, perm, cid)) != 0
+can(perm const byte[:], cid int = 0) bool: SK[ME].admin || may(UID, perm, cid)
+level(uid int, cid int = 0) int: num(q("SELECT CASE WHEN u.is_admin THEN 100 ELSE COALESCE((SELECT MAX(COALESCE(ur.custom_level,r.level)) FROM roles r JOIN user_roles ur ON r.id=ur.role_id WHERE ur.user_id=u.id AND ((r.scope='server' AND ur.channel_id IS NULL) OR ur.channel_id IN (?2,(SELECT parent_channel_id FROM channels WHERE id=?2)))),0) END FROM users u WHERE u.id=?1", uid, cid))
+perms(uid int, global bool) byte[>..]:
+	if admin(uid): return copy("[\"*\"]")
+	rows_text(q("SELECT COALESCE(json_group_array(p),'[]') FROM (SELECT DISTINCT rp.permission p FROM role_permissions rp JOIN role_lineage rl ON rl.ancestor_id=rp.role_id JOIN roles r ON rl.role_id=r.id JOIN user_roles ur ON r.id=ur.role_id WHERE ur.user_id=?1 AND rp.allowed=1 AND (?2=0 OR ur.channel_id IS NULL) AND NOT EXISTS(SELECT 1 FROM user_role_perms o WHERE o.user_id=?1 AND o.permission=rp.permission AND o.allowed=0 AND (?2=0 OR o.channel_id IS NULL)) UNION SELECT permission FROM user_role_perms o WHERE user_id=?1 AND allowed=1 AND (?2=0 OR channel_id IS NULL) AND NOT EXISTS(SELECT 1 FROM user_role_perms z WHERE z.user_id=?1 AND z.permission=o.permission AND z.allowed=0 AND (?2=0 OR z.channel_id IS NULL)))", uid, global))
+rows_text(s db::SqlStmt) byte[>..]: t := txt(s); if t.len > 0 { t } else { copy("[]") }
+roles_of(uid int) byte[>..]: rows(q("SELECT r.id,r.name,r.level,r.scope,r.color,r.color2,r.color_shimmer,ur.channel_id FROM roles r JOIN user_roles ur ON r.id=ur.role_id WHERE ur.user_id=?1 GROUP BY r.id,COALESCE(ur.channel_id,-1) ORDER BY r.level DESC", uid))
+ROLES := "FROM (SELECT x.*, CASE WHEN x.color2 IS NULL THEN json_object('id',x.id,'name',x.name,'level',x.lv,'color',x.color,'icon',x.icon,'transparent',x.transparent,'scope',x.scope,'channel_id',x.ch) ELSE json_object('id',x.id,'name',x.name,'level',x.lv,'color',x.color,'color2',x.color2,'color_shimmer',x.color_shimmer,'icon',x.icon,'transparent',x.transparent,'scope',x.scope,'channel_id',x.ch) END j FROM (SELECT r.id,r.name,COALESCE(ur.custom_level,r.level) lv,r.color,r.color2,r.color_shimmer,r.icon,r.transparent,r.scope,ur.channel_id ch,ROW_NUMBER() OVER (PARTITION BY r.id ORDER BY COALESCE(ur.custom_level,r.level) DESC,ur.channel_id IS NOT NULL) n FROM roles r JOIN user_roles ur ON r.id=ur.role_id WHERE ur.user_id=?1 AND (ur.channel_id IS NULL OR ur.channel_id IN (?2,(SELECT parent_channel_id FROM channels WHERE id=?2)))) x WHERE n=1 ORDER BY lv DESC,ch IS NOT NULL)"
+all_roles(uid int, cid int) byte[>..]: rows_text(q(str("SELECT json_group_array(json(j)) ", ROLES)[..], uid, cid))
+role_of(uid int, cid int) byte[>..]:
+	t := txt(q(str("SELECT j ", ROLES, " WHERE NOT transparent LIMIT 1")[..], uid, cid))
+	if t.len == 0: return copy("null")
+	want := num(q("SELECT CAST(value AS INTEGER) FROM user_preferences WHERE user_id=?1 AND key='name_color_role'", uid))
+	if want <= 0: return t
+	pick := txt(q(str("SELECT j ", ROLES, " WHERE NOT transparent AND color IS NOT NULL AND id=?3 AND id<>json_extract(?4,'$.id')")[..], uid, cid, want, t))
+	if pick.len == 0: return t
+	txt(q("SELECT json_set(?1,'$.color',json_extract(?2,'$.color'),'$.color2',json_extract(?2,'$.color2'),'$.color_shimmer',COALESCE(json_extract(?2,'$.color_shimmer'),0),'$.own_color',json_extract(?1,'$.color'),'$.own_color2',json_extract(?1,'$.color2'),'$.own_color_shimmer',COALESCE(json_extract(?1,'$.color_shimmer'),0))", t, pick))
+gate_ok(uid int, cid int) bool:
+	g := txt(q("SELECT role_gate FROM channels WHERE id=?1", cid))
+	g.len == 0 || num(q("SELECT CASE WHEN count(*)=0 THEN 1 WHEN json_extract(?1,'$.mode')='all' THEN min(h) ELSE max(h) END FROM (SELECT EXISTS(SELECT 1 FROM user_roles WHERE user_id=?2 AND role_id=CAST(value AS INTEGER) AND (channel_id IS NULL OR channel_id=?3)) h FROM json_each(?1,'$.roles') WHERE CAST(value AS INTEGER)>0)", g, uid, cid)) != 0
+is_code(c const byte[:]) bool:
+	if c.len != 8: return false
+	for x c: if !(x >= '0' && x <= '9' || x >= 'a' && x <= 'f' || x >= 'A' && x <= 'F') { return false }
+	true
+cid_of(code const byte[:]) int: if is_code(code) { num(q("SELECT id FROM channels WHERE code=?1", code)) } else { 0 }
+code_of(cid int) byte[>..]: txt(q("SELECT code FROM channels WHERE id=?1", cid))
+is_dm(cid int) bool: num(q("SELECT is_dm FROM channels WHERE id=?1", cid)) != 0
+member(uid int, cid int) bool: has(q("SELECT 1 FROM channel_members WHERE channel_id=?1 AND user_id=?2", cid, uid))
+access(cid int) bool: cid > 0 && member(UID, cid) && (SK[ME].admin || gate_ok(UID, cid))
+dm_blocked(cid int) bool: num(q("SELECT is_dm=1 AND COALESCE(is_group,0)=0 AND (SELECT count(*) FROM channel_members WHERE channel_id=c.id AND user_id<>?2)=1 AND EXISTS(SELECT 1 FROM user_blocks b JOIN channel_members m ON m.channel_id=c.id AND m.user_id<>?2 WHERE (b.blocker_id=?2 AND b.blocked_id=m.user_id) OR (b.blocker_id=m.user_id AND b.blocked_id=?2)) FROM channels c WHERE id=?1", cid, UID)) != 0
+sees_members(uid int, cid int) bool: !setting_on("member_list_needs_permission") || may(uid, "view_channel_members", cid) || may(uid, "view_all_members") || may(uid, "kick_user") || may(uid, "ban_user")
+OPEN := "is_dm=0 AND is_private=0 AND (code_visibility IS NULL OR code_visibility<>'private') AND (parent_channel_id IS NULL OR EXISTS(SELECT 1 FROM channels p WHERE p.id=channels.parent_channel_id AND p.is_private=0 AND (p.code_visibility IS NULL OR p.code_visibility<>'private')))"
+join_defaults(uid int) int:
+	want := setting("default_join_channels")
+	n := if want.len > 2 { run(q(str("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT id,?1 FROM channels WHERE ", OPEN, " AND id IN (SELECT CAST(value AS INTEGER) FROM json_each(?2))")[..], uid, want)) } else { 0 }
+	if n > 0 { n } else { run(q(str("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT id,?1 FROM channels WHERE ", OPEN)[..], uid)) }
+C1 := "SELECT c.id,c.name,c.code,c.created_by,c.topic,c.is_dm,c.is_group"
+C2 := ",c.code_visibility,c.code_mode,c.code_rotation_type,c.code_rotation_interval"
+C3 := ",c.parent_channel_id,c.position,c.is_private,c.expires_at,c.is_temp_voice,c.streams_enabled,c.music_enabled,c.media_enabled,c.soundboard_enabled,c.reactions_enabled,c.slow_mode_interval,c.category,c.sort_alphabetical,c.cleanup_exempt,c.channel_type,c.voice_user_limit,c.notification_type,c.default_notify,c.is_calendar,c.voice_enabled,c.text_enabled,c.voice_bitrate,c.afk_sub_code,c.afk_timeout_minutes,c.read_only,c.auto_delete_mode,c.auto_delete_interval_hours,c.default_role_id,c.show_welcome,c.is_forum,c.forum_tags,c.is_nsfw,c.former_names,c.role_gate,c.forum_layout,c.forum_votes,c.forum_blog,c.forum_blog_pics_only,c.is_overview,c.is_bracket,c.is_docs,c.subserver_id,c.type_id,c.encrypted,COALESCE((SELECT MAX(id) FROM messages WHERE channel_id=c.id AND thread_id IS NULL),0) AS latestMessageId,(SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=c.id AND m.id>MAX(COALESCE((SELECT last_read_message_id FROM read_positions WHERE user_id=?2 AND channel_id=c.id),0),CASE WHEN c.is_group THEN COALESCE((SELECT MAX(h.id) FROM messages h JOIN channel_members cm ON cm.channel_id=h.channel_id AND cm.user_id=?2 WHERE h.channel_id=c.id AND datetime(h.created_at)<datetime(cm.joined_at)),0) ELSE 0 END) AND (m.user_id IS NULL OR m.user_id<>?2) AND m.thread_id IS NULL AND COALESCE(m.type,'user')<>'notice' AND (m.user_id IS NULL OR m.user_id NOT IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=?2)) LIMIT 1000)) AS unreadCount"
+WHO := "u.id,COALESCE(u.display_name,u.username) AS username,u.avatar,u.avatar_shape AS avatarShape"
+channels_json(uid int, boss bool, on int, tags bool) byte[>..]:
+	all := boss || may(uid, "view_all_channels")
+	if all: run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id,auto_all_channels) SELECT id,?1,?2 FROM channels WHERE is_dm=0", uid, !boss))
+	else if !has(q("SELECT 1 FROM channel_members WHERE user_id=?1", uid)) && num(q("SELECT is_guest FROM users WHERE id=?1", uid)) == 0: join_defaults(uid)
+	o byte[>..] ~= []
+	o.push('[')
+	who := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	for cid nums(q("SELECT c.id FROM channels c JOIN channel_members m ON m.channel_id=c.id WHERE m.user_id=?1 ORDER BY c.is_dm,c.position,c.name", uid)):
+		dm := is_dm(cid)
+		if !boss && !dm && !gate_ok(uid, cid): continue
+		if o.len > 1: o.push(',')
+		sel := if dm { str(C1, C3, " FROM channels c WHERE c.id=?1") } else { str(C1, C2, C3, " FROM channels c WHERE c.id=?1") }
+		o.append(row(q(sel[..], cid, uid)))
+		o.pop()
+		code := code_of(cid)
+		if on >= 0: join(on, chan_room(code))
+		if dm:
+			group := num(q("SELECT is_group FROM channels WHERE id=?1", cid)) != 0
+			t := row(q(str("SELECT ", WHO, " FROM users u JOIN channel_members cm ON u.id=cm.user_id WHERE cm.channel_id=?1 AND u.id<>?2 LIMIT 1")[..], cid, uid))
+			alone := t.len == 0 && !group
+			me := if alone { row(q(str("SELECT ", WHO, " FROM users u WHERE u.id=?1")[..], uid)) } else { copy("null") }
+			o.append(str(",\"dm_target\":", if t.len > 0 { t[..] } else { me[..] }))
+			if group: o.append(str(",\"group_members\":", rows(q(str("SELECT ", WHO, " FROM users u JOIN channel_members cm ON u.id=cm.user_id WHERE cm.channel_id=?1 ORDER BY u.id")[..], cid))[..], ",\"group_pending\":", rows(q("SELECT u.id,COALESCE(u.display_name,u.username) AS username FROM users u JOIN dm_group_invites i ON u.id=i.user_id WHERE i.channel_id=?1 ORDER BY u.id", cid))[..]))
+			if alone: o.append(",\"is_self_dm\":1")
+			x int[>..] ~= []
+			for m nums(q("SELECT user_id FROM channel_members WHERE channel_id=?1", cid)): if link_free(m) { x.push(m) }
+			o.append(str(",\"link_exempt_ids\":", arr(x[..])[..], ",\"display_code\":null}"))
+			continue
+		if tags:
+			t := rows_text(q("SELECT json_group_array(id) FROM (SELECT id FROM messages WHERE channel_id=?1 AND id>COALESCE((SELECT last_read_message_id FROM read_positions WHERE user_id=?2 AND channel_id=?1),0) AND user_id<>?2 AND thread_id IS NULL AND (instr(lower(content),lower('@'||?3))>0 OR content LIKE '%@everyone%' OR content LIKE '%@here%') ORDER BY id LIMIT 100)", cid, uid, who))
+			if t != "[]": o.append(str(",\"unreadMentionIds\":", t[..]))
+		if num(q("SELECT is_forum FROM channels WHERE id=?1", cid)) != 0: o.append(str(",\"forumUnread\":", forum_unread(uid, cid)))
+		if num(q("SELECT read_only FROM channels WHERE id=?1", cid)) == 1: o.append(str(",\"canOverrideReadOnly\":", yes(may(uid, "read_only_override", cid))))
+		hid := num(q("SELECT is_private OR COALESCE(code_visibility,'')='private' FROM channels WHERE id=?1", cid)) != 0
+		mod := boss || hid && (num(q("SELECT created_by=?2 FROM channels WHERE id=?1", cid, uid)) != 0 || may(uid, "kick_user", cid))
+		if hid: o.append(str(",\"canInvitePrivate\":", yes(mod)))
+		o.append(str(",\"canManageSettings\":", yes(may(uid, "manage_channel_settings", cid)), ",\"canManageSubs\":", yes(may(uid, "manage_sub_channels", cid)), ",\"display_code\":", (if hid && !mod { copy("\"••••••••\"") } else { qs(code) })[..], "}"))
+	o.push(']')
+	o
+link_free(uid int) bool: level(uid) >= max(setting_int("automod_link_exempt_level", 50), 1)
+send_lists():
+	done int[>..] ~= []
+	for i SK.len:
+		if !SK[i].live || SK[i].dead || contains(done, SK[i].uid): continue
+		done.push(SK[i].uid)
+		list := channels_json(SK[i].uid, SK[i].admin, i, false)
+		for j SK.len:
+			if SK[j].live && !SK[j].dead && SK[j].uid == SK[i].uid:
+				if j != i: for m room_of(i) { if !(m == 0) { rejoin(j, m) } }
+				to_sock(j, "channels-list", list)
+	;
+room_of(i int) uint[>..]:
+	o uint[>..] ~= []
+	for m ROOMS: if m.s == i && contains(CHANS[..], m.room) { o.push(m.room) }
+	o
+var CHANS uint[>..]
+rejoin(i int, r uint):
+	for m ROOMS: if m.s == i && m.room == r { return }
+	ROOMS.push(Mem{room: r, s: i});
+mark_rooms(): CHANS.clear(); for c list(q("SELECT code FROM channels")): CHANS.push(hash(chan_room(c)[..]));
+lists(): later(T_LISTS, "", 150);
+presence(code const byte[:]): if code.len > 0 { later(T_ONLINE, code, min(1000, 50 + 2 * room_size(chan_room(code)))) };
+presence_all(uid int):
+	for i SK.len: if SK[i].live && SK[i].uid == uid && SK[i].cur.len > 0 { presence(SK[i].cur) }
+	for c list(q("SELECT c.code FROM channels c JOIN channel_members m ON m.channel_id=c.id WHERE c.is_dm=1 AND m.user_id=?1", uid)): presence(c)
+	;
+MEMBER := "SELECT u.id,COALESCE(u.display_name,u.username) AS username,o.value IS NOT NULL AS online$b,COALESCE((SELECT hs.score FROM high_scores hs WHERE hs.user_id=u.id AND hs.game='flappy' AND hs.score>0 AND NOT EXISTS(SELECT 1 FROM user_preferences up WHERE up.user_id=u.id AND up.key='hide_score_badge' AND up.value='true')),0) AS highScore,COALESCE(u.status,'online') AS status,COALESCE(u.status_text,'') AS statusText,u.avatar,COALESCE(u.avatar_shape,'circle') AS avatarShape,u.border,CASE WHEN json_valid(u.border_transform) AND json_array_length(u.border_transform)>0 THEN u.border_transform END AS borderTransform$j,COALESCE(u.animate_profile,'trigger') AS animateProfile,u.is_guest AS isGuest$b,u.is_bot AS bot$b,CASE WHEN u.birthday_hidden=0 THEN substr(u.birthday,6) END AS birthday FROM users u JOIN channel_members cm ON cm.user_id=u.id AND cm.channel_id=?1 LEFT JOIN json_each(?2) o ON o.value=u.id LEFT JOIN bans b ON b.user_id=u.id WHERE b.id IS NULL AND (?3=1 OR o.value IS NOT NULL) ORDER BY (o.value IS NOT NULL AND COALESCE(u.status,'')<>'invisible') DESC,lower(COALESCE(u.display_name,u.username))"
+struct Mb { id int, up bool, hid bool, full byte[>..], slim byte[>..], pub byte[>..], pslim byte[>..] }
+PLAINS := ["", "", "", "0", "", "\"\"", "null", "\"circle\"", "null", "null", "\"trigger\"", "false", "false", "null"]
+online_ids() int[>..]:
+	o int[>..] ~= []
+	for i SK.len: if SK[i].live && !SK[i].dead && !contains(o, SK[i].uid) { o.push(SK[i].uid) }
+	o
+crowd(cid int, mode const byte[:]) Mb[>..]:
+	o Mb[>..] ~= []
+	if mode == "none": return o
+	gated := !is_dm(cid) && has(q("SELECT 1 FROM channels WHERE id=?1 AND role_gate IS NOT NULL", cid))
+	up := arr(online_ids()[..])
+	s ~= q(MEMBER, cid, up, mode == "all")
+	while step(s):
+		m ~= default<Mb>()
+		m.id = db::sql_col_int(s, 0)
+		m.up = db::sql_col_int(s, 2) != 0
+		m.hid = m.up && db::sql_col_text(s, 4) == "invisible"
+		for i 14:
+			n := db::sql_col_name(s, i)
+			k := if n.len > 2 && n[n.len - 2] == '$' { n[n.len - 1] as int } else { 0 }
+			c byte[>..] ~= []
+			cell(c, s, i, k == 'j', k == 'b')
+			f := str(if i > 0 { ",\"" } else { "\"" }, n[..n.len - (if k != 0 { 2 } else { 0 })], "\":")
+			away := if i == 2 { "false" } else { "\"offline\"" }
+			swap := m.hid && (i == 2 || i == 4)
+			m.full.append(f)
+			m.full.append(c)
+			m.pub.append(f)
+			m.pub.append(if swap { away } else { c[..] })
+			if PLAINS[i].len == 0 || c != PLAINS[i]:
+				m.slim.append(f)
+				m.slim.append(c)
+				m.pslim.append(f)
+				m.pslim.append(if swap { away } else { c[..] })
+		o.push(m)
+	kept Mb[>..] ~= []
+	for m o:
+		if gated && !admin(m.id) && !gate_ok(m.id, cid): continue
+		r := role_of(m.id, cid)
+		x := str(",\"role\":", r[..], ",\"activity\":null")
+		y := if r == "null" { copy("") } else { str(",\"role\":", r[..]) }
+		kept.push(Mb{id: m.id, up: m.up, hid: m.hid, full: str("{", m.full[..], x[..], "}"), slim: str("{", m.slim[..], y[..], "}"), pub: str("{", m.pub[..], x[..], "}"), pslim: str("{", m.pslim[..], y[..], "}")})
+	kept
+crowd_list(ms const Mb[:], uid int, slim bool, mode const byte[:], only bool) byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for two 2:
+		for m ms:
+			mine := m.id == uid
+			if (two == 0) != (mine && m.hid) || only && !mine || !mine && m.hid && mode != "all": continue
+			if o.len > 1: o.push(',')
+			o.append(if slim { if mine { m.slim[..] } else { m.pslim[..] } } else { if mine { m.full[..] } else { m.pub[..] } })
+	o.push(']')
+	o
+online_to(i int, code const byte[:], cid int, ms const Mb[:], mode const byte[:]):
+	only := !is_dm(cid) && !sees_members(SK[i].uid, cid)
+	slim := SK[i].deltas
+	to_sock(i, "online-users", str("{\"channelCode\":", qs(code)[..], ",\"users\":", crowd_list(ms, SK[i].uid, slim, mode, only)[..], ",\"visibilityMode\":", qs(mode)[..], if slim { ",\"slim\":1}" } else { "}" }));
+vis_mode() byte[>..]: m := setting("member_visibility"); if m.len > 0 { m } else { copy("online") }
+flush_online(code const byte[:]):
+	cid := cid_of(code)
+	rs := room_socks(chan_room(code))
+	if cid == 0 || rs.len == 0: return
+	mode := vis_mode()
+	ms := crowd(cid, mode)
+	for i rs: online_to(i, code, cid, ms[..], mode)
+	;
+people(cid int) byte[>..]: rows(q("SELECT u.id,COALESCE(u.display_name,u.username) AS username,u.username AS loginName,CASE WHEN u.birthday_hidden=0 THEN substr(u.birthday,6) END AS birthday FROM users u JOIN channel_members cm ON u.id=cm.user_id LEFT JOIN bans b ON b.user_id=u.id WHERE cm.channel_id=?1 AND b.user_id IS NULL ORDER BY COALESCE(u.display_name,u.username)", cid))
+people_for(uid int, cid int) byte[>..]: if is_dm(cid) || sees_members(uid, cid) { people(cid) } else { rows(q("SELECT u.id,COALESCE(u.display_name,u.username) AS username,u.username AS loginName,CASE WHEN u.birthday_hidden=0 THEN substr(u.birthday,6) END AS birthday FROM users u WHERE u.id=?1", uid)) }
+send_people(cid int):
+	code := code_of(cid)
+	for i room_socks(chan_room(code)): to_sock(i, "channel-members", str("{\"channelCode\":", qs(code)[..], ",\"members\":", people_for(SK[i].uid, cid)[..], "}"))
+	;
+sync_gate(uid int):
+	for cid nums(q("SELECT id FROM channels WHERE role_gate IS NOT NULL AND is_dm=0")):
+		if admin(uid): continue
+		if gate_ok(uid, cid) { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id,via_role_gate) VALUES(?1,?2,1)", cid, uid)) } else if run(q("DELETE FROM channel_members WHERE channel_id=?1 AND user_id=?2 AND via_role_gate=1", cid, uid)) > 0 { leave_user(uid, chan_room(code_of(cid))) }
+	;
+perm_event(ev const byte[:]) bool:
+	if ev == "get-channels":
+		out("channels-list", channels_json(UID, SK[ME].admin, ME, true))
+		out("dm-call-state", str("{\"calls\":", calls_json(UID)[..], "}"))
+		return true
+	if ev == "get-channel-members":
+		c := trim(ps("code"))
+		cid := cid_of(c)
+		if cid > 0 && (SK[ME].admin && !is_dm(cid) || access(cid)): out("channel-members", str("{\"channelCode\":", qs(c)[..], ",\"members\":", people_for(UID, cid)[..], "}"))
+		return true
+	if ev == "request-online-users":
+		c := trim(ps("code"))
+		cid := cid_of(c)
+		if cid > 0 && access(cid): mode := vis_mode(); online_to(ME, c, cid, crowd(cid, mode)[..], mode)
+		return true
+	false
+```

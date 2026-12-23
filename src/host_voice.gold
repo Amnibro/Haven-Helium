@@ -1,0 +1,387 @@
+into host_voice.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_chan
+use host_music
+struct Vu { uid int, sock int, muted bool, deaf bool, relay bool, e2ee bool, cam bool, scr bool, aud bool, evict int, t_act int, code byte[>..], name byte[>..], cam_id byte[>..], scr_id byte[>..] }
+struct Vw { sharer int, viewer int, code uint }
+struct Call { cid int, caller int, group bool, answered bool, started int, code byte[>..], cname byte[>..], name byte[>..] }
+struct Ring { uid int, code uint }
+struct Rang { uid int, code uint, at int }
+var VU Vu[>..<]
+var VW Vw[>..<]
+var CL Call[>..<]
+var RG Ring[>..<]
+var RL Rang[>..<]
+T_RING := 3
+T_SCREEN := 4
+T_CAM := 5
+T_TEMP := 7
+vfind(code const byte[:], uid int) int:
+	for i VU.len: if VU[i].uid == uid && VU[i].code == code { return i }
+	-1
+vsize(code const byte[:]) int:
+	n ~= 0
+	for v VU: if v.code == code { n++ }
+	n
+vtell(code const byte[:], but int, ev const byte[:], body const byte[:]): p := pack(ev, body); for v VU: if v.code == code && v.uid != but { put(v.sock, p) };
+emit2(code const byte[:], ev const byte[:], body const byte[:]):
+	p := pack(ev, body)
+	a := hash(voice_room(code)[..])
+	b := hash(chan_room(code)[..])
+	done int[>..] ~= []
+	for m ROOMS: if (m.room == a || m.room == b) && !contains(done, m.s) { done.push(m.s); put(m.s, p) }
+	;
+peer(v Vu&) byte[>..]: str("{\"id\":", v.uid, ",\"username\":", qs(v.name)[..], ",\"isMuted\":", yes(v.muted), ",\"isDeafened\":", yes(v.deaf), ",\"isBot\":false,\"isListening\":false")
+peer_full(v Vu&) byte[>..]: str(peer(v)[..], ",\"relayCapable\":", yes(v.relay), ",\"voiceE2ee\":", yes(v.e2ee))
+peers(code const byte[:], but int, full bool) byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for i VU.len:
+		if VU[i].code == code && VU[i].uid != but:
+			if o.len > 1: o.push(',')
+			o.append(if full { peer_full(VU[i]) } else { peer(VU[i]) })
+			o.push('}')
+	o.push(']')
+	o
+roster(code const byte[:], cid int, deep bool) byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for i VU.len:
+		if VU[i].code == code:
+			if o.len > 1: o.push(',')
+			r := role_of(VU[i].uid, cid)
+			c := row(q("SELECT json_extract(?1,'$.color') AS roleColor,json_extract(?1,'$.color2') AS roleColor2,COALESCE(json_extract(?1,'$.color2') IS NOT NULL AND json_extract(?1,'$.color_shimmer'),0) AS roleShimmer$b,json_extract(?1,'$.name') AS roleName", r))
+			o.append(if deep { peer(VU[i]) } else { peer_full(VU[i]) })
+			o.push(',')
+			o.append(c[1..if deep { c.len - 1 } else { find(c, ",\"roleName\"") }])
+			if deep: o.append(str(",\"roles\":", all_roles(VU[i].uid, cid)[..]))
+			o.push('}')
+	o.push(']')
+	o
+voice_sync(code const byte[:]):
+	emit2(code, "voice-users-update", str("{\"channelCode\":", qs(code)[..], ",\"users\":", roster(code, cid_of(code), true)[..], "}"))
+	emit(chan_room(code), "voice-count-update", voice_count(code))
+	call_sync(code);
+voice_count(code const byte[:]) byte[>..]: str("{\"code\":", qs(code)[..], ",\"count\":", vsize(code), ",\"users\":", peers(code, 0, false)[..], "}")
+watcher(code const byte[:], uid int, more bool) byte[>..]:
+	for z VU: if z.code == code && z.uid == uid: return str(if more { "," } else { "" }, "{\"id\":", uid, ",\"username\":", qs(z.name)[..], "}")
+	copy("")
+streams(code const byte[:]):
+	o byte[>..] ~= []
+	k := hash(code)
+	for v VU:
+		if v.code != code || !v.scr: continue
+		if o.len > 0: o.push(',')
+		w byte[>..] ~= []
+		for x VW: if x.code == k && x.sharer == v.uid { w.append(watcher(code, x.viewer, w.len > 0)) }
+		o.append(str("{\"sharerId\":", v.uid, ",\"sharerName\":", qs(v.name)[..], ",\"viewers\":[", w[..], "]}"))
+	emit2(code, "stream-viewers-update", str("{\"channelCode\":", qs(code)[..], ",\"streams\":[", o[..], "]}"));
+screens(code const byte[:]):
+	o byte[>..] ~= []
+	for v VU:
+		if v.code == code && v.scr:
+			if o.len > 0: o.push(',')
+			o.append(str("{\"id\":", v.uid, ",\"username\":", qs(v.name)[..], ",\"transport\":\"browser\",\"hasAudio\":", yes(v.aud), ",\"streamId\":", or_null(v.scr_id)[..], "}"))
+	out("active-screen-sharers", str("{\"channelCode\":", qs(code)[..], ",\"sharers\":[", o[..], "]}"));
+cut_views(code const byte[:], uid int):
+	k := hash(code)
+	i ~= VW.len - 1; while i >= 0: if VW[i].code == k && (VW[i].viewer == uid || VW[i].sharer == uid) { VW.remove_at(i) }; i--
+	;
+voice_out(at int):
+	code := copy(VU[at].code)
+	uid := VU[at].uid
+	body := str("{\"channelCode\":", qs(code)[..], ",\"user\":{\"id\":", uid, ",\"username\":", qs(VU[at].name)[..], "}}")
+	if VU[at].sock >= 0: leave(VU[at].sock, voice_room(code))
+	VU.remove_at(at)
+	cut_views(code, uid)
+	vtell(code, 0, "voice-user-left", body)
+	if vsize(code) == 0: music_end(code); later(T_TEMP, code, 500)
+	voice_sync(code)
+	streams(code);
+voice_leave(uid int, code const byte[:]): at := vfind(code, uid); if at >= 0 { voice_out(at) };
+voice_gone(i int):
+	for v VU.len: if VU[v].sock == i { VU[v].sock = -1; VU[v].evict = now_ms() + 4000 }
+	;
+voice_tick():
+	now := now_ms()
+	i ~= VU.len - 1; while i >= 0: if i < VU.len && VU[i].evict > 0 && now > VU[i].evict { voice_out(i) }; i--
+	;
+voice_refusal(code const byte[:], cid int) byte[>..]:
+	if dm_blocked(cid): return copy("You can't call this person.")
+	if !SK[ME].admin && !gate_ok(UID, cid): return copy("This channel needs a role you do not hold")
+	if !SK[ME].admin && !SK[ME].guest && !may(UID, "use_voice", cid): return copy("You don't have permission to use voice chat")
+	if SK[ME].guest && setting("guests_allow_voice") == "false": return copy("Guests cannot join voice on this server")
+	lim := num(q("SELECT voice_user_limit FROM channels WHERE id=?1", cid))
+	n := vsize(code)
+	if lim > 0 && vfind(code, UID) < 0 && n >= lim { str("Voice is full (", n, "/", lim, ")") } else { copy("") }
+gone_note(code const byte[:]): out("voice-channel-gone", str("{\"code\":", qs(code)[..], "}"));
+voice_enter(code const byte[:], cid int, again bool, heal bool):
+	at ~= vfind(code, UID)
+	held := at >= 0 && (VU[at].evict > 0 || VU[at].sock == ME)
+	rate := num(q("SELECT voice_bitrate FROM channels WHERE id=?1", cid))
+	head := str("{\"channelCode\":", qs(code)[..], ",\"users\":", peers(code, UID, true)[..], ",\"voiceBitrate\":", rate, ",\"transport\":\"direct\"")
+	if again && held:
+		VU[at].evict = 0
+		VU[at].sock = ME
+		if isbool("voiceE2ee"): VU[at].e2ee = pb("voiceE2ee")
+		join(ME, voice_room(code))
+		out("voice-existing-users", str(head[..], ",\"skipRenegotiate\":true,\"rejoin\":true}"))
+		voice_sync(code)
+		streams(code)
+		screens(code)
+		return
+	i ~= VU.len - 1; while i >= 0: if i < VU.len && VU[i].uid == UID && VU[i].code != code { voice_out(i) }; i--
+	at = vfind(code, UID)
+	was := if at >= 0 { copy(VU[at]) } else { default<Vu>() }
+	if at >= 0:
+		old := VU[at].sock
+		voice_out(at)
+		if old >= 0 && old != ME && !again: to_sock(old, "voice-kicked", str("{\"channelCode\":", qs(code)[..], ",\"reason\":\"Joined from another client\"}"))
+	join(ME, voice_room(code))
+	list := peers(code, UID, true)
+	n ~= default<Vu>()
+	n.uid = UID
+	n.sock = ME
+	n.muted = again && was.muted
+	n.deaf = again && was.deaf
+	n.relay = pi("relay") == 1
+	n.e2ee = if isbool("voiceE2ee") { pb("voiceE2ee") } else { was.e2ee }
+	n.t_act = now_ms()
+	n.code.append(code)
+	n.name.append(SK[ME].disp)
+	VU.push(n)
+	out("voice-existing-users", str("{\"channelCode\":", qs(code)[..], ",\"users\":", list[..], ",\"voiceBitrate\":", rate, ",\"transport\":\"direct\"", if again { ",\"rejoin\":true}" } else { "}" }))
+	vtell(code, UID, "voice-user-joined", str("{\"channelCode\":", qs(code)[..], ",\"user\":", peer_full(VU[VU.len - 1])[..], "}}"))
+	voice_sync(code)
+	call_joined(code)
+	streams(code)
+	if !heal: music_hello(code)
+	screens(code)
+	cams byte[>..] ~= []
+	any ~= false
+	for v VU:
+		if v.code == code && v.uid != UID:
+			if v.scr: any = true
+			if v.cam: cams.append(str(if cams.len > 0 { "," } else { "" }, "{\"id\":", v.uid, ",\"username\":", qs(v.name)[..], ",\"streamId\":", or_null(v.cam_id)[..], "}"))
+	if any: later(T_SCREEN, str(UID, ":", code), 2000)
+	if cams.len > 0: out("active-webcam-users", str("{\"channelCode\":", qs(code)[..], ",\"users\":[", cams[..], "]}")); later(T_CAM, str(UID, ":", code), 2500)
+	;
+renegotiate(key const byte[:], cam bool):
+	z := find(key, ':')
+	uid, ok := parse_int(key[..z])
+	code := key[z + 1..]
+	if vfind(code, uid) < 0: return
+	for v VU: if v.code == code && v.uid != uid && (if cam { v.cam } else { v.scr }) { to_sock(v.sock, if cam { "renegotiate-webcam" } else { "renegotiate-screen" }, str("{\"targetUserId\":", uid, ",\"channelCode\":", qs(code)[..], "}")) }
+	;
+call_find(code const byte[:]) int:
+	for i CL.len: if CL[i].code == code { return i }
+	-1
+ringing(code const byte[:]) int[>..]:
+	k := hash(code)
+	o int[>..] ~= []
+	for r RG: if r.code == k { o.push(r.uid) }
+	o
+unring(code const byte[:], uid int): k := hash(code); i ~= RG.len - 1; while i >= 0: if RG[i].code == k && RG[i].uid == uid { RG.remove_at(i) }; i--;
+call_json(c Call&) byte[>..]: str("{\"code\":", qs(c.code)[..], ",\"callerId\":", c.caller, ",\"callerName\":", qs(c.cname)[..], ",\"isGroup\":", yes(c.group), ",\"groupName\":", (if c.group { qs(c.name) } else { copy("null") })[..], ",\"startedAt\":", c.started, ",\"expiresAt\":", c.started + 45000)
+calls_json(uid int) byte[>..]:
+	o byte[>..] ~= []
+	o.push('[')
+	for i CL.len:
+		if member(uid, CL[i].cid):
+			if o.len > 1: o.push(',')
+			o.append(str(call_json(CL[i])[..], ",\"ringing\":", yes(contains(ringing(CL[i].code), uid)), "}"))
+	o.push(']')
+	o
+call_joined(code const byte[:]):
+	if call_find(code) >= 0: call_sync(code); return
+	cid := cid_of(code)
+	if !is_dm(cid) || vsize(code) != 1 || !member(UID, cid): return
+	all := nums(q("SELECT user_id FROM channel_members WHERE channel_id=?1", cid))
+	now := now_ms()
+	k := hash(code)
+	near ~= 0
+	hot ~= false
+	for r RL: if r.uid == UID && now - r.at < 300000 { near++; if r.code == k && now - r.at < 30000 { hot = true } }
+	c := Call{cid: cid, caller: UID, group: all.len > 2, answered: false, started: now, code: copy(code), cname: copy(SK[ME].disp), name: txt(q("SELECT name FROM channels WHERE id=?1", cid))}
+	body := str(call_json(c)[..], "}")
+	CL.push(c)
+	if hot || near >= 6: return
+	RL.push(Rang{uid: UID, code: k, at: now})
+	for m all: if m != UID { RG.push(Ring{uid: m, code: k}); to_user(m, "dm-call-ring", body) }
+	later(T_RING, code, 45000);
+ring_stop(uid int, code const byte[:], why const byte[:], who const byte[:]): to_user(uid, "dm-call-ring-stop", str("{\"code\":", qs(code)[..], ",\"reason\":\"", why, "\"", (if who.len > 0 { str(",\"callerName\":", qs(who)[..]) } else { copy("") })[..], "}"));
+missed(at int):
+	code := copy(CL[at].code)
+	text := str("Missed call from ", CL[at].cname[..])
+	run(q("INSERT INTO messages(channel_id,user_id,content,type) VALUES(?1,?2,?3,'missed_call')", CL[at].cid, CL[at].caller, text))
+	emit(chan_room(code), "new-message", str("{\"channelCode\":", qs(code)[..], ",\"message\":{\"id\":", last(), ",\"user_id\":", CL[at].caller, ",\"username\":", qs(CL[at].cname)[..], ",\"content\":", qs(text)[..], ",\"type\":\"missed_call\",\"system\":true,\"silent\":true,\"created_at\":\"", iso()[..], "\",\"reply_to\":null,\"replyContext\":null,\"reactions\":[],\"edited_at\":null}}"));
+alone(at int, why const byte[:]): if vsize(CL[at].code) == 1 && vfind(CL[at].code, CL[at].caller) >= 0 && ringing(CL[at].code).len == 0 { to_user(CL[at].caller, "dm-call-unanswered", str("{\"code\":", qs(CL[at].code)[..], ",\"reason\":\"", why, "\"}")) };
+call_timeout(code const byte[:]):
+	at := call_find(code)
+	if at < 0: return
+	rs := ringing(code)
+	if rs.len > 0 && !CL[at].answered: missed(at)
+	for u rs: ring_stop(u, code, "missed", CL[at].cname); unring(code, u)
+	alone(at, "timeout");
+call_sync(code const byte[:]):
+	at := call_find(code)
+	if at < 0: return
+	rs := ringing(code)
+	if vsize(code) == 0:
+		if rs.len > 0 && !CL[at].answered: missed(at)
+		for u rs: ring_stop(u, code, "ended", CL[at].cname); unring(code, u)
+		CL.remove_at(at)
+		i ~= TMS.len - 1; while i >= 0: if TMS[i].kind == T_RING && TMS[i].key == code { TMS.remove_at(i) }; i--
+		emit(chan_room(code), "dm-call-ended", str("{\"code\":", qs(code)[..], "}"))
+		return
+	for u rs: if vfind(code, u) >= 0 { unring(code, u); CL[at].answered = true; ring_stop(u, code, "answered", "") }
+	;
+relay_to(ev const byte[:], field const byte[:], most int):
+	code := ps("code")
+	n := nd(field)
+	if code.len != 8 || !isint("targetUserId") || vfind(code, UID) < 0: return
+	body := raw(n)
+	if body.len > most || n < 0 && field != "candidate" || ph(field) && json::kind(RQ, n) != json::K_OBJ: return
+	at := vfind(code, pi("targetUserId"))
+	if at < 0: return
+	id := nd("offerId")
+	put(VU[at].sock, pack(ev, str("{\"from\":{\"id\":", UID, ",\"username\":", qs(SK[ME].disp)[..], "},\"", field, "\":", body[..], (if id >= 0 { str(",\"offerId\":", raw(id)[..]) } else { copy("") })[..], ",\"channelCode\":", qs(code)[..], "}")));
+voice_event(ev const byte[:]) bool:
+	code := trim(if ev == "voice-e2ee-key" { ps("channelCode") } else { ps("code") })
+	at := if code.len == 8 { vfind(code, UID) } else { -1 }
+	if ev == "voice-join" || ev == "voice-rejoin":
+		if !is_code(code): return true
+		cid := cid_of(code)
+		again := ev == "voice-rejoin"
+		if cid == 0: if again { gone_note(code) }; return true
+		if !member(UID, cid): if again { gone_note(code) } else { err("Not a member of this channel") }; return true
+		off := num(q("SELECT voice_enabled FROM channels WHERE id=?1", cid), 1) == 0
+		why := if off { copy("Voice is disabled in this channel") } else { voice_refusal(code, cid) }
+		if why.len > 0: err(why); if again || off || is_dm(cid) { gone_note(code) }; return true
+		voice_enter(code, cid, again, false)
+		return true
+	if ev == "voice-leave":
+		if at >= 0: if VU[at].sock == ME { voice_out(at) } else { leave(ME, voice_room(code)) }
+		ack("{\"ok\":true}")
+		return true
+	if ev == "voice-offer": relay_to(ev, "offer", 65536); return true
+	if ev == "voice-answer": relay_to(ev, "answer", 65536); return true
+	if ev == "voice-ice-candidate": relay_to(ev, "candidate", 8192); return true
+	if ev == "voice-e2ee-key":
+		to := vfind(code, pi("targetUserId"))
+		if at < 0 || to < 0 || !isint("keyId") || pi("keyId") < 0 || pi("keyId") > 255 || ps("wrapped").len < 1 || ps("wrapped").len > 6144 || ps("sig").len < 1 || ps("sig").len > 512 || ps("pqSig").len > 6400: return true
+		put(VU[to].sock, pack(ev, str("{\"channelCode\":", qs(code)[..], ",\"fromUserId\":", UID, ",\"keyId\":", pi("keyId"), ",\"wrapped\":", qs(ps("wrapped"))[..], ",\"sig\":", qs(ps("sig"))[..], ",\"pqSig\":", or_null(ps("pqSig"))[..], "}")))
+		return true
+	if ev == "voice-link-state":
+		to := vfind(code, pi("targetUserId"))
+		if at >= 0 && to >= 0 && isbool("down"): put(VU[to].sock, pack(ev, str("{\"from\":{\"id\":", UID, "},\"down\":", yes(pb("down")), ",\"channelCode\":", qs(code)[..], "}")))
+		return true
+	if ev == "voice-speaking":
+		for v VU: if v.uid == UID { emit(voice_room(v.code), ev, str("{\"userId\":", UID, ",\"speaking\":", yes(pb("speaking")), "}")); return true }
+		return true
+	if ev == "voice-mute-state" || ev == "voice-deafen-state":
+		if at < 0: return true
+		if ev == "voice-mute-state" { VU[at].muted = pb("muted") } else { VU[at].deaf = pb("deafened") }
+		VU[at].t_act = now_ms()
+		voice_sync(code)
+		return true
+	if ev == "voice-activity":
+		for i VU.len: if VU[i].uid == UID { VU[i].t_act = now_ms() }
+		if run(q("UPDATE users SET status='online' WHERE id=?1 AND status='away'", UID)) > 0: out("status-updated", str("{\"status\":\"online\",\"statusText\":", qs(txt(q("SELECT status_text FROM users WHERE id=?1", UID)))[..], "}")); presence_all(UID)
+		return true
+	if ev == "request-voice-users":
+		cid := cid_of(code)
+		if cid == 0 || !access(cid): return true
+		if pb("iAmInVoice") && at < 0:
+			off := num(q("SELECT voice_enabled FROM channels WHERE id=?1", cid), 1) == 0
+			why := if off { copy("Voice is disabled in this channel") } else { voice_refusal(code, cid) }
+			if why.len > 0 { err(why); gone_note(code) } else { voice_enter(code, cid, true, true) }
+		out("voice-users-update", str("{\"channelCode\":", qs(code)[..], ",\"users\":", roster(code, cid, false)[..], "}"))
+		return true
+	if ev == "get-voice-counts": voice_hello(true); return true
+	if ev == "screen-share-started":
+		if code.len != 8: ack("{\"ok\":false,\"error\":\"invalid_channel\"}"); return true
+		if at < 0 || VU[at].sock != ME: ack("{\"ok\":false,\"error\":\"not_in_voice\"}"); return true
+		if !SK[ME].admin && num(q("SELECT streams_enabled FROM channels WHERE code=?1", code), 1) == 0: err("Screen sharing is disabled in this channel"); ack("{\"ok\":false,\"error\":\"streams_disabled\"}"); return true
+		if VU[at].scr: ack("{\"ok\":true,\"viewerIds\":[]}"); return true
+		VU[at].scr = true
+		VU[at].aud = pb("hasAudio")
+		VU[at].scr_id.clear()
+		if ps("streamId").len <= 128: VU[at].scr_id.append(ps("streamId"))
+		vtell(code, UID, ev, str("{\"userId\":", UID, ",\"username\":", qs(SK[ME].disp)[..], ",\"channelCode\":", qs(code)[..], ",\"hasAudio\":", yes(VU[at].aud), ",\"streamId\":", or_null(VU[at].scr_id)[..], ",\"transport\":\"browser\"}"))
+		streams(code)
+		ack("{\"ok\":true,\"viewerIds\":[]}")
+		return true
+	if ev == "screen-share-stopped":
+		if at < 0 || VU[at].sock != ME: ack("{\"ok\":false}"); return true
+		if VU[at].scr:
+			VU[at].scr = false
+			k := hash(code)
+			i ~= VW.len - 1; while i >= 0: if VW[i].code == k && VW[i].sharer == UID { VW.remove_at(i) }; i--
+			vtell(code, UID, ev, str("{\"userId\":", UID, ",\"channelCode\":", qs(code)[..], "}"))
+			streams(code)
+		ack("{\"ok\":true}")
+		return true
+	if ev == "webcam-started" || ev == "webcam-stopped":
+		if at < 0: return true
+		on := ev == "webcam-started"
+		VU[at].cam = on
+		VU[at].cam_id.clear()
+		if on && ps("streamId").len <= 128: VU[at].cam_id.append(ps("streamId"))
+		vtell(code, UID, ev, if on { str("{\"userId\":", UID, ",\"username\":", qs(SK[ME].disp)[..], ",\"channelCode\":", qs(code)[..], ",\"streamId\":", or_null(VU[at].cam_id)[..], "}") } else { str("{\"userId\":", UID, ",\"channelCode\":", qs(code)[..], "}") })
+		return true
+	if ev == "stream-watch" || ev == "stream-unwatch":
+		who := pi("sharerId")
+		to := vfind(code, who)
+		k := hash(code)
+		if at < 0 || ev == "stream-watch" && (to < 0 || !VU[to].scr): return true
+		i ~= VW.len - 1; while i >= 0: if VW[i].code == k && VW[i].sharer == who && VW[i].viewer == UID { VW.remove_at(i) }; i--
+		if ev == "stream-watch": VW.push(Vw{sharer: who, viewer: UID, code: k})
+		streams(code)
+		return true
+	if ev == "request-screen-renegotiate" || ev == "request-video-keyframe":
+		to := vfind(code, pi("sharerId"))
+		if at < 0 || to < 0: return true
+		cam := ps("source") == "webcam"
+		if ev == "request-screen-renegotiate": if VU[to].scr { put(VU[to].sock, pack("renegotiate-screen", str("{\"targetUserId\":", UID, ",\"channelCode\":", qs(code)[..], "}"))) }; return true
+		if (if cam { VU[to].cam } else { VU[to].scr }): put(VU[to].sock, pack("video-keyframe-request", str("{\"targetUserId\":", UID, ",\"channelCode\":", qs(code)[..], ",\"source\":", if cam { "\"webcam\"" } else { "\"screen\"" }, "}")))
+		return true
+	if ev == "voice-kick":
+		who := pi("userId")
+		if at < 0 || who == UID || !isint("userId"): return true
+		to := vfind(code, who)
+		if to < 0: err("User is not in voice"); return true
+		cid := cid_of(code)
+		if !can("kick_user", cid): err("You don't have permission to kick users from voice"); return true
+		if level(who, cid) >= level(UID, cid): err("You can't kick a user with equal or higher rank"); return true
+		name := copy(VU[to].name)
+		put(VU[to].sock, pack("voice-kicked", str("{\"channelCode\":", qs(code)[..], ",\"kickedBy\":", qs(SK[ME].disp)[..], "}")))
+		voice_out(to)
+		audit("voice_kick", "user", who, name, str("{\"channel\":", qs(txt(q("SELECT name FROM channels WHERE id=?1", cid)))[..], "}"))
+		err(str("Kicked ", name[..], " from voice"))
+		return true
+	if ev == "dm-call-decline":
+		k := call_find(code)
+		if k < 0 || !contains(ringing(code), UID): return true
+		unring(code, UID)
+		ring_stop(UID, code, "declined", "")
+		emit(voice_room(code), "dm-call-declined", str("{\"code\":", qs(code)[..], ",\"userId\":", UID, ",\"username\":", qs(SK[ME].disp)[..], "}"))
+		alone(k, "declined")
+		return true
+	false
+voice_hello(all bool):
+	for v VU.len:
+		first ~= true
+		for w v: if VU[w].code == VU[v].code { first = false }
+		cid := cid_of(VU[v].code)
+		if first && member(UID, cid) && (SK[ME].admin || is_dm(cid) || gate_ok(UID, cid)): out("voice-count-update", if all { str("{\"code\":", qs(VU[v].code)[..], ",\"count\":", vsize(VU[v].code), ",\"users\":", peers(VU[v].code, 0, true)[..], "}") } else { voice_count(VU[v].code) })
+	;
+```

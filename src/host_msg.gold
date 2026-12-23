@@ -1,0 +1,497 @@
+into host_msg.he
+lang he
+
+```he
+namespace host
+use std
+use os
+use json
+use db.sqlite
+use dictionary
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_set
+use host_chan
+use host_forum
+struct Ch { id int, dm bool, grp bool, enc bool, forum bool, ro bool, txt bool, media bool, react bool, slow int, own bool, code byte[>..] }
+struct Post { text byte[>..], reply int, burn int, chain bool, quiet bool, due byte[>..], thread int }
+var SLOW dictionary<uint, int>
+var SAID dictionary<uint, int>
+bit(s db::SqlStmt&, i int) bool: db::sql_col_int(s, i) != 0
+ch_of(code const byte[:]) Ch:
+	c ~= default<Ch>()
+	if !is_code(code): return c
+	s ~= q("SELECT id,is_dm,is_group,encrypted,is_forum,read_only,text_enabled,media_enabled,reactions_enabled,slow_mode_interval,is_self_dm,code FROM channels WHERE code=?1", code)
+	if !step(s): return c
+	c.id = db::sql_col_int(s, 0)
+	c.dm = bit(s, 1)
+	c.grp = bit(s, 2)
+	c.enc = bit(s, 3)
+	c.forum = bit(s, 4)
+	c.ro = bit(s, 5)
+	c.txt = bit(s, 6)
+	c.media = bit(s, 7)
+	c.react = bit(s, 8)
+	c.slow = db::sql_col_int(s, 9)
+	c.own = bit(s, 10)
+	c.code = copy(db::sql_col_text(s, 11)[..])
+	db::sql_reset(s)
+	c
+ch_id(cid int) Ch: ch_of(code_of(cid))
+stamp(x const byte[:]) byte[>..]: str("CASE WHEN ", x, " LIKE '%Z' THEN ", x, " ELSE replace(", x, ",' ','T')||'Z' END")
+who(m const byte[:], u const byte[:]) byte[>..]: str("CASE WHEN ", m, ".is_webhook=1 THEN '[BOT] '||COALESCE(NULLIF(", m, ".webhook_username,''),'Bot') WHEN ", m, ".imported_from IS NOT NULL OR ", m, ".user_id IS NULL AND ", m, ".webhook_username IS NOT NULL THEN COALESCE(", m, ".webhook_username,'Unknown') ELSE COALESCE(", m, ".persona_username,", u, ".display_name,", u, ".username,'[Deleted User]') END")
+OWN := "COALESCE(m.is_webhook,0)=0 AND m.imported_from IS NULL AND COALESCE(m.persona_id,0)=0"
+RX := "(SELECT json_group_array(json_object('emoji',r.emoji,'user_id',r.user_id,'username',COALESCE(x.display_name,x.username))) FROM (SELECT * FROM reactions WHERE message_id=m.id ORDER BY id) r JOIN users x ON x.id=r.user_id) AS reactions$j"
+FACES := "(SELECT json_group_array(json_object('username',n,'avatar',a,'avatarShape',s)) FROM (SELECT COALESCE(x.display_name,x.username) n,x.avatar a,COALESCE(x.avatar_shape,'circle') s FROM messages r JOIN users x ON x.id=r.user_id WHERE r.thread_id=m.id GROUP BY r.user_id ORDER BY MAX(r.created_at) DESC,MAX(r.id) DESC LIMIT 5))"
+FRESH := "CASE WHEN m.user_id=?1 OR EXISTS(SELECT 1 FROM thread_reads WHERE user_id=?1 AND thread_id=m.id) THEN (SELECT COUNT(*) FROM messages r WHERE r.thread_id=m.id AND COALESCE(r.user_id,0)<>?1 AND r.id>COALESCE((SELECT last_read_reply_id FROM thread_reads WHERE user_id=?1 AND thread_id=m.id),0)) END"
+SEEN := "(SELECT last_read_reply_id FROM thread_reads WHERE user_id=?1 AND thread_id=m.id)"
+VOTES := "json_patch(COALESCE((SELECT json_group_object(key,json('[]')) FROM json_each(m.poll_data,'$.options')),'{}'),COALESCE((SELECT json_group_object(o,json(l)) FROM (SELECT p.option_index o,json_group_array(json_object('user_id',CASE WHEN p.hide AND p.user_id<>?1 THEN 0 ELSE p.user_id END,'username',CASE WHEN p.hide AND p.user_id<>?1 THEN '' ELSE p.name END)) l FROM (SELECT v.option_index,v.user_id,COALESCE(x.display_name,x.username) name,COALESCE(json_extract(m.poll_data,'$.anonymous'),0) hide FROM poll_votes v JOIN users x ON x.id=v.user_id WHERE v.message_id=m.id ORDER BY v.id) p GROUP BY p.option_index)),'{}'))"
+VOTED := "(SELECT COUNT(*) FROM poll_votes v JOIN users x ON x.id=v.user_id WHERE v.message_id=m.id)"
+SRC := " FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE "
+face() byte[>..]: str(who("m", "u"), " AS username,m.user_id,CASE WHEN m.is_webhook=1 THEN m.webhook_avatar WHEN m.persona_id>0 AND m.imported_from IS NULL THEN m.persona_avatar ELSE COALESCE(m.webhook_avatar,u.avatar) END AS avatar,CASE WHEN m.is_webhook=1 THEN 'square' WHEN m.persona_id>0 AND m.imported_from IS NULL THEN 'circle' ELSE COALESCE(u.avatar_shape,'circle') END AS avatar_shape,CASE WHEN ", OWN, " THEN u.border END AS border,CASE WHEN ", OWN, " AND json_valid(u.border_transform) THEN u.border_transform END AS borderTransform$j,CASE WHEN ", OWN, " THEN COALESCE(u.animate_profile,'trigger') ELSE 'trigger' END AS animateProfile")
+context() byte[>..]: str("(SELECT json_object('id',p.id,'content',p.content,'user_id',p.user_id,'username',", who("p", "y"), ") FROM messages p LEFT JOIN users y ON y.id=p.user_id WHERE p.id=m.reply_to AND p.channel_id=m.channel_id) AS replyContext$j")
+extras() byte[>..]: str("(SELECT json_object('role',r.name,'color',r.color,'color2',r.color2,'shimmer',json(CASE WHEN r.color_shimmer<>0 THEN 'true' ELSE 'false' END)) FROM message_highlights h LEFT JOIN roles r ON r.id=h.role_id WHERE h.message_id=m.id) AS highlight$r,(SELECT quote_of FROM message_quotes WHERE message_id=m.id) AS quoteOf$o,m.silent AS silent$t,m.nsfw AS nsfw$t,COALESCE(u.is_bot,0) AS bot$t,(m.type='missed_call' OR m.user_id IS NULL AND m.webhook_username IS NOT NULL AND COALESCE(m.is_webhook,0)=0 AND m.imported_from IS NULL) AS system$t,CASE WHEN m.type='welcome' THEN u.username END AS welcomeName$o,CASE WHEN json_valid(m.poll_data) THEN json_set(m.poll_data,'$.votes',", VOTES, ",'$.totalVotes',", VOTED, ") END AS poll$r")
+board() byte[>..]: copy("m.title,CASE WHEN json_valid(m.tags) THEN m.tags ELSE '[]' END AS tags$j,m.request_status,m.topic_kind,CASE WHEN json_valid(m.subtasks) THEN m.subtasks ELSE '[]' END AS subtasks$j")
+thread_of(topic bool) byte[>..]:
+	t := str("'count',COUNT(*),'lastReplyAt',", stamp("MAX(t.created_at)"), ",'lastReplyId',COALESCE(MAX(t.id),0),'participants',json(", FACES, ")")
+	if topic { str("(SELECT json_patch(json_object(", t, ",'unread',json(CASE WHEN ", SEEN, " IS NULL THEN CASE WHEN COALESCE(m.user_id,0)<>?1 OR COUNT(*)>0 THEN 'true' ELSE 'false' END WHEN COALESCE(MAX(t.id),0)>", SEEN, " THEN 'true' ELSE 'false' END)),json_object('muted',json(CASE WHEN EXISTS(SELECT 1 FROM forum_topic_mutes f WHERE f.user_id=?1 AND f.topic_id=m.id) THEN 'true' END))) FROM messages t WHERE t.thread_id=m.id) AS thread$j,(SELECT json_object('likes',COALESCE(SUM(value=1),0),'dislikes',COALESCE(SUM(value=-1),0),'mine',COALESCE(MAX(CASE WHEN user_id=?1 THEN value END),0)) FROM forum_votes WHERE message_id=m.id) AS votes$j,COALESCE(m.closed,0) AS closed$b,", board()) } else { str("(SELECT CASE WHEN COUNT(*)>0 THEN json_patch(json_object(", t, "),json_object('newCount',", FRESH, ")) END FROM messages t WHERE t.thread_id=m.id) AS thread$j") }
+row_sql(topic bool) byte[>..]: str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,m.reply_to,", stamp("m.edited_at"), " AS edited_at,CASE WHEN m.is_webhook=1 THEN 'true' ELSE '0' END AS is_webhook$j,m.webhook_username,m.webhook_avatar,m.imported_from,COALESCE(m.is_archived,0) AS is_archived$b,m.poll_data,m.burn_seconds,m.burning_started_at,m.destruct_at,m.persona_id,m.persona_username,m.persona_avatar,m.break_chain,m.ferry_target,m.type,COALESCE(u.display_name,u.username,'[Deleted User]') AS real_username,", face(), ",", context(), ",", RX, ",EXISTS(SELECT 1 FROM pinned_messages WHERE message_id=m.id) AS pinned$b,", thread_of(topic), ",", extras(), SRC)
+live_sql(topic bool) byte[>..]: str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,", face(), ",m.reply_to,", context(), ",", RX, ",NULL AS edited_at,NULL AS thread,", extras(), ",NULLIF(m.burn_seconds,0) AS burn_seconds$o,m.destruct_at AS destruct_at$o,NULLIF(m.break_chain,0) AS break_chain$o,", if topic { board() } else { copy("?1 AS viewer$o") }, SRC, "m.id=?2")
+live_row(id int, topic bool) byte[>..]:
+	if topic: return row(q(live_sql(true), UID, id))
+	row(q(str(replace(live_sql(false)[..], "?1 AS viewer$o", "CASE WHEN ?1<0 THEN 1 END AS viewer$o")), UID, id))
+reply_sql(fresh bool) byte[>..]: str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,m.reply_to,", stamp("m.edited_at"), " AS edited_at,", if fresh { "m.thread_id,m.silent AS silent$t,m.nsfw AS nsfw$t," } else { "CASE WHEN m.is_webhook=1 THEN 'true' ELSE '0' END AS is_webhook$j,m.webhook_username,m.webhook_avatar,m.imported_from,COALESCE(m.is_archived,0) AS is_archived,m.silent AS silent$t,m.nsfw AS nsfw$t," }, face(), ",", context(), ",", RX, if fresh { "" } else { ",m.destruct_at" }, SRC)
+thread_json(pid int, sender int) byte[>..]: txt(q(str("SELECT json_object('count',COUNT(*),'lastReplyAt',MAX(t.created_at),'lastReplyId',MAX(t.id),'senderId',?2,'participants',json((SELECT ", FACES, " FROM messages m WHERE m.id=?1))) FROM messages t WHERE t.thread_id=?1")[..], pid, sender))
+floor_of(c Ch&, uid int) int: if c.grp { num(q("SELECT COALESCE(MAX(m.id),0) FROM messages m JOIN channel_members cm ON cm.channel_id=m.channel_id AND cm.user_id=?2 WHERE m.channel_id=?1 AND datetime(m.created_at)<datetime(cm.joined_at)", c.id, uid)) } else { 0 }
+latest_top(cid int) int: num(q("SELECT COALESCE(MAX(id),0) FROM messages WHERE channel_id=?1 AND thread_id IS NULL", cid))
+mark_to(uid int, cid int, id int): run(q("INSERT INTO read_positions(user_id,channel_id,last_read_message_id) VALUES(?1,?2,?3) ON CONFLICT(user_id,channel_id) DO UPDATE SET last_read_message_id=MAX(last_read_message_id,excluded.last_read_message_id)", uid, cid, id));
+mark_thread(uid int, pid int, id int): run(q("INSERT INTO thread_reads(user_id,thread_id,last_read_reply_id) VALUES(?1,?2,?3) ON CONFLICT(user_id,thread_id) DO UPDATE SET last_read_reply_id=MAX(last_read_reply_id,excluded.last_read_reply_id)", uid, pid, id));
+last_reply(pid int) int: num(q("SELECT COALESCE(MAX(id),0) FROM messages WHERE thread_id=?1", pid))
+marked(code const byte[:], id int): to_user(UID, "channel-read", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, "}"));
+may_read(c Ch&) bool:
+	if !member(UID, c.id) && (c.dm || !SK[ME].admin): err("Not a member of this channel"); return false
+	if !c.dm && !SK[ME].admin && !gate_ok(UID, c.id): err("This channel needs a role you do not hold"); return false
+	true
+history():
+	c ~= ch_of(trim(ps("code")))
+	if c.id == 0 || !may_read(c): return
+	lim := clamp(pi("limit", 80), 1, 100)
+	low := floor_of(c, UID)
+	near := pi("around")
+	home := if near > 0 { num(q("SELECT thread_id FROM messages WHERE id=?1 AND channel_id=?2", near, c.id)) } else { 0 }
+	mid := if home > 0 { home } else { near }
+	past := pi("after")
+	upto := pi("before", 1 << 60)
+	msgs := if c.forum && near == 0 { topics(c.id, lim) } else if mid > 0 { rows(q(str(row_sql(c.forum), "m.id IN (SELECT id FROM (SELECT id FROM messages WHERE channel_id=?2 AND thread_id IS NULL AND id>?4 AND id<=?3 ORDER BY id DESC LIMIT ?5+1) UNION ALL SELECT id FROM (SELECT id FROM messages WHERE channel_id=?2 AND thread_id IS NULL AND id>?4 AND id>?3 ORDER BY id LIMIT ?5)) ORDER BY m.id")[..], UID, c.id, mid, low, max(1, lim / 2))) } else if past > 0 { rows(q(str(row_sql(false), "m.id IN (SELECT id FROM messages WHERE channel_id=?2 AND thread_id IS NULL AND id>?4 AND id>?3 ORDER BY id LIMIT ?5) ORDER BY m.id")[..], UID, c.id, past, low, lim)) } else { rows(q(str(row_sql(false), "m.id IN (SELECT id FROM messages WHERE channel_id=?2 AND thread_id IS NULL AND id>?4 AND id<?3 ORDER BY id DESC LIMIT ?5) ORDER BY m.id")[..], UID, c.id, if upto > 0 { upto } else { 1 << 60 }, low, lim)) }
+	last := num(q("SELECT last_read_message_id FROM read_positions WHERE user_id=?1 AND channel_id=?2", UID, c.id))
+	pins := num(q("SELECT COUNT(*) FROM pinned_messages WHERE channel_id=?1 AND message_id>?2", c.id, low))
+	o ~= str("{\"channelCode\":", qs(c.code), ",\"messages\":", msgs, ",\"lastReadMessageId\":", last, ",\"pinnedCount\":", pins)
+	if mid > 0: format(o, ",\"around\":", mid)
+	if home > 0: format(o, ",\"threadReply\":{\"parentId\":", home, ",\"messageId\":", near, "}")
+	o.push('}')
+	out("message-history", o)
+blocked(c Ch&, s const byte[:], topic bool) byte[>..]:
+	z := size_refusal(s, c.id, topic)
+	if z.len > 0: return z
+	m := if c.dm { copy("") } else { muted(UID) }
+	if m.len > 0: return m
+	if !member(UID, c.id): return copy("Not a member of this channel")
+	if !c.dm && !SK[ME].admin && !gate_ok(UID, c.id): return copy("This channel needs a role you do not hold")
+	if dm_blocked(c.id): return copy("You can't send messages to this person.")
+	copy("")
+shape(c Ch&, s const byte[:]) byte[>..]:
+	if c.ro && !can("read_only_override", c.id): return copy("This channel is read-only")
+	if SK[ME].admin || c.dm: return copy("")
+	if !c.txt && !media_only(s): return copy("Text messages are disabled in this channel")
+	if !c.media && media_count(s) > 0: return copy("Media uploads are disabled in this channel")
+	copy("")
+slow_left(c Ch&, s const byte[:]) int:
+	if c.slow <= 0 || SK[ME].admin || level(UID, c.id) >= 25: return 0
+	k := hash(str(UID, ":", c.id)[..])
+	now := now_ms()
+	if pb("bundled") && media_only(s) && now - SAID.get(k, 0) < 60000: return 0
+	left := SLOW.get(k, 0) + c.slow * 1000 - now
+	if left > 0: return (left + 999) / 1000
+	SLOW.insert(k, now)
+	0
+owned_files() byte[>..]:
+	o ~= copy("[")
+	n := nd("files")
+	for i min(json::count(RQ, n), 10):
+		v, ok := json::as_string(RQ, json::element(RQ, n, i))
+		if ok && up_exact(v) && has(q("SELECT 1 FROM upload_ownership WHERE rel_path=?1 AND user_id=?2", up_rel(v), UID)): format(o, if o.len > 1 { "," } else { "" }, qs(up_rel(v)))
+	o.push(']')
+	o
+save_post(c Ch&, uid int, p Post&) int:
+	run(q("INSERT INTO messages(channel_id,user_id,content,reply_to,burn_seconds,break_chain,silent) VALUES(?1,?2,?3,NULLIF(?4,0),?5,?6,?7)", c.id, uid, p.text[..], p.reply, p.burn, p.chain, p.quiet))
+	id := last()
+	if p.due.len > 0: run(q("UPDATE messages SET destruct_at=?2 WHERE id=?1", id, p.due[..]))
+	if p.thread > 0: run(q("UPDATE messages SET thread_id=?2 WHERE id=?1", id, p.thread))
+	id
+announce(c Ch&, id int, tts bool):
+	b ~= live_row(id, c.forum)
+	if tts && b.len > 1: b.pop(); b.append(",\"tts\":true}")
+	emit(chan_room(c.code), "new-message", str("{\"channelCode\":", qs(c.code), ",\"message\":", b, "}"))
+send_message():
+	c0 := trim(ps("content"))
+	code := copy(trim(ps("code"))[..])
+	if !is_code(code) || c0.len == 0: return
+	off := hush(c0)
+	ask := trim(c0[off..])
+	if ask.len == 0: return
+	if jslen(ask) > ceiling(): err(str("Message too long (max ", max_chars(), " characters)")); return
+	if !SK[ME].admin && flood("message", 10): err("Slow down, you're sending messages too fast"); return
+	c ~= ch_of(code)
+	if c.id == 0: err("Channel not found. Try switching channels and back"); return
+	env := sealed(ask)
+	if (c.grp || c.enc) && env < 3: err("Encrypted channel messages must be end-to-end encrypted. Update Haven to send here."); return
+	no := blocked(c, ask, c.forum)
+	if no.len > 0: err(no); return
+	if !c.own && young_refused(c.id): return
+	p ~= default<Post>()
+	p.quiet = pb("silent") || off > 0
+	p.text = if env > 0 { copy(ask[..]) } else { clean(ask) }
+	if p.text.len == 0 || env == 0 && mod_refused(p.text, if c.dm { "dm" } else { "message" }, c.id): return
+	bad := shape(c, p.text)
+	if bad.len > 0: err(bad); return
+	if env == 0: p.text = ping_safe(copy(p.text)[..], c.id)
+	wait := slow_left(c, p.text)
+	if wait > 0: err(str("Slow mode: wait ", wait, "s before sending another message")); return
+	if starts_with(p.text, "/break "): p.chain = true; p.text = copy(trim(copy(p.text)[7..])[..])
+	secs := pi("destructSeconds")
+	if secs > 0 && !c.dm:
+		if !can("send_self_destruct", c.id): err("You don't have permission to send self-destructing messages"); return
+		p.due = iso(clamp(secs, 1, 86400))
+	tts ~= false
+	if env == 0 && !pb("isImage") && starts_with(p.text, "/") && !starts_with(p.text, "/uploads/"):
+		said, loud := slash(p.text, SK[ME].disp)
+		if said.len > 0: p.text = copy(said); tts = loud
+	if p.text.len == 0: return
+	if pi("replyTo") > 0: p.reply = num(q("SELECT id FROM messages WHERE id=?1 AND channel_id=?2 AND destruct_at IS NULL", pi("replyTo"), c.id))
+	if c.dm: p.burn = clamp(pi("burnSeconds"), 0, 300)
+	files := if c.dm && env > 0 { owned_files() } else { copy("[]") }
+	if forged(p.text): err("Attachments must be uploaded to this server"); return
+	id := save_post(c, UID, p)
+	if files.len > 2: run(q("UPDATE messages SET e2e_files=?2 WHERE id=?1", id, files[..]))
+	if c.forum: topic_save(id, c.id)
+	if pb("highlight") && !c.dm && can("highlight_messages", c.id): run(q("INSERT OR REPLACE INTO message_highlights(message_id,role_id,user_id) VALUES(?1,(SELECT r.id FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?2 AND (ur.channel_id IS NULL OR ur.channel_id=?3) ORDER BY r.level DESC LIMIT 1),?2)", id, UID, c.id))
+	if pi("quoteOf") > 0: run(q("INSERT OR REPLACE INTO message_quotes(message_id,quote_of) SELECT ?1,id FROM messages WHERE id=?2 AND channel_id=?3 AND destruct_at IS NULL AND id<>?1", id, pi("quoteOf"), c.id))
+	SAID.insert(hash(str(UID, ":", c.id)[..]), now_ms())
+	announce(c, id, tts)
+	mark_to(UID, c.id, id)
+	if c.forum: run(q("INSERT OR IGNORE INTO thread_reads(user_id,thread_id,last_read_reply_id) VALUES(?1,?2,0)", UID, id))
+	;
+here() byte[>..]: if isstr("channelCode") { copy(trim(ps("channelCode"))[..]) } else { copy(SK[ME].cur) }
+kept(id int) bool: num(q("SELECT is_archived FROM messages WHERE id=?1", id)) != 0
+kept_under(id int) bool: has(q("SELECT 1 FROM messages WHERE thread_id=?1 AND is_archived=1", id))
+one(k const byte[:], id int) byte[>..]: str("{\"channelCode\":", qs(k), ",\"messageId\":", id, "}")
+edit_message():
+	id := pi("messageId")
+	ask := trim(ps("content"))
+	c ~= ch_of(here())
+	if c.id == 0 || id <= 0 || ask.len == 0 || !member(UID, c.id): return
+	who_ := num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1 AND channel_id=?2", id, c.id), -1)
+	if who_ < 0: return
+	if has(q("SELECT 1 FROM messages WHERE id=?1 AND (poll_data IS NOT NULL OR type<>'user' OR is_webhook=1 OR imported_from IS NOT NULL)", id)): err("This message cannot be edited"); return
+	z := size_refusal(ask, c.id, false)
+	if z.len > 0: err(z); return
+	if who_ != UID: err("You can only edit your own messages"); return
+	if kept(id): err("This message is protected. Unprotect it first."); return
+	env := sealed(ask)
+	if (c.grp || c.enc) && env < 3: err("Encrypted channel messages must be end-to-end encrypted. Update Haven to send here."); return
+	if dm_blocked(c.id): err("You can't send messages to this person."); return
+	if !c.dm && !can("edit_own_messages", c.id): err("You don't have permission to edit messages"); return
+	m := if c.dm { copy("") } else { muted(UID) }
+	if m.len > 0: err(m); return
+	text ~= if env > 0 { copy(ask[..]) } else { clean(ask) }
+	if text.len == 0: return
+	bad := shape(c, text)
+	if bad.len > 0: err(bad); return
+	if forged(text): err("Attachments must be uploaded to this server"); return
+	if env == 0 && mod_refused(text, "edit", c.id): return
+	if env == 0: text = ping_safe(copy(text)[..], c.id)
+	was := txt(q("SELECT content FROM messages WHERE id=?1", id))
+	if starts_with(text, "/uploads/") && !starts_with(was, "/uploads/"): err("Cannot change a text message into an image"); return
+	run(q("UPDATE messages SET content=?2,edited_at=datetime('now') WHERE id=?1", id, text[..]))
+	emit(chan_room(c.code), "message-edited", str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, ",\"userId\":", UID, ",\"content\":", qs(text), ",\"editedAt\":", qs(iso()), "}"))
+used(rel const byte[:]) bool: has(q("SELECT 1 WHERE EXISTS(SELECT 1 FROM messages WHERE content LIKE '%'||?1||'%' OR e2e_files LIKE '%'||?1||'%' OR poll_data LIKE '%'||?1||'%') OR EXISTS(SELECT 1 FROM users WHERE avatar LIKE '%'||?1 OR banner LIKE '%'||?1 OR border LIKE '%'||?1) OR EXISTS(SELECT 1 FROM server_settings WHERE value LIKE '%'||?1||'%') OR EXISTS(SELECT 1 FROM custom_emojis WHERE filename=?1) OR EXISTS(SELECT 1 FROM scheduled_messages WHERE content LIKE '%'||?1||'%')", rel))
+release(texts byte[][>..]&, uid int):
+	for t texts:
+		for r up_all(t[..]):
+			if !used(r[..]):
+				run(q("DELETE FROM upload_ownership WHERE rel_path=?1", r[..]))
+				delete_file(str(DIR, "/uploads/", r)[..])
+			;
+	;
+erase(id int):
+	texts ~= list(q("SELECT content FROM messages WHERE id=?1 OR thread_id=?1", id))
+	for x list(q("SELECT '/uploads/'||j.value FROM messages m,json_each(m.e2e_files) j WHERE (m.id=?1 OR m.thread_id=?1) AND json_valid(m.e2e_files)", id)): texts.push(copy(x))
+	run(q("DELETE FROM pinned_messages WHERE message_id=?1 OR message_id IN (SELECT id FROM messages WHERE thread_id=?1)", id))
+	run(q("DELETE FROM reactions WHERE message_id=?1 OR message_id IN (SELECT id FROM messages WHERE thread_id=?1)", id))
+	run(q("DELETE FROM messages WHERE id=?1 OR thread_id=?1", id))
+	release(texts, UID)
+own_delete(cid int) bool: SK[ME].admin || !has(q("SELECT 1 FROM user_role_perms WHERE user_id=?1 AND permission='delete_own_messages' AND allowed=0 AND (channel_id IS NULL OR channel_id IN (?2,(SELECT parent_channel_id FROM channels WHERE id=?2)))", UID, cid))
+delete_refusal(c Ch&, owner int) byte[>..]:
+	if owner == UID: return copy(if own_delete(c.id) { "" } else { "You don't have permission to delete messages" })
+	if c.dm: return copy("You can only delete your own messages")
+	if can("delete_message", c.id) || can("delete_lower_messages", c.id) && level(UID, c.id) > level(owner, c.id) { copy("") } else { copy("You can only delete your own messages") }
+gone(c Ch&, id int): emit(chan_room(c.code), "message-deleted", one(c.code, id));
+thread_moved(c Ch&, pid int): if pid > 0 { emit(chan_room(c.code), "thread-updated", str("{\"channelCode\":", qs(c.code), ",\"parentId\":", pid, ",\"thread\":", thread_json(pid, UID), "}")) };
+delete_message():
+	id := pi("messageId")
+	c ~= ch_of(here())
+	if c.id == 0 || id <= 0 || !(member(UID, c.id) || SK[ME].admin && !c.dm): return
+	owner := num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1 AND channel_id=?2", id, c.id), -1)
+	if owner < 0: out("message-deleted", one(c.code, id)); return
+	if kept(id): err("This message is protected. Unprotect it first."); return
+	if kept_under(id): err("This thread holds a protected reply. Unprotect it first."); return
+	no := delete_refusal(c, owner)
+	if no.len > 0: err(no); return
+	home := num(q("SELECT thread_id FROM messages WHERE id=?1", id))
+	name := txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", owner))
+	erase(id)
+	gone(c, id)
+	thread_moved(c, home)
+	if owner != UID && !c.dm: audit("message_delete", "user", owner, name, str("{\"channel\":", qs(txt(q("SELECT name FROM channels WHERE id=?1", c.id))), "}"))
+	;
+rune(s const byte[:], i int) int, int:
+	b := s[i] as int
+	n := if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+	if i + n > s.len: return b, 1
+	v ~= if n == 1 { b } else if n == 2 { b & 31 } else if n == 3 { b & 15 } else { b & 7 }
+	for k in 1..n: v = v << 6 | ((s[i + k] as int) & 63)
+	return v, n
+pictogram(c int) bool: c >= '0' && c <= '9' || c == '#' || c == '*' || c == 0xA9 || c == 0xAE || c == 0x200D || c == 0x203C || c == 0x2049 || c == 0x20E3 || c == 0x2122 || c == 0x2139 || c >= 0x2194 && c <= 0x21AA || c >= 0x231A && c <= 0x23FF || c == 0x24C2 || c >= 0x25AA && c <= 0x27BF || c >= 0x2934 && c <= 0x2935 || c >= 0x2B05 && c <= 0x2B55 || c == 0x3030 || c == 0x303D || c == 0x3297 || c == 0x3299 || c == 0xFE0F || c >= 0x1F000 && c <= 0x1FAFF || c >= 0xE0020 && c <= 0xE007F
+FLAGS := " us gb ca au nz ie fr de it es pt nl be lu ch at dk no se fi is pl ee lv lt cz sk hu ro bg si hr gr al me mk ua tr jp kr tw ph th sg in id my vn mn bd lk np il sa ae qa bh kw om jo eg ma tn mx br ar cl co pe uy ec cr pa gt do jm bs tt za ke ng gh sn rw bw ci tz "
+builtin(n const byte[:]) bool: starts_with(n, "flag_") && n.len == 7 && contains(FLAGS, str(" ", n[5..], " ")) || contains(" us_betsy_ross gadsden os_windows os_mac os_ios os_android os_linux ", str(" ", n, " "))
+usable(e const byte[:]) bool:
+	if e.len == 0 || jslen(e) > 70: return false
+	if e.len > 2 && e[0] == ':' && e[e.len - 1] == ':':
+		n := e[1..e.len - 1]
+		return builtin(lower(n)) || has(q("SELECT 1 FROM custom_emojis WHERE lower(name)=lower(?1)", n))
+	i ~= 0
+	while i < e.len:
+		c, w := rune(e, i)
+		if !pictogram(c): return false
+		i += w
+	jslen(e) <= 32
+react(add bool):
+	id := pi("messageId")
+	e := ps("emoji")
+	c ~= ch_of(SK[ME].cur)
+	if c.id == 0 || !access(c.id) && !c.dm || !member(UID, c.id) || !has(q("SELECT 1 FROM messages WHERE id=?1 AND channel_id=?2", id, c.id)): return
+	if add:
+		m := if c.dm { copy("") } else { muted(UID) }
+		if m.len > 0: err(m); return
+		if !c.react: err("Reactions are disabled in this channel"); return
+		if !usable(e): return
+		run(q("INSERT OR IGNORE INTO reactions(message_id,user_id,emoji) VALUES(?1,?2,?3)", id, UID, e))
+	else: run(q("DELETE FROM reactions WHERE message_id=?1 AND user_id=?2 AND emoji=?3", id, UID, e))
+	emit(chan_room(c.code), "reactions-updated", str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, ",\"reactions\":", rows(q("SELECT r.emoji,r.user_id,COALESCE(u.display_name,u.username) AS username FROM reactions r JOIN users u ON u.id=r.user_id WHERE r.message_id=?1 ORDER BY r.id", id)), "}"))
+	menu_pick(id, e, add);
+pin(add bool):
+	id := pi("messageId")
+	c ~= ch_of(SK[ME].cur)
+	if c.id == 0 || id <= 0 || !member(UID, c.id): return
+	if !c.dm && !can("pin_message", c.id): err(str("You don't have permission to ", if add { "pin" } else { "unpin" }, " messages")); return
+	if !has(q("SELECT 1 FROM messages WHERE id=?1 AND channel_id=?2", id, c.id)): err("Message not found"); return
+	on := has(q("SELECT 1 FROM pinned_messages WHERE message_id=?1", id))
+	if add == on: err(if add { "Message is already pinned" } else { "Message is not pinned" }); return
+	if add && num(q("SELECT COUNT(*) FROM pinned_messages WHERE channel_id=?1", c.id)) >= 50: err("Channel has reached the 50-pin limit"); return
+	if add: run(q("INSERT INTO pinned_messages(message_id,channel_id,pinned_by) VALUES(?1,?2,?3)", id, c.id, UID)); run(q("UPDATE messages SET destruct_at=NULL WHERE id=?1", id))
+	else: run(q("DELETE FROM pinned_messages WHERE message_id=?1", id))
+	emit(chan_room(c.code), if add { "message-pinned" } else { "message-unpinned" }, str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, if add { str(",\"pinnedBy\":", qs(SK[ME].disp)) } else { copy("") }, "}"))
+	if !c.dm: audit(if add { "message_pin" } else { "message_unpin" }, "message", id, "", str("{\"channel\":", qs(txt(q("SELECT name FROM channels WHERE id=?1", c.id))), "}"))
+	;
+pins():
+	c ~= ch_of(trim(ps("code")))
+	if c.id == 0 || !may_read(c): return
+	out("pinned-messages", str("{\"channelCode\":", qs(c.code), ",\"pins\":", rows(q(str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,", stamp("m.edited_at"), " AS edited_at,COALESCE(m.is_webhook,0) AS is_webhook,m.webhook_username,m.webhook_avatar,", who("m", "u"), " AS username,m.user_id,", stamp("p.pinned_at"), " AS pinned_at,COALESCE(b.display_name,b.username,'[Deleted User]') AS pinned_by FROM pinned_messages p JOIN messages m ON m.id=p.message_id LEFT JOIN users u ON u.id=m.user_id LEFT JOIN users b ON b.id=p.pinned_by WHERE p.channel_id=?1 AND m.id>?2 ORDER BY p.pinned_at DESC,p.id DESC")[..], c.id, floor_of(c, UID))), "}"))
+send_thread():
+	pid := pi("parentId")
+	c0 := trim(ps("content"))
+	home := num(q("SELECT channel_id FROM messages WHERE id=?1 AND thread_id IS NULL", pid))
+	if home == 0 || c0.len == 0: return
+	c ~= ch_id(home)
+	if c.dm: err("Threads are not available in DMs"); return
+	if c.enc: err("Threads are not available in encrypted channels"); return
+	off := hush(c0)
+	ask := trim(c0[off..])
+	if ask.len == 0 || !SK[ME].admin && flood("message", 10): return
+	no := blocked(c, ask, false)
+	if no.len > 0: err(no); return
+	if num(q("SELECT closed FROM messages WHERE id=?1", pid)) != 0 && !can("delete_message", c.id): err("This topic is closed"); return
+	if young_refused(c.id): return
+	p ~= default<Post>()
+	p.thread = pid
+	p.quiet = pb("silent") || off > 0
+	p.text = clean(ask)
+	if p.text.len == 0 || mod_refused(p.text, "message", c.id): return
+	bad := shape(c, p.text)
+	if bad.len > 0: err(bad); return
+	p.text = ping_safe(copy(p.text)[..], c.id)
+	wait := slow_left(c, p.text)
+	if wait > 0: err(str("Slow mode: wait ", wait, "s before sending another message")); return
+	if starts_with(p.text, "/") && !starts_with(p.text, "/uploads/"):
+		said, loud := slash(p.text, SK[ME].disp)
+		if said.len > 0: p.text = copy(said)
+	if forged(p.text): err("Attachments must be uploaded to this server"); return
+	if pi("replyTo") > 0: p.reply = num(q("SELECT id FROM messages WHERE id=?1 AND thread_id=?2", pi("replyTo"), pid))
+	first := last_reply(pid) == 0
+	id := save_post(c, UID, p)
+	mark_thread(UID, pid, id)
+	author := num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1", pid))
+	fans := nums(q("SELECT DISTINCT user_id FROM messages WHERE (id=?1 OR thread_id=?1) AND user_id IS NOT NULL AND user_id NOT IN (SELECT user_id FROM forum_topic_mutes WHERE topic_id=?1) ORDER BY user_id", pid))
+	emit(chan_room(c.code), "new-thread-message", str("{\"channelCode\":", qs(c.code), ",\"parentId\":", pid, ",\"message\":", row(q(str(reply_sql(true), "m.id=?1")[..], id)), ",\"followerIds\":", arr(fans), if first && author > 0 && author != UID { str(",\"threadStartedFor\":", author) } else { copy("") }, "}"))
+	thread_moved(c, pid)
+	ack("{\"success\":true}")
+thread_seen(code const byte[:], pid int):
+	mark_thread(UID, pid, last_reply(pid))
+	for i SK.len: if SK[i].on && SK[i].uid == UID && i != ME { to_sock(i, "thread-read", str("{\"channelCode\":", qs(code), ",\"parentId\":", pid, "}")) }
+	;
+open_thread():
+	pid := pi("parentId")
+	home := num(q("SELECT channel_id FROM messages WHERE id=?1 AND thread_id IS NULL", pid))
+	if home == 0: return
+	c ~= ch_id(home)
+	if c.dm: err("Threads are not available in DMs"); return
+	if !may_read(c): return
+	top := row(q(str("SELECT m.content AS parentContent,m.user_id AS parentUserId,", who("m", "u"), " AS parentUsername,COALESCE(m.webhook_avatar,u.avatar) AS parentAvatar,CASE WHEN m.is_webhook=1 THEN 'square' ELSE COALESCE(u.avatar_shape,'circle') END AS parentAvatarShape,", stamp("m.created_at"), " AS parentCreatedAt,COALESCE(m.closed,0) AS closed$b,CASE WHEN c.is_forum=1 THEN m.title END AS title$o", replace(SRC, " WHERE ", " JOIN channels c ON c.id=m.channel_id WHERE "), "m.id=?1")[..], pid))
+	if top.len < 2: return
+	out("thread-messages", str("{\"parentId\":", pid, ",\"blog\":false,\"blogPicsOnly\":false,", top[1..top.len - 1], ",\"messages\":", rows(q(str(reply_sql(false), "m.thread_id=?1 ORDER BY m.created_at,m.id")[..], pid)), "}"))
+	thread_seen(c.code, pid)
+channel_threads():
+	c ~= ch_of(trim(ps("code")))
+	if c.id == 0 || !may_read(c): return
+	out("channel-threads", str("{\"channelCode\":", qs(c.code), ",\"threads\":", rows(q(str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,COALESCE(m.persona_username,m.webhook_username,u.display_name,u.username,'[Deleted User]') AS username,m.user_id,COUNT(t.id) AS reply_count,", stamp("MAX(t.created_at)"), " AS last_reply_at,", FRESH, " AS new_count$o FROM messages m JOIN messages t ON t.thread_id=m.id LEFT JOIN users u ON u.id=m.user_id WHERE m.channel_id=?2 AND m.thread_id IS NULL GROUP BY m.id ORDER BY MAX(t.created_at) DESC,m.id DESC LIMIT 500")[..], UID, c.id)), "}"))
+poll_new():
+	c ~= ch_of(SK[ME].cur)
+	ask := clean(jscut(squash(ps("question")), 300))
+	if c.id == 0 || ask.len == 0: return
+	if c.dm: err("Polls are not available in direct messages"); return
+	if c.ro && !can("read_only_override", c.id): err("This channel is read-only"); return
+	no := blocked(c, ask, false)
+	if no.len > 0: err(no); return
+	if !c.txt && !SK[ME].admin: err("Polls are not allowed when text is disabled"); return
+	if young_refused(c.id) || !SK[ME].admin && flood("message", 10): return
+	n := nd("options")
+	o ~= copy("[")
+	k ~= 0
+	all ~= copy(ask)
+	for i min(json::count(RQ, n), clamp(setting_int("max_poll_options", 10), 2, 25)):
+		v, ok := json::as_string(RQ, json::element(RQ, n, i))
+		t := if ok { clean(jscut(squash(v), 100)) } else { copy("") }
+		if t.len > 0: format(o, if k > 0 { "," } else { "" }, qs(t)); k++; format(all, "\n", t)
+	o.push(']')
+	if k < 2: err("A poll needs at least 2 options"); return
+	if mod_refused(all, "message", c.id): return
+	pics ~= copy("[")
+	pn := nd("images")
+	some ~= false
+	for i min(json::count(RQ, pn), k):
+		v, ok := json::as_string(RQ, json::element(RQ, pn, i))
+		good := ok && up_exact(v)
+		some = some || good
+		format(pics, if i > 0 { "," } else { "" }, if good { qs(v) } else { copy("null") })
+	pics.push(']')
+	cols := clamp(pi("columns"), 0, 5)
+	p ~= default<Post>()
+	p.text = str("📊 Poll: ", ask)
+	id := save_post(c, UID, p)
+	run(q("UPDATE messages SET poll_data=?2 WHERE id=?1", id, str("{\"question\":", qs(ask), ",\"options\":", o, ",\"multiVote\":", if pb("multiVote") { "true" } else { "false" }, ",\"anonymous\":", if pb("anonymous") { "true" } else { "false" }, if some { str(",\"images\":", pics) } else { copy("") }, if cols > 0 { str(",\"columns\":", cols) } else { copy("") }, "}")[..]))
+	announce(c, id, false)
+	mark_to(UID, c.id, id)
+poll_vote(add bool):
+	id := pi("messageId")
+	k := pi("optionIndex", -1)
+	c ~= ch_of(SK[ME].cur)
+	if c.id == 0 || !member(UID, c.id): return
+	m := muted(UID)
+	if add && m.len > 0: err(m); return
+	if !has(q("SELECT 1 FROM messages WHERE id=?1 AND channel_id=?2 AND json_valid(poll_data) AND ?3>=0 AND ?3<json_array_length(poll_data,'$.options')", id, c.id, k)): return
+	if add && num(q("SELECT COALESCE(json_extract(poll_data,'$.multiVote'),0) FROM messages WHERE id=?1", id)) == 0: run(q("DELETE FROM poll_votes WHERE message_id=?1 AND user_id=?2 AND option_index<>?3", id, UID, k))
+	if add: run(q("INSERT OR IGNORE INTO poll_votes(message_id,user_id,option_index) VALUES(?1,?2,?3)", id, UID, k)) else: run(q("DELETE FROM poll_votes WHERE message_id=?1 AND user_id=?2 AND option_index=?3", id, UID, k))
+	for i room_socks(chan_room(c.code)): to_sock(i, "poll-updated", row(q(str("SELECT ?3 AS channelCode,m.id AS messageId,", VOTED, " AS totalVotes,", VOTES, " AS votes$j FROM messages m WHERE m.id=?2")[..], SK[i].uid, id, c.code[..])))
+	;
+read_mark():
+	c ~= ch_of(trim(ps("code")))
+	if c.id == 0 || !member(UID, c.id): return
+	id := min(pi("messageId"), latest_top(c.id))
+	if id <= 0: return
+	mark_to(UID, c.id, id)
+	marked(c.code, id)
+	seen(c.id, id)
+read_channel():
+	c ~= ch_of(trim(ps("code")))
+	id := latest_top(c.id)
+	if c.id == 0 || !member(UID, c.id): return
+	if id > 0: mark_to(UID, c.id, id); marked(c.code, id)
+	ack("{\"ok\":true}")
+read_all():
+	n ~= 0
+	for cid nums(q("SELECT channel_id FROM channel_members WHERE user_id=?1", UID)):
+		id := latest_top(cid)
+		if id > 0:
+			if num(q("SELECT last_read_message_id FROM read_positions WHERE user_id=?1 AND channel_id=?2", UID, cid)) < id: n++
+			mark_to(UID, cid, id)
+			marked(code_of(cid), id)
+	run(q("INSERT INTO thread_reads(user_id,thread_id,last_read_reply_id) SELECT ?1,m.id,COALESCE((SELECT MAX(r.id) FROM messages r WHERE r.thread_id=m.id),0) FROM messages m JOIN channels c ON c.id=m.channel_id JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=?1 WHERE m.thread_id IS NULL AND (c.is_forum=1 OR EXISTS(SELECT 1 FROM messages r WHERE r.thread_id=m.id)) ON CONFLICT(user_id,thread_id) DO UPDATE SET last_read_reply_id=MAX(last_read_reply_id,excluded.last_read_reply_id)", UID))
+	ack(str("{\"ok\":true,\"channels\":", n, "}"))
+read_forum():
+	c ~= ch_of(trim(ps("code")))
+	if c.id == 0 || !c.forum || !(member(UID, c.id) || SK[ME].admin): return
+	run(q("INSERT INTO thread_reads(user_id,thread_id,last_read_reply_id) SELECT ?1,m.id,COALESCE((SELECT MAX(r.id) FROM messages r WHERE r.thread_id=m.id),0) FROM messages m WHERE m.thread_id IS NULL AND m.channel_id=?2 ON CONFLICT(user_id,thread_id) DO UPDATE SET last_read_reply_id=MAX(last_read_reply_id,excluded.last_read_reply_id)", UID, c.id))
+	to_user(UID, "forum-read", str("{\"channelCode\":", qs(c.code), "}"))
+typing():
+	code := ps("code")
+	if !is_code(code): return
+	if code != SK[ME].cur[..] && !(is_dm(cid_of(code)) && member(UID, cid_of(code))): return
+	emit_but(chan_room(code), "user-typing", str("{\"channelCode\":", qs(code), ",\"userId\":", UID, ",\"username\":", qs(SK[ME].disp), "}"))
+sweep_msgs():
+	for id nums(q("SELECT id FROM messages WHERE destruct_at IS NOT NULL AND destruct_at<=?1", iso()[..])):
+		if kept(id): run(q("UPDATE messages SET destruct_at=NULL WHERE id=?1", id)); continue
+		c ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1", id)))
+		erase(id)
+		gone(c, id)
+	for id nums(q("SELECT id FROM messages WHERE burn_seconds>0 AND burning_started_at IS NOT NULL AND COALESCE(is_archived,0)=0 AND datetime(burning_started_at,'+'||burn_seconds||' seconds')<=datetime('now')")):
+		c ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1", id)))
+		erase(id)
+		emit(chan_room(c.code), "message-burned", one(c.code, id))
+	;
+burn():
+	id := pi("messageId")
+	c ~= ch_of(trim(ps("code")))
+	if c.id == 0 || !c.dm || !member(UID, c.id) || !has(q("SELECT 1 FROM messages WHERE id=?1 AND channel_id=?2 AND burn_seconds>0 AND burning_started_at IS NULL", id, c.id)): return
+	at := iso()
+	run(q("UPDATE messages SET burning_started_at=?2 WHERE id=?1", id, at[..]))
+	emit(chan_room(c.code), "message-burning", str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, ",\"burnSeconds\":", num(q("SELECT burn_seconds FROM messages WHERE id=?1", id)), ",\"burningStartedAt\":", qs(at), "}"))
+msg_event(ev const byte[:]) bool:
+	if ev == "get-messages": history(); return true
+	if ev == "send-message": send_message(); return true
+	if ev == "edit-message": edit_message(); return true
+	if ev == "delete-message": delete_message(); return true
+	if ev == "add-reaction" || ev == "remove-reaction": react(ev == "add-reaction"); return true
+	if ev == "pin-message" || ev == "unpin-message": pin(ev == "pin-message"); return true
+	if ev == "get-pinned-messages": pins(); return true
+	if ev == "send-thread-message": send_thread(); return true
+	if ev == "get-thread-messages": open_thread(); return true
+	if ev == "get-channel-threads": channel_threads(); return true
+	if ev == "create-poll": poll_new(); return true
+	if ev == "vote-poll" || ev == "unvote-poll": poll_vote(ev == "vote-poll"); return true
+	if ev == "mark-read": read_mark(); return true
+	if ev == "mark-read-channel": read_channel(); return true
+	if ev == "mark-all-read": read_all(); return true
+	if ev == "mark-forum-read": read_forum(); return true
+	if ev == "mark-burning": burn(); return true
+	if ev == "typing": typing(); return true
+	if ev == "ping-check": out("pong-check", ""); return true
+	if ev == "mark-thread-read":
+		pid := pi("parentId")
+		c ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1 AND thread_id IS NULL", pid)))
+		if c.id > 0 && !c.dm && member(UID, c.id): thread_seen(c.code, pid)
+		return true
+	false
+```
