@@ -18,6 +18,7 @@ use host_group
 use host_find
 use host_auth
 use host_own
+use host_staff
 VERSION := "4.33.0-beta.4"
 T_LEFT := 8
 T_OUT := 9
@@ -72,7 +73,7 @@ enter() byte[>..]:
 	DOOR[j].n++
 	DOOR[j].bad++
 	if DOOR[j].n > 120 || DOOR[j].bad > 20: return copy("Rate limited: too many connections")
-	if has(q("SELECT 1 FROM ip_bans WHERE ip=?1", SK[ME].ip)): return copy("Your IP has been banned from this server")
+	if shut_out(SK[ME].ip[..]): return copy("Your IP has been banned from this server")
 	if ps("token").len == 0: return copy("Authentication required")
 	w ~= who_token(ps("token"))
 	why := stands(w)
@@ -135,14 +136,17 @@ device(ua const byte[:]) byte[>..]:
 	o ~= ""
 	for n, i ["linux", "macintosh", "windows", "iphone", "ipad", "android"]: if contains(low, n) { o = ["Linux", "macOS", "Windows", "iOS", "iOS", "Android"][i] }
 	if o.len > 0 { str(b, " on ", o) } else { copy(b) }
-sessions():
+session_list(uid int, whole bool) byte[>..]:
 	o byte[>..] ~= []
+	o.push('[')
 	for pass 2:
 		for s, i SK:
-			if !s.live || s.dead || s.uid != UID || (i == ME) != (pass == 0): continue
-			if o.len > 0: o.push(',')
-			o.append(str("{\"id\":", qs(s.sid)[..], ",\"current\":", yes(i == ME), ",\"device\":", qs(device(s.ua[..])[..])[..], ",\"ip\":", qs(s.ip)[..], ",\"since\":", s.since, "}"))
-	out("sessions-list", str("{\"sessions\":[", o[..], "]}"));
+			if !s.live || s.dead || s.uid != uid || (i == ME) != (pass == 0): continue
+			if o.len > 1: o.push(',')
+			o.append(str("{\"id\":", qs(s.sid)[..], ",\"current\":", yes(i == ME), ",\"device\":", qs(device(s.ua[..])[..])[..], (if whole { str(",\"ip\":", qs(s.ip)[..]) } else { copy("") })[..], ",\"since\":", s.since, "}"))
+	o.push(']')
+	o
+sessions(): out("sessions-list", str("{\"sessions\":", session_list(UID, true), "}")[..]);
 event(ev const byte[:]):
 	if slowed(ev): return
 	if ev == "visibility-change": SK[ME].focus = if isbool("visible") { pb("visible") } else { SK[ME].focus }; return
@@ -157,6 +161,7 @@ event(ev const byte[:]):
 	if perm_event(ev): return
 	if voice_event(ev): return
 	if own_event(ev): return
+	if staff_event(ev): return
 	;
 left(i int):
 	uid := SK[i].uid

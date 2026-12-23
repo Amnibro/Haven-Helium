@@ -7,13 +7,25 @@ use host_perm
 use host_text
 use host_mod
 use host_msg
+use host_set
 use host_voice
 use host_music
 namespace host
 struct Fail { uid int, at int }
 var FAILS Fail[>..<]
 STAMP := "CASE WHEN x LIKE '%Z' THEN x ELSE replace(x,' ','T')||'Z' END"
-audit(act const byte[:], kind const byte[:], id int, name const byte[:], detail const byte[:]): run(q("INSERT INTO audit_log(actor_id,actor_username,action,target_type,target_id,target_name,details) VALUES(?1,(SELECT username FROM users WHERE id=?1),?2,?3,?4,?5,?6)", UID, act, kind, id, name, detail));
+mod_case(act const byte[:], id int, detail const byte[:]) int:
+	auto := starts_with(act, "automod_")
+	if !auto && !starts_with(act, "user_"): return 0
+	t := act[(if auto { 8 } else { 5 })..]
+	if !listed_in(if auto { " mute ban " } else { " kick mute unmute ban unban " }, t): return 0
+	n := run(q("INSERT INTO mod_cases(user_id,actor_id,actor_name,type,reason,duration_minutes) SELECT id,CASE WHEN ?3=0 THEN ?2 END,CASE WHEN ?3<>0 THEN 'Auto-mod' ELSE (SELECT COALESCE(display_name,username) FROM users WHERE id=?2) END,?4,COALESCE(NULLIF(json_extract(?5,'$.reason'),''),CASE WHEN ?3<>0 THEN 'Auto-mod ('||COALESCE(json_extract(?5,'$.strikes'),0)||' strikes)' END),COALESCE(json_extract(?5,'$.durationMinutes'),json_extract(?5,'$.minutes')) FROM users WHERE id=?1", id, UID, auto, t, detail))
+	if n > 0 { last() } else { 0 }
+audit(act const byte[:], kind const byte[:], id int, name const byte[:], detail0 const byte[:]):
+	detail := if detail0.len > 0 { detail0 } else { "{}" }
+	rec := if kind == "user" { mod_case(act, id, detail) } else { 0 }
+	more := if rec > 0 { txt(q("SELECT json_set(?1,'$.caseId',?2)", detail, rec)) } else { copy(detail0) }
+	run(q("INSERT INTO audit_log(actor_id,actor_username,action,target_type,target_id,target_name,details) VALUES(?1,(SELECT username FROM users WHERE id=?1),?2,NULLIF(?3,''),NULLIF(?4,0),COALESCE((SELECT username FROM users WHERE ?3='user' AND id=?4),NULLIF(?5,'')),NULLIF(?6,''))", UID, act, kind, id, name, more[..]));
 new_code() byte[>..]:
 	while true:
 		c := hexid(4)

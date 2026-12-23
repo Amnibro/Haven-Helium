@@ -1,0 +1,493 @@
+into host_staff.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_set
+use host_auth
+use host_voice
+use host_chan
+use host_group
+use host_find
+use host_own
+use host_on
+ROW_ROOM := 3900
+ACTS := "You can't do that to someone of equal or higher rank"
+norm_ip(s0 const byte[:]) byte[>..]:
+	s ~= lower(trim(s0))
+	n ~= 0
+	for c s: if c == ':' { n++ }
+	if s.len > 0 && s[0] == '[':
+		j := find(s[..], ']')
+		if j > 0: s = copy(s[1..j])
+	else if n == 1: s = copy(s[..find(s[..], ':')])
+	if starts_with(s[..], "::ffff:") && ip_bytes(s[7..]).len == 4: return copy(s[7..])
+	if s == "::1": return copy("127.0.0.1")
+	s
+ip_groups(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if s.len == 0: return o
+	for g split(s, ":"):
+		v ~= if g.len == 0 || g.len > 4 { -1 } else { 0 }
+		for c g:
+			d := find("0123456789abcdef", [c][:])
+			v = if v < 0 || d < 0 { -1 } else { v * 16 + d }
+		if v < 0: o.resize(40, 0); return o
+		o.push(v >> 8 as byte)
+		o.push(v & 255 as byte)
+	o
+ip_bytes(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if find(s, ':') < 0:
+		for p split(s, "."):
+			v, ok := parse_int(p)
+			if ok && p.len <= 3 && v >= 0 && v <= 255: o.push(v as byte)
+			else: o.resize(40, 0)
+		if o.len != 4: o.clear()
+		return o
+	at := find(s, "::")
+	o = ip_groups(if at < 0 { s } else { s[..at] })
+	tail := ip_groups(if at < 0 { s[s.len..] } else { s[at + 2..] })
+	bad := if at < 0 { o.len != 16 } else { o.len + tail.len > 16 }
+	if bad: o.clear(); return o
+	while o.len + tail.len < 16: o.push(0)
+	o.append(tail[..])
+	o
+ip_in(ip const byte[:], entry const byte[:]) bool:
+	me := norm_ip(ip)
+	if me.len == 0: return false
+	j := find(entry, '/')
+	if j < 0: return me == norm_ip(entry)
+	bits, ok := parse_int(entry[j + 1..])
+	a := ip_bytes(me[..])
+	b := ip_bytes(norm_ip(entry[..j])[..])
+	if !ok || bits < 0 || a.len == 0 || a.len != b.len || bits > a.len * 8: return false
+	for i bits / 8: if a[i] != b[i] { return false }
+	r := bits % 8
+	r == 0 || (a[bits / 8] as int >> (8 - r)) == (b[bits / 8] as int >> (8 - r))
+ip_entry(s0 const byte[:]) byte[>..]:
+	s := trim(s0)
+	j := find(s, '/')
+	a := norm_ip(if j < 0 { s } else { s[..j] })
+	n := ip_bytes(a[..]).len
+	if s.len > 64 || n == 0: return copy("")
+	if j < 0: return a
+	bits, ok := parse_int(s[j + 1..])
+	if ok && bits >= 0 && bits <= n * 8 { str(a, "/", bits) } else { copy("") }
+shut_out(ip const byte[:]) bool:
+	for e list(q("SELECT ip FROM ip_bans")): if ip_in(ip, e[..]) { return true }
+	false
+ip_refusal(e const byte[:], bulk bool) byte[>..]:
+	boss := SK[ME].admin
+	cap := if bulk { min(50, level(UID)) } else if boss { 1 << 30 } else { level(UID) }
+	j := find(e, '/')
+	if j >= 0:
+		v4 := ip_bytes(e[..j]).len == 4
+		wide := if boss { if v4 { 8 } else { 32 } } else { if v4 { 16 } else { 48 } }
+		bits, ok := parse_int(e[j + 1..])
+		if !ok || bits < wide: return str("That range is too wide. The widest you can ban is /", wide, ".")
+	if ip_in("127.0.0.1", e): return copy("That would ban the server's own machine.")
+	if ip_in(SK[ME].ip[..], e): return copy("That would ban your own address.")
+	for x list(q("SELECT ip||' '||user_id FROM user_ips")):
+		sp := find(x[..], ' ')
+		if sp < 0 || !ip_in(x[..sp], e): continue
+		uid, ok := parse_int(x[sp + 1..])
+		if uid == UID: return copy("That would ban an address you use.")
+		if admin(uid):
+			if bulk || !boss: return copy("That address is used by the admin.")
+			continue
+		if level(uid) >= cap: return copy("That address is used by someone of equal or higher rank.")
+	copy("")
+may_undo(by int) bool: SK[ME].admin || by <= 0 || by == UID || !admin(by) && level(by) < level(UID)
+undo_refusal(by int, what const byte[:]) byte[>..]: if may_undo(by) { copy("") } else if admin(by) { str("You can't undo ", what, " placed by an admin") } else { str("You can't undo ", what, " placed by someone of equal or higher rank") }
+held_above(e const byte[:]) bool: !may_undo(num(q("SELECT banned_by FROM ip_bans WHERE ip=?1", e)))
+ban_known(uid int, most int, why const byte[:], bulk bool) int:
+	n ~= 0
+	for x list(q("SELECT ip FROM user_ips WHERE user_id=?1 ORDER BY last_seen DESC LIMIT ?2", uid, most)):
+		e := norm_ip(x[..])
+		if e.len == 0 || ip_refusal(e[..], bulk).len > 0 || !bulk && held_above(e[..]): continue
+		n += if has(q("SELECT 1 FROM ip_bans WHERE ip=?1 AND reason=?2", e[..], jscut(why, 200))) { 0 } else { 1 }
+		run(q("INSERT OR REPLACE INTO ip_bans(ip,banned_by,reason) VALUES(?1,?2,?3)", e[..], UID, jscut(why, 200)))
+	n
+refuse(msg const byte[:]): err(msg); ack_err(msg);
+nay(msg const byte[:]): ack(str("{\"ok\":false,\"error\":", qs(msg)[..], "}")[..]);
+shown(uid int) byte[>..]: txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", uid))
+why_said(k const byte[:], most int) byte[>..]: copy(jscut(trim(ps(k)), most))
+throw_out(uid int, ev const byte[:], why const byte[:]):
+	body := str("{\"reason\":", qs(why)[..], "}")
+	for i SK.len: if SK[i].live && SK[i].uid == uid { to_sock(i, ev, body[..]); kick(i) }
+	;
+scrub(uid int, cid int) int, int:
+	ids := nums(q(str("SELECT m.id FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.user_id=?1 AND NOT ", KEPT, " AND c.is_dm=0 AND (?2=0 OR m.channel_id=?2)")[..], uid, cid))
+	if ids.len == 0: return 0, 0
+	rooms := list(q("SELECT DISTINCT c.code FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id IN (SELECT value FROM json_each(?1))", arr(ids)[..]))
+	run(q("BEGIN"))
+	for id ids: erase(id)
+	run(q("COMMIT"))
+	for r rooms: emit(chan_room(r[..])[..], "messages-purged", str("{\"channelCode\":", qs(r[..])[..], ",\"userId\":", uid, "}")[..])
+	return ids.len, rooms.len
+kick_member():
+	code := copy(SK[ME].cur)
+	cid := if code.len > 0 { cid_of(code[..]) } else { 0 }
+	uid := pi("userId")
+	boss := SK[ME].admin
+	if !can("kick_user", cid): err("You don't have permission to kick users"); return
+	if !isint("userId"): return
+	if uid == UID: err("You can't kick yourself"); return
+	dm := cid != 0 && is_dm(cid)
+	party := dm && num(q("SELECT is_group FROM channels WHERE id=?1", cid)) != 0
+	if dm && !party: err("You can't kick someone from a DM"); return
+	if cid != 0 && !boss && (!member(UID, cid) || !dm && !gate_ok(UID, cid)): err("You can only kick from a channel you are in"); return
+	if !boss && level(uid, cid) >= level(UID, cid): err("You can't kick a user with equal or higher rank"); return
+	if code.len == 0: return
+	name := shown(uid)
+	if name.len == 0: err("User not found"); return
+	seat ~= -1
+	for i SK.len: if SK[i].live && !SK[i].dead && SK[i].uid == uid && SK[i].cur == code { seat = i }
+	inside_ := cid != 0 && member(uid, cid)
+	if seat < 0 && !inside_: err("User is not in this channel"); return
+	why := why_said("reason", 200)
+	if party && inside_:
+		for i SK.len: if SK[i].live && SK[i].uid == uid { to_sock(i, "kicked", str("{\"channelCode\":", qs(code[..])[..], ",\"group\":true,\"reason\":", qs(why[..])[..], "}")[..]) }
+		g ~= group_at(code[..], false)
+		leave_group(g, uid)
+	else:
+		if seat >= 0: to_sock(seat, "kicked", str("{\"channelCode\":", qs(code[..])[..], ",\"reason\":", qs(why[..])[..], "}")[..])
+		run(q(str("DELETE FROM channel_members WHERE user_id=?2 AND channel_id IN ", TREE_OF)[..], cid, uid))
+		run(q(str("DELETE FROM user_roles WHERE user_id=?2 AND channel_id IN ", TREE_OF)[..], cid, uid))
+		run(q(str("DELETE FROM user_role_perms WHERE user_id=?2 AND allowed=1 AND channel_id IN ", TREE_OF)[..], cid, uid))
+		cut_off(uid, cid, true, "You were kicked from this channel")
+		for i SK.len: if SK[i].live && SK[i].uid == uid { to_sock(i, "channels-list", channels_json(uid, false, i, false)[..]) }
+	presence(code[..])
+	emit(chan_room(code[..])[..], "new-message", str("{\"channelCode\":", qs(code[..])[..], ",\"message\":{\"id\":0,\"content\":", qs(str(name, " was kicked")[..])[..], ",\"created_at\":", qs(iso()[..])[..], ",\"username\":\"System\",\"user_id\":0,\"reply_to\":null,\"replyContext\":null,\"reactions\":[],\"edited_at\":null,\"system\":true}}")[..])
+	wipe := pb("scrubMessages")
+	all := wipe && boss && ps("scrubScope") == "server"
+	n ~= 0
+	if all || wipe && cid != 0:
+		n0, r0 := scrub(uid, if all { 0 } else { cid })
+		n = n0
+	toast((if n > 0 { str("Kicked ", name, " and removed ", n, " message", if n == 1 { "" } else { "s" }) } else { str("Kicked ", name) })[..])
+	audit("user_kick", "user", uid, name[..], str("{\"channelCode\":", qs(code[..])[..], ",\"reason\":", or_null(ps("reason"))[..], ",\"scrubMessages\":", yes(wipe), ",\"scrubScope\":", if !wipe { "null" } else if all { "\"server\"" } else { "\"channel\"" }, ",\"scrubbed\":", n, "}")[..])
+	if cid != 0: hide_codes(cid)
+	;
+blank_out(uid int):
+	said := why_said("purgeMessage", 200)
+	note := if said.len > 0 { said[..] } else { "User banned." }
+	mine := str("(SELECT m.id FROM messages m JOIN channels c ON c.id=m.channel_id AND c.is_dm=0 WHERE m.user_id=?1 AND NOT ", KEPT, ")")
+	rooms := list(q(str("SELECT DISTINCT c.code FROM messages x JOIN channels c ON c.id=x.channel_id WHERE x.id IN ", mine)[..], uid))
+	run(q(str("DELETE FROM reactions WHERE message_id IN ", mine)[..], uid))
+	run(q(str("UPDATE messages SET content=?2,original_name=NULL,edited_at=datetime('now') WHERE id IN ", mine)[..], uid, note))
+	for r rooms: emit(chan_room(r[..])[..], "user-messages-purged", str("{\"channelCode\":", qs(r[..])[..], ",\"userId\":", uid, ",\"placeholder\":", qs(note)[..], "}")[..])
+	;
+ban_member():
+	uid := pi("userId")
+	if !can("ban_user"): refuse("You don't have permission to ban users"); return
+	if !isint("userId"): ack_err("Invalid request"); return
+	if uid == UID: refuse("You can't ban yourself"); return
+	boss := SK[ME].admin
+	if !boss && admin(uid): refuse("You cannot ban an admin"); return
+	if !boss && level(uid) >= level(UID): refuse("You can't ban a user with equal or higher rank"); return
+	name := shown(uid)
+	if name.len == 0: refuse("User not found"); return
+	if !may_undo(num(q("SELECT banned_by FROM bans WHERE user_id=?1", uid))): refuse("That ban was placed by an admin or by someone of equal or higher rank"); return
+	why := why_said("reason", 200)
+	run(q("INSERT OR REPLACE INTO bans(user_id,banned_by,reason) VALUES(?1,?2,?3)", uid, UID, why[..]))
+	throw_out(uid, "banned", why[..])
+	for cid nums(q("SELECT c.id FROM channel_members m JOIN channels c ON c.id=m.channel_id WHERE m.user_id=?1 AND c.is_dm=0", uid)): send_people(cid)
+	if pb("scrubMessages"): n, r := scrub(uid, 0)
+	else if pb("purgeMessages"): blank_out(uid)
+	err(str("Banned ", name)[..])
+	audit("user_ban", "user", uid, name[..], str("{\"reason\":", qs(why[..])[..], ",\"scrubMessages\":", yes(pb("scrubMessages")), ",\"purgeMessages\":", yes(pb("purgeMessages")), ",\"banIp\":", yes(pb("banIp")), "}")[..])
+	n ~= 0
+	warn byte[>..] ~= []
+	if pb("banIp"):
+		if !can("ban_ip"): warn = copy("IP ban skipped: you don't have ban_ip permission")
+		else:
+			full := str(if why.len > 0 { "[Linked to " } else { "Linked to " }, name, if why.len > 0 { "] " } else { "" }, why)
+			n = ban_known(uid, 5, full[..], false)
+			if n > 0:
+				err(str("Also banned ", n, " IP", if n == 1 { "" } else { "s" }, " linked to ", name)[..])
+				audit("ip_ban_bulk", "user", uid, name[..], str("{\"count\":", n, ",\"reason\":", qs(full[..])[..], "}")[..])
+			else: warn = str("No recorded IPs to ban for ", name)
+		if warn.len > 0: err(warn[..])
+	tail := if warn.len > 0 { str(",\"warning\":", qs(warn[..])) } else { copy("") }
+	ack(str("{\"success\":true,\"ipBanned\":", n, tail, "}")[..])
+ban_list(gone bool) byte[>..]: rows(q(str("SELECT b.id,b.user_id,b.reason,", stamp("b.created_at"), " AS created_at,COALESCE(u.display_name,u.username,'[deleted user]') AS username,ba.appeal,", stamp("ba.created_at"), " AS appeal_at FROM bans b LEFT JOIN users u ON u.id=b.user_id LEFT JOIN ban_appeals ba ON ba.user_id=b.user_id WHERE ?1 OR u.id IS NOT NULL ORDER BY b.created_at DESC")[..], gone))
+unban_member():
+	uid := pi("userId")
+	if !can("ban_user"): err("You don't have permission to unban users"); return
+	if !isint("userId"): return
+	no := undo_refusal(num(q("SELECT banned_by FROM bans WHERE user_id=?1", uid)), "a ban")
+	if no.len > 0: err(no[..]); return
+	run(q("DELETE FROM bans WHERE user_id=?1", uid))
+	run(q("DELETE FROM ban_appeals WHERE user_id=?1", uid))
+	name := shown(uid)
+	audit("user_unban", "user", uid, name[..], "")
+	err(str("Unbanned ", if name.len > 0 { name[..] } else { "user" })[..])
+	out("ban-list", ban_list(false)[..])
+ip_list(): out("ip-ban-list", rows(q(str("SELECT b.ip,b.reason,", stamp("b.created_at"), " AS created_at,COALESCE(u.display_name,u.username) AS banned_by_name FROM ip_bans b LEFT JOIN users u ON u.id=b.banned_by ORDER BY b.created_at DESC")[..]))[..]);
+ban_ip():
+	if !can("ban_ip"): err("You don't have permission to ban IPs"); return
+	e := ip_entry(ps("ip"))
+	if e.len == 0: err("Invalid IP address or CIDR range"); return
+	no := ip_refusal(e[..], false)
+	if no.len > 0: err(no[..]); return
+	if held_above(e[..]): err("That IP ban was placed by an admin or by someone of equal or higher rank"); return
+	why := why_said("reason", 200)
+	run(q("INSERT OR REPLACE INTO ip_bans(ip,banned_by,reason) VALUES(?1,?2,?3)", e[..], UID, why[..]))
+	body := str("{\"reason\":", qs(why[..])[..], "}")
+	for i SK.len: if SK[i].live && ip_in(SK[i].ip[..], e[..]) { to_sock(i, "banned", body[..]); kick(i) }
+	err(str("Banned IP ", e)[..])
+	audit("ip_ban", "ip", 0, e[..], body[..])
+unban_ip():
+	if !can("ban_ip"): err("You don't have permission to unban IPs"); return
+	raw_ip := trim(ps("ip"))
+	if raw_ip.len == 0: return
+	e0 := ip_entry(raw_ip)
+	e := if e0.len > 0 { e0[..] } else { raw_ip }
+	no := undo_refusal(num(q("SELECT banned_by FROM ip_bans WHERE ip=?1 OR ip=?2", e, raw_ip)), "an IP ban")
+	if no.len > 0: err(no[..]); return
+	if run(q("DELETE FROM ip_bans WHERE ip=?1 OR ip=?2", e, raw_ip)) > 0:
+		err(str("Unbanned IP ", e)[..])
+		audit("ip_unban", "ip", 0, e, "")
+	ip_list()
+timed_out(uid int, name const byte[:], mins int, why const byte[:], auto bool):
+	by := if auto { copy("null") } else { str("{\"id\":", UID, ",\"username\":", qs(SK[ME].disp[..])[..], "}") }
+	body := str("{\"userId\":", uid, ",\"username\":", qs(name)[..], ",\"minutes\":", mins, ",\"reason\":", qs(why)[..], ",\"by\":", by, ",\"auto\":", yes(auto), "}")
+	for i SK.len: if SK[i].live && !SK[i].dead && SK[i].uid != uid && (auto || SK[i].uid != UID) && may(SK[i].uid, "mute_user") { to_sock(i, "member-timed-out", body[..]) }
+	;
+mute_member():
+	uid := pi("userId")
+	if !can("mute_user"): err("You don't have permission to mute users"); return
+	if !isint("userId"): return
+	if uid == UID: err("You can't mute yourself"); return
+	if !SK[ME].admin && level(uid) >= level(UID): err("You can't mute a user with equal or higher rank"); return
+	name := shown(uid)
+	if name.len == 0: err("User not found"); return
+	want := if isint("duration") { pi("duration") } else { 0 }
+	mins := if want > 0 && want <= 43200 { want } else { 10 }
+	why := why_said("reason", 200)
+	run(q("INSERT INTO mutes(user_id,muted_by,reason,expires_at) VALUES(?1,?2,?3,datetime('now','+'||?4||' minutes'))", uid, UID, why[..], mins))
+	audit("user_mute", "user", uid, name[..], str("{\"durationMinutes\":", mins, ",\"reason\":", qs(why[..])[..], ",\"channelCode\":", or_null(SK[ME].cur[..])[..], "}")[..])
+	to_user(uid, "muted", str("{\"duration\":", mins, ",\"reason\":", qs(why[..])[..], "}")[..])
+	err(str("Gave ", name, " a ", mins, " min timeout")[..])
+	timed_out(uid, name[..], mins, why[..], false)
+unmute_member():
+	uid := pi("userId")
+	boss := SK[ME].admin
+	if !can("mute_user"): err("You don't have permission to unmute users"); return
+	if !isint("userId"): return
+	if !boss && uid == UID: err("You can't unmute yourself"); return
+	live_ := "FROM mutes WHERE user_id=?1 AND expires_at>datetime('now')"
+	for by nums(q(str("SELECT DISTINCT muted_by ", live_)[..], uid)):
+		no := undo_refusal(by, "a mute")
+		if no.len > 0: err(no[..]); return
+	name := shown(uid)
+	if name.len == 0: err("User not found"); return
+	was := has(q(str("SELECT 1 ", live_)[..], uid))
+	run(q("DELETE FROM mutes WHERE user_id=?1", uid))
+	if !was: out("toast", str("{\"message\":", qs(str(name, " is not muted")[..])[..], ",\"type\":\"info\"}")[..]); return
+	audit("user_unmute", "user", uid, name[..], "")
+	to_user(uid, "unmuted", "{}")
+	toast(str("Unmuted ", name)[..])
+unlink(uid int, boss int):
+	run(q("UPDATE messages SET user_id=NULL WHERE user_id=?1", uid))
+	for x list(q("SELECT 'UPDATE \"'||m.name||'\" SET \"'||f.\"from\"||'\"='||CASE WHEN t.\"notnull\"<>0 THEN '?2' ELSE 'CASE WHEN ?2<0 THEN 0 END' END||' WHERE \"'||f.\"from\"||'\"=?1' FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f JOIN pragma_table_info(m.name) t ON t.name=f.\"from\" WHERE m.type='table' AND f.\"table\"='users' AND f.on_delete='NO ACTION'")): run(q(x[..], uid, boss))
+	run(q("DELETE FROM users WHERE id=?1", uid))
+	;
+wipe_mine(uid int):
+	for id nums(q(str("SELECT m.id FROM messages m WHERE m.user_id=?1 AND NOT ", KEPT)[..], uid)) { erase(id) }
+	;
+remove_user(uid int, wipe bool, why const byte[:]):
+	throw_out(uid, "banned", "Your account has been deleted by an admin.")
+	for v list(q("SELECT code FROM channels")): voice_leave(uid, v[..])
+	name := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	disp := txt(q("SELECT display_name FROM users WHERE id=?1", uid))
+	if wipe: wipe_mine(uid)
+	unlink(uid, UID)
+	run(q("INSERT INTO deleted_users(username,display_name,reason,deleted_by) VALUES(?1,NULLIF(?2,''),?3,?4)", name[..], disp[..], why, UID))
+	;
+to_admins(ev const byte[:], body const byte[:]):
+	for i SK.len { if SK[i].live && !SK[i].dead && SK[i].admin { to_sock(i, ev, body) } }
+	;
+delete_member():
+	uid := pi("userId")
+	if !SK[ME].admin: err("Only admins can delete users"); return
+	if !isint("userId"): return
+	if uid == UID: err("You can't delete yourself"); return
+	name := shown(uid)
+	if name.len == 0: err("User not found"); return
+	user := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	why := why_said("reason", 500)
+	wipe := pb("scrubMessages")
+	run(q("BEGIN"))
+	remove_user(uid, wipe, why[..])
+	run(q("COMMIT"))
+	audit("user_delete", "user", uid, name[..], str("{\"userId\":", uid, ",\"username\":", qs(user[..])[..], ",\"reason\":", or_null(why[..])[..], ",\"scrubMessages\":", yes(wipe), "}")[..])
+	err(str("Deleted user \"", name, "\". Username is now available")[..])
+	to_admins("user-deleted", str("{\"userId\":", uid, ",\"username\":", qs(name[..])[..], "}")[..])
+	out("ban-list", rows(q(str("SELECT b.id,b.user_id,b.reason,", stamp("b.created_at"), " AS created_at,COALESCE(u.display_name,u.username) AS username FROM bans b JOIN users u ON u.id=b.user_id ORDER BY b.created_at DESC")[..]))[..])
+PLAIN_ONE := "u.is_admin=0 AND u.id<>?1 AND NOT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND r.auto_assign=0 AND r.level>0)"
+bulk_out():
+	ids := ints("userIds", 10000)
+	if ids.len == 0: ack("{\"ok\":true,\"removed\":0,\"total\":0}"); return
+	asked := num(q("SELECT count(DISTINCT value) FROM json_each(?1)", arr(ids)[..]))
+	said := why_said("reason", 200)
+	why := if said.len > 0 { said[..] } else { "Bulk cleanup" }
+	uids := nums(q(str("SELECT u.id FROM users u WHERE ", PLAIN_ONE, " AND u.id IN (SELECT value FROM json_each(?2))")[..], UID, arr(ids)[..]))
+	if uids.len == 0: ack(str("{\"ok\":true,\"removed\":0,\"total\":", asked, "}")[..]); return
+	ips ~= 0
+	if pb("banIp"): for uid uids { ips += ban_known(uid, 3, str("[Bulk cleanup] ", why)[..], true) }
+	accounts := list(q("SELECT json_object('id',id,'username',username) FROM users WHERE id IN (SELECT value FROM json_each(?1))", arr(uids)[..]))
+	for uid uids: throw_out(uid, "banned", "Your account was removed by an admin.")
+	wipe := pb("scrubMessages")
+	run(q("BEGIN"))
+	for uid uids: remove_user(uid, wipe, why)
+	run(q("COMMIT"))
+	parts byte[][>..] ~= []
+	cur ~= str("\"removed\":", uids.len, ",\"requested\":", asked, ",\"ipBanned\":", ips, ",\"scrubMessages\":", yes(wipe), ",\"reason\":", qs(why)[..], ",\"accounts\":[")
+	some ~= false
+	for a accounts:
+		if some && cur.len + a.len + 3 > ROW_ROOM: parts.push(copy(cur)); cur = copy("\"accounts\":["); some = false
+		if some: cur.push(',')
+		cur.append(a[..])
+		some = true
+	parts.push(copy(cur))
+	for p, i parts: audit("user_bulk_remove", "user", 0, "", str("{", p, "]", if parts.len > 1 { str(",\"part\":", i + 1, ",\"parts\":", parts.len) } else { copy("") }, "}")[..])
+	to_admins("users-bulk-removed", str("{\"removed\":", uids.len, ",\"ids\":", arr(uids)[..], "}")[..])
+	ack(str("{\"ok\":true,\"removed\":", uids.len, ",\"total\":", asked, ",\"ipBanned\":", ips, "}")[..])
+bulk_look():
+	f := nd("filter")
+	hours := if f >= 0 { min(node_int(RQ, json::member(RQ, f, "joinedWithinHours"), 0), 87600) } else { 0 }
+	quiet := f >= 0 && raw(json::member(RQ, f, "zeroMessages")) == "true"
+	fresh_ := f >= 0 && raw(json::member(RQ, f, "newOnly")) == "true"
+	if hours <= 0 && !quiet && !fresh_: ack_err("Pick at least one filter. Refusing to select every account."); return
+	pick := str(" FROM users u WHERE ", PLAIN_ONE, " AND (?2<=0 OR u.created_at>=datetime('now','-'||?2||' hours')) AND (?3=0 OR NOT EXISTS(SELECT 1 FROM messages m WHERE m.user_id=u.id)) AND (?4=0 OR u.created_at>=datetime('now','-7 days'))")
+	n := num(q(str("SELECT count(*)", pick)[..], UID, hours, quiet, fresh_))
+	people_ := rows(q(str("SELECT u.id,COALESCE(NULLIF(u.display_name,''),u.username) AS username,u.created_at AS createdAt,(SELECT count(*) FROM messages m WHERE m.user_id=u.id) AS msgCount", pick, " ORDER BY u.created_at DESC LIMIT 2000")[..], UID, hours, quiet, fresh_))
+	ack(str("{\"ok\":true,\"total\":", n, ",\"capped\":", yes(n > 2000), ",\"users\":", people_, "}")[..])
+bulk_users():
+	if !SK[ME].admin: ack_err("Only admins can bulk-remove users"); return
+	if json::kind(RQ, nd("userIds")) == json::K_ARR { bulk_out() } else { bulk_look() }
+	;
+leave_for_good():
+	if SK[ME].admin: ack_err("Admins must transfer admin to another user before deleting their account"); return
+	if ps("password").len == 0: ack_err("Password is required"); return
+	if !check_pw(ps("password"), txt(q("SELECT password_hash FROM users WHERE id=?1", UID))[..]): ack_err("Incorrect password"); return
+	uid := UID
+	wipe := pb("scrubMessages")
+	user := copy(SK[ME].name)
+	for v list(q("SELECT code FROM channels")): voice_leave(uid, v[..])
+	dms := nums(q("SELECT c.id FROM channels c JOIN channel_members m ON m.channel_id=c.id WHERE c.is_dm=1 AND m.user_id=?1", uid))
+	run(q("BEGIN"))
+	if wipe: wipe_mine(uid)
+	audit("user_self_delete", "user", uid, user[..], str("{\"userId\":", uid, ",\"username\":", qs(user[..])[..], ",\"scrubMessages\":", yes(wipe), "}")[..])
+	unlink(uid, num(q("SELECT id FROM users WHERE is_admin=1 ORDER BY id LIMIT 1")))
+	run(q("COMMIT"))
+	for id dms:
+		code := code_of(id)
+		if !wipe || has(q("SELECT 1 FROM messages WHERE channel_id=?1", id)): continue
+		run(q("DELETE FROM channels WHERE id=?1", id))
+		emit2(code[..], "channel-deleted", str("{\"code\":", qs(code[..])[..], "}")[..])
+		forget_room(code[..])
+	ack("{\"success\":true}")
+	kick_user(uid)
+seat_refusal(uid int) byte[>..]:
+	if !isint("userId"): return copy("Invalid request")
+	if !can("ban_user"): return copy("You don't have permission to manage sessions")
+	if uid == UID: return copy("Use Settings > Sessions for your own sessions")
+	if shown(uid).len == 0: return copy("User not found")
+	copy(if !SK[ME].admin && (admin(uid) || level(uid) >= level(UID)) { ACTS } else { "" })
+member_sessions(out_ bool):
+	uid := pi("userId")
+	no := seat_refusal(uid)
+	if no.len > 0: ack_err(no[..]); return
+	if !out_: ack(str("{\"sessions\":", session_list(uid, false), "}")[..]); return
+	n ~= 0
+	for i SK.len: if SK[i].live && !SK[i].dead && SK[i].uid == uid { n++ }
+	v := bump(uid)
+	throw_out(uid, "force-logout", "sessions_revoked")
+	audit("user_sessions_revoke", "user", uid, shown(uid)[..], str("{\"sessions\":", n, "}")[..])
+	ack(str("{\"ok\":true,\"closed\":", n, "}")[..])
+scrub_member():
+	uid := pi("userId")
+	if !isint("userId"): ack_err("Invalid request"); return
+	if !can("ban_user"): ack_err("You don't have permission to remove their messages"); return
+	name := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	if name.len == 0: ack_err("User not found"); return
+	if !has(q("SELECT 1 FROM bans WHERE user_id=?1", uid)): ack_err("Only a banned member's messages can be removed from here"); return
+	if !SK[ME].admin && (admin(uid) || level(uid) >= level(UID)): ack_err(ACTS); return
+	n, r := scrub(uid, 0)
+	audit("user_scrub", "user", uid, name[..], str("{\"deleted\":", n, ",\"channels\":", r, "}")[..])
+	ack(str("{\"ok\":true,\"deleted\":", n, "}")[..])
+moderates() bool: can("kick_user") || can("mute_user") || can("ban_user")
+outranks(uid int) bool: !admin(uid) && (SK[ME].admin || level(UID) > level(uid))
+points(uid int) int: num(q("SELECT COALESCE(SUM(severity),0) FROM mod_cases WHERE user_id=?1 AND revoked_at IS NULL AND created_at>datetime('now','-90 days')", uid))
+mod_history():
+	uid := pi("userId")
+	if !isint("userId") || uid == 0: nay("Member not found"); return
+	own_ := uid == UID
+	staff := moderates()
+	if !own_ && !staff && !can("view_audit_log"): nay("You don't have permission to see this"); return
+	cases := rows(q(str("SELECT id,type,reason,severity,duration_minutes AS durationMinutes,created_at AS createdAt,revoked_at IS NOT NULL AS \"revoked$b\"", if own_ { "" } else { ",actor_name AS actor,revoked_by AS revokedBy" }, " FROM mod_cases WHERE user_id=?1 AND (?2=0 OR type<>'note') ORDER BY created_at DESC,id DESC LIMIT 500")[..], uid, own_))
+	ack(str("{\"ok\":true,\"cases\":", cases, ",\"points\":", points(uid), ",\"pointsDays\":90,\"canAdd\":", yes(!own_ && staff), ",\"canRevoke\":", yes(!own_ && can("ban_user")), "}")[..])
+note_member(warn bool):
+	uid := pi("userId")
+	if !moderates(): nay(if warn { "You don't have permission to warn members" } else { "You don't have permission to add notes" }); return
+	name := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	if !isint("userId") || uid == UID || name.len == 0: nay("Member not found"); return
+	if !outranks(uid): nay(if warn { "You can't warn someone at or above your own rank" } else { "You can't add notes on someone at or above your own rank" }); return
+	why := why_said(if warn { "reason" } else { "text" }, 500)
+	if why.len == 0: nay(if warn { "A warning needs a reason" } else { "The note is empty" }); return
+	weight := if !warn { 0 } else if isint("severity") { clamp(pi("severity"), 0, 10) } else { 1 }
+	run(q("INSERT INTO mod_cases(user_id,actor_id,actor_name,type,reason,severity) VALUES(?1,?2,?3,?4,?5,?6)", uid, UID, jscut(SK[ME].disp[..], 64), if warn { "warn" } else { "note" }, why[..], weight))
+	id := last()
+	audit(if warn { "user_warn" } else { "user_note" }, "user", uid, name[..], (if warn { str("{\"reason\":", qs(why[..]), ",\"severity\":", weight, ",\"caseId\":", id, "}") } else { str("{\"note\":", qs(why[..]), ",\"caseId\":", id, "}") })[..])
+	if !warn: ack(str("{\"ok\":true,\"id\":", id, "}")[..]); return
+	to_user(uid, "mod-warning", row(q("SELECT id,reason,created_at AS createdAt FROM mod_cases WHERE id=?1", id))[..])
+	ack(str("{\"ok\":true,\"id\":", id, ",\"points\":", points(uid), "}")[..])
+revoke_case():
+	if !can("ban_user"): nay("You don't have permission to revoke records"); return
+	id := if isint("id") { pi("id") } else { 0 }
+	uid := num(q("SELECT user_id FROM mod_cases WHERE id=?1", id))
+	if uid == 0: nay("Record not found"); return
+	if uid == UID: nay("You can't revoke your own record"); return
+	if !outranks(uid): nay("You can't revoke records of someone at or above your own rank"); return
+	if !may_undo(num(q("SELECT actor_id FROM mod_cases WHERE id=?1", id))): nay("You can't revoke a record placed by someone of equal or higher rank"); return
+	run(q("UPDATE mod_cases SET revoked_at=CURRENT_TIMESTAMP,revoked_by=?2 WHERE id=?1 AND revoked_at IS NULL", id, jscut(SK[ME].disp[..], 64)))
+	audit("mod_case_revoke", "user", uid, "", str("{\"caseId\":", id, ",\"type\":", qs(txt(q("SELECT type FROM mod_cases WHERE id=?1", id))[..])[..], "}")[..])
+	ack("{\"ok\":true}")
+staff_event(ev const byte[:]) bool:
+	if ev == "kick-user": kick_member()
+	else if ev == "ban-user": ban_member()
+	else if ev == "unban-user": unban_member()
+	else if ev == "get-bans": out("ban-list", (if can("ban_user") { ban_list(true) } else { copy("[]") })[..])
+	else if ev == "ban-ip": ban_ip()
+	else if ev == "unban-ip": unban_ip()
+	else if ev == "get-ip-bans": if can("ban_ip") { ip_list() } else { out("ip-ban-list", "[]") }
+	else if ev == "mute-user": mute_member()
+	else if ev == "unmute-user": unmute_member()
+	else if ev == "delete-user": delete_member()
+	else if ev == "get-deleted-users": if SK[ME].admin { out("deleted-users-list", rows(q(str("SELECT d.id,d.username,d.display_name,d.reason,", stamp("d.deleted_at"), " AS deleted_at,COALESCE(u.display_name,u.username) AS deleted_by_name FROM deleted_users d LEFT JOIN users u ON u.id=d.deleted_by ORDER BY d.deleted_at DESC")[..]))[..]) }
+	else if ev == "bulk-remove-users": bulk_users()
+	else if ev == "self-delete-account": leave_for_good()
+	else if ev == "get-member-sessions": member_sessions(false)
+	else if ev == "revoke-member-sessions": member_sessions(true)
+	else if ev == "scrub-user-messages": scrub_member()
+	else if ev == "get-mod-history": mod_history()
+	else if ev == "warn-user": note_member(true)
+	else if ev == "add-mod-note": note_member(false)
+	else if ev == "revoke-mod-case": revoke_case()
+	else if ev == "get-pending-warnings": ack(str("{\"ok\":true,\"warnings\":", rows(q("SELECT id,reason,created_at AS createdAt FROM mod_cases WHERE user_id=?1 AND type='warn' AND seen_at IS NULL AND revoked_at IS NULL ORDER BY id", UID)), "}")[..])
+	else if ev == "ack-mod-warning": run(q("UPDATE mod_cases SET seen_at=CURRENT_TIMESTAMP WHERE id=?1 AND user_id=?2 AND seen_at IS NULL", pi("id"), UID))
+	else: return false
+	true
+```
