@@ -1,0 +1,188 @@
+into mob_host.he
+lang he
+
+```he
+namespace hosting
+use std
+use os
+use json
+use crypto.hash
+use crypto.rand
+use net.http
+use core
+use sec_vault
+use qr
+PORT := 3000
+PAGE := 52
+RELAY := ""
+LETTERS := "abcdefghijkmnpqrstuvwxyz23456789"
+HOME byte[>..] ~= []
+ON ~= false
+STAGE ~= 0
+VIEW ~= 0
+ENTER ~= false
+WHY byte[>..] ~= []
+NAME byte[>..] ~= []
+INVITE byte[>..] ~= []
+PUBLIC byte[>..] ~= []
+NEAR byte[>..][>..] ~= []
+AWAY ~= false
+MEMBERS ~= 0
+ONLINE ~= 0
+SINCE ~= 0.0
+NUDGE ~= 0.0
+DUE ~= 0.0
+SEEN byte[>..] ~= []
+CODE qr::Code ~= qr::Code{}
+CODED byte[>..] ~= []
+DETAIL byte[>..] ~= []
+JOIN byte[>..] ~= []
+TICKET byte[>..] ~= []
+PARTY byte[>..] ~= []
+ASK net::Http[>..] ~= []
+base() byte[>..]: str("http://127.0.0.1:", PORT)
+place(tail const byte[:]) byte[>..]: str(HOME, "/haven-host", tail)
+made() bool: file_exists(place("/haven.db")[..])
+spell() byte[>..]:
+	o byte[>..] ~= []
+	for b, i crypto::random_bytes(16):
+		if i > 0 && i % 4 == 0: o.push('-')
+		o.push(LETTERS[(b & 31) as int])
+	o
+tidy(raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c trim(raw): if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' { o.push(c) } else if c == ' ' || c == '-' || c == '.' { o.push('_') }
+	if o.len > 20: o.resize(20, 0)
+	o
+drawer(at const byte[:]) byte[>..]: str(HOME, "/keys/", sec_vault::to_hex(crypto::sha256(at)[0..8]))
+keep(at const byte[:], name const byte[:], pass const byte[:]):
+	make_dir(str(HOME, "/keys")[..])
+	write_file_atomic(drawer(at)[..], sec_vault::seal_token(str(name, "\n", pass)[..], at)[..]);
+has(at const byte[:]) bool: file_exists(drawer(at)[..])
+kept(at const byte[:]) byte[>..], byte[>..]:
+	b byte[>..] ~= []
+	if !read_file(drawer(at)[..], b): return copy(""), copy("")
+	t, old := sec_vault::open_token(b[..], at)
+	cut := find(t[..], "\n")
+	if cut < 0: return copy(""), copy("")
+	return copy(t[..cut]), copy(t[cut + 1..])
+wake(): write_file_atomic(str(HOME, "/host-svc")[..], "1"); ON = true; STAGE = 1; SINCE = clock(); NUDGE = SINCE + 3.0; DUE = 0.0
+launch():
+	if RELAY.len > 0: write_file_atomic(place("/relay.txt")[..], RELAY)
+	delete_file(place("/stop")[..])
+	delete_file(place("/problem")[..])
+	delete_file(place("/status.json")[..])
+	write_file_atomic(place("/on")[..], "1")
+	WHY.clear()
+	SEEN.clear()
+	wake()
+begin(home const byte[:]):
+	HOME = copy(home)
+	if file_exists(place("/on")[..]): wake()
+	;
+open(name const byte[:]) byte[>..]:
+	make_dir(place("")[..])
+	if !made():
+		n := tidy(name)
+		if n.len < 3: return copy("Type a name with at least 3 letters")
+		pass := spell()
+		keep(base()[..], n[..], pass[..])
+		o ~= copy("{\"name\":")
+		json::format_string(o, n[..])
+		o.append(",\"password\":")
+		json::format_string(o, pass[..])
+		o.append(",\"server\":")
+		json::format_string(o, str(n, "'s Haven")[..])
+		o.push('}')
+		if !write_file_atomic(place("/first.json")[..], o[..]): return copy("This phone is out of space")
+	launch()
+	ENTER = true
+	copy("")
+halt():
+	write_file_atomic(place("/stop")[..], "1")
+	delete_file(place("/on")[..])
+	delete_file(place("/status.json")[..])
+	write_file_atomic(str(HOME, "/host-svc")[..], "0")
+	ON = false
+	ENTER = false
+	STAGE = 0
+	VIEW = 0
+	SEEN.clear();
+link() byte[>..]:
+	if INVITE.len == 0: return copy("")
+	if AWAY && PUBLIC.len > 0: return str(PUBLIC, "/invite/", INVITE)
+	if NEAR.len > 0 { str("http://", NEAR[0], ":", PORT, "/invite/", INVITE) } else { copy("") }
+address() byte[>..]:
+	l := link()
+	cut := find(l[..], "/invite/")
+	if cut < 0 { copy("") } else { copy(l[..cut]) }
+code():
+	l := link()
+	if l == CODED: return
+	CODED = copy(l)
+	CODE = if l.len > 0 { qr::encode(l[..]) } else { qr::Code{} };
+step(now real) bool:
+	changed ~= false
+	if ASK.len > 0 && net::http_pump(ASK[0]) != net::HTTP_PENDING:
+		d json::Doc ~= json::Doc{}
+		r, e := json::parse(ASK[0].body[..], d)
+		if ASK[0].status == 200 && r >= 0: PARTY = core::gs(d, r, "name")
+		ASK.clear()
+		changed = true
+	if !ON || now < DUE: return changed
+	DUE = now + (if STAGE == 1 { 0.3 } else { 1.7 })
+	if STAGE == 1 && now > NUDGE: write_file_atomic(str(HOME, "/host-svc")[..], "1"); NUDGE = now + 3.0
+	b byte[>..] ~= []
+	if STAGE == 1 && read_file(place("/problem")[..], b) && now - SINCE > 7.0:
+		STAGE = -1
+		WHY = if b[..] == "port" { copy("Another app is using this phone's server slot. Close it, then try again.") } else { copy("Your server's files wouldn't open. Free up some space, then try again.") }
+		return true
+	if !read_file(place("/status.json")[..], b):
+		if STAGE == 1 && now - SINCE > 21.0:
+			STAGE = -1
+			WHY = copy("Your server didn't start. Try again.")
+			return true
+		return changed
+	if b == SEEN: return changed
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(b[..], d)
+	if r < 0: return changed
+	SEEN = copy(b)
+	NAME = core::gs(d, r, "name")
+	INVITE = core::gs(d, r, "invite")
+	PUBLIC = core::gs(d, r, "public")
+	AWAY = core::gb(d, r, "away")
+	MEMBERS = core::gi(d, r, "members")
+	ONLINE = core::gi(d, r, "online")
+	NEAR.clear()
+	n := json::member(d, r, "near")
+	for i json::count(d, n):
+		s, good := json::as_string(d, json::element(d, n, i))
+		if good: NEAR.push(copy(s))
+	STAGE = 2
+	code()
+	true
+invited(url const byte[:], at const byte[:]) bool:
+	cut := find(url, "/invite/")
+	if cut < 0 || at.len == 0 || !sec_vault::url_allowed(at): return false
+	t ~= url[cut + 8..]
+	for stop ["?", "/", "#"]:
+		k := find(t, stop)
+		if k >= 0: t = t[..k]
+	if t.len < 3 || t.len > 64: return false
+	JOIN = copy(at)
+	TICKET = copy(t)
+	PARTY.clear()
+	ASK.clear()
+	ASK.push(sec_vault::http_open("GET", str(at, "/api/health")[..], "", ""))
+	true
+leave():
+	JOIN.clear()
+	TICKET.clear()
+	PARTY.clear()
+	ASK.clear();
+share():
+	l := link()
+	if l.len > 0: write_file_atomic(str(HOME, "/share-text")[..], str("Join me on ", if NAME.len > 0 { NAME[..] } else { "Haven" }, "! Tap to join: ", l)[..])
+	;
+```

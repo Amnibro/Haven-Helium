@@ -40,6 +40,7 @@ use langs
 use gif
 use mob_images
 use mob_viewer
+use mob_host
 use mob_servers
 use json
 use math
@@ -80,6 +81,8 @@ CLIP_W f32 ~= 0.0
 CLIP_H f32 ~= 0.0
 CUR_SC f32 ~= 1.0
 IS_MOB ~= false
+HOSTTRY ~= false
+HOSTTALL ~= 0.0 as f32
 ARG_DIR byte[>..] ~= []
 ARG_FONTS byte[>..] ~= []
 ARG_SCALE byte[>..] ~= []
@@ -107,7 +110,7 @@ norm_url(raw const byte[:]) byte[>..]:
 	if t.len == 0: return str("")
 	if starts_with(t, "haven://"):
 		r := t[8..t.len]; q := find(r, "?"); h := if q < 0 { r } else { r[0..q] }
-		return if h.len == 0 { str("") } else { str("https://", r) }
+		return if h.len == 0 { str("") } else { str(if find(r, "plain=1") >= 0 { "http://" } else { "https://" }, r) }
 	if starts_with(t, "http://") || starts_with(t, "https://"): return str(t)
 	str("https://", t)
 origin(raw const byte[:]) byte[>..]:
@@ -592,6 +595,9 @@ poll_links(m Mob&):
 		else:
 			u := norm_url(raw)
 			if u.len > 0:
+				at := origin(u[..]); k := saved_index(at[..])
+				if find(u[..], "phone=1") >= 0 && k >= 0 && SERVERS[k].token.len > 0: hosting::leave(); switch_srv(m, k); m.mode = 2; m.shkind = 0; return
+				if find(u[..], "phone=1") >= 0 && hosting::invited(u[..], at[..]): login_reset(m, at[..]); m.shkind = 0; m.mode = 1; return
 				if m.mode == 2 && SERVERS.len > 0 && core::follow(SERVERS[m.at], u[..]): m.at_chat = true; m.dleft = false; m.stick = true
 				else:
 					o := origin(u[..])
@@ -1508,6 +1514,128 @@ login_submit(m Mob&):
 	if m.reg: core::auth(SERVERS[k], base[..], 1, u[..], p[..], trim(bstr(m.regtok[..], m.rtl)))
 	else: core::auth(SERVERS[k], base[..], 0, u[..], p[..], "")
 	m.mode = 2
+blank_out():
+	if SERVERS.len == 1 && SERVERS[0].base.len == 0 && SERVERS[0].token.len == 0: SERVERS.clear()
+	;
+host_open(m Mob&):
+	hosting::VIEW = 0; hosting::DETAIL.clear(); m.ssc = 0; setbuf(m.user, m.nl, ""); open_sheet(m, hosting::PAGE)
+host_enter(m Mob&, base const byte[:], name const byte[:], pass const byte[:], ticket const byte[:]):
+	blank_out(); k := ensure_srv(m, base); SERVERS[k].remember = true; m.err.clear(); m.busy = 1
+	core::auth(SERVERS[k], base, if ticket.len > 0 { 1 } else { 0 }, name, pass, ticket); m.mode = 2
+host_tick(m Mob&, now real) bool:
+	woke ~= hosting::step(now)
+	if hosting::STAGE == 2 && hosting::ENTER && m.busy == 0:
+		b := hosting::base(); k := saved_index(b[..]); woke = true
+		if k >= 0 && SERVERS[k].token.len > 0:
+			hosting::ENTER = false; switch_srv(m, k); m.mode = 2; open_sheet(m, hosting::PAGE)
+		else if !HOSTTRY:
+			name, pass := hosting::kept(b[..]); HOSTTRY = true
+			if name.len > 0: host_enter(m, b[..], name[..], pass[..], "")
+			else: hosting::ENTER = false; login_reset(m, b[..]); m.shkind = 0; m.mode = 1
+		else: hosting::ENTER = false
+	if !hosting::ENTER: HOSTTRY = false
+	if hosting::JOIN.len > 0 && m.mode == 2 && m.at < SERVERS.len && SERVERS[m.at].st == core::S_LIVE && SERVERS[m.at].base == hosting::JOIN: hosting::leave(); woke = true
+	woke
+center(c ui::Context, f ui::Font, s const byte[:], x f32, y f32, w f32, h f32, bg u32, fg u32): label_at(c, f, ui::rect(x, y, w, h), s, bg, fg, 1)
+draw_code(c ui::Context, x f32, y f32, side f32):
+	n := hosting::CODE.size; if n <= 0: return
+	ui::fill_rect(c, ui::rect(x, y, side, side), 14.0, ui::rgb(255, 255, 255))
+	u := floor(side / (n + 7) as f32); ox := x + (side - u * n as f32) * 0.5; oy := y + (side - u * n as f32) * 0.5
+	for r n:
+		k ~= 0
+		while k < n:
+			from := k
+			while k < n && hosting::CODE.dark[r * n + k] != 0: k++
+			if k > from: ui::fill_rect(c, ui::rect(ox + u * from as f32, oy + u * r as f32, u * (k - from) as f32, u), 0.0, ui::rgb(0, 0, 0))
+			k++
+host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); bg u32 := t.bg_primary; on u32 := mob_look::on_accent(t)
+	bar := mob_look::tap(max(52.0 as f32, FS*23.0+12.0)); cy := f.y+bar*0.5
+	ui::fill_rect(c, f, 0.0, mob_look::col_opaque(bg)); ui::fill_rect(c, ui::rect(f.x, f.y, f.w, bar), 0.0, mob_look::col_opaque(t.bg_secondary)); ui::fill_rect(c, ui::rect(f.x, f.y+bar, f.w, 1.0), 0.0, mob_look::col_opaque(t.border))
+	if ibtn_clear(c, ui::rect(f.x+4.0, cy-24.0, 48.0, 48.0), 2, 21.0, t.text_primary):
+		if hosting::VIEW > 0: hosting::VIEW = 0
+		else: hosting::DETAIL.clear(); m.shkind = 0
+		return
+	detail := hosting::DETAIL.len > 0 || hosting::VIEW == 1
+	label_at(c, m.f_hd, ui::rect(f.x+56.0, cy-11.0*FS, f.w-70.0, 23.0*FS), if detail { "Sign-in details" } else { "Your phone server" }, t.bg_secondary, t.text_primary)
+	area := ui::rect(f.x, f.y+bar+1.0, f.w, f.h-bar-1.0); drag_scroll(m, hosting::PAGE, area, m.ssc, max(0, (HOSTTALL-area.h) as int))
+	cw := min(f.w-40.0, 420.0); x := f.x+(f.w-cw)*0.5; top := area.y+24.0-m.ssc as f32; y ~= top; lh := 21.0*FS; half := (cw-12.0)*0.5
+	push_clip(c, area)
+	if detail:
+		at := if hosting::DETAIL.len > 0 { copy(hosting::DETAIL) } else { hosting::base() }; name, pass := hosting::kept(at[..])
+		y += draw_wrap(c, m.f_r, "Use these to open the same account on another device. Tap one to copy it.", x, y, cw, lh, bg, t.text_secondary)+16.0
+		shown := if hosting::DETAIL.len > 0 { copy(at) } else { hosting::address() }
+		for i 3:
+			v := if i == 0 { shown[..] } else if i == 1 { name[..] } else { pass[..] }; r := ui::rect(x, y, cw, 64.0*max(FS, 1.0))
+			ui::fill_rect(c, r, 12.0, mob_look::col_opaque(t.bg_card))
+			label_at(c, m.f_sm, ui::rect(x+16.0, y+9.0, cw-32.0, 17.0*FS), if i == 0 { "Server" } else if i == 1 { "Name" } else { "Password" }, t.bg_card, t.text_muted)
+			label_at(c, m.f_hd, ui::rect(x+16.0, y+12.0+17.0*FS, cw-32.0, 23.0*FS), if v.len > 0 { v } else { "Not ready yet" }, t.bg_card, t.text_primary)
+			if v.len > 0 && tapped(r): gfx::set_clipboard(v); toast(m, "Copied")
+			y += r.h+10.0
+		y += draw_wrap(c, m.f_sm, "Keep the password private. If you changed it in Settings, use your new one.", x, y+4.0, cw, 17.0*FS, bg, t.text_muted)+24.0
+	else if hosting::VIEW == 2:
+		y += draw_wrap(c, m.f_hd, "Turn off your server?", x, y, cw, 25.0*FS, bg, t.text_primary)+8.0
+		y += draw_wrap(c, m.f_r, "Friends can't chat until you turn it back on. Nothing gets deleted.", x, y, cw, lh, bg, t.text_secondary)+20.0
+		if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Turn off", t.danger, 0xFFFFFFFF as u32, 12.0, true): hosting::halt(); toast(m, "Your server is off")
+		y += 64.0
+		if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Keep it on", t.bg_tertiary, t.text_primary, 12.0, false): hosting::VIEW = 0
+		y += 64.0
+	else if hosting::STAGE == 2:
+		center(c, m.f_lg, hosting::NAME[..], x, y, cw, 31.0*FS, bg, t.text_primary); y += 34.0*FS
+		center(c, m.f_r, str("On · ", hosting::MEMBERS, if hosting::MEMBERS == 1 { " member · " } else { " members · " }, hosting::ONLINE, " online")[..], x, y, cw, lh, bg, t.success); y += lh+14.0
+		if hosting::CODE.size > 0:
+			side := min(cw, 280.0); draw_code(c, x+(cw-side)*0.5, y, side); y += side+14.0
+			center(c, m.f_r, "Friends scan this to join", x, y, cw, lh, bg, t.text_primary); y += lh+2.0
+			center(c, m.f_sm, if hosting::AWAY { "Works from anywhere" } else { "Works on the same Wi-Fi" }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
+			if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Send an invite", t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, "Invite copied") }
+			y += 64.0
+		else: y += draw_wrap(c, m.f_r, "Connect this phone to Wi-Fi to invite friends.", x, y, cw, lh, bg, t.text_secondary)+20.0
+		if hbtn(c, m, ui::rect(x, y, half, 48.0), "Open chat", t.bg_tertiary, t.text_primary, 12.0, false):
+			k := saved_index(hosting::base()[..])
+			if k >= 0 && SERVERS[k].token.len > 0: switch_srv(m, k); m.shkind = 0; m.mode = 2
+			else: m.shkind = 0; hosting::ENTER = true
+		if hbtn(c, m, ui::rect(x+half+12.0, y, half, 48.0), "My sign-in", t.bg_tertiary, t.text_primary, 12.0, false): hosting::VIEW = 1; m.ssc = 0
+		y += 58.0
+		if obtn(c, m, ui::rect(x, y, cw, 48.0), "Turn off", t.danger, t.border, 12.0): hosting::VIEW = 2; m.ssc = 0
+		y += 64.0
+		y += draw_wrap(c, m.f_sm, "Keep this phone charged and online. Chats are stored on this phone.", x, y, cw, 17.0*FS, bg, t.text_muted)+24.0
+	else if hosting::STAGE == 1:
+		y += area.h*0.27; mob_icons::draw_hex_logo(c, x+cw*0.5, y, 40.0, t.accent); y += 70.0
+		center(c, m.f_hd, "Starting your server…", x, y, cw, 25.0*FS, bg, t.text_primary); y += 40.0*FS
+	else:
+		mob_icons::draw_hex_logo(c, x+cw*0.5, y+40.0, 40.0, t.accent); y += 104.0
+		center(c, m.f_lg, if hosting::made() { "Your server is off" } else { "Host on this phone" }, x, y, cw, 31.0*FS, bg, t.text_primary); y += 40.0*FS
+		y += draw_wrap(c, m.f_r, if hosting::made() { "Turn it on and your friends can chat again." } else { "Your phone becomes a private server. Friends join by scanning a code." }, x, y, cw, lh, bg, t.text_secondary)+20.0
+		ev ~= 0
+		if !hosting::made():
+			ui::layout_space_begin(c, ui::STATIC as int, f.h, 8)
+			ev = field_box(c, m, wx, wy, x, y, cw, 52.0, m.user[..], m.nl, "Your name", 0, true, 12.0); y += 64.0
+		if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(x, y, cw, 58.0), if hosting::made() { "Turn on" } else { "Start my server" }, t.accent, on, 12.0, true):
+			typed := trim(bstr(m.user[..], m.nl)); hosting::WHY = hosting::open(if typed.len > 0 { typed } else { "Host" })
+		y += 70.0
+		if hosting::WHY.len > 0: y += draw_wrap(c, m.f_r, hosting::WHY[..], x, y, cw, lh, bg, t.danger)+12.0
+		y += draw_wrap(c, m.f_sm, "It runs only while you want it to. Keep this phone charged and online.", x, y, cw, 17.0*FS, bg, t.text_muted)+24.0
+	pop_clip(c, f); HOSTTALL = y-top+24.0
+join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	t := mob_look::theme(); bg u32 := t.bg_primary
+	if !ui::begin(c, "Join", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
+	mob_fx::draw(c, x, y, w, h, m.t_anim)
+	fw := min(w-48.0, 400.0); fx := x+(w-fw)*0.5; yy ~= y+max(48.0, h*0.12)
+	mob_icons::draw_hex_logo(c, x+w*0.5, yy+36.0, 36.0, t.accent); yy += 92.0
+	center(c, m.f_r, "You're invited to", fx, yy, fw, 21.0*FS, bg, t.text_secondary); yy += 25.0*FS
+	center(c, m.f_lg, if hosting::PARTY.len > 0 { hosting::PARTY[..] } else { "a private Haven" }, fx, yy, fw, 31.0*FS, bg, t.text_primary); yy += 47.0*FS
+	ui::layout_space_begin(c, ui::STATIC as int, h, 8)
+	ev := field_box(c, m, x, y, fx, yy, fw, 52.0, m.user[..], m.nl, "Your name", 0, true, 12.0); yy += 64.0
+	if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(fx, yy, fw, 58.0), if m.busy > 0 { "Joining…" } else { "Join" }, t.accent, mob_look::on_accent(t), 12.0, true):
+		n := hosting::tidy(bstr(m.user[..], m.nl)); b := copy(hosting::JOIN); pass := hosting::spell()
+		if n.len < 3: m.err = str("Type a name with at least 3 letters")
+		else if m.busy == 0: setbuf(m.user, m.nl, n[..]); hosting::keep(b[..], n[..], pass[..]); host_enter(m, b[..], n[..], pass[..], hosting::TICKET[..])
+	yy += 70.0
+	if m.err.len > 0: yy += draw_wrap(c, m.f_r, m.err[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
+	yy += draw_wrap(c, m.f_sm, "By joining you confirm you're old enough to use Haven and agree to its terms.", fx, yy, fw, 17.0*FS, bg, t.text_muted)+16.0
+	if obtn(c, m, ui::rect(fx, yy, fw, 46.0), "I already have an account", t.text_secondary, t.border, 12.0): b := copy(hosting::JOIN); hosting::leave(); login_reset(m, b[..])
+	ui::layout_space_end(c)
+	ui::end(c)
 draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme()
 	if !ui::begin(c, "Connect", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
@@ -1548,7 +1676,8 @@ draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if m.err.len > 0: ui::draw_text(c, ui::rect(ix, iy, iw, 20.0), m.err[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.danger))
 	yy += card_h + 16.0; half := (cw - 12.0) * 0.5
 	if hbtn(c, m, ui::rect(fx, yy, half, 44.0), "Community", 0xFF4f87db as u32, 0xFFFFFFFF as u32, 10.0, true): setbuf(m.url, m.ul, "https://haven.amni-scient.com"); m.mode = 1; m.err.clear()
-	if hbtn(c, m, ui::rect(fx + half + 12.0, yy, half, 44.0), "Local Server", t.bg_tertiary, t.text_primary, 10.0, false): setbuf(m.url, m.ul, "http://127.0.0.1:3010"); m.mode = 1; m.err.clear()
+	if ANDROID: if hbtn(c, m, ui::rect(fx + half + 12.0, yy, half, 44.0), if hosting::made() { "My Server" } else { "Host a Server" }, t.success, 0xFFFFFFFF as u32, 10.0, true) { host_open(m) }
+	else if hbtn(c, m, ui::rect(fx + half + 12.0, yy, half, 44.0), "Local Server", t.bg_tertiary, t.text_primary, 10.0, false): setbuf(m.url, m.ul, "http://127.0.0.1:3010"); m.mode = 1; m.err.clear()
 	ui::layout_space_end(c)
 	if m.sh_p > 0.01:
 		if SERVERS.len == 0: SERVERS.push(core::Srv{kdir: dir()})
@@ -1557,6 +1686,7 @@ draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		ui::layout_space_end(c)
 	ui::end(c)
 draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	if hosting::JOIN.len > 0: join_page(c, m, x, y, w, h); return
 	t := mob_look::theme()
 	if !ui::begin(c, "Login", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
 	mob_fx::draw(c, x, y, w, h, m.t_anim)
@@ -2969,7 +3099,7 @@ server_options(c ui::Context, m Mob&, frame ui::Rect, notify bool):
 	i := m.srv_act
 	if i < 0 || i >= SERVERS.len: m.shkind = 0; return
 	t := mob_look::theme(); bg u32 := t.bg_tertiary
-	n := if notify || i == m.at { 3 } else { 4 }
+	plain := if notify || i == m.at { 3 } else { 4 }; more := if notify { 0 } else if SERVERS[i].base == hosting::base() { 1 } else if hosting::has(SERVERS[i].base[..]) { 2 } else { 0 }; n := plain+(if more > 0 { 1 } else { 0 })
 	labels := ["Move Up","Move Down","Notifications","Remove from this device"]
 	choices := ["All messages","Mute except @mentions","Mute server (DMs still come through)"]
 	modes := ["off","mentions","all"]
@@ -2994,11 +3124,14 @@ server_options(c ui::Context, m Mob&, frame ui::Rect, notify bool):
 			txt := choices[j]
 			if ui::text_width(m.f_hd,txt) <= w-92.0: label_at(c,m.f_hd,ui::rect(x+72.0,r.y+14.0,w-83.0,22.0),txt,bg,t.text_primary)
 			else: draw_wrap(c,m.f_hd,txt,x+72.0,r.y+3.0,w-83.0,21.0,bg,t.text_primary)
-		else: label_at(c,m.f_menu,ui::rect(x+15.0,r.y+17.0,w-30.0,31.0),labels[j],bg,t.text_primary)
+		else: label_at(c,m.f_menu,ui::rect(x+15.0,r.y+17.0,w-30.0,31.0),if j < plain { labels[j] } else if more == 1 { "Phone server" } else { "Sign-in details" },bg,t.text_primary)
 		if tapped(r): pick = j
 	pop_clip(c,frame)
 	if pick < 0: return
 	m.shkind = 0
+	if pick == plain && !notify:
+		host_open(m); if more == 2: hosting::DETAIL = copy(SERVERS[i].base)
+		return
 	if notify: core::server_mute(SERVERS[i],modes[pick],true)
 	else if pick <= 1: move_server(m,i,if pick == 0 { i-1 } else { i+1 })
 	else if pick == 2: open_sheet(m,49)
@@ -4725,6 +4858,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); ep := ease_out(m.sh_p); on_acc u32 := mob_look::on_accent(t)
 	frame := ui::rect(x,y,w,h)
 	if kind == 24: link_dialog(c,m,frame); return
+	if kind == hosting::PAGE: host_page(c,m,frame,wx,wy); return
 	if kind == 15: access_page(c,m,frame); return
 	if kind == 17: focus_servers(c,m,frame); return
 	if kind == 49 || kind == 22: server_options(c,m,frame,kind == 49); return
@@ -5287,6 +5421,7 @@ main():
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
 	ANDROID = gfx::platform()[..] == "Android"
 	if ANDROID || gfx::platform()[..] == "iOS": core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/9.5.0\r\n")
+	if ANDROID: hosting::begin(dir()[..])
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
 	access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
@@ -5381,6 +5516,7 @@ main():
 			tok := core::gs(d, r, "token")
 			if st == 200 && tok.len > 0 && m.at < SERVERS.len: SERVERS[m.at].token = tok; SERVERS[m.at].st = core::S_OFF; save_srv(m); m.mode = 2; m.need_2fa = false
 			else: m.err = core::first(core::gs(d, r, "error"), str("Request failed"), str(""))
+		if ANDROID && host_tick(m, now): awake = now+0.35
 		if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m)
 		pump_health(m); arrived := pump_pics(m); pump_os_emoji(m)
 		if IS_MOB:

@@ -13,6 +13,7 @@ OUT="$D/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$B/src" "$B/wrap" "$OUT"
 (cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib")
 (cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
+(cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$B/src/host.c")
 cp -f "$C/mob95.c" "$B/src/haven.c"
 cp -f "$HRT" "$B/src/hrt.h"
 cat > "$B/wrap/CMakeLists.txt" <<EOW
@@ -42,10 +43,18 @@ target_compile_options(main PRIVATE -w -O2 -fwrapv -Dmain=SDL_main -DHR_ALIAS=1)
 target_link_options(main PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(main PRIVATE SDL3::SDL3-static "-Wl,--start-group" "$DEPS/libharfbuzz.a" "$DEPS/libfreetype.a" "-Wl,-u,png_image_begin_read_from_memory" "$DEPS/libpng16.a" "-Wl,--end-group" "-Wl,--whole-archive" "$DEPS/libopus.a" "$DEPS/libspeexdsp.a" "$B/vp8/libvpx.a" "-Wl,--no-whole-archive" z android log m dl "-Wl,--no-as-needed" camera2ndk mediandk OpenSLES)
 set_target_properties(main PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$OUT")
+add_library(hostdb STATIC "$C/src/sqlite/sqlite3.c")
+target_compile_options(hostdb PRIVATE -w -O2 $(cat "$D/sqlite.flags"))
+add_executable(havenhost "$B/src/host.c")
+target_include_directories(havenhost PRIVATE "$B/src")
+target_compile_options(havenhost PRIVATE -w -O2 -fwrapv -fPIE)
+target_link_options(havenhost PRIVATE -pie -Wl,-z,max-page-size=16384)
+target_link_libraries(havenhost PRIVATE hostdb z log m dl)
+set_target_properties(havenhost PROPERTIES PREFIX "lib" SUFFIX ".so" RUNTIME_OUTPUT_DIRECTORY "$OUT")
 EOW
 cmake -S "$B/wrap" -B "$B/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static > "$B/cmake.log" 2>&1
-cmake --build "$B/cmake" --target main -j"$(nproc)" >> "$B/cmake.log" 2>&1
-"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$OUT/libmain.so"
+cmake --build "$B/cmake" --target main havenhost -j"${JOBS:-$(nproc)}" >> "$B/cmake.log" 2>&1
+"$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$OUT/libmain.so" "$OUT/libhavenhost.so"
 ! "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -Du "$OUT/libmain.so" | grep -qE 'opus_|speex_|vpx_'
 rm -rf "$D/app/src/main/assets/res/dist" "$D/app/src/main/assets/fonts/NotoColorEmoji.ttf"
 mkdir -p "$D/app/src/main/assets/fonts" "$D/app/src/main/assets/certs"

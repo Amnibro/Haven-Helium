@@ -13,7 +13,7 @@ android {
     }
     sourceSets { getByName("main") { java.srcDir(sdlJava) } }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 val bridgeDir = layout.buildDirectory.dir("helium")
