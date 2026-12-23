@@ -40,6 +40,10 @@ JOIN byte[>..] ~= []
 TICKET byte[>..] ~= []
 PARTY byte[>..] ~= []
 ASK net::Http[>..] ~= []
+PROOF byte[>..] ~= []
+PROVED ~= false
+TRY ~= 0
+LOST ~= 0.0
 base() byte[>..]: str("http://127.0.0.1:", PORT)
 place(tail const byte[:]) byte[>..]: str(HOME, "/haven-host", tail)
 made() bool: file_exists(place("/haven.db")[..])
@@ -126,7 +130,10 @@ step(now real) bool:
 	if ASK.len > 0 && net::http_pump(ASK[0]) != net::HTTP_PENDING:
 		d json::Doc ~= json::Doc{}
 		r, e := json::parse(ASK[0].body[..], d)
-		if ASK[0].status == 200 && r >= 0: PARTY = core::gs(d, r, "name")
+		if PROOF.len > 0:
+			PROVED = ASK[0].status == 200 && r >= 0 && core::gs(d, r, "proof") == PROOF
+			PROOF.clear()
+		else if ASK[0].status == 200 && r >= 0: PARTY = core::gs(d, r, "name")
 		ASK.clear()
 		changed = true
 	if !ON || now < DUE: return changed
@@ -173,10 +180,42 @@ invited(url const byte[:], at const byte[:]) bool:
 	JOIN = copy(at)
 	TICKET = copy(t)
 	PARTY.clear()
+	PROOF.clear()
+	PROVED = false
+	TRY = 0
 	ASK.clear()
 	ASK.push(sec_vault::http_open("GET", str(at, "/api/health")[..], "", ""))
 	true
+challenge(token const byte[:]) bool:
+	cut := rfind(token, ".")
+	from := find(JOIN[..], "://")
+	if cut <= 0 || from < 0: return false
+	nonce := sec_vault::to_hex(crypto::random_bytes(16)[..])
+	PROOF = sec_vault::to_hex(crypto::hmac(crypto::SHA256, token[cut + 1..], str(nonce, "|", JOIN[from + 3..])[..])[..])
+	ASK.push(sec_vault::http_open("POST", str(JOIN, "/api/prove")[..], "Content-Type: application/json\r\n", str("{\"who\":\"", token[..cut], "\",\"nonce\":\"", nonce, "\"}")[..]))
+	true
+moved(old const byte[:], next const byte[:]):
+	name, pass := kept(old)
+	if name.len > 0: keep(next, name[..], pass[..])
+	delete_file(drawer(old)[..])
+	a := flat(old)
+	b := flat(next)
+	ls byte[>..] ~= []
+	if !list_dir(HOME[..], ls): return
+	for f split(ls[..], '\n'):
+		for head ["e2e-", "prefs-"]:
+			from := str(head, a)
+			if starts_with(f, from[..]) && f.len > from.len && (f[from.len] == '-' || f[from.len..] == ".json"):
+				d byte[>..] ~= []
+				if read_file(str(HOME, "/", f)[..], d) && write_file_atomic(str(HOME, "/", head, b, f[from.len..])[..], d[..]): delete_file(str(HOME, "/", f)[..])
+	;
+flat(at const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c at: if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' { o.push(c) }
+	o
 leave():
+	PROOF.clear()
+	PROVED = false
 	JOIN.clear()
 	TICKET.clear()
 	PARTY.clear()

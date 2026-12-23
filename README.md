@@ -36,6 +36,7 @@ Android phones can run a private Haven server from the app. Tap **Host a Server*
 
 - `libhavenhost.so` is a separate Helium program with SQLite built in. It adds about 1.8 MB to the APK and uses no JavaScript engine.
 - `HostService` keeps the server running with the app closed. It restarts the server after a crash or an app update. After a reboot the server returns once the phone is unlocked.
+- If the host phone gets a new Wi-Fi address, friends scan its code again. The app checks that it is the same server and moves their chat, sign-in and keys to the new address.
 - Chats, files and keys live in the app's private `haven-host` folder. Uninstalling the app deletes them.
 - **My sign-in** shows the address, name and password for opening the same account on another device.
 - Phones on the same Wi-Fi or private network connect directly over HTTP on port 3000.

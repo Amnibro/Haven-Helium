@@ -1526,8 +1526,21 @@ host_open(m Mob&):
 host_enter(m Mob&, base const byte[:], name const byte[:], pass const byte[:], ticket const byte[:]):
 	blank_out(); k := ensure_srv(m, base); SERVERS[k].remember = true; m.err.clear(); m.busy = 1
 	core::auth(SERVERS[k], base, if ticket.len > 0 { 1 } else { 0 }, name, pass, ticket); m.mode = 2
+rehome(m Mob&, k int):
+	old := copy(SERVERS[k].base); next := copy(hosting::JOIN); token := copy(SERVERS[k].token); vols := copy(SERVERS[k].vols); alias := copy(hosting::PARTY)
+	if m.at == k: hangup(m, SERVERS[k])
+	if (SERVERS[k].st == core::S_LINK || SERVERS[k].st == core::S_LIVE) && SERVERS[k].ss.len > 0: net::sio_close(SERVERS[k].ss[0])
+	m.at = -1; hosting::moved(old[..], next[..]); hosting::leave()
+	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
 host_tick(m Mob&, now real) bool:
 	woke ~= hosting::step(now)
+	if hosting::PROVED && hosting::TRY > 0 && hosting::TRY <= SERVERS.len: rehome(m, hosting::TRY - 1); return true
+	while hosting::JOIN.len > 0 && hosting::PARTY.len > 0 && hosting::ASK.len == 0 && m.mode == 1 && m.busy == 0 && hosting::TRY < SERVERS.len:
+		k := hosting::TRY; hosting::TRY++
+		if SERVERS[k].token.len > 0 && SERVERS[k].alias == hosting::PARTY && SERVERS[k].base != hosting::JOIN && SERVERS[k].base != hosting::base() && (starts_with(SERVERS[k].base[..], "http:") || hosting::has(SERVERS[k].base[..])): hosting::challenge(SERVERS[k].token[..])
+	away := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].st != core::S_LIVE && hosting::has(SERVERS[m.at].base[..]) && SERVERS[m.at].base != hosting::base()
+	if away && hosting::LOST > 0.0 && hosting::LOST <= now && hosting::LOST > now - 0.7: woke = true
+	hosting::LOST = if !away { 0.0 } else if hosting::LOST == 0.0 { now + 7.0 } else { hosting::LOST }
 	if hosting::STAGE == 2 && hosting::ENTER && m.busy == 0:
 		b := hosting::base(); k := saved_index(b[..]); woke = true
 		if k >= 0 && SERVERS[k].token.len > 0:
@@ -2217,6 +2230,11 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 	if s.msgs.len == 0:
 		ROWS.rev = -1; m.mvel = 0.0
+		if hosting::LOST > 0.0 && clock() >= hosting::LOST:
+			cw := min(w - 48.0, 340.0); cx := x + (w - cw) * 0.5; top := y + h * 0.35
+			used := draw_wrap(c, m.f_lg, str("Can't reach ", if s.alias.len > 0 { s.alias[..] } else { "this Haven" })[..], cx, top, cw, 31.0*FS, t.bg_primary, t.text_primary)
+			draw_wrap(c, m.f_r, if starts_with(s.base[..], "http:") { "Connect to the same Wi-Fi as your friend. Still stuck? Scan their code again." } else { "Ask your friend to open Haven on their phone." }, cx, top + used + 12.0, cw, 22.0*FS, t.bg_primary, t.text_muted)
+			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 		msg := if s.st != core::S_LIVE { "Connecting…" } else if s.cur.len == 0 && s.list_due > 0.0 { "Loading…" } else { "No messages yet. Say hi!" }; tw0 := ui::text_width(m.f_r, msg)
 		ui::draw_text(c, ui::rect(x + (w - tw0) * 0.5, y + h * 0.45, tw0 + 16.0, 22.0), msg, m.f_r, bg, mob_look::col_opaque(t.text_muted))
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
@@ -5436,7 +5454,7 @@ main():
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
 	ANDROID = gfx::platform()[..] == "Android"
 	if ANDROID || gfx::platform()[..] == "iOS": core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/9.5.0\r\n")
-	if ANDROID: hosting::begin(dir()[..])
+	if IS_MOB: hosting::begin(dir()[..])
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
 	access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
@@ -5531,7 +5549,7 @@ main():
 			tok := core::gs(d, r, "token")
 			if st == 200 && tok.len > 0 && m.at < SERVERS.len: SERVERS[m.at].token = tok; SERVERS[m.at].st = core::S_OFF; save_srv(m); m.mode = 2; m.need_2fa = false
 			else: m.err = core::first(core::gs(d, r, "error"), str("Request failed"), str(""))
-		if ANDROID && host_tick(m, now): awake = now+0.35
+		if IS_MOB && host_tick(m, now): awake = now+0.35
 		if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m)
 		pump_health(m); arrived := pump_pics(m); pump_os_emoji(m)
 		if IS_MOB:

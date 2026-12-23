@@ -1,6 +1,7 @@
 use std
 use os
 use json
+use crypto.hash
 use net.http
 use net.httpd
 use host_base
@@ -181,6 +182,24 @@ office(r net::HttpdReq&, p const byte[:]) bool:
 	false
 reach() byte[>..]: str("{\"active\":", yes(WAN.len > 0), ",\"url\":", or_null(WAN[..])[..], ",\"provider\":\"haven\",\"starting\":false,\"available\":{\"localtunnel\":false,\"cloudflared\":false}}")
 var WAN byte[>..]
+NEAR byte[>..] ~= []
+PUBLIC byte[>..] ~= []
+prove(r net::HttpdReq&) bool:
+	host := net::httpd_header(r, "Host")
+	cut := rfind(host, ":")
+	name := if cut > 0 { host[..cut] } else { host }
+	plain ~= name.len > 0
+	for c name: if !wordc(c) && c != '.' && c != '-' { plain = false }
+	if !plain || find(NEAR[..], str("\"", name, "\"")[..]) < 0 && PUBLIC != str("https://", host): return !no(404, "Not found")
+	who := ps("who")
+	nonce := ps("nonce")
+	if who.len < 7 || who.len > 2000 || nonce.len != 32 || find(who, ".") != rfind(who, ".") || find(who, ".") < 0: return !no(400, "Bad request")
+	m := crypto::hmac(crypto::SHA256, KEY[..], who)
+	p := crypto::hmac(crypto::SHA256, b64u(m[..])[..], str(nonce, "|", host)[..])
+	o byte[>..] ~= []
+	hex_encode(o, p[..])
+	say(200, str("{\"proof\":\"", o, "\"}")[..])
+	true
 api(r net::HttpdReq&, p const byte[:]) bool:
 	get := r.method == "GET" || r.method == "HEAD"
 	if get:
@@ -189,6 +208,7 @@ api(r net::HttpdReq&, p const byte[:]) bool:
 		if p == "public-config": public_config(); return true
 		if p == "donors": say(200, DONORS); return true
 		if p == "themes" || p == "plugins": say(200, "[]"); return true
+	if p == "prove" && !get: return prove(r)
 	if starts_with(p, "auth/"): auth_route(r, p[5..]); return true
 	if file_route(r, p): return true
 	if starts_with(p, "tunnel/") || starts_with(p, "admin/"):
