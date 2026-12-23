@@ -1,21 +1,111 @@
 namespace lang
+NAMES const byte[:][] := ["System Default", "English", "Español", "Français", "Deutsch", "Português", "Italiano", "Русский", "日本語", "한국어", "简体中文", "繁體中文", "العربية", "Türkçe", "Nederlands", "Svenska", "Dansk", "Norsk", "Suomi", "Polski", "Čeština", "Українська", "עברית", "हिन्दी", "বাংলা", "Tiếng Việt", "ภาษาไทย", "Bahasa Indonesia", "Bahasa Melayu", "Afrikaans", "Amharic", "Armenian", "Azerbaijani", "Basque", "Belarusian", "Bulgarian", "Burmese", "Catalan", "Croatian", "Estonian", "Filipino", "Galician", "Georgian", "Greek", "Gujarati", "Hungarian", "Icelandic", "Kannada", "Kazakh", "Khmer", "Lao", "Latvian", "Lithuanian", "Macedonian", "Malayalam", "Marathi", "Mongolian", "Nepali", "Persian", "Punjabi", "Romanian", "Serbian", "Sinhala", "Slovak", "Slovenian", "Swahili", "Tamil", "Telugu", "Urdu", "Zulu", "Albanian", "Bosnian", "Cebuano", "Chichewa", "Corsican", "Esperanto", "Frisian", "Haitian Creole", "Hausa", "Hawaiian", "Hmong", "Igbo", "Indonesian", "Irish", "Javanese", "Kinyarwanda", "Kurdish", "Kyrgyz", "Latin", "Luxembourgish", "Malagasy", "Maltese", "Maori", "Norwegian", "Odia", "Pashto", "Samoan", "Scots Gaelic", "Sesotho", "Shona", "Sindhi", "Somali", "Sundanese", "Tajik", "Tatar", "Turkmen", "Uyghur", "Uzbek", "Welsh", "Xhosa", "Yiddish", "Yoruba", "Tagalog"]
+TAGS const byte[:][] := ["", "en", "es", "fr", "de", "pt", "it", "ru", "ja", "ko", "zh-CN", "zh-TW", "ar", "tr", "nl", "sv", "da", "nb", "fi", "pl", "cs", "uk", "iw", "hi", "bn", "vi", "th", "in", "ms", "af", "am", "hy", "az", "eu", "be", "bg", "my", "ca", "hr", "et", "fil", "gl", "ka", "el", "gu", "hu", "is", "kn", "kk", "km", "lo", "lv", "lt", "mk", "ml", "mr", "mn", "ne", "fa", "pa", "ro", "sr", "si", "sk", "sl", "sw", "ta", "te", "ur", "zu", "sq", "bs", "ceb", "ny", "co", "eo", "fy", "ht", "ha", "haw", "hmn", "ig", "id", "ga", "jv", "rw", "ku", "ky", "la", "lb", "mg", "mt", "mi", "no", "or", "ps", "sm", "gd", "st", "sn", "sd", "so", "su", "tg", "tt", "tk", "ug", "uz", "cy", "xh", "yi", "yo", "tl"]
 K byte[>..][>..] ~= []
 V byte[>..][>..] ~= []
+HOLES int[>..] ~= []
+HOME byte[>..] ~= []
+CODE byte[>..] ~= []
+SYSTEM byte[>..] ~= []
+REV int ~= 0
 cmp(a const byte[:], b const byte[:]) int:
 	n := min(a.len, b.len); r ~= 0
 	for i n { if r == 0 && a[i] != b[i] { r = if a[i] < b[i] { -1 } else { 1 } } }
 	if r != 0 { r } else if a.len == b.len { 0 } else if a.len < b.len { -1 } else { 1 }
-load(data const byte[:]):
-	K.clear(); V.clear(); at ~= 0; tab ~= -1
-	for i data.len:
-		if data[i] == '\t' && tab < 0: tab = i
-		if data[i] != '\n': continue
-		if tab > at: K.push(str(data[at..tab])); V.push(str(data[tab + 1..i]))
-		at = i + 1; tab = -1
-t(x const byte[:]) const byte[:]:
+plain(x const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < x.len:
+		esc := x[i] == '\\' && i + 1 < x.len
+		o.push(if esc && x[i + 1] == 'n' { '\n' } else if esc { x[i + 1] } else { x[i] }); i += if esc { 2 } else { 1 }
+	o
+head(tag const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c tag { if c == '-' || c == '_' { break }; o.push(c) }
+	o
+section(data const byte[:], code const byte[:]) int:
+	if code.len == 0: return -1
+	at := find(data, str("\n=", code, "\n")[..])
+	if at < 0 { -1 } else { at + code.len + 3 }
+seek(data const byte[:], tag const byte[:]) int:
+	full := section(data, tag); if full >= 0: return full
+	h := head(tag)
+	twin := if h[..] == "he" { "iw" } else if h[..] == "iw" { "he" } else if h[..] == "id" { "in" } else if h[..] == "in" { "id" } else if h[..] == "nb" || h[..] == "nn" { "no" } else if h[..] == "no" { "nb" } else if h[..] == "tl" { "fil" } else if h[..] == "fil" { "tl" } else if h[..] == "ji" { "yi" } else if h[..] == "zh" { if find(tag, "Hant") >= 0 || find(tag, "HK") >= 0 || find(tag, "MO") >= 0 || find(tag, "TW") >= 0 { "zh-TW" } else { "zh-CN" } } else { "" }
+	base := section(data, h[..])
+	if base >= 0 { base } else { section(data, twin) }
+load(data const byte[:], tag const byte[:]):
+	K.clear(); V.clear(); HOLES.clear(); REV += 1
+	h := head(tag); if h.len == 0 || h[..] == "en": return
+	from := seek(data, tag); if from < 0: return
+	a ~= 4; b ~= from
+	while a < data.len && b < data.len && data[a] != '=':
+		ae ~= a; while ae < data.len && data[ae] != '\n': ae += 1
+		be ~= b; while be < data.len && data[be] != '\n': be += 1
+		if be > b:
+			K.push(plain(data[a..ae])); V.push(plain(data[b..be]))
+			if find(data[a..ae], "%") >= 0: HOLES.push(K.len - 1)
+		a = ae + 1; b = be + 1
+apply():
+	tag := if CODE.len > 0 { CODE[..] } else { SYSTEM[..] }
+	data byte[>..] ~= []; h := head(tag)
+	if h.len > 0 && h[..] != "en": read_file(str(HOME, "/words.txt")[..], data)
+	load(data[..], tag)
+begin(home const byte[:], keep const byte[:], system const byte[:]):
+	HOME = str(home); SYSTEM = str(system); saved byte[>..] ~= []
+	if read_file(str(keep, "/language")[..], saved): CODE = str(trim(saved[..]))
+	apply()
+choose(k int, keep const byte[:]):
+	if k < 0 || k >= TAGS.len: return
+	CODE = str(TAGS[k]); write_file_atomic(str(keep, "/language")[..], CODE[..]); apply()
+chosen() int:
+	for i TAGS.len { if TAGS[i] == CODE[..] { return i } }
+	0
+code() byte[>..]:
+	h := head(if CODE.len > 0 { CODE[..] } else { SYSTEM[..] })
+	if h.len > 0 { h } else { str("en") }
+rtl() bool: c := code(); for r in split("ar iw he fa ur ps sd ug yi ckb dv", ' ' as byte) { if r == c[..] { return true } }; false
+index(x const byte[:]) int:
 	lo ~= 0; hi ~= K.len - 1
 	while lo <= hi:
 		m := (lo + hi) / 2; c := cmp(x, K[m][..])
-		if c == 0: return V[m][..]
+		if c == 0: return m
 		if c < 0 { hi = m - 1 } else { lo = m + 1 }
-	x
+	-1
+t(x const byte[:]) const byte[:]:
+	if K.len == 0: return x
+	k := index(x)
+	if k >= 0 { V[k][..] } else { x }
+hole(x const byte[:], at int, n int&, size int&) bool:
+	if at + 1 >= x.len || x[at] != '%': return false
+	if x[at + 1] == 's' || x[at + 1] == 'd': n = 0; size = 2; return true
+	if at + 3 < x.len && x[at + 1] >= '1' && x[at + 1] <= '9' && x[at + 2] == '$' && (x[at + 3] == 's' || x[at + 3] == 'd'): n = (x[at + 1] - '0') as int; size = 4; return true
+	false
+fill(x const byte[:], a const byte[:], b const byte[:] = "", c const byte[:] = "", d const byte[:] = "") byte[>..]:
+	o byte[>..] ~= []; i ~= 0; seen ~= 0; n ~= 0; size ~= 0
+	while i < x.len:
+		if hole(x, i, n, size):
+			seen += 1; if n == 0: n = seen
+			o.append(if n == 1 { a } else if n == 2 { b } else if n == 3 { c } else { d }); i += size
+		else:
+			o.push(x[i]); i += if x[i] == '%' && i + 1 < x.len && x[i + 1] == '%' { 2 } else { 1 }
+	o
+f(x const byte[:], a const byte[:], b const byte[:] = "", c const byte[:] = "", d const byte[:] = "") byte[>..]: fill(t(x), a, b, c, d)
+fits(p const byte[:], x const byte[:], parts byte[>..][>..]&) bool:
+	parts.clear(); for q 5 { parts.push([]) }
+	i ~= 0; at ~= 0; n ~= 0; size ~= 0; seen ~= 0; letters ~= 0
+	while i < p.len:
+		if !hole(p, i, n, size):
+			if at >= x.len || x[at] != p[i]: return false
+			letters += 1; i += if p[i] == '%' { 2 } else { 1 }; at += 1; continue
+		seen += 1; if n == 0 || n > 4: n = min(seen, 4)
+		i += size; e ~= i; skip ~= 0; used ~= 0
+		while e < p.len && !hole(p, e, used, skip): e += 1
+		off := if e == p.len { x.len - at - (e - i) } else { find(x[at..], p[i..e]) }
+		if off <= 0 || at + off > x.len: return false
+		parts[n] = str(x[at..at + off]); at += off
+	at == x.len && letters >= 3
+say(x const byte[:]) byte[>..]:
+	if K.len == 0: return str(x)
+	k := index(x); if k >= 0: return copy(V[k])
+	parts byte[>..][>..] ~= []
+	for h HOLES { if fits(K[h][..], x, parts) { return fill(V[h][..], parts[1][..], parts[2][..], parts[3][..], parts[4][..]) } }
+	str(x)

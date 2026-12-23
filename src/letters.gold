@@ -37,12 +37,33 @@ font_for(d Desk&, cp int, strong bool) int:
 				d.inf.push(one); d.owner.push(k); at = d.inf.len-1
 			if ttf::glyph_index(d.inf[at],cp) > 0: hit = at
 	d.blocks.push(key); d.found.push(hit); hit
+FORMS := [0x621,0xFE80,1, 0x622,0xFE81,2, 0x623,0xFE83,2, 0x624,0xFE85,2, 0x625,0xFE87,2, 0x626,0xFE89,4, 0x627,0xFE8D,2, 0x628,0xFE8F,4, 0x629,0xFE93,2, 0x62A,0xFE95,4, 0x62B,0xFE99,4, 0x62C,0xFE9D,4, 0x62D,0xFEA1,4, 0x62E,0xFEA5,4, 0x62F,0xFEA9,2, 0x630,0xFEAB,2, 0x631,0xFEAD,2, 0x632,0xFEAF,2, 0x633,0xFEB1,4, 0x634,0xFEB5,4, 0x635,0xFEB9,4, 0x636,0xFEBD,4, 0x637,0xFEC1,4, 0x638,0xFEC5,4, 0x639,0xFEC9,4, 0x63A,0xFECD,4, 0x641,0xFED1,4, 0x642,0xFED5,4, 0x643,0xFED9,4, 0x644,0xFEDD,4, 0x645,0xFEE1,4, 0x646,0xFEE5,4, 0x647,0xFEE9,4, 0x648,0xFEED,2, 0x649,0xFEEF,2, 0x64A,0xFEF1,4, 0x679,0xFB66,4, 0x67E,0xFB56,4, 0x686,0xFB7A,4, 0x688,0xFB88,2, 0x691,0xFB8C,2, 0x698,0xFB8A,2, 0x6A9,0xFB8E,4, 0x6AF,0xFB92,4, 0x6BA,0xFB9E,2, 0x6C1,0xFBA6,4, 0x6CC,0xFBFC,4, 0x6D2,0xFBAE,2]
+form(cp int) int:
+	for i FORMS.len/3: if FORMS[i*3] == cp: return i
+	-1
+beside(cps const int[>..]&, i int, step int) int:
+	k ~= i+step
+	while k >= 0 && k < cps.len && (cps[k] >= 0x64B && cps[k] < 0x660 || cps[k] == 0x670): k += step
+	if k < 0 || k >= cps.len { -1 } else { k }
+joined(cps const int[>..]&) int[>..]:
+	o int[>..] ~= []; skip ~= -1
+	for cp, i cps:
+		f := form(cp); if i == skip { continue }
+		if f < 0: o.push(cp); continue
+		p := beside(cps,i,-1); n := beside(cps,i,1); pf := if p < 0 { -1 } else { form(cps[p]) }; nf := if n < 0 { -1 } else { form(cps[n]) }
+		before := pf >= 0 && FORMS[pf*3+2] == 4 && FORMS[f*3+2] > 1; after := nf >= 0 && FORMS[f*3+2] == 4 && FORMS[nf*3+2] > 1
+		lam := if cp == 0x644 && n == i+1 { match cps[n] { 0x622 => 0xFEF5, 0x623 => 0xFEF7, 0x625 => 0xFEF9, 0x627 => 0xFEFB, _ => 0 } } else { 0 }
+		if lam > 0: o.push(lam+(if before { 1 } else { 0 })); skip = n; continue
+		o.push(FORMS[f*3+1]+(if before { if after { 3 } else { 1 } } else if after { 2 } else { 0 }))
+	back int[>..] ~= []; for i o.len { back.push(o[o.len-1-i]) }
+	back
 draw(d Desk&, q const ui::Want&):
 	cps int[>..] ~= []; i ~= 0
 	while i < q.text.len:
 		c := q.text[i] as int; n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
 		cp ~= if n == 1 { c } else { c & (127 >> n) }; for k n-1 { cp = cp << 6 | (q.text[i+1+k] as int) & 63 }
 		cps.push(cp); i += n
+	if cps[0] >= 0x590 && cps[0] < 0x900: cps = joined(cps)
 	at := font_for(d,cps[0],q.strong); none byte[>..] ~= []
 	if at < 0: ui::lend(q.text[..],q.px,q.strong,0,0,0.0,0.0,q.px as f32*0.6,none[..]); return
 	sc := q.px as f32/ttf::ru16(d.inf[at].d[..],d.inf[at].head+18) as f32; wide := q.px*(cps.len+2); tall := q.px*3; base := q.px*2

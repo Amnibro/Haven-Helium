@@ -1,4 +1,5 @@
 namespace privacy
+use lang
 use core
 use sec_vault
 use json
@@ -25,9 +26,9 @@ reset():
 	clear(); close_list(); CAN = false; CHOICE = -1; REQUEST = -1; ACTION = 0; WHEN = 0.0; OWNER = -1; BASE.clear(); NOTICE.clear(); REV += 1
 option(row int,k int) const byte[:]:
 	if row == 63:
-		v := ["All my messages","Older than 1 day","7 days","30 days","90 days","1 year"]
+		v := [lang::t("All my messages"),lang::t("Older than 1 day"),lang::t("7 days"),lang::t("30 days"),lang::t("90 days"),lang::t("1 year")]
 		return v[k]
-	v := ["Off","1 day","7 days","30 days","90 days","1 year"]
+	v := [lang::t("Off"),lang::t("1 day"),lang::t("7 days"),lang::t("30 days"),lang::t("90 days"),lang::t("1 year")]
 	v[k]
 available(row int) bool: CAN && (row == 63 || (row == 64 && CHOICE >= 0))
 read(b const byte[:], row int) bool:
@@ -45,7 +46,7 @@ read(b const byte[:], row int) bool:
 	if json::member(d,r,"autoDeleteDays") >= 0:
 		days := core::gi(d,r,"autoDeleteDays")
 		for i DAYS.len: if DAYS[i] == days: CHOICE = i
-	if row == 64 && CHOICE >= 0: NOTICE = if CHOICE == 0 { str("Auto-delete is off") } else { str("Auto-delete set to ",option(64,CHOICE)) }
+	if row == 64 && CHOICE >= 0: NOTICE = if CHOICE == 0 { str(lang::t("Auto-delete is off")) } else { lang::f("Auto-delete set to %1$s",option(64,CHOICE)) }
 	REV += 1
 	row == 0 || CHOICE >= 0
 pump(s core::Srv&):
@@ -98,7 +99,7 @@ close_list():
 relative(since int,now int) byte[>..]:
 	if since <= 0: return str("")
 	n := (now - since/1000)/60
-	if n <= 0: return str("just now")
+	if n <= 0: return str(lang::t("just now"))
 	if n < 60: return str(n," min ago")
 	if n < 1440: return str(n/60," hr ago")
 	str(n/1440," d ago")
@@ -119,14 +120,14 @@ parse_list(b const byte[:], row int) bool:
 			uid := core::gi(d,j,"id"); tag := core::gs(d,j,"username"); name := core::gs(d,j,"displayName")
 			if uid > 0: ROWS.push(Row{uid,if name.len > 0 { copy(name) } else { copy(tag) },str("@",tag),false})
 		j = d.nodes[j].next
-	if row == 58 && !other: STATUS = str("No other devices connected")
-	if row == 66 && ROWS.len == 0: STATUS = str("You haven't blocked anyone.")
+	if row == 58 && !other: STATUS = str(lang::t("No other devices connected"))
+	if row == 66 && ROWS.len == 0: STATUS = str(lang::t("You haven't blocked anyone."))
 	true
 matches(s core::Srv&) bool: OWNER == s.uid && BASE[..] == s.base[..] && s.st == core::S_LIVE && s.ss.len > 0
 load_list(s core::Srv&, row int):
 	close_list(); LIST = row
 	if !matches(s): STATUS = str("No server connection"); return
-	STATUS = str("Loading…"); STAMP = clock(); SEEN = s.gotn
+	STATUS = str(lang::t("Loading...")); STAMP = clock(); SEEN = s.gotn
 	if row == 58:
 		s.want = str("sessions-list")
 		if net::sio_emit(s.ss[0],"get-sessions",""): PENDING = 0
@@ -160,7 +161,7 @@ revoke(s core::Srv&) bool:
 	SIGN_BASE = copy(s.base); SIGN_UID = s.uid; SIGN_TV = s.tv
 	SIGNOUT.push(sec_vault::http_open("POST",str(s.base,"/api/auth/revoke-sessions")[..],str("Authorization: Bearer ",s.token,"\r\nContent-Type: application/json\r\n")[..],sign[..]))
 	for j sign.len: sign[j] = 0
-	clear(); PROMPT = false; STATUS = str("Signing out other devices…")
+	clear(); PROMPT = false; STATUS = str(lang::t("Signing out other devices…"))
 	true
 signed_out(servers core::Srv[>..]&) bool:
 	if SIGNOUT.len == 0 || net::http_pump(SIGNOUT[0]) == net::HTTP_PENDING: return false
@@ -170,7 +171,7 @@ signed_out(servers core::Srv[>..]&) bool:
 	for i servers.len:
 		if servers[i].uid != SIGN_UID || servers[i].base[..] != SIGN_BASE[..] || servers[i].tv != SIGN_TV: continue
 		if success: servers[i].token = token; servers[i].tv += 1
-		msg := if success { "Other devices signed out." } else { "Could not sign out other devices." }
+		msg := if success { lang::t("Other devices signed out.") } else { lang::t("Could not sign out other devices.") }
 		if LIST == 58 && OWNER == SIGN_UID && BASE[..] == SIGN_BASE[..]: STATUS = str(msg); ROWS.clear()
 		core::note(servers[i],msg,!success)
 		return success

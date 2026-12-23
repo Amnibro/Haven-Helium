@@ -5,6 +5,7 @@ use std, ui, text.utf
 
 ```he
 use core
+use mob_flow
 use mob_links
 B := 1
 I := 2
@@ -116,8 +117,22 @@ line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&, l
 			frag(out, l, i, i + g, st | E, 0, 0); l.x += EW; i += g; s0 = i; continue
 		i += 1
 	put(f, t, s0, b, st, 0, 0, l, out)
+rtl(t const byte[:]) bool:
+	i ~= 0
+	while i < t.len:
+		v := cpat(t, i, t.len)
+		if v >= 0x590 && v < 0x900 || v >= 0xFB1D && v < 0xFE00 || v >= 0xFE70 && v < 0xFEFF: return true
+		if v >= 'a' as int && v <= 'z' as int || v >= 'A' as int && v <= 'Z' as int || v >= 0xC0 && !is_emoji(v) && v != 0x200D && v != 0xFE0F: return false
+		i += clen(t[i])
+	flow::FLIP > 0.0
+turn(f Fonts&, t const byte[:], w f32, from int, out int[>..]&, labels byte[>..]&):
+	k ~= from
+	while k + 6 < out.len:
+		st := out[k + 4]; ft := pick(f, st)
+		if st & (P | F) == 0: out[k] = max(0, (w - out[k] as f32 - (if st & E != 0 { EW } else { ui::text_width(ft, if st & SHORT != 0 { labels[out[k + 2]..out[k + 3]] } else { t[out[k + 2]..out[k + 3]] }) })) as int)
+		k += 7
 layout(f Fonts&, t const byte[:], w f32, out int[>..]&, labels byte[>..]&) f32:
-	labels.clear(); out.clear(); l ~= Lay{w: w}; i ~= 0; code ~= false
+	labels.clear(); out.clear(); l ~= Lay{w: w}; i ~= 0; code ~= false; from ~= 0
 	while i < t.len:
 		e ~= i
 		while e < t.len && t[e] != '\n': e += 1
@@ -130,6 +145,7 @@ layout(f Fonts&, t const byte[:], w f32, out int[>..]&, labels byte[>..]&) f32:
 		if kind == 4: line(f, t, i + 2, e, Q, l, out, labels)
 		if kind == 5: frag(out, l, i, e, F, i, e); l.y += FH - LH
 		if kind == 0: line(f, t, i + h, e, if h > 0 { B } else { 0 }, l, out, labels)
-		l.x = 0.0; l.y += LH; i = e + 1
+		if rtl(s) != (flow::FLIP > 0.0): turn(f, t, w, from, out, labels)
+		l.x = 0.0; l.y += LH; i = e + 1; from = out.len
 	max(l.y, LH)
 ```

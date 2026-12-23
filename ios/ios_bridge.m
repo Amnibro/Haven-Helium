@@ -255,6 +255,8 @@ void ios_vault_init(void) {
 void ios_bridge_start(const char *dir) {
 	if (!dir || !dir[0]) return;
 	g_bdir = [NSString stringWithUTF8String:dir];
+	NSString *tongue = [NSLocale preferredLanguages].firstObject;
+	if (tongue.length > 0) setenv("HAVEN_LANG", tongue.UTF8String, 1);
 	setenv("HN_KB", "0", 1);
 	dispatch_async(dispatch_get_main_queue(), ^{
 		g_bridge = [[HvBridge alloc] init];
