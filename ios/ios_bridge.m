@@ -1,4 +1,6 @@
 #import <UIKit/UIKit.h>
+#import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
@@ -263,6 +265,42 @@ void ios_bridge_start(const char *dir) {
 		SDL_AddEventWatch(hv_drop_watch, NULL);
 	});
 }
+static void hv_glyph(NSString *text, size_t n, NSString *path) {
+	uint8_t *px = calloc(n * n, 4);
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGContextRef c = px ? CGBitmapContextCreate(px, n, n, 8, n * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+	CGColorSpaceRelease(cs);
+	if (!c) { free(px); return; }
+	NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:n]}];
+	CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+	CGRect b = CTLineGetImageBounds(line, c);
+	if (b.size.width > 0 && b.size.height > 0) {
+		CGFloat k = 0.94 * n / MAX(b.size.width, b.size.height);
+		CGContextTranslateCTM(c, n * 0.5, n * 0.5);
+		CGContextScaleCTM(c, k, k);
+		CGContextSetTextPosition(c, -CGRectGetMidX(b), -CGRectGetMidY(b));
+		CTLineDraw(line, c);
+	}
+	CFRelease(line);
+	CGContextRelease(c);
+	for (size_t i = 0; i < n * n; i++) {
+		uint8_t *p = px + i * 4;
+		if (p[3]) for (int j = 0; j < 3; j++) p[j] = (uint8_t)MIN(255, (p[j] * 255 + p[3] / 2) / p[3]);
+	}
+	[[NSData dataWithBytesNoCopy:px length:n * n * 4 freeWhenDone:YES] writeToFile:path atomically:YES];
+}
+static void hv_glyphs(NSString *body, NSString *root) {
+	[NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
+	for (NSString *row in [body componentsSeparatedByString:@"\n"]) {
+		NSArray<NSString *> *p = [row componentsSeparatedByString:@" "];
+		int cp = p.count > 1 ? p[0].intValue : 0;
+		int n = p.count > 1 ? p[1].intValue : 0;
+		if (cp < 128 || n < 7 || n > 512) continue;
+		uint32_t v[2] = {CFSwapInt32HostToLittle((uint32_t)cp), CFSwapInt32HostToLittle(0xFE0F)};
+		NSString *text = p.count > 2 && p[2].length > 0 ? p[2] : [[NSString alloc] initWithBytes:v length:cp > 0xFFFF ? 4 : 8 encoding:NSUTF32LittleEndianStringEncoding];
+		if (text.length > 0) @autoreleasepool { hv_glyph(text, (size_t)n, [root stringByAppendingPathComponent:[NSString stringWithFormat:@"%d-%d.rgba", cp, n]]); }
+	}
+}
 void ios_bridge_poll(void) {
 	if (!g_bdir) return;
 	NSFileManager *fm = [NSFileManager defaultManager];
@@ -354,6 +392,13 @@ void ios_bridge_poll(void) {
 				[[PHAssetCreationRequest creationRequestForAsset] addResourceWithType:PHAssetResourceTypePhoto data:data options:nil];
 			} completionHandler:^(BOOL ok, NSError *e) { (void)e; hv_write_str(@"image-res", ok ? @"photos" : @"error"); }];
 		}];
+	}
+	NSString *emp = [g_bdir stringByAppendingPathComponent:@"emoji-req"];
+	if ([fm fileExistsAtPath:emp]) {
+		NSString *body = [NSString stringWithContentsOfFile:emp encoding:NSUTF8StringEncoding error:nil];
+		NSString *root = [g_bdir stringByAppendingPathComponent:@"emoji-cache"];
+		[fm removeItemAtPath:emp error:nil];
+		if (body.length > 0) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ hv_glyphs(body, root); });
 	}
 	NSString *icp = [g_bdir stringByAppendingPathComponent:@"icon-req"];
 	if ([fm fileExistsAtPath:icp]) {

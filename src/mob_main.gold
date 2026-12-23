@@ -504,15 +504,15 @@ build_fonts(m Mob&, c ui::Context):
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
 		if old.id != 0: ui::destroy(old)
 zt(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
-start_ime(m Mob&, kind int):
+start_ime(m Mob&, kind int, many bool = true):
 	if gfx::WIN == 0 || !IS_MOB: return
 	m.ime_hit = true; p := s_pnew() as! u32
 	if p == 0: return
 	m.ime_cur = kind; tt := if kind == 7 { 0 } else { kind }
 	kt := zt("SDL.textinput.type"); kc := zt("SDL.textinput.capitalization"); ka := zt("SDL.textinput.autocorrect"); km := zt("SDL.textinput.multiline"); ki := zt("SDL.textinput.android.inputtype")
-	at := if kind == 4 { 0x80081 } else if kind == 5 { 0x80091 } else if kind == 7 { 0x80011 } else if kind == 2 { 0x80021 } else if kind == 3 { 0x80001 } else if kind == 0 { 0xc001 } else { 1 }
-	s_pnum(p, ffi::ptr(kt[..]), tt); s_pnum(p, ffi::ptr(kc[..]), if kind == 2 || kind == 3 || kind == 4 || kind == 5 || kind == 7 { 0 } else { 1 })
-	s_pbool(p, ffi::ptr(ka[..]), kind == 0); s_pbool(p, ffi::ptr(km[..]), false); s_pnum(p, ffi::ptr(ki[..]), at)
+	at := if kind == 4 { 0x80081 } else if kind == 5 { 0x80091 } else if kind == 7 { 0x80011 } else if kind == 2 { 0x80021 } else if kind == 3 { 0x80001 } else if kind == 6 { 2 } else if kind == 0 { if many { 0x20001 } else { 1 } } else { 1 }
+	s_pnum(p, ffi::ptr(kt[..]), tt); s_pnum(p, ffi::ptr(kc[..]), if kind > 1 { 0 } else { 1 })
+	s_pbool(p, ffi::ptr(ka[..]), kind == 0); s_pbool(p, ffi::ptr(km[..]), many && kind == 0); s_pnum(p, ffi::ptr(ki[..]), at)
 	if s_tprop(gfx::WIN,p): ui::renderer.text_input = true
 	s_pdel(p)
 af_emit(m Mob&, kind const byte[:], x f32, y f32, w f32, h f32):
@@ -866,23 +866,23 @@ pump_os_emoji(m Mob&):
 	if !IS_MOB: return
 	if m.em_dirty && m.em_want.len > 0:
 		o byte[>..] ~= []
-		for i m.em_want.len: o.append(str(m.em_want[i].cp," ",m.em_want[i].value,"\n")[..])
+		for i m.em_want.len: o.append(str(m.em_want[i].cp," ",emo::CELL," ",m.em_want[i].value,"\n")[..])
 		write_file_atomic(str(dir(), "/emoji-req")[..], o[..]); m.em_dirty = false
 	if m.em_want.len > 0 && m.fno % 8 == 0:
 		i ~= m.em_want.len - 1
 		while i >= 0:
 			cp := m.em_want[i].cp
-			if file_exists(str(m.em.dir, "/", cp, ".rgba")[..]): unmiss_cp(m, cp); emo::get(m.em, cp); remove_at(m.em_want, i)
+			if file_exists(emo::file(m.em,cp)[..]): unmiss_cp(m, cp); emo::get(m.em, cp); remove_at(m.em_want, i)
 			i -= 1
 glyph_of(m Mob&, e const byte[:]) int:
 	if e.len == 0: return -1
 	base := md::cpat(e,0,e.len)
-	group := ANDROID && e.len > md::clen(e[0]) && e.len <= 128 && md::emoji(e,0,e.len) == e.len
+	group := (ANDROID || APPLE) && e.len > md::clen(e[0]) && e.len <= 128 && md::emoji(e,0,e.len) == e.len
 	cp := if group { entry::glyph_key(e) } else { base }
 	if cp < 128: return -1
 	sl := emo::slot_of(m.em, cp)
 	if sl >= 0: return sl
-	if (!group && m.em.path.len > 0) || file_exists(str(m.em.dir, "/", cp, ".rgba")[..]):
+	if (!group && m.em.path.len > 0) || file_exists(emo::file(m.em,cp)[..]):
 		r := emo::get(m.em, cp)
 		if r >= 0: return r
 	queue_os_emoji(m,cp,if group { e } else { "" }); -1
@@ -1010,12 +1010,12 @@ menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub c
 	tapped(r)
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32, tall bool = false, fixed bool = false) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
-	flat := ime_k == 0 && (m.shkind == 6 || (enter && m.shkind != 4 && m.shkind != 43))
+	flat := (ime_k == 0 || ime_k == 3 || ime_k == 6) && (m.shkind == 6 || (enter && m.shkind != 4 && m.shkind != 43))
 	bg u32 := if flat || m.shkind == 41 { t.bg_tertiary } else { t.bg_input }
 	ui::fill_rect(c, rr, mob_look::rad(rad), mob_look::col_opaque(bg))
 	if m.shkind == 41: ui::fill_rect(c,ui::rect(fx,fy+fh-2.0,fw,1.0),0.0,mob_look::col_opaque(t.text_muted))
 	else if !flat: ui::stroke_rect(c, rr, mob_look::rad(rad), 1.0, mob_look::col_opaque(t.border))
-	if TAP_OK && gfx::mouse_pressed(1) && inside(mpos(), rr) && !fixed: m.ime_hit = true; start_ime(m, ime_k)
+	if TAP_OK && gfx::mouse_pressed(1) && inside(mpos(), rr) && !fixed: m.ime_hit = true; start_ime(m, ime_k, tall)
 	ui::layout_space_push(c, ui::rect(fx - wx + 4.0, fy - wy + 2.0, max(fw - 8.0, 20.0), max(fh - 4.0, 22.0)))
 	fl := (if enter { ui::EDIT_FIELD | ui::EDIT_SIG_ENTER } else { ui::EDIT_FIELD }) as int | (if fixed { ui::EDIT_READ_ONLY as int } else { 0 })
 	body := (enter && ime_k == 0 && (m.shkind == 0 || m.shkind == 4)) || m.shkind == 51 || m.shkind == 53
@@ -1026,7 +1026,7 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	ev := entry::edit(c,fl,buf,bl,ui::FILTER_DEFAULT as int,ime_k == 4,tall)
 	entry::TINT = ui::Color{0,0,0,0}
 	if entry::PULL: m.p_down = false
-	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k)
+	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall)
 	if pushed: ui::style_pop_font(c)
 	for icon entry::ICONS:
 		if icon.x < fx+13.0 || icon.x+icon.w > fx+fw-7.0 || icon.y < fy-3.0 || icon.y+icon.w > fy+fh+3.0: continue
@@ -1312,7 +1312,7 @@ expiry_panel(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 	label_at(c,m.f_hd,ui::rect(x+20.0,y+15.0,w-40.0,29.0),"Self-destructing message",t.bg_tertiary,t.text_primary)
 	draw_wrap(c,m.f_sm,"This message and all its attachments will automatically delete at the time listed below. Like any deleted message, its attachments stay recoverable by an admin for a short while.",x+20.0,y+52.0,w-40.0,17.0,t.bg_tertiary,t.text_muted)
 	iy := y+h-143.0
-	if p.focus: p.focus = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0)
+	if p.focus: p.focus = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,false)
 	field_box(c,m,wx,wy,x+20.0,iy,w-143.0,44.0,p.amount[..],p.n,"Amount",0,false,5.0)
 	if hbtn(c,m,ui::rect(x+w-112.0,iy,97.0,44.0),if p.hours { "Hours" } else { "Minutes" },t.bg_tertiary,t.accent,7.0,false): p.hours = !p.hours
 	secs := share::lifetime(p.amount[..p.n],p.hours)
@@ -1774,7 +1774,7 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 		y += draw_wrap(c, m.f_r, if hosting::made() { "Turn it on and your friends can chat again." } else { "Your phone becomes a private server. Friends join by scanning a code." }, x, y, cw, lh, bg, t.text_secondary)+20.0
 		ev ~= 0
 		if !hosting::made():
-			ev = field_box(c, m, wx, wy, x, y, cw, 52.0, m.user[..], m.nl, "Your name", 0, true, 12.0); y += 64.0
+			ev = field_box(c, m, wx, wy, x, y, cw, 52.0, m.user[..], m.nl, "Your name", 3, true, 12.0); y += 64.0
 		if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(x, y, cw, 58.0), if hosting::made() { "Turn on" } else { "Start my server" }, t.accent, on, 12.0, true):
 			typed := trim(bstr(m.user[..], m.nl)); hosting::WHY = hosting::open(if typed.len > 0 { typed } else { "Host" })
 		y += 70.0
@@ -1790,7 +1790,7 @@ join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	center(c, m.f_r, "You're invited to", fx, yy, fw, 21.0*FS, bg, t.text_secondary); yy += 25.0*FS
 	center(c, m.f_lg, if hosting::PARTY.len > 0 { hosting::PARTY[..] } else { "a private Haven" }, fx, yy, fw, 31.0*FS, bg, t.text_primary); yy += 47.0*FS
 	ui::layout_space_begin(c, ui::STATIC as int, h, 8)
-	ev := field_box(c, m, x, y, fx, yy, fw, 52.0, m.user[..], m.nl, "Your name", 0, true, 12.0); yy += 64.0
+	ev := field_box(c, m, x, y, fx, yy, fw, 52.0, m.user[..], m.nl, "Your name", 3, true, 12.0); yy += 64.0
 	if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(fx, yy, fw, 58.0), if m.busy > 0 { "Joining…" } else { "Join" }, t.accent, mob_look::on_accent(t), 12.0, true):
 		n := hosting::tidy(bstr(m.user[..], m.nl)); b := copy(hosting::JOIN); pass := hosting::spell()
 		if n.len < 3: m.err = str("Type a name with at least 3 letters")
@@ -1884,7 +1884,7 @@ draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if m.reg:
 		field_box(c, m, x, y, fx, yy, fw, 44.0, m.regtok[..], m.rtl, "Invite code (optional)", 0, false, 10.0); yy += 52.0
 	if m.need_2fa && !m.reg:
-		ev2 := field_box(c, m, x, y, fx, yy, fw, 44.0, m.totp[..], m.tl, "2FA authenticator code", 0, true, 10.0)
+		ev2 := field_box(c, m, x, y, fx, yy, fw, 44.0, m.totp[..], m.tl, "2FA authenticator code", 6, true, 10.0)
 		if (ev2 & ui::EDIT_COMMITTED) != 0: login_submit(m)
 		yy += 52.0
 	if (pev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(fx, yy, fw, 46.0), if m.busy > 0 { "Connecting…" } else if m.reg { "Create Account" } else { "Sign In" }, t.accent, on_acc, 10.0, true): login_submit(m)
@@ -3895,7 +3895,7 @@ edit_profile(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,i int):
 		top := if many { yy+(n/2) as f32*step+(n%2) as f32*(ht+5.0) } else { yy }
 		lead := many && n%2 == 0; url := many && !lead
 		gap := min(43.0 as f32,pw/5.0); width := if lead { pw-3.0*gap-5.0 } else { pw }
-		if identity::FOCUS == n: ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,if url { 7 } else { 0 }); identity::FOCUS = -1
+		if identity::FOCUS == n: ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,if url { 7 } else { 0 },false); identity::FOCUS = -1
 		let field .= identity::FIELDS[n]
 		event := field_box(c,m,f.x,f.y,px,top,width,ht,field.buf[..],field.n,if url { "https://" } else if lead { "Label" } else { "" },if url { 7 } else { 0 },!many,9.0)
 		lim := if many { if url { 300 } else { 32 } } else if i == 46 { 190 } else { 64 }
@@ -5368,7 +5368,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 			gfx::set_clipboard(str("HavenHelium 9.5.0\n", rows[0], "\n", rows[1], "\n", rows[2], "\n", rows[3], "\n", rows[4], "\n", rows[5])[..]); toast(m, "Report copied")
 	else if kind == 18:
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Account Options", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
-		field_box(c, m, wx, wy, px, yy, pw, 42.0, m.totp[..], m.tl, "2FA code (if enabled)", 0, false, 10.0); yy += 50.0
+		field_box(c, m, wx, wy, px, yy, pw, 42.0, m.totp[..], m.tl, "2FA code (if enabled)", 6, false, 10.0); yy += 50.0
 		field_box(c, m, wx, wy, px, yy, pw, 42.0, m.rec_b[..], m.rcl, "Admin recovery key", 0, false, 10.0); yy += 50.0
 		if hbtn(c, m, ui::rect(px, yy, pw, 44.0), "Recover Account", t.accent, on_acc, 10.0, true) && m.rcl > 0:
 			base := origin(bstr(m.url[..], m.ul)); u := str(bstr(m.user[..], m.nl)); p := str(bstr(m.pass[..], m.pl))
@@ -5647,6 +5647,7 @@ init_demo(m Mob&):
 	mob_xlat::put(101, "pt", "you can see it bestie\n💔", false, "dá pra ver amg\n💔")
 	mob_xlat::put(104, "pt", "got embarrassed", false, "passou vergonha")
 ANDROID ~= false
+APPLE ~= false
 NATIVE uint ~= 0
 WINKEY byte[>..] ~= []
 surface(first bool = false) bool:
@@ -5702,8 +5703,8 @@ main():
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m)
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
-	ANDROID = gfx::platform()[..] == "Android"
-	if ANDROID || gfx::platform()[..] == "iOS": core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/9.5.0\r\n")
+	ANDROID = gfx::platform()[..] == "Android"; APPLE = gfx::platform()[..] == "iOS"
+	if ANDROID || APPLE: core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/9.5.0\r\n")
 	if IS_MOB: hosting::begin(dir()[..])
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
 	access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
@@ -5713,7 +5714,7 @@ main():
 	if em.len == 0:
 		if file_exists("/usr/share/fonts/noto/NotoColorEmoji.ttf"): em = str("/usr/share/fonts/noto/NotoColorEmoji.ttf")
 		else if file_exists("/system/fonts/SamsungColorEmoji.ttf"): em = str("/system/fonts/SamsungColorEmoji.ttf")
-	m.em.dir = str(dir(), "/emoji-cache"); if em.len > 0: m.em.path = em
+	emo::fit(scale(m)); m.em.dir = str(dir(), "/emoji-cache"); if em.len > 0: m.em.path = em
 	shot := envs("HN_SHOT"); sfn := envs("HN_FRAMES"); sfv, sfok := parse_int(sfn[..]); maxf := if shot.len > 0 { if sfok && sfv > 4 { sfv } else { 42 } } else { 0 }
 	mdv := envs("HN_MODE")
 	if mdv[..] == "login": m.mode = 1; setbuf(m.url, m.ul, "https://haven.amni-scient.com")

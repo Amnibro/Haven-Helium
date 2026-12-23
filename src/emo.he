@@ -3,9 +3,9 @@ use os
 use gfx
 use ui
 use gfx.codec_png
-CELL := 32
-SIDE := 512
-COLS := SIDE / CELL
+CELL ~= 32
+COLS := 20
+fit(sc f32): CELL = clamp((28.0*sc+0.5) as int,32,98)
 struct Atlas { tex gfx::Texture = gfx::Texture{0}, cps int[>..] = [], next int = 0, font byte[>..] = [], miss int[>..] = [], dir byte[>..] = [], path byte[>..] = [] }
 w2(b const byte[:], i int) int: (b[i] as int) * 256 + (b[i + 1] as int)
 w4(b const byte[:], i int) int: w2(b, i) * 65536 + w2(b, i + 2)
@@ -46,6 +46,7 @@ shrink(src const byte[:], sw int, sh int, dw int, dh int, out byte[>..]&):
 				for u x1 - x0:
 					p := ((y0 + v) * sw + x0 + u) * 4; q := src[p + 3] as int; r += (src[p] as int) * q; g += (src[p + 1] as int) * q; bl += (src[p + 2] as int) * q; al += q
 			if al > 0: out[o] = (r / al) as! byte; out[o + 1] = (g / al) as! byte; out[o + 2] = (bl / al) as! byte; out[o + 3] = (al / ((y1 - y0) * (x1 - x0))) as! byte
+file(a const Atlas&, cp int) byte[>..]: str(a.dir,"/",cp,"-",CELL,".rgba")
 slot_of(a Atlas&, cp int) int:
 	for i a.cps.len:
 		if a.cps[i] == cp: return i
@@ -56,17 +57,17 @@ make(a Atlas&, cp int, px byte[>..]&) bool:
 	if !png(a.font[..], glyph(a.font[..], cp), raw): return false
 	w, h, ok := codec_png::decode(raw[..], dec)
 	if !ok || w < 1 || h < 1: return false
-	shrink(dec[..], w, h, CELL, CELL, px); make_dir(a.dir[..]); write_file_atomic(str(a.dir, "/", cp, ".rgba")[..], px[..]); true
+	shrink(dec[..], w, h, CELL, CELL, px); make_dir(a.dir[..]); write_file_atomic(file(a,cp)[..], px[..]); true
 get(a Atlas&, cp int) int:
 	k := slot_of(a, cp); px byte[>..] ~= []
 	if k >= 0 || cp < 128: return k
 	for i a.miss.len:
 		if a.miss[i] == cp: return -1
-	if (!read_file(str(a.dir, "/", cp, ".rgba")[..], px) || px.len != CELL * CELL * 4) && !make(a, cp, px): a.miss.push(cp); return -1
-	if a.tex.id == 0: a.tex = gfx::texture2d(SIDE, SIDE)
+	if (!read_file(file(a,cp)[..], px) || px.len != CELL * CELL * 4) && !make(a, cp, px): a.miss.push(cp); return -1
+	if a.tex.id == 0: a.tex = gfx::texture2d(CELL*COLS, CELL*COLS)
 	slot := a.next % (COLS * COLS); a.next += 1
 	if slot < a.cps.len: a.cps[slot] = cp
 	if slot >= a.cps.len: a.cps.push(cp)
 	gfx::update_texture(a.tex, gfx::Region{x: (slot % COLS * CELL) as i32, y: (slot / COLS * CELL) as i32, w: CELL as i32, h: CELL as i32}, px[..]); slot
-image(a Atlas&, slot int) ui::Image: ui::subimage_id(a.tex.id, SIDE as! u16, SIDE as! u16, ui::rect(slot % COLS * CELL, slot / COLS * CELL, CELL, CELL))
+image(a Atlas&, slot int) ui::Image: ui::subimage_id(a.tex.id, (CELL*COLS) as! u16, (CELL*COLS) as! u16, ui::rect(slot % COLS * CELL, slot / COLS * CELL, CELL, CELL))
 rest(a Atlas&): e byte[>..] ~= []; a.font = e
