@@ -337,6 +337,51 @@ span(h const byte[:], size int) int, int:
 	if !a_ok: return if b > 0 { max(size - b, 0) } else { -1 }, size
 	if a >= size || b_ok && b < a: return -1, 0
 	return a, if b_ok { min(b + 1, size) } else { size }
+PIECE := 7 << 16
+lighten(ev net::HttpdEv&):
+	i := net::httpd_find(SV, ev.conn)
+	if i < 0 || ev.req.body.len < 1 << 20: return
+	rest := copy(SV.conns[i].rx)
+	SV.conns[i].rx.append(ev.req.body)
+	SV.conns[i].rx = rest
+	SV.conns[i].req.body = []
+	;
+struct Feed { conn int, path byte[>..], at int, end int }
+FEEDS Feed[>..] ~= []
+stream(path const byte[:], head const byte[:], status int, a int, b int):
+	i := net::httpd_find(SV, CN)
+	if i < 0 || SV.conns[i].st != net::HD_BUSY: return
+	out byte[>..] ~= []
+	net::httpd_head_out(out, status, head, b - a, SV.conns[i].keep, SV.conns[i].req.minor)
+	bare := SV.conns[i].head_only
+	SV.conns[i].st = net::HD_STREAM
+	SV.conns[i].chunked_out = false
+	net::httpd_put(SV, i, out[..])
+	if bare: net::httpd_stream_end(SV, CN)
+	else: FEEDS.push(Feed{conn: CN, path: copy(path), at: a, end: b})
+	;
+feed(k int) bool:
+	for turn 7:
+		i := net::httpd_find(SV, FEEDS[k].conn)
+		if i < 0 || SV.conns[i].st != net::HD_STREAM: return false
+		if SV.conns[i].tx.len > 0: return true
+		if FEEDS[k].at >= FEEDS[k].end:
+			net::httpd_stream_end(SV, FEEDS[k].conn)
+			return false
+		n := min(PIECE, FEEDS[k].end - FEEDS[k].at)
+		d byte[>..] ~= []
+		if !read_file_range(FEEDS[k].path[..], FEEDS[k].at, n, d) || d.len != n:
+			net::httpd_close(SV, FEEDS[k].conn)
+			return false
+		FEEDS[k].at += n
+		net::httpd_stream_send(SV, FEEDS[k].conn, d[..])
+	true
+feeds():
+	k ~= FEEDS.len - 1
+	while k >= 0:
+		if !feed(k): FEEDS.remove_at(k)
+		k--
+	;
 serve(r net::HttpdReq&, d0 const byte[:], path const byte[:], size0 int, h0 const byte[:]):
 	size ~= size0
 	d byte[>..] ~= []
@@ -348,6 +393,7 @@ serve(r net::HttpdReq&, d0 const byte[:], path const byte[:], size0 int, h0 cons
 	h := if want.len > 0 && (a > 0 || b < size || starts_with(want, "bytes=")) { str(h0, "Content-Range: bytes ", a, "-", b - 1, "/", size, "\r\n") } else { copy(h0) }
 	st := if h.len > h0.len { 206 } else { 200 }
 	if d0.len > 0: net::httpd_respond(SV, CN, st, h[..], d0[a..b]); return
+	if d.len == 0 && b - a > PIECE: stream(path, h[..], st, a, b); return
 	if d.len == 0: if !read_file_range(path, a, b - a, d) { net::httpd_respond(SV, CN, 404, "", ""); return }
 	else: if a > 0 || b < d.len { net::httpd_respond(SV, CN, st, h[..], d[a..b]); return }
 	net::httpd_respond(SV, CN, st, h[..], d[..]);
