@@ -96,6 +96,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `af-state.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` credential bridge | Hidden `UITextField` (`username` / `password` contentType) |
 | `back-grab` / `back-press` / `bg-task` | Bidirectional | `OnBackInvokedCallback` (API 33+) + `dispatchKeyEvent` → pop overlay or `moveTaskToBack` | Native iOS edge swipe gestures |
 | `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
+| `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
+| `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | Not available |
 | `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
 
 ## 4. Transitive Helium Module Map (`src/` · `29` Modules)
@@ -131,6 +133,10 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `snd.he` | 25 | `rtc` | Notification audio chimes |
 | `lang.he` / `langs.he` | 24 | — | Localized UI strings (`en`, `de`, `es`, `fr`, `pl`, `pt`, `ru`, `uk`) |
 
+### Phone server
+
+`android/build.sh` builds `src/host_main.he` into `libhavenhost.so` with SQLite linked in. `HostService` starts it as a child process with the app's data folder, port 3000 and its own process ID to watch. The app reads `haven-host/status.json` for the address, invite code and member counts. `mob_host.he` holds the hosting controls and `qr.he` draws the invite code. `host_link.he` keeps the optional connection to `relay/relay.he`.
+
 ## 5. Private Data Persistence Layout
 
 | Path | Format | Contents |
@@ -149,3 +155,4 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
 | `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, and `haven_icons_{native,line,glyphs}.ttf` |
 | `emoji-cache/` | Raw RGBA | On-demand OS-rendered `32×32` color emoji bitmaps |
+| `haven-host/` | SQLite + files | Phone server: `haven.db`, `uploads/`, `key`, `relay.key`, `status.json` for the app and `on` while hosting is enabled |
