@@ -130,7 +130,7 @@ scrub(uid int, cid int) int, int:
 	if ids.len == 0: return 0, 0
 	rooms := list(q("SELECT DISTINCT c.code FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id IN (SELECT value FROM json_each(?1))", arr(ids)[..]))
 	run(q("BEGIN"))
-	for id ids: erase(id)
+	for id ids: erase(id, "scrub")
 	run(q("COMMIT"))
 	for r rooms: emit(chan_room(r[..])[..], "messages-purged", str("{\"channelCode\":", qs(r[..])[..], ",\"userId\":", uid, "}")[..])
 	return ids.len, rooms.len
@@ -304,7 +304,7 @@ unlink(uid int, boss int):
 	run(q("DELETE FROM users WHERE id=?1", uid))
 	;
 wipe_mine(uid int):
-	for id nums(q(str("SELECT m.id FROM messages m WHERE m.user_id=?1 AND NOT ", KEPT)[..], uid)) { erase(id) }
+	for id nums(q(str("SELECT m.id FROM messages m WHERE m.user_id=?1 AND NOT ", KEPT)[..], uid)) { erase(id, if uid == UID { "account" } else { "account_removed" }) }
 	;
 remove_user(uid int, wipe bool, why const byte[:]):
 	throw_out(uid, "banned", "Your account has been deleted by an admin.")

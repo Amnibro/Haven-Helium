@@ -41,36 +41,47 @@ get_profile():
 	card.append(str(",\"roles\":", rows(q("WITH a AS (SELECT r.id,r.name,MAX(CASE WHEN ur.channel_id IS NULL THEN r.level ELSE COALESCE(ur.custom_level,r.level) END) AS level,r.color,r.color2,r.color_shimmer,COALESCE(r.show_on_profile,1) AS shown FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?1 AND (ur.channel_id IS NULL OR ur.channel_id IN (?2,(SELECT parent_channel_id FROM channels WHERE id=?2))) GROUP BY r.id) SELECT id,name,level,color,color2,color_shimmer,shown=0 AS hiddenOnProfile$t FROM a WHERE (shown<>0 OR ?3<>0) AND NOT (name='User' AND level<=1 AND (SELECT count(*) FROM a)>1) ORDER BY level DESC", uid, cid, can("manage_roles"))), ",\"badges\":", rows(q(badge_sql()[..], uid, UID)), ",\"pastNames\":[", past, "],\"activity\":null}"))
 	out("user-profile", card)
 	ack(card);
-rename():
+name_asked(said const byte[:]) byte[>..]:
 	odd := "Display name must be 2-20 characters"
-	name := squash(trim(ps("username")))
+	name := squash(trim(said))
 	n ~= 0
 	for c name: if (c & 0xC0) != 0x80 { n++ }
-	if n < 2 || n > 20: err(odd); return
+	if n < 2 || n > 20: err(odd); return copy("")
 	shown ~= false
 	for c name:
-		if c < 128 && !wordc(c) && c != ' ': err("Letters, numbers, emoji, underscores, and spaces only"); return
+		if c < 128 && !wordc(c) && c != ' ': err("Letters, numbers, emoji, underscores, and spaces only"); return copy("")
 		shown = shown || c >= 128 || wordc(c) && c != '_'
-	if !shown: err("Letters, numbers, emoji, underscores, and spaces only"); return
+	if !shown: err("Letters, numbers, emoji, underscores, and spaces only"); return copy("")
+	name
+name_open(uid int, name const byte[:]) bool:
+	if mod_refused(name, "profile", 0): return false
+	if !SK[ME].admin && name_refused(name): err(REFUSED); return false
+	if has(q("SELECT 1 FROM users WHERE id<>?1 AND (LOWER(display_name)=LOWER(?2) OR LOWER(username)=LOWER(?2))", uid, name)): err("That display name is already taken on this server"); return false
+	true
+spread_name(uid int, name const byte[:]):
+	for &s SK: if s.live && s.uid == uid { s.disp = copy(name) }
+	presence_all(uid)
+	for &v VU: if v.uid == uid { v.name = copy(name) }
+	for v VU: if v.uid == uid { voice_sync(v.code) }
+	for p partners(uid): to_user(p, "dm-name-updated", str("{\"userId\":", uid, ",\"newName\":", qs(name), "}"))
+	;
+renamed(uid int, name const byte[:], old const byte[:]) byte[>..]: str("{\"token\":", qs(token_for(uid)), ",\"user\":{\"id\":", uid, ",\"username\":", qs(txt(q("SELECT username FROM users WHERE id=?1", uid))), ",\"isAdmin\":", yes(admin(uid)), ",\"displayName\":", qs(name), "},\"oldName\":", qs(old), "}")
+rename():
+	name := name_asked(ps("username"))
+	if name.len == 0: return
 	old := copy(SK[ME].disp)
 	if name == old: return
 	if !SK[ME].admin && num(q("SELECT display_name_locked FROM users WHERE id=?1", UID)) != 0: err("A moderator set your display name, so you cannot change it yourself"); return
-	if mod_refused(name, "profile", 0): return
-	if !SK[ME].admin && name_refused(name): err(REFUSED); return
-	if has(q("SELECT 1 FROM users WHERE id<>?1 AND (LOWER(display_name)=LOWER(?2) OR LOWER(username)=LOWER(?2))", UID, name)): err("That display name is already taken on this server"); return
+	if !name_open(UID, name): return
 	run(q("DELETE FROM display_name_history WHERE user_id=?1 AND (LOWER(name)=LOWER(?2) OR LOWER(name)=(SELECT LOWER(COALESCE(display_name,username)) FROM users WHERE id=?1))", UID, name))
 	run(q("INSERT INTO display_name_history(user_id,name) SELECT id,COALESCE(display_name,username) FROM users WHERE id=?1 AND LOWER(COALESCE(display_name,username))<>LOWER(?2)", UID, name))
 	run(q("DELETE FROM display_name_history WHERE user_id=?1 AND id NOT IN (SELECT id FROM display_name_history WHERE user_id=?1 ORDER BY id DESC LIMIT 5)", UID))
 	run(q("UPDATE users SET display_name=?2 WHERE id=?1", UID, name))
-	for &s SK: if s.live && s.uid == UID { s.disp = copy(name) }
-	presence_all(UID)
-	for &v VU: if v.uid == UID { v.name = copy(name) }
-	for v VU: if v.uid == UID { voice_sync(v.code) }
-	out("renamed", str("{\"token\":", qs(token_for(UID)), ",\"user\":{\"id\":", UID, ",\"username\":", qs(SK[ME].name), ",\"isAdmin\":", yes(SK[ME].admin), ",\"displayName\":", qs(name), "},\"oldName\":", qs(old), "}"))
+	spread_name(UID, name)
+	out("renamed", renamed(UID, name, old))
 	if SK[ME].cur.len > 0: emit_but(chan_room(SK[ME].cur), "user-renamed", str("{\"channelCode\":", qs(SK[ME].cur), ",\"oldName\":", qs(old), ",\"newName\":", qs(name), "}"))
-	for p partners(): to_user(p, "dm-name-updated", str("{\"userId\":", UID, ",\"newName\":", qs(name), "}"))
 	audit("user_rename", "user", UID, name, str("{\"oldName\":", qs(old), ",\"newName\":", qs(name), "}"));
-partners() int[>..]: nums(q("SELECT DISTINCT b.user_id FROM channel_members a JOIN channels c ON c.id=a.channel_id AND c.is_dm=1 JOIN channel_members b ON b.channel_id=c.id AND b.user_id<>?1 WHERE a.user_id=?1", UID))
+partners(uid int) int[>..]: nums(q("SELECT DISTINCT b.user_id FROM channel_members a JOIN channels c ON c.id=a.channel_id AND c.is_dm=1 JOIN channel_members b ON b.channel_id=c.id AND b.user_id<>?1 WHERE a.user_id=?1", uid))
 set_links():
 	n := nd("links")
 	most := json::count(RQ, n)
@@ -107,7 +118,7 @@ keys_json(uid int) byte[>..]: row(q("SELECT id AS userId,CASE WHEN json_valid(pu
 spread():
 	for i SK.len: if i != ME && SK[i].live && SK[i].uid == UID { to_sock(i, "e2e-key-sync", "") }
 	j := keys_json(UID)
-	for p partners(): to_user(p, "public-key-result", j)
+	for p partners(UID): to_user(p, "public-key-result", j)
 	;
 publish_key():
 	jwk := curve(nd("jwk"))

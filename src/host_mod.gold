@@ -60,7 +60,15 @@ hosts_in(s const byte[:]) byte[][>..]:
 		at = max(to, from + 1)
 	o
 listed(h const byte[:], mode const byte[:]) bool: has(q("SELECT 1 FROM automod_domains WHERE mode=?1 AND (domain=?2 OR (include_subdomains<>0 AND ?2 LIKE '%.'||domain))", mode, h))
+link_side(mode const byte[:]) byte[>..]: rows(q("SELECT domain,include_subdomains<>0 AS \"includeSubdomains$b\" FROM automod_domains WHERE mode=?1", mode))
+link_policy() byte[>..]:
+	if !setting_on("automod_enabled"): return copy("{\"enabled\":false,\"mode\":\"off\",\"allow\":[],\"deny\":[],\"scanDms\":false}")
+	str("{\"enabled\":true,\"mode\":", qs(setting("automod_link_mode")[..])[..], ",\"allow\":", link_side("allow")[..], ",\"deny\":", link_side("deny")[..], ",\"blockIpUrls\":", yes(setting_on("automod_block_ip_urls")), ",\"blockPunycode\":", yes(setting_on("automod_block_punycode")), ",\"blockObfuscated\":", yes(setting_on("automod_block_obfuscated")), ",\"scanDms\":", yes(setting_on("automod_scan_dms")), "}")
 struct Verdict { rule byte[>..], host byte[>..], bit byte[>..], msg byte[>..], weight int }
+link_bit(text const byte[:], h const byte[:]) byte[>..]:
+	flat := replace(replace(text, "\n", " ")[..], "\t", " ")
+	for w split(flat[..], " "): for x hosts_in(w): if x == h { return copy(jscut(w, 200)) }
+	copy(jscut(h, 200))
 judge(text const byte[:], surface const byte[:], cid int) Verdict:
 	v ~= default<Verdict>()
 	v.weight = 1
@@ -95,6 +103,8 @@ judge(text const byte[:], surface const byte[:], cid int) Verdict:
 	if left > 0 && !gif:
 		n := max(1, (left + 3599999) / 3600000)
 		v.rule = copy("link_new_account")
+		for h, i hs: if i == 0 { v.host = copy(h) }
+		v.bit = link_bit(text, v.host[..])
 		v.msg = str("New accounts can't post links yet. Try again in about ", n, " hour", if n == 1 { "" } else { "s" }, ".")
 		return v
 	if mode[..] != "allowlist" && mode[..] != "blocklist": return v
@@ -102,39 +112,41 @@ judge(text const byte[:], surface const byte[:], cid int) Verdict:
 		if v.rule.len == 0 && (listed(h, "deny") || mode[..] == "allowlist" && !listed(h, "allow")):
 			v.rule = copy("link_blocked")
 			v.host = copy(h)
-			v.bit = copy(jscut(h, 200))
+			v.bit = link_bit(text, h)
 			v.msg = str("Links to ", h, " aren't allowed on this server.")
 	v
-punish(v Verdict&, cid int):
-	run(q("INSERT INTO automod_infractions(user_id,rule,channel_id,host,excerpt,weight) VALUES(?1,?2,NULLIF(?3,0),NULLIF(?4,''),?5,?6)", UID, v.rule[..], cid, v.host[..], v.bit[..], v.weight))
-	if starts_with(v.rule, "link_") && now_ms() - born(UID) >= 7 * 86400000: return
-	plan := setting("automod_escalation")
-	root, e := json::parse(plan[..], MD)
-	ok := plan.len > 0 && e.len == 0
-	hours := if ok { max(1, node_int(MD, json::member(MD, root, "windowHours"), 24)) } else { 24 }
-	mute_at := if ok { node_int(MD, json::member(MD, root, "muteAt"), 0) } else { 3 }
-	mins := if ok { max(1, node_int(MD, json::member(MD, root, "muteMinutes"), 60)) } else { 60 }
-	ban_at := if ok { node_int(MD, json::member(MD, root, "banAt"), 0) } else { 0 }
-	n := num(q("SELECT COALESCE(SUM(weight),0) FROM automod_infractions WHERE user_id=?1 AND created_at>=datetime('now','-'||?2||' hours')", UID, hours))
-	boss := num(q("SELECT id FROM users WHERE is_admin=1 ORDER BY id LIMIT 1"))
-	why := str("Auto-mod: ", v.rule, if v.host.len > 0 { str(" (", v.host, ")") } else { copy("") })
-	if boss == 0: return
-	if ban_at > 0 && n >= ban_at:
-		run(q("INSERT OR REPLACE INTO bans(user_id,banned_by,reason) VALUES(?1,?2,?3)", UID, boss, why[..]))
-		audit("automod_ban", "user", UID, SK[ME].disp[..], str("{\"strikes\":", n, "}"))
-		out("banned", str("{\"reason\":", qs(why)[..], "}"))
-		kick_user(UID)
-	else if mute_at > 0 && n >= mute_at:
-		run(q("INSERT INTO mutes(user_id,muted_by,reason,expires_at) VALUES(?1,?2,?3,datetime('now','+'||?4||' minutes'))", UID, boss, why[..], mins))
-		out("muted", str("{\"duration\":", mins, ",\"reason\":", qs(why)[..], "}"))
-		audit("automod_mute", "user", UID, SK[ME].disp[..], str("{\"minutes\":", mins, ",\"strikes\":", n, "}"))
-	;
 mod_refused(text const byte[:], surface const byte[:], cid int) bool:
 	v := judge(text, surface, cid)
 	if v.rule.len == 0: return false
 	out("automod-refused", str("{\"surface\":", qs(surface)[..], "}"))
 	err(v.msg[..])
-	audit("automod_block", "user", UID, SK[ME].disp[..], str("{\"rule\":", qs(v.rule)[..], ",\"surface\":", qs(surface)[..], "}"))
-	punish(v, cid)
+	counts := !starts_with(v.rule, "link_") || now_ms() - born(UID) < 7 * 86400000
+	if counts: run(q("INSERT INTO automod_infractions(user_id,rule,channel_id,host,excerpt,weight) VALUES(?1,?2,NULLIF(?3,0),NULLIF(?4,''),?5,?6)", UID, v.rule[..], cid, v.host[..], v.bit[..], v.weight))
+	plan := setting("automod_escalation")
+	root, e := json::parse(plan[..], MD)
+	ok := plan.len > 0 && e.len == 0
+	hours := if ok { max(1, node_int(MD, json::member(MD, root, "windowHours"), 24)) } else { 24 }
+	warn_at := if ok { node_int(MD, json::member(MD, root, "warnAt"), 0) } else { 1 }
+	mute_at := if ok { node_int(MD, json::member(MD, root, "muteAt"), 0) } else { 3 }
+	mins := if ok { max(1, node_int(MD, json::member(MD, root, "muteMinutes"), 60)) } else { 60 }
+	ban_at := if ok { node_int(MD, json::member(MD, root, "banAt"), 0) } else { 0 }
+	n := if counts { num(q("SELECT COALESCE(SUM(weight),0) FROM automod_infractions WHERE user_id=?1 AND created_at>=datetime('now','-'||?2||' hours')", UID, hours)) } else { 0 }
+	act := if ban_at > 0 && n >= ban_at { "ban" } else if mute_at > 0 && n >= mute_at { "mute" } else if warn_at > 0 && n >= warn_at { "warn" } else { "none" }
+	audit("automod_block", "user", UID, SK[ME].disp[..], str("{\"rule\":", qs(v.rule)[..], ",\"host\":", or_null(v.host[..])[..], ",\"surface\":", qs(surface)[..], ",\"channelId\":", (if cid > 0 { str(cid) } else { copy("null") })[..], ",\"strikes\":", n, ",\"escalated\":\"", act, "\"}"))
+	boss := num(q("SELECT id FROM users WHERE is_admin=1 ORDER BY id LIMIT 1"))
+	why := copy(jscut(str("Auto-mod: ", v.rule, if v.host.len > 0 { str(" (", v.host, ")") } else { copy("") })[..], 200))
+	if boss == 0: return true
+	if act == "ban":
+		run(q("INSERT OR REPLACE INTO bans(user_id,banned_by,reason) VALUES(?1,?2,?3)", UID, boss, why[..]))
+		if setting_on("automod_ban_ip"):
+			for a list(q("SELECT ip FROM user_ips WHERE user_id=?1 ORDER BY last_seen DESC LIMIT 3", UID)): if !has(q("SELECT 1 FROM user_ips i JOIN users u ON u.id=i.user_id WHERE i.ip=?1 AND u.is_admin=1", a)) { run(q("INSERT OR REPLACE INTO ip_bans(ip,banned_by,reason) VALUES(?1,?2,?3)", a, boss, why[..])) }
+		audit("automod_ban", "user", UID, SK[ME].disp[..], str("{\"strikes\":", n, ",\"windowHours\":", hours, "}"))
+		out("banned", str("{\"reason\":", qs(why)[..], "}"))
+		kick_user(UID)
+	else if act == "mute":
+		run(q("INSERT INTO mutes(user_id,muted_by,reason,expires_at) VALUES(?1,?2,?3,datetime('now','+'||?4||' minutes'))", UID, boss, why[..], mins))
+		out("muted", str("{\"duration\":", mins, ",\"reason\":", qs(why)[..], "}"))
+		timed_out(UID, SK[ME].disp[..], mins, why[..], true)
+		audit("automod_mute", "user", UID, SK[ME].disp[..], str("{\"minutes\":", mins, ",\"strikes\":", n, "}"))
 	true
 ```

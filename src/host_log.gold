@@ -1,0 +1,149 @@
+into host_log.he
+lang he
+
+```he
+namespace host
+use std
+use json
+use net.httpd
+use net.httpd_wire
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_set
+use host_auth
+use host_chan
+use host_files
+use host_on
+log_days() int:
+	n := setting_int("message_log_days", 0)
+	if n > 0 && n <= 90 { n } else { 0 }
+log_row(id int) int:
+	run(q("INSERT INTO message_log(message_id,channel_id,channel_name,thread_id,author_id,author_username,author_webhook,sent_at) SELECT m.id,c.id,c.name,NULLIF(m.thread_id,0),m.user_id,u.username,CASE WHEN m.is_webhook=1 THEN COALESCE(NULLIF(m.webhook_username,''),'Webhook') END,m.created_at FROM messages m JOIN channels c ON c.id=m.channel_id AND c.is_dm=0 AND COALESCE(c.is_group,0)=0 LEFT JOIN users u ON u.id=m.user_id WHERE m.id=?1 AND NOT EXISTS(SELECT 1 FROM message_log WHERE message_id=?1)", id))
+	num(q("SELECT id FROM message_log WHERE message_id=?1", id))
+file_label(text const byte[:], rel const byte[:]) byte[>..]:
+	at := find(text, str("](/uploads/", rel)[..])
+	i ~= at - 1; while i >= 0 && !starts_with(text[i..], "[file:"): i--
+	if at > 0 && i >= 0 { copy(text[i + 6..at]) } else { copy("") }
+tail_of(rel const byte[:]) byte[>..]:
+	i ~= rel.len; while i > 0 && rel[i - 1] != '/': i--
+	copy(rel[i..])
+log_gone(top int, how const byte[:]):
+	if log_days() == 0 || how.len == 0: return
+	for id nums(q("SELECT id FROM messages WHERE id=?1 OR thread_id=?1", top)):
+		l := log_row(id)
+		if l == 0: continue
+		owner := num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1", id))
+		text := txt(q("SELECT content FROM messages WHERE id=?1", id))
+		by := if how == "purge" { owner } else { UID }
+		run(q("UPDATE message_log SET content=?2,deleted_at=CURRENT_TIMESTAMP,deleted_by_id=NULLIF(?3,0),deleted_by_username=(SELECT username FROM users WHERE id=?3),delete_how=?4,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND deleted_at IS NULL", l, text[..], by, if by > 0 && by == owner && (how == "moderator" || how == "bulk") { "self" } else { how }))
+		rels := up_all(text[..])
+		sole := txt(q("SELECT original_name FROM messages WHERE id=?1", id))
+		for rel rels:
+			said := file_label(text[..], rel[..])
+			name := if said.len > 0 { copy(said) } else if rels.len == 1 && sole.len > 0 { copy(sole) } else { tail_of(rel[..]) }
+			run(q("INSERT OR IGNORE INTO message_log_files(log_id,rel_path,name) VALUES(?1,?2,?3)", l, rel[..], name[..]))
+			b byte[>..] ~= []
+			if read_file(str(DIR, "/uploads/", rel)[..], b): run(q("INSERT OR IGNORE INTO media_objects(rel_path,bytes,content_type,state) VALUES(?1,?2,?3,'live')", rel[..], b.len, net::httpd_mime(rel[..])))
+	;
+log_edit(id int, text const byte[:]):
+	if log_days() == 0 || has(q("SELECT 1 FROM messages WHERE id=?1 AND content=?2", id, text)): return
+	l := log_row(id)
+	if l == 0: return
+	run(q("INSERT INTO message_log_versions(log_id,content,written_at) SELECT ?1,content,COALESCE(edited_at,created_at) FROM messages WHERE id=?2", l, id))
+	run(q("UPDATE message_log SET updated_at=CURRENT_TIMESTAMP WHERE id=?1", l))
+	;
+put_away(rel const byte[:]) bool:
+	if !has(q("SELECT 1 FROM message_log_files WHERE rel_path=?1", rel)): return false
+	b byte[>..] ~= []
+	from := str(DIR, "/uploads/", rel)
+	if !read_file(from[..], b): return true
+	make_dir(str(DIR, "/deleted")[..])
+	for c, i rel: if c == '/' { make_dir(str(DIR, "/deleted/", rel[..i])[..]) }
+	if write_file(str(DIR, "/deleted/", rel)[..], b[..]): delete_file(from[..]); run(q("UPDATE media_objects SET state='deleted',deleted_at=CURRENT_TIMESTAMP WHERE rel_path=?1", rel))
+	true
+log_files_off(rels byte[][>..]&):
+	for rel rels:
+		if has(q("SELECT 1 FROM message_log_files WHERE rel_path=?1", rel[..])): continue
+		if has(q("SELECT 1 FROM media_objects WHERE rel_path=?1 AND state='deleted'", rel[..])): delete_file(str(DIR, "/deleted/", rel)[..])
+		run(q("DELETE FROM media_objects WHERE rel_path=?1", rel[..]))
+	;
+log_sweep():
+	cut := txt(q("SELECT datetime('now',?1)", str("-", log_days(), " days")[..]))
+	OLD := "preserved_at IS NULL AND deleted_at IS NOT NULL AND deleted_at<=?1"
+	run(q("DELETE FROM message_log_versions WHERE replaced_at<=?1 AND log_id IN (SELECT id FROM message_log WHERE preserved_at IS NULL)", cut[..]))
+	rels ~= list(q(str("SELECT DISTINCT rel_path FROM message_log_files WHERE log_id IN (SELECT id FROM message_log WHERE ", OLD, ")")[..], cut[..]))
+	run(q(str("DELETE FROM message_log WHERE ", OLD)[..], cut[..]))
+	run(q("DELETE FROM message_log WHERE preserved_at IS NULL AND deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM message_log_versions v WHERE v.log_id=message_log.id)"))
+	log_files_off(rels)
+	;
+log_rooms() byte[>..]:
+	if SK[ME].admin: return copy("")
+	o int[>..] ~= []
+	for c nums(q("SELECT DISTINCT channel_id FROM message_log WHERE channel_id IS NOT NULL")): if member(UID, c) && access(c) { o.push(c) }
+	arr(o)
+log_list():
+	if !can("view_audit_log"): ack_err("Permission denied"); return
+	b := nd("before")
+	at, aok := json::as_string(RQ, json::member(RQ, b, "at"))
+	before := node_int(RQ, json::member(RQ, b, "id"), 0)
+	n := nd("messageIds")
+	only := if json::kind(RQ, n) == json::K_ARR { txt(q("SELECT json_group_array(value) FROM (SELECT value FROM json_each(?1) WHERE type='integer' LIMIT 100)", raw(n)[..])) } else { copy("") }
+	uid := whole("userId", 0)
+	kind := ps("kind")
+	ids ~= nums(q(str("SELECT l.id FROM message_log l WHERE 1", if kind == "deleted" { " AND l.deleted_at IS NOT NULL" } else if kind == "edited" { " AND EXISTS(SELECT 1 FROM message_log_versions v WHERE v.log_id=l.id)" } else { "" }, " AND (?1<=0 OR l.author_id=?1 OR l.deleted_by_id=?1) AND (?2='' OR l.message_id IN (SELECT value FROM json_each(?2))) AND (?3='' OR l.channel_id IN (SELECT value FROM json_each(?3))) AND (?4='' OR l.updated_at<?4 OR (l.updated_at=?4 AND l.id<?5)) ORDER BY l.updated_at DESC,l.id DESC LIMIT 31")[..], uid, only[..], log_rooms()[..], if aok && before != 0 { at } else { "" }, before))
+	more := ids.len > 30
+	if more: ids.resize(30, 0)
+	who_by := str("json_object('id',l.deleted_by_id,'username',l.deleted_by_username,'display',CASE WHEN ud.id IS NULL THEN l.deleted_by_username ELSE COALESCE(ud.display_name,ud.username) END)")
+	gone_ := str("CASE WHEN l.deleted_at IS NULL THEN 'null' ELSE json_object('at',", stamp("l.deleted_at"), ",'how',l.delete_how,'content',l.content,'by',CASE WHEN l.deleted_by_id IS NULL AND COALESCE(l.deleted_by_username,'')='' THEN json('null') ELSE json(", who_by, ") END) END AS \"deleted$j\"")
+	writer := str("json_object('id',l.author_id,'username',l.author_username,'display',COALESCE(CASE WHEN ua.id IS NULL THEN l.author_username ELSE COALESCE(ua.display_name,ua.username) END,l.author_webhook),'deleted',json(CASE WHEN l.author_id IS NOT NULL AND ua.id IS NULL THEN 'true' ELSE 'false' END),'webhook',l.author_webhook,'avatar',NULLIF(ua.avatar,''),'avatarShape',NULLIF(ua.avatar_shape,'')) AS \"author$j\"")
+	vers := str("(SELECT json_group_array(json_object('content',content,'writtenAt',", stamp("written_at"), ",'replacedAt',", stamp("replaced_at"), ")) FROM (SELECT content,written_at,replaced_at FROM message_log_versions WHERE log_id=l.id ORDER BY id)) AS \"versions$j\"")
+	held := str("(SELECT json_group_array(json_object('path',f.rel_path,'name',f.name,'state',COALESCE(o.state,'gone'),'bytes',o.bytes,'type',o.content_type)) FROM message_log_files f LEFT JOIN media_objects o ON o.rel_path=f.rel_path WHERE f.log_id=l.id) AS \"files$j\"")
+	mark := str("CASE WHEN l.preserved_at IS NULL THEN 'null' ELSE json_object('at',", stamp("l.preserved_at"), ",'by',l.preserved_by_username) END AS \"preserved$j\"")
+	sql := str("SELECT l.id,l.message_id AS messageId,l.thread_id AS threadId,json_object('id',l.channel_id,'name',l.channel_name) AS \"channel$j\",", writer, ",", stamp("l.sent_at"), " AS sentAt,", gone_, ",", vers, ",CASE WHEN l.deleted_at IS NULL THEN (SELECT content FROM messages m WHERE m.id=l.message_id) END AS current,", held, ",", mark, ",json_object('at',l.updated_at,'id',l.id) AS \"cursor$j\" FROM message_log l LEFT JOIN users ua ON ua.id=l.author_id LEFT JOIN users ud ON ud.id=l.deleted_by_id WHERE l.id IN (SELECT value FROM json_each(?1)) ORDER BY l.updated_at DESC,l.id DESC")
+	ack(str("{\"entries\":", rows(q(sql[..], arr(ids)[..])), ",\"hasMore\":", yes(more), "}")[..])
+log_mark():
+	if !can("view_audit_log"): ack_err("Permission denied"); return
+	id := whole("id", 0)
+	on := truthy("preserved")
+	if !on && !SK[ME].admin: ack_err("Only the admin can take the preserve mark off"); return
+	if !has(q("SELECT 1 FROM message_log WHERE id=?1", id)): ack_err("That entry is gone"); return
+	rooms_ := log_rooms()
+	if rooms_.len > 0 && !has(q("SELECT 1 FROM message_log WHERE id=?1 AND channel_id IN (SELECT value FROM json_each(?2))", id, rooms_[..])): ack_err("Permission denied"); return
+	n := if on { run(q("UPDATE message_log SET preserved_at=CURRENT_TIMESTAMP,preserved_by_id=?2,preserved_by_username=?3 WHERE id=?1 AND preserved_at IS NULL", id, UID, SK[ME].name[..])) } else { run(q("UPDATE message_log SET preserved_at=NULL,preserved_by_id=NULL,preserved_by_username=NULL WHERE id=?1 AND preserved_at IS NOT NULL", id)) }
+	if n > 0: audit(if on { "message_log_preserve" } else { "message_log_unpreserve" }, "user", num(q("SELECT author_id FROM message_log WHERE id=?1", id)), txt(q("SELECT author_username FROM message_log WHERE id=?1", id))[..], str("{\"entry\":", id, ",\"messageId\":", num(q("SELECT message_id FROM message_log WHERE id=?1", id)), "}")[..])
+	ack("{\"ok\":true}")
+log_wipe():
+	if !SK[ME].admin: ack_err("Only the admin can wipe saved messages"); return
+	uid := whole("userId", 0)
+	if uid <= 0: ack_err("Pick a member"); return
+	name := txt(q("SELECT author_username FROM message_log WHERE author_id=?1 LIMIT 1", uid))
+	rels ~= list(q("SELECT DISTINCT rel_path FROM message_log_files WHERE log_id IN (SELECT id FROM message_log WHERE author_id=?1)", uid))
+	n := run(q("DELETE FROM message_log WHERE author_id=?1", uid))
+	log_files_off(rels)
+	audit("message_log_wipe", "user", uid, name[..], str("{\"userId\":", uid, ",\"username\":", or_null(name[..])[..], ",\"removed\":", n, "}")[..])
+	ack(str("{\"ok\":true,\"removed\":", n, "}")[..])
+log_file(r net::HttpdReq&):
+	mt, mok := net::httpd_query(r.query, "mt")
+	rel, rok := net::httpd_query(r.query, "path")
+	en, eok := net::httpd_query(r.query, "entry")
+	uid := if signed(r) > 0 { UID } else if mok { who_token(mt[..]).uid } else { 0 }
+	if uid == 0: net::httpd_respond(SV, CN, 401, "", ""); return
+	if !may(uid, "view_audit_log"): net::httpd_respond(SV, CN, 403, "", ""); return
+	entry, ok := parse_int(en[..])
+	cid := num(q("SELECT l.channel_id FROM message_log_files f JOIN message_log l ON l.id=f.log_id WHERE f.log_id=?1 AND f.rel_path=?2", if ok { entry } else { 0 }, rel[..]), -1)
+	state := txt(q("SELECT state FROM media_objects WHERE rel_path=?1", rel[..]))
+	if cid < 0 || state.len == 0: net::httpd_respond(SV, CN, 404, "", ""); return
+	if !admin(uid) && !(member(uid, cid) && gate_ok(uid, cid)): net::httpd_respond(SV, CN, 403, "", ""); return
+	path, safe := net::httpd_safe_path(str(DIR, if state[..] == "deleted" { "/deleted" } else { "/uploads" })[..], str("/", rel)[..])
+	if !safe || !file_exists(path[..]): net::httpd_respond(SV, CN, 404, "", ""); return
+	serve(r, "", path[..], num(q("SELECT bytes FROM media_objects WHERE rel_path=?1", rel[..])), str(replace(SAFE, "public, max-age=604800, immutable", "private, no-store"), "Content-Type: ", net::httpd_mime(path[..]), "\r\n")[..])
+log_event(ev const byte[:]) bool:
+	if ev == "get-message-logs": log_list()
+	else if ev == "set-message-log-preserved": log_mark()
+	else if ev == "wipe-member-message-logs": log_wipe()
+	else if ev == "get-my-preserved-count": ack(str("{\"count\":", num(q("SELECT count(*) FROM message_log WHERE author_id=?1 AND preserved_at IS NOT NULL", UID)), "}")[..])
+	else: return false
+	true
+```

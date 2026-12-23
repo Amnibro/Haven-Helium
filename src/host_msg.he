@@ -7,6 +7,7 @@ use host_base
 use host_io
 use host_perm
 use host_text
+use host_log
 use host_mod
 use host_set
 use host_chan
@@ -211,6 +212,7 @@ edit_message():
 	if env == 0: text = ping_safe(copy(text)[..], c.id)
 	was := txt(q("SELECT content FROM messages WHERE id=?1", id))
 	if starts_with(text, "/uploads/") && !starts_with(was, "/uploads/"): err("Cannot change a text message into an image"); return
+	log_edit(id, text[..])
 	run(q("UPDATE messages SET content=?2,edited_at=datetime('now') WHERE id=?1", id, text[..]))
 	emit(chan_room(c.code), "message-edited", str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, ",\"userId\":", UID, ",\"content\":", qs(text), ",\"editedAt\":", qs(iso()), "}"))
 used(rel const byte[:]) bool: has(q("SELECT 1 WHERE EXISTS(SELECT 1 FROM messages WHERE content LIKE '%'||?1||'%' OR e2e_files LIKE '%'||?1||'%' OR poll_data LIKE '%'||?1||'%') OR EXISTS(SELECT 1 FROM users WHERE avatar LIKE '%'||?1 OR banner LIKE '%'||?1 OR border LIKE '%'||?1) OR EXISTS(SELECT 1 FROM server_settings WHERE value LIKE '%'||?1||'%') OR EXISTS(SELECT 1 FROM custom_emojis WHERE filename=?1) OR EXISTS(SELECT 1 FROM scheduled_messages WHERE content LIKE '%'||?1||'%')", rel))
@@ -219,10 +221,11 @@ release(texts byte[][>..]&, uid int):
 		for r up_all(t[..]):
 			if !used(r[..]):
 				run(q("DELETE FROM upload_ownership WHERE rel_path=?1", r[..]))
-				delete_file(str(DIR, "/uploads/", r)[..])
+				if !put_away(r[..]): delete_file(str(DIR, "/uploads/", r)[..])
 			;
 	;
-erase(id int):
+erase(id int, how const byte[:] = "moderator"):
+	log_gone(id, how)
 	texts ~= list(q("SELECT content FROM messages WHERE id=?1 OR thread_id=?1", id))
 	for x list(q("SELECT '/uploads/'||j.value FROM messages m,json_each(m.e2e_files) j WHERE (m.id=?1 OR m.thread_id=?1) AND json_valid(m.e2e_files)", id)): texts.push(copy(x))
 	run(q("DELETE FROM pinned_messages WHERE message_id=?1 OR message_id IN (SELECT id FROM messages WHERE thread_id=?1)", id))
@@ -450,11 +453,11 @@ sweep_msgs():
 	for id nums(q("SELECT id FROM messages WHERE destruct_at IS NOT NULL AND destruct_at<=?1", iso()[..])):
 		if kept(id): run(q("UPDATE messages SET destruct_at=NULL WHERE id=?1", id)); continue
 		c ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1", id)))
-		erase(id)
+		erase(id, "self_destruct")
 		gone(c, id)
 	for id nums(q("SELECT id FROM messages WHERE burn_seconds>0 AND burning_started_at IS NOT NULL AND COALESCE(is_archived,0)=0 AND datetime(burning_started_at,'+'||burn_seconds||' seconds')<=datetime('now')")):
 		c ~= ch_id(num(q("SELECT channel_id FROM messages WHERE id=?1", id)))
-		erase(id)
+		erase(id, "self_destruct")
 		emit(chan_room(c.code), "message-burned", one(c.code, id))
 	;
 burn():

@@ -4,10 +4,10 @@ use host_base
 use host_io
 use host_perm
 use host_text
-use host_mod
 use host_msg
 use host_chan
 use host_user
+use host_mod
 namespace host
 SECRET := " giphy_api_key klipy_api_key tenor_api_key server_code registration_token turn_password turnstile_secret_key auto_translate_api_key auto_translate_endpoint audit_events_channel blocked_name_words voice_relay_mode voice_relay_port voice_relay_workers voice_relay_address "
 HIDDEN := " ferry_bot_token import_authors_cleared fcm_hide_default_applied jwt_secret "
@@ -93,6 +93,11 @@ get_settings():
 	j ~= txt(q("SELECT json_group_object(key,value) FROM server_settings WHERE instr(?1,' '||key||' ')=0 AND (?2<>0 OR instr(?3,' '||key||' ')=0)", HIDDEN, SK[ME].admin, SECRET))
 	j = txt(q("SELECT json_set(?1,'$.published_themes','[]','$.default_theme',CASE WHEN COALESCE(json_extract(?1,'$.default_theme'),'') LIKE 'file:%' THEN '' ELSE COALESCE(json_extract(?1,'$.default_theme'),'') END,'$.server_name_effective',COALESCE(json_extract(?1,'$.server_name'),''),'$.max_upload_mb_effective',?2,'$.gif_search_available',?3)", j, str(upload_mb(UID)), gifs()))
 	out("server-settings", str(j, ",{}"));
+short(s const byte[:]) byte[>..]: if jslen(s) > 120 { str(jscut(s, 117), "...") } else { copy(s) }
+log_setting(key const byte[:], old const byte[:], v const byte[:]):
+	secret := listed_in(SECRET, key)
+	if !listed_in(" channel_cat_order channel_cat_sort channel_tag_sorts channel_sort_mode ", key): audit("server_setting_update", "setting", 0, key, str("{\"key\":", qs(key)[..], (if secret || old.len == 0 { copy("") } else { str(",\"from\":", qs(short(old)[..])[..]) })[..], ",\"value\":", qs((if secret { copy(if v.len > 0 { "(hidden)" } else { "" }) } else { short(v) })[..])[..], "}")[..])
+	;
 set_setting():
 	if !can("manage_server"): err("Only admins can change server settings"); return
 	key := copy(trim(ps("key")))
@@ -115,7 +120,8 @@ set_setting():
 	if find(key, "_api_key") > 0: to_all("server-setting-changed", str("{\"key\":\"gif_search_available\",\"value\":\"", gifs(), "\"}"))
 	if key == "member_visibility" || key == "member_list_needs_permission": for c list(q("SELECT code FROM channels")): presence(c)
 	if starts_with(key, "channel_") || starts_with(key, "category_") || key == "role_gate_notice": lists()
-	if old != v: audit("setting_change", "setting", 0, key, str("{\"key\":", qs(key), (if listed_in(SECRET, key) { copy("") } else { str(",\"from\":", qs(old), ",\"to\":", qs(v)) }), "}"));
+	if starts_with(key, "automod_"): to_all("link-policy", link_policy()[..])
+	log_setting(key, old[..], v[..])
 menu_roles(entries byte[>..]&, lines byte[>..]&) byte[>..]:
 	n := nd("roles")
 	most := if json::kind(RQ, n) == json::K_ARR { min(json::count(RQ, n), 20) } else { 0 }

@@ -123,6 +123,7 @@ move_over():
 	unhook(t, to.id)
 	run(q(str("UPDATE pinned_messages SET channel_id=?2 WHERE message_id", TREE), t, to.id))
 	run(q("UPDATE messages SET channel_id=?2 WHERE id IN (SELECT value FROM json_each(?1)) OR thread_id IN (SELECT value FROM json_each(?1))", t, to.id))
+	run(q("UPDATE message_log SET channel_id=?2,channel_name=(SELECT name FROM channels WHERE id=?2) WHERE message_id IN (SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?1)) OR thread_id IN (SELECT value FROM json_each(?1)))", t, to.id))
 	if to.forum: run(q("UPDATE messages SET tags=(SELECT NULLIF(json_group_array(x.value),'[]') FROM json_each(messages.tags) x WHERE x.value IN (SELECT json_extract(f.value,'$.name') FROM channels c,json_each(COALESCE(c.forum_tags,'[]')) f WHERE c.id=?2)) WHERE id IN (SELECT value FROM json_each(?1)) AND json_valid(tags)", t, to.id))
 	emit(chan_room(from.code), "messages-moved", str("{\"channelCode\":", qs(from.code), ",\"messageIds\":", t, ",\"toChannel\":", qs(to.code), "}"))
 	emit(chan_room(to.code), "messages-received", str("{\"channelCode\":", qs(to.code), ",\"fromChannel\":", qs(from.code), ",\"messageIds\":", t, ",\"brought\":", arr(brought), "}"))
@@ -215,7 +216,7 @@ bulk():
 	if doomed.len == 0 && lost > 0 && skipped == 0: ack(str("{\"success\":true,\"deleted\":", lost, ",\"skipped\":0,\"kept\":0}")); return
 	if doomed.len == 0: ack(str("{\"error\":", qs(if held > 0 && held == ids.len - lost { "This message is protected. Unprotect it first." } else { "You don't have permission to delete the selected items" }), ",\"deleted\":0,\"skipped\":", skipped, ",\"kept\":", held, "}")); return
 	who := rows_text(q("SELECT json_group_array(DISTINCT COALESCE(u.display_name,u.username)) FROM messages m JOIN users u ON u.id=m.user_id WHERE m.id IN (SELECT value FROM json_each(?1))", arr(others)))
-	for id doomed: erase(id)
+	for id doomed: erase(id, "bulk")
 	if others.len > 0 && !c.dm: audit("messages_bulk_delete", "channel", c.id, chan_name(c.id), str("{\"count\":", others.len, ",\"authors\":", who, ",\"messageIds\":", arr(others[..min(others.len, 100)]), "}"))
 	for id doomed: gone(c, id)
 	ack(str("{\"success\":true,\"deleted\":", doomed.len + lost, ",\"skipped\":", skipped, ",\"kept\":", held, "}"));
@@ -272,7 +273,7 @@ purge(uid int, days int) int, int, byte[>..]:
 	if ids.len == 0: return 0, held, before
 	rooms := list(q("SELECT DISTINCT c.code FROM messages m JOIN channels c ON c.id=m.channel_id WHERE m.id IN (SELECT value FROM json_each(?1))", arr(ids)))
 	run(q("BEGIN"))
-	for id ids: erase(id)
+	for id ids: erase(id, "purge")
 	run(q("COMMIT"))
 	for r rooms: emit(chan_room(r), "messages-purged", str("{\"channelCode\":", qs(r), ",\"userId\":", uid, if before.len > 0 { str(",\"before\":", qs(before)) } else { copy("") }, "}"))
 	run(q("INSERT INTO audit_log(actor_id,actor_username,action,target_type,target_id,target_name,details) SELECT CASE WHEN ?4<>0 THEN NULL ELSE id END,CASE WHEN ?4<>0 THEN NULL ELSE username END,CASE WHEN ?4<>0 THEN 'auto_delete_messages' ELSE 'self_purge_messages' END,'user',id,COALESCE(display_name,username),json_object('deleted',?2,'kept',?3,'channels',?5,'days',?6) FROM users WHERE id=?1", uid, ids.len, held, ME < 0, rooms.len, days))

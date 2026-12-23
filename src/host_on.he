@@ -14,6 +14,8 @@ use host_find
 use host_auth
 use host_own
 use host_staff
+use host_door
+use host_log
 namespace host
 VERSION := "4.33.0-beta.4"
 T_LEFT := 8
@@ -51,10 +53,12 @@ token_for(uid int) byte[>..]:
 	days := setting_int("session_duration_days", 0)
 	now := now_ms() / 1000
 	sign_jwt(str(row(q("SELECT id,username,is_admin AS isAdmin$b,COALESCE(display_name,username) AS displayName,COALESCE(password_version,1) AS pwv FROM users WHERE id=?1", uid))[..^1], ",\"iat\":", now, if days > 0 && days < 366 { str(",\"exp\":", now + days * 86400) } else { "" }, "}")[..])
+grant_admin(uid int):
+	run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) SELECT ?1,r.id,NULL,NULL FROM roles r WHERE (r.id=(SELECT CAST(value AS INTEGER) FROM server_settings WHERE key='admin_role_id') OR r.auto_assign=1) AND NOT EXISTS(SELECT 1 FROM user_roles x WHERE x.user_id=?1 AND x.role_id=r.id AND x.channel_id IS NULL)", uid));
 crown(uid int):
 	if has(q("SELECT 1 FROM users WHERE is_admin=1")) || lower(txt(q("SELECT username FROM users WHERE id=?1", uid))[..]) != (if OWNER.len > 0 { lower(OWNER[..]) } else { copy("admin") }): return
 	run(q("UPDATE users SET is_admin=1 WHERE id=?1", uid))
-	run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) SELECT ?1,r.id,NULL,NULL FROM roles r WHERE (r.id=(SELECT CAST(value AS INTEGER) FROM server_settings WHERE key='admin_role_id') OR r.auto_assign=1) AND NOT EXISTS(SELECT 1 FROM user_roles x WHERE x.user_id=?1 AND x.role_id=r.id AND x.channel_id IS NULL)", uid));
+	grant_admin(uid)
 door(ip const byte[:]) int:
 	k := hash(ip)
 	now := now_ms()
@@ -145,6 +149,7 @@ session_list(uid int, whole bool) byte[>..]:
 sessions(): out("sessions-list", str("{\"sessions\":", session_list(UID, true), "}")[..]);
 event(ev const byte[:]):
 	if slowed(ev): return
+	if listed_in(" send-message voice-join set-status ", ev): SK[ME].acted = now_ms()
 	if ev == "visibility-change": SK[ME].focus = if isbool("visible") { pb("visible") } else { SK[ME].focus }; return
 	if ev == "reply-ping": SK[ME].reping = if isbool("on") { pb("on") } else { SK[ME].reping }; return
 	if ev == "get-sessions": sessions(); return
@@ -158,6 +163,8 @@ event(ev const byte[:]):
 	if voice_event(ev): return
 	if own_event(ev): return
 	if staff_event(ev): return
+	if door_event(ev): return
+	if log_event(ev): return
 	;
 left(i int):
 	uid := SK[i].uid

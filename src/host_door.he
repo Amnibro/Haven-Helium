@@ -1,0 +1,399 @@
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_set
+use host_auth
+use host_chan
+use host_user
+use host_msg
+use host_find
+use host_on
+use host_staff
+use host_log
+namespace host
+EVERY_PERM := "edit_own_messages delete_own_messages delete_message delete_lower_messages move_messages pin_message archive_messages kick_user mute_user ban_user ban_ip rename_channel rename_sub_channel set_channel_topic manage_sub_channels manage_channel_settings create_channel create_temp_channel invite_users upload_files use_voice use_tts send_self_destruct manage_webhooks manage_bots mention_everyone view_history use_ferry view_all_members view_all_channels view_channel_members manage_emojis manage_stickers manage_soundboard manage_music_queue manage_tags manage_badges promote_user transfer_admin manage_roles manage_server delete_channel read_only_override view_audit_log manage_display_names highlight_messages"
+AUDIT_ROW := "a.actor_id,a.actor_username,a.action,a.target_type,a.target_id,CASE WHEN ua.id IS NULL THEN a.actor_username ELSE COALESCE(ua.display_name,ua.username) END AS actor_display,CASE WHEN a.actor_id IS NOT NULL AND ua.id IS NULL THEN 1 ELSE 0 END AS actor_deleted,CASE WHEN a.target_type='user' AND a.target_id IS NOT NULL AND ut.id IS NULL THEN 1 ELSE 0 END AS target_deleted"
+AUDIT_FROM := " FROM audit_log a LEFT JOIN users ua ON ua.id=a.actor_id LEFT JOIN users ut ON a.target_type='user' AND ut.id=a.target_id"
+AUDIT_SHOWN := "CASE WHEN ut.id IS NULL THEN a.target_name ELSE COALESCE(ut.display_name,ut.username) END"
+bare(k const byte[:]) byte[>..]:
+	v := raw(nd(k))
+	copy(if v.len > 1 && v[0] == '"' { ps(k) } else { v[..] })
+whole(k const byte[:], no int) int:
+	v, ok := parse_int(trim(bare(k)[..]))
+	if ok { v } else { no }
+truthy(k const byte[:]) bool: !listed_in(" false 0 null \"\"  ", raw(nd(k))[..]) && ph(k)
+put_setting(key const byte[:], v const byte[:], act const byte[:]):
+	save_setting(key, v)
+	audit(act, "", 0, "", "")
+	tell_setting(key, v)
+white_list(): out("whitelist-list", rows(q(str("SELECT id,username,", stamp("created_at"), " AS created_at FROM whitelist ORDER BY username")[..]))[..]);
+white(ev const byte[:]):
+	if !can("manage_server"): return
+	name := trim(ps("username"))
+	if ev == "get-whitelist": white_list(); return
+	if ev == "whitelist-toggle":
+		on := yes(pb("enabled"))
+		save_setting("whitelist_enabled", on)
+		audit("server_setting_update", "", 0, "whitelist_enabled", str("{\"key\":\"whitelist_enabled\",\"value\":\"", on, "\"}")[..])
+		err(if pb("enabled") { "Whitelist enabled" } else { "Whitelist disabled" })
+		return
+	if ev == "whitelist-add":
+		if jslen(name) < 3 || jslen(name) > 20: err("Username must be 3-20 characters"); return
+		for c name: if !wordc(c) { err("Invalid username format"); return }
+		run(q("INSERT OR IGNORE INTO whitelist(username,added_by) VALUES(?1,?2)", name, UID))
+		audit("whitelist_add", "", 0, name, "")
+		err(str("Added \"", name, "\" to whitelist")[..])
+	else:
+		if name.len == 0: return
+		run(q("DELETE FROM whitelist WHERE username=?1", name))
+		audit("whitelist_remove", "", 0, name, "")
+		err(str("Removed \"", name, "\" from whitelist")[..])
+	white_list()
+invite_list(): out("invite-codes-list", rows(q(str("SELECT id,code,label,CASE WHEN json_valid(channels) THEN CASE WHEN json_type(channels)='array' THEN channels ELSE '[]' END ELSE '[]' END AS \"channels$j\",enabled<>0 AS \"enabled$b\",max_uses,", stamp("expires_at"), " AS expires_at,created_by,", stamp("created_at"), " AS created_at,spent,spent AS use_count,(expires_at IS NOT NULL AND expires_at<=CURRENT_TIMESTAMP) AS \"is_expired$b\" FROM invite_codes WHERE ?1 OR created_by=?2 ORDER BY invite_codes.created_at DESC")[..], can("manage_server"), UID))[..]);
+invite_rooms() byte[>..], bool:
+	n := nd("channels")
+	if n < 0 || raw(n) == "null": return copy("[]"), true
+	if json::kind(RQ, n) != json::K_ARR: return copy(""), false
+	ids := txt(q("SELECT json_group_array(v) FROM (SELECT CAST(value AS INTEGER) AS v,MIN(key) AS k FROM json_each(?1) WHERE CAST(value AS INTEGER)>0 GROUP BY v ORDER BY k)", raw(n)[..]))
+	return ids, num(q("SELECT json_array_length(?1)", ids[..])) <= 500
+invite_uses() int, byte[>..]:
+	n := whole("maxUses", -1)
+	cap := setting_int("max_invite_uses", 0)
+	held := !can("manage_server") && cap > 0
+	why := if n < 0 { copy("maxUses invalid or not defined") } else if held && (n > cap || n == 0) { str("Invite links are limited to ", cap, " uses.") } else if n > 100000 { copy("maxUses value must be <= 100000.") } else { copy("") }
+	return n, why
+invite_end() byte[>..]: txt(q("SELECT CASE WHEN CAST(?1 AS REAL)>0 AND CAST(?1 AS REAL)<=87600 THEN strftime('%Y-%m-%d %H:%M:%S','now','+'||CAST(CAST(?1 AS REAL)*3600 AS INTEGER)||' seconds') END", bare("expiresInHours")[..]))
+invite_new():
+	boss := can("manage_server")
+	if !boss && num(q("SELECT count(*) FROM invite_codes WHERE created_by=?1", UID)) >= 25: err("You already have 25 invite links. Delete one before making another."); return
+	uses, bad := invite_uses()
+	if bad.len > 0: err(bad[..]); return
+	rooms_, ok := invite_rooms()
+	if !ok: err("Invalid channel selection"); return
+	label := why_said("label", 60)
+	end := invite_end()
+	want := trim(ps("code"))
+	fit ~= want.len >= 3 && want.len <= 32
+	for c want: if !wordc(c) && c != '-' { fit = false }
+	if want.len > 0 && !fit: err("Custom code must be 3-32 chars (letters, numbers, - and _)"); return
+	if want.len > 0 && has(q("SELECT 1 FROM channels WHERE code=?1 UNION ALL SELECT 1 FROM server_settings WHERE key IN ('server_code','vanity_code') AND value=?1 UNION ALL SELECT 1 FROM invite_codes WHERE code=?1", want)): err("That code is already in use. Pick another."); return
+	code := if want.len > 0 { copy(want) } else { new_code() }
+	run(q("INSERT INTO invite_codes(code,label,channels,enabled,max_uses,expires_at,created_by) VALUES(?1,?2,?3,1,?4,NULLIF(?5,''),?6)", code[..], label[..], rooms_[..], uses, end[..], UID))
+	audit("invite_code_create", "invite_code", 0, code[..], str("{\"label\":", qs(label[..])[..], ",\"maxUses\":", uses, ",\"expiresAt\":", or_null(end[..])[..], ",\"channels\":", qs(rooms_[..])[..], "}")[..])
+	toast(str("Invite link created: ", code)[..])
+	invite_list()
+invite_edit(gone bool):
+	id := whole("id", 0)
+	code := txt(q("SELECT code FROM invite_codes WHERE id=?1 AND (?2 OR created_by=?3)", id, can("manage_server"), UID))
+	if code.len == 0:
+		if !gone: err("Invite link not found")
+		return
+	if gone:
+		run(q("DELETE FROM invite_codes WHERE id=?1", id))
+		audit("invite_code_delete", "invite_code", 0, code[..], "{}")
+		toast(str("Invite link ", code, " deleted")[..])
+		invite_list()
+		return
+	uses, bad := invite_uses()
+	rooms_, ok := invite_rooms()
+	if ph("channels") && !ok: err("Invalid channel selection"); return
+	if ph("maxUses") && bad.len > 0: err(bad[..]); return
+	was byte[>..] ~= []
+	if isstr("label"): label := why_said("label", 60); run(q("UPDATE invite_codes SET label=?2 WHERE id=?1", id, label[..])); was.append(str(",\"label\":", qs(label[..]))[..])
+	if ph("channels"): run(q("UPDATE invite_codes SET channels=?2 WHERE id=?1", id, rooms_[..])); was.append(str(",\"channels\":", qs(rooms_[..]))[..])
+	if ph("maxUses"): run(q("UPDATE invite_codes SET max_uses=?2 WHERE id=?1", id, uses)); was.append(str(",\"max_uses\":", uses)[..])
+	if ph("expiresInHours"): end := invite_end(); run(q("UPDATE invite_codes SET expires_at=NULLIF(?2,'') WHERE id=?1", id, end[..])); was.append(str(",\"expires_at\":", or_null(end[..]))[..])
+	if ph("enabled"): run(q("UPDATE invite_codes SET enabled=?2 WHERE id=?1", id, truthy("enabled"))); was.append(if truthy("enabled") { ",\"enabled\":1" } else { ",\"enabled\":0" })
+	if was.len == 0: return
+	audit("invite_code_update", "invite_code", 0, code[..], str("{", was[1..], "}")[..])
+	toast("Invite link updated")
+	invite_list()
+invites(ev const byte[:]):
+	if !can("manage_server") && !can("invite_users"):
+		if ev != "get-invite-codes": err("You don't have permission to manage invite links")
+		return
+	if ev == "get-invite-codes": invite_list()
+	else if ev == "create-invite-code": invite_new()
+	else: invite_edit(ev == "delete-invite-code")
+one_key(ev const byte[:]):
+	server := ends_with(ev, "server-code")
+	if !can("manage_server"): err(if server { "Only admins can manage server codes" } else { "Only admins can manage the registration token" }); return
+	fresh_ := starts_with(ev, "generate")
+	v := if !fresh_ { copy("") } else if server { new_code() } else { hexid(8) }
+	put_setting(if server { "server_code" } else { "registration_token" }, v[..], if server { if fresh_ { "server_code_new" } else { "server_code_clear" } } else { if fresh_ { "registration_token_new" } else { "registration_token_clear" } })
+	err((if server { if fresh_ { str("Server invite code generated: ", v) } else { copy("Server invite code cleared") } } else { if fresh_ { str("Registration token generated: ", v) } else { copy("Registration token cleared") } })[..])
+domain_list(): out("automod-domain-list", rows(q(str("SELECT d.domain,d.mode,d.include_subdomains,d.note,", stamp("d.created_at"), " AS created_at,COALESCE(u.display_name,u.username) AS added_by_name FROM automod_domains d LEFT JOIN users u ON u.id=d.added_by ORDER BY d.mode,d.domain")[..]))[..]);
+host_said(s0 const byte[:]) byte[>..]:
+	s ~= lower(trim(s0))
+	at := find(s[..], "://")
+	if at > 0: s = copy(s[at + 3..])
+	i ~= 0; while i < s.len && s[i] != '/' && s[i] != '?' && s[i] != '#' && s[i] != '\\': i++
+	s = copy(s[..i])
+	k := find(s[..], '@')
+	if k >= 0: s = copy(s[k + 1..])
+	c := find(s[..], ':')
+	if c >= 0: s = copy(s[..c])
+	while s.len > 0 && s[s.len - 1] == '.': s.pop()
+	if starts_with(s[..], "www."): s = copy(s[4..])
+	for b s: if !wordc(b) && b != '-' && b != '.' && b < 128 { return copy("") }
+	s
+domains(ev const byte[:]):
+	boss := can("manage_server")
+	if ev == "get-automod-domains":
+		if boss: domain_list()
+		else: out("automod-domain-list", "[]")
+		return
+	if !boss: err("Only admins can manage the link policy"); return
+	said := trim(ps("domain"))
+	host_ := host_said(said)
+	if ev == "add-automod-domain":
+		if said.len == 0 || jslen(said) > 253: err("Enter a domain"); return
+		if find(host_[..], '.') < 0: err("That does not look like a domain"); return
+		mode := if ps("mode") == "deny" { "deny" } else { "allow" }
+		subs := raw(nd("includeSubdomains")) != "false"
+		note := why_said("note", 200)
+		run(q("INSERT OR REPLACE INTO automod_domains(domain,mode,include_subdomains,note,added_by) VALUES(?1,?2,?3,?4,?5)", host_[..], mode, subs, note[..], UID))
+		to_all("link-policy", link_policy()[..])
+		err(str(if mode == "deny" { "Blocked " } else { "Allowed " }, host_, if subs { " and its subdomains" } else { "" })[..])
+		audit("automod_domain_add", "domain", 0, host_[..], str("{\"mode\":\"", mode, "\",\"includeSubs\":", if subs { 1 } else { 0 }, ",\"note\":", qs(note[..])[..], "}")[..])
+	else:
+		if host_.len == 0: return
+		n := run(q("DELETE FROM automod_domains WHERE domain=?1", host_[..]))
+		to_all("link-policy", link_policy()[..])
+		if n > 0: err(str("Removed ", host_)[..]); audit("automod_domain_remove", "domain", 0, host_[..], "")
+	domain_list()
+mod_log():
+	if !can("manage_server"): out("automod-log", "{\"entries\":[],\"hostCounts\":[]}"); return
+	want := if isint("limit") { pi("limit") } else { 0 }
+	boss := SK[ME].admin
+	seen_ int[>..] ~= []
+	if !boss: for c nums(q("SELECT DISTINCT channel_id FROM automod_infractions WHERE channel_id IS NOT NULL")) { if access(c) && !is_dm(c) { seen_.push(c) } }
+	entries := rows(q(str("SELECT i.id,i.rule,i.host,i.excerpt,", stamp("i.created_at"), " AS created_at,i.user_id,COALESCE(u.display_name,u.username,'[deleted user]') AS username,CASE WHEN ?1 THEN c.code END AS channel_code,c.name AS channel_name FROM automod_infractions i LEFT JOIN users u ON u.id=i.user_id LEFT JOIN channels c ON c.id=i.channel_id WHERE i.id IN (SELECT id FROM automod_infractions ORDER BY created_at DESC LIMIT ?2) AND (?1 OR i.channel_id IS NULL OR i.channel_id IN (SELECT value FROM json_each(?3))) ORDER BY i.created_at DESC")[..], boss, if want > 0 && want <= 500 { want } else { 100 }, arr(seen_)[..]))
+	out("automod-log", str("{\"entries\":", entries, ",\"hostCounts\":", rows(q("SELECT host,COUNT(*) AS hits FROM automod_infractions WHERE host IS NOT NULL AND created_at>=datetime('now','-7 days') GROUP BY host ORDER BY hits DESC LIMIT 15")), "}")[..])
+strikes_off():
+	if !can("manage_server"): err("Only admins can clear strikes"); return
+	if !isint("userId"): return
+	n := run(q("DELETE FROM automod_infractions WHERE user_id=?1", pi("userId")))
+	err(str("Cleared ", n, " automod strike", if n == 1 { "" } else { "s" })[..])
+	audit("automod_strikes_clear", "user", pi("userId"), "", str("{\"cleared\":", n, "}")[..])
+appeal_off():
+	if !can("ban_user"): err("You don't have permission to review appeals"); return
+	if !isint("userId"): return
+	run(q("DELETE FROM ban_appeals WHERE user_id=?1", pi("userId")))
+	audit("ban_appeal_dismiss", "user", pi("userId"), "", "")
+	out("ban-list", ban_list(true)[..])
+bad_names() byte[>..]:
+	kept_words := setting("blocked_name_words")
+	words := split(kept_words[..], "\n")
+	o ~= str("{\"words\":[")
+	for w, i words: if w.len > 0 { o.append(str(if i > 0 { "," } else { "" }, qs(w))[..]) }
+	o.append("],\"matches\":[")
+	n ~= 0
+	for id nums(q("SELECT id FROM users ORDER BY id")):
+		if n >= 200: break
+		name := txt(q("SELECT username FROM users WHERE id=?1", id))
+		a := plain(name[..])
+		b := plain(shown(id)[..])
+		hit ~= -1
+		for w, i words: if hit < 0 && w.len > 0 && (contains(a[..], plain(w)[..]) || contains(b[..], plain(w)[..])) { hit = i }
+		if hit < 0: continue
+		o.append(str(if n > 0 { "," } else { "" }, "{\"id\":", id, ",\"username\":", qs(name[..])[..], ",\"displayName\":", qs(shown(id)[..])[..], ",\"word\":", qs(words[hit])[..], "}")[..])
+		n++
+	o.append("]}")
+	o
+names_blocked(save bool):
+	if !SK[ME].admin: ack_err(if save { "Only the admin can change blocked names" } else { "Only the admin can see blocked names" }); return
+	if save:
+		if !isstr("words") || jslen(ps("words")) > 20000: ack_err("Invalid request"); return
+		keep byte[][>..] ~= []
+		keys byte[][>..] ~= []
+		flat := replace(ps("words"), ",", "\n")
+		for p split(flat[..], "\n"):
+			w := copy(jscut(squash(trim(p))[..], 40))
+			k := plain(w[..])
+			twice ~= jslen(k[..]) < 2 || keep.len >= 300
+			for x keys: if x == k { twice = true }
+			if !twice: keep.push(w); keys.push(k)
+		all byte[>..] ~= []
+		for w, i keep: if i > 0 { all.push('\n') }; all.append(w[..])
+		save_setting("blocked_name_words", all[..])
+		audit("blocked_names_update", "setting", 0, "blocked_name_words", str("{\"count\":", keep.len, "}")[..])
+	ack(bad_names()[..])
+find_people():
+	if !can("view_audit_log"): ack_err("Permission denied"); return
+	ask := copy(jscut(lower(trim(ps("query")))[..], 40))
+	by_id := truthy("idOnly")
+	digits ~= true
+	for c ask: if c < '0' || c > '9' { digits = false }
+	if ask.len == 0 || by_id && !digits: ack("{\"results\":[]}"); return
+	safe := replace(replace(replace(ask[..], "\\", "\\\\")[..], "%", "\\%")[..], "_", "\\_")
+	like := str(if by_id { "" } else { "%" }, safe, "%")
+	COLS := "id,username,COALESCE(NULLIF(display_name,''),username) AS displayName,NULLIF(avatar,'') AS avatar,NULLIF(avatar_shape,'') AS avatarShape,0 AS \"deleted$b\""
+	live_ := if by_id { rows(q(str("SELECT ", COLS, " FROM users WHERE CAST(id AS TEXT) LIKE ?1 ORDER BY LENGTH(CAST(id AS TEXT)),id LIMIT 20")[..], like[..])) } else { rows(q(str("SELECT ", COLS, " FROM users WHERE LOWER(username) LIKE ?1 ESCAPE '\\' OR LOWER(COALESCE(display_name,'')) LIKE ?1 ESCAPE '\\' ORDER BY CASE WHEN LOWER(username)=?2 OR LOWER(COALESCE(display_name,''))=?2 THEN 0 WHEN LOWER(username) LIKE ?3 ESCAPE '\\' OR LOWER(COALESCE(display_name,'')) LIKE ?3 ESCAPE '\\' THEN 1 ELSE 2 END,LOWER(COALESCE(display_name,username)) LIMIT 20")[..], like[..], ask[..], str(safe, "%")[..])) }
+	n := num(q("SELECT json_array_length(?1)", live_[..]))
+	gone := if n >= 20 { copy("[]") } else { rows(q(str("SELECT id,MAX(username) AS username,MAX(username) AS displayName,NULL AS avatar,NULL AS avatarShape,1 AS \"deleted$b\" FROM (SELECT actor_id AS id,actor_username AS username FROM audit_log WHERE actor_id IS NOT NULL UNION SELECT target_id,target_name FROM audit_log WHERE target_type='user' AND target_id IS NOT NULL UNION SELECT author_id,author_username FROM message_log WHERE author_id IS NOT NULL) WHERE username IS NOT NULL AND ", if by_id { "CAST(id AS TEXT) LIKE ?1" } else { "LOWER(username) LIKE ?1 ESCAPE '\\'" }, " AND id NOT IN (SELECT id FROM users) GROUP BY id ORDER BY id LIMIT ?2")[..], like[..], 20 - n)) }
+	ack(str("{\"results\":[", live_[1..^1], if live_.len > 2 && gone.len > 2 { "," } else { "" }, gone[1..^1], "]}")[..])
+idle_people():
+	hours := clamp(if isint("hours") { pi("hours") } else { 4 }, 1, 168)
+	if !can("view_audit_log") && !can("ban_user") && !can("kick_user") && !can("view_all_members"): out("idle-online-list", "{\"thresholdHours\":4,\"users\":[]}"); return
+	list_ ~= copy("[")
+	now := now_ms()
+	for uid online_ids():
+		since ~= now
+		acted ~= 0
+		for s SK: if s.live && !s.dead && s.uid == uid { since = min(since, s.since); acted = max(acted, max(s.acted, s.since)) }
+		if now - since < hours * 3600000 || now - acted < hours * 3600000: continue
+		one_ := row(q(str("SELECT id,COALESCE(display_name,username) AS username,is_admin<>0 AS \"isAdmin$b\",", stamp("created_at"), " AS createdAt,?2 AS onlineForMs,?3 AS idleForMs,strftime('%Y-%m-%dT%H:%M:%fZ',?4/1000.0,'unixepoch') AS onlineSince FROM users WHERE id=?1 AND COALESCE(status,'online')='online'")[..], uid, now - since, now - acted, since))
+		if one_.len < 7: continue
+		if list_.len > 1: list_.push(',')
+		list_.append(one_[..])
+	list_.push(']')
+	out("idle-online-list", str("{\"thresholdHours\":", hours, ",\"users\":", txt(q("SELECT json_group_array(json(value)) FROM (SELECT value FROM json_each(?1) ORDER BY json_extract(value,'$.idleForMs') DESC)", list_[..])), "}")[..])
+hush_codes(s const byte[:], quoted_ bool) byte[>..]:
+	o byte[>..] ~= []
+	open_ ~= !quoted_
+	i ~= 0
+	while i < s.len:
+		if !wordc(s[i]):
+			if quoted_ && s[i] == '"' && (i == 0 || s[i - 1] != '\\'): open_ = !open_
+			o.push(s[i]); i++
+			continue
+		j ~= i
+		hex_ ~= true
+		while j < s.len && wordc(s[j]):
+			if find("0123456789abcdefABCDEF", [s[j]][:]) < 0: hex_ = false
+			j++
+		o.append(if open_ && hex_ && j - i == 8 { "(code hidden)" } else { s[i..j] })
+		i = j
+	o
+audit_page():
+	if !can("view_audit_log"): ack_err("Permission denied"); return
+	want := whole("limit", 50)
+	most := clamp(if want == 0 { 50 } else { want }, 1, 200)
+	after := whole("afterId", 0)
+	who := copy(jscut(lower(trim(ps("actorUsername")))[..], 40))
+	boss := SK[ME].admin
+	ids := nums(q(str("SELECT a.id", AUDIT_FROM, " WHERE (?1<=0 OR a.id<?1) AND (?2<=0 OR a.id>?2) AND (?3='' OR a.action=?3) AND (?4='' OR LOWER(a.actor_username) LIKE '%'||?4||'%' OR LOWER(ua.display_name) LIKE '%'||?4||'%') AND (?5<=0 OR a.actor_id=?5 OR (a.target_type='user' AND a.target_id=?5)) AND NOT (COALESCE(a.target_id,0)=?6 AND (a.action='user_note' OR (a.action='mod_case_revoke' AND COALESCE(a.details,'') LIKE '%\"type\":\"note\"%'))) ORDER BY a.id ", if after > 0 { "ASC" } else { "DESC" }, " LIMIT ", most)[..], whole("beforeId", 0), after, ps("action"), who[..], whole("userId", 0), UID))
+	o ~= copy("{\"rows\":[")
+	for id, i ids:
+		if i > 0: o.push(',')
+		if boss: o.append(row(q(str("SELECT a.id,", stamp("a.created_at"), " AS created_at,", AUDIT_ROW, ",a.target_name,a.details,", AUDIT_SHOWN, " AS target_display", AUDIT_FROM, " WHERE a.id=?1")[..], id))[..]); continue
+		name := txt(q("SELECT target_name FROM audit_log WHERE id=?1", id))
+		disp := txt(q(str("SELECT ", AUDIT_SHOWN, AUDIT_FROM, " WHERE a.id=?1")[..], id))
+		detail := txt(q("SELECT details FROM audit_log WHERE id=?1", id))
+		o.append(row(q(str("SELECT a.id,", stamp("a.created_at"), " AS created_at,", AUDIT_ROW, ",NULLIF(?2,'') AS target_name,NULLIF(?3,'') AS details,NULLIF(?4,'') AS target_display", AUDIT_FROM, " WHERE a.id=?1")[..], id, hush_codes(name[..], false)[..], hush_codes(detail[..], true)[..], hush_codes(disp[..], false)[..]))[..])
+	ack(str(o, "],\"actions\":", txt(q("SELECT json_group_array(action) FROM (SELECT DISTINCT action FROM audit_log ORDER BY action)")), ",\"hasMore\":", yes(ids.len == most), "}")[..])
+give_temp():
+	if !SK[ME].admin: ack_err("Admin only"); return
+	if !setting_on("admin_password_reset_enabled"): ack_err("Admin password reset is disabled in server settings"); return
+	uid := whole("userId", -1)
+	if uid < 0: ack_err("Invalid userId"); return
+	name := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	if name.len == 0: ack_err("User not found"); return
+	if uid == UID: ack_err("Use Settings → Account to change your own password"); return
+	if !has(q("SELECT 1 FROM users WHERE id=?1 AND totp_enabled<>0 AND COALESCE(totp_secret,'')<>''", uid)): ack("{\"error\":\"Target user must enable two-factor authentication before an admin can reset their password (security requirement).\",\"code\":\"mfa_required\"}"); return
+	h := upper(hexid(8)[..])
+	pw := str(h[..4], "-", h[4..8], "-", h[8..12], "-", h[12..])
+	run(q("UPDATE users SET temp_password_hash=?2,password_version=COALESCE(password_version,1)+1,must_change_password=1 WHERE id=?1", uid, hash_pw(pw[..])[..]))
+	throw_out(uid, "force-logout", "sessions_revoked")
+	audit("admin_password_reset", "user", uid, name[..], str("{\"reason\":", qs(jscut(ps("reason"), 200))[..], "}")[..])
+	ack(str("{\"ok\":true,\"username\":", qs(name[..])[..], ",\"tempPassword\":", qs(pw[..])[..], "}")[..])
+hand_over():
+	if !SK[ME].admin: ack_err("Only admins can transfer admin"); return
+	if ps("password").len == 0: ack_err("Password is required for this action"); return
+	if !check_pw(ps("password"), txt(q("SELECT password_hash FROM users WHERE id=?1", UID))[..]): ack_err("Incorrect password"); return
+	uid := if isint("userId") { pi("userId") } else { 0 }
+	if uid == 0: ack_err("Invalid user"); return
+	if uid == UID: ack_err("Cannot transfer to yourself"); return
+	name := txt(q("SELECT username FROM users WHERE id=?1", uid))
+	if name.len == 0: ack_err("User not found"); return
+	if has(q("SELECT 1 FROM users WHERE id=?1 AND is_bot<>0", uid)): ack_err("A bot cannot be made the admin"); return
+	if admin(uid): ack_err("User is already an admin"); return
+	run(q("BEGIN"))
+	run(q("UPDATE users SET is_admin=CASE WHEN id=?1 THEN 1 ELSE 0 END WHERE id IN (?1,?2)", uid, UID))
+	run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT id,?1 FROM channels WHERE is_dm=0", uid))
+	if !has(q("SELECT 1 FROM roles WHERE name='Former Admin' AND level=99")): run(q("INSERT INTO roles(name,level,scope,color) VALUES('Former Admin',99,'server','#e74c3c')")); role_new := last(); for p split(EVERY_PERM, " ") { run(q("INSERT OR IGNORE INTO role_permissions(role_id,permission,allowed) VALUES(?1,?2,1)", role_new, p)) }
+	run(q("DELETE FROM user_roles WHERE user_id=?1 AND channel_id IS NULL", UID))
+	run(q("DELETE FROM user_role_perms WHERE user_id=?1 AND channel_id IS NULL", UID))
+	run(q("INSERT INTO user_roles(user_id,role_id,channel_id,granted_by) SELECT ?1,id,NULL,?1 FROM roles WHERE name='Former Admin' AND level=99 LIMIT 1", UID))
+	grant_admin(uid)
+	run(q("COMMIT"))
+	audit("admin_transfer", "user", uid, name[..], "")
+	for i SK.len:
+		if !SK[i].live || SK[i].dead || SK[i].uid != uid && SK[i].uid != UID: continue
+		SK[i].admin = SK[i].uid == uid
+		if SK[i].admin { join(i, "admins") } else { leave(i, "admins") }
+		to_sock(i, "session-info", me_json(SK[i].uid)[..])
+	for i SK.len:
+		first ~= SK[i].live && SK[i].cur.len > 0
+		for j i: if SK[j].live && SK[j].cur == SK[i].cur { first = false }
+		if first: presence(SK[i].cur[..])
+	ack(str("{\"success\":true,\"message\":", qs(str("Admin transferred to ", name)[..])[..], "}")[..])
+set_name():
+	uid := whole("targetId", 0)
+	if !can("manage_display_names"): err("You do not have permission to manage display names"); return
+	if uid <= 0: return
+	was := shown(uid)
+	if was.len == 0: err("User not found"); return
+	if !SK[ME].admin && admin(uid): err("You cannot change an admin's display name"); return
+	if !SK[ME].admin && level(uid) >= level(UID): err("You cannot change the display name of someone at or above your level"); return
+	said := trim(ps("displayName"))
+	name0 := if said.len > 0 { name_asked(said) } else { copy("") }
+	if said.len > 0 && (name0.len == 0 || !name_open(uid, name0[..])): return
+	name := if said.len > 0 { copy(name0) } else { txt(q("SELECT username FROM users WHERE id=?1", uid)) }
+	run(q("UPDATE users SET display_name=NULLIF(?2,''),display_name_locked=?3 WHERE id=?1", uid, name0[..], said.len > 0))
+	spread_name(uid, name[..])
+	for i SK.len: if SK[i].live && !SK[i].dead && SK[i].uid == uid { to_sock(i, "renamed", renamed(uid, name[..], was[..])[..]) }
+	if was != name: audit("user_rename", "user", uid, name[..], str("{\"oldName\":", qs(was[..])[..], ",\"newName\":", qs(name[..])[..], "}")[..])
+	;
+CLEANABLE := " FROM messages m WHERE NOT (m.is_archived=1 OR EXISTS(SELECT 1 FROM messages r WHERE r.thread_id=m.id AND r.is_archived=1)) AND m.id NOT IN (SELECT message_id FROM pinned_messages) AND m.channel_id NOT IN (SELECT id FROM channels WHERE cleanup_exempt=1)"
+sweep_out(ids const int[:]):
+	if ids.len == 0: return
+	run(q("BEGIN"))
+	for id ids: erase(id, "")
+	run(q("COMMIT"))
+	;
+cleanup():
+	log_sweep()
+	auto_purge()
+	if !setting_on("cleanup_enabled"): return
+	days := setting_int("cleanup_max_age_days", 0)
+	if days > 0: sweep_out(nums(q(str("SELECT m.id", CLEANABLE, " AND m.created_at<datetime('now',?1)")[..], str("-", days, " days")[..])))
+	most := setting_int("cleanup_max_size_mb", 0)
+	if most > 0 && num(q("SELECT (SELECT page_count FROM pragma_page_count())*(SELECT page_size FROM pragma_page_size())")) > most << 20: sweep_out(nums(q(str("SELECT m.id", CLEANABLE, " ORDER BY m.created_at LIMIT ?1")[..], max(num(q(str("SELECT count(*)", CLEANABLE)[..])) / 10, 100))))
+	run(q("DELETE FROM channels WHERE is_dm=1 AND id NOT IN (SELECT channel_id FROM channel_members) AND id NOT IN (SELECT channel_id FROM messages WHERE is_archived=1)"))
+	;
+door_event(ev const byte[:]) bool:
+	if listed_in(" get-whitelist whitelist-add whitelist-remove whitelist-toggle ", ev): white(ev)
+	else if listed_in(" get-invite-codes create-invite-code update-invite-code delete-invite-code ", ev): invites(ev)
+	else if listed_in(" generate-server-code clear-server-code generate-registration-token clear-registration-token ", ev): one_key(ev)
+	else if listed_in(" get-automod-domains add-automod-domain remove-automod-domain ", ev): domains(ev)
+	else if ev == "get-automod-log": mod_log()
+	else if ev == "clear-automod-strikes": strikes_off()
+	else if ev == "get-link-policy": p := link_policy(); ack(p[..]); out("link-policy", p[..])
+	else if ev == "dismiss-ban-appeal": appeal_off()
+	else if ev == "get-blocked-names": names_blocked(false)
+	else if ev == "set-blocked-names": names_blocked(true)
+	else if ev == "search-members": find_people()
+	else if ev == "get-idle-online": idle_people()
+	else if ev == "get-audit-log": audit_page()
+	else if ev == "admin-reset-user-password": give_temp()
+	else if ev == "transfer-admin": hand_over()
+	else if ev == "rename-user-global": set_name()
+	else if ev == "set-nickname":
+		uid := whole("targetId", 0)
+		nick := why_said("nickname", 32)
+		if uid <= 0: return true
+		run(q("DELETE FROM user_nicknames WHERE owner_id=?1 AND target_id=?2", UID, uid))
+		if nick.len > 0: run(q("INSERT INTO user_nicknames(owner_id,target_id,nickname) VALUES(?1,?2,?3)", UID, uid, nick[..]))
+	else if ev == "run-cleanup-now":
+		if !can("manage_server"): err("Only admins can run cleanup"); return true
+		audit("cleanup_run", "", 0, "", "")
+		cleanup()
+		err("Cleanup ran. Check server console for details")
+	else: return false
+	true
