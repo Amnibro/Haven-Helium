@@ -1,0 +1,285 @@
+use std
+use os
+use ffi
+use json
+use dictionary
+use base64
+use db.sqlite
+use crypto.hash
+use crypto.rand
+namespace host
+struct Nil { z int = 0 }
+NIL := Nil{z: 0}
+var DB db::SqlDb
+var STM dictionary<uint, uint>
+var DIR byte[>..]
+var KEY byte[>..]
+bind_(s db::SqlStmt&, i int, v int): db::sql_bind_int(s, i, v);
+bind_(s db::SqlStmt&, i int, v bool): db::sql_bind_int(s, i, if v { 1 } else { 0 });
+bind_(s db::SqlStmt&, i int, v const byte[:]): db::sql_bind_text(s, i, v);
+bind_(s db::SqlStmt&, i int, v byte[>..]&): db::sql_bind_text(s, i, v[..]);
+bind_(s db::SqlStmt&, i int, v Nil): db::sql_bind_null(s, i);
+q(sql const byte[:]) db::SqlStmt:
+	k := hash(sql)
+	h := STM.get(k, 0)
+	s ~= db::SqlStmt{h: h, db: DB.h}
+	if h != 0: db::sql_reset(s); db::sql_clear(s); return s
+	n, ok := db::sql_prep(DB, sql)
+	if !ok: write_stderr(str("sql: ", DB.err[..], " in ", sql, "\n")); return s
+	STM.insert(k, n.h)
+	n
+q<A>(sql const byte[:], a A) db::SqlStmt: s ~= q(sql); bind_(s, 1, a); s
+q<A, B>(sql const byte[:], a A, b B) db::SqlStmt: s ~= q(sql, a); bind_(s, 2, b); s
+q<A, B, C>(sql const byte[:], a A, b B, c C) db::SqlStmt: s ~= q(sql, a, b); bind_(s, 3, c); s
+q<A, B, C, D>(sql const byte[:], a A, b B, c C, d D) db::SqlStmt: s ~= q(sql, a, b, c); bind_(s, 4, d); s
+q<A, B, C, D, E>(sql const byte[:], a A, b B, c C, d D, e E) db::SqlStmt: s ~= q(sql, a, b, c, d); bind_(s, 5, e); s
+q<A, B, C, D, E, F>(sql const byte[:], a A, b B, c C, d D, e E, f F) db::SqlStmt: s ~= q(sql, a, b, c, d, e); bind_(s, 6, f); s
+q<A, B, C, D, E, F, G>(sql const byte[:], a A, b B, c C, d D, e E, f F, g G) db::SqlStmt: s ~= q(sql, a, b, c, d, e, f); bind_(s, 7, g); s
+step(s db::SqlStmt&) bool:
+	r := db::sql_step(s)
+	if r != db::SQL_ROW && r != db::SQL_DONE: write_stderr(str("sql step ", r, ": ", ffi::cstr(db::c_errmsg(DB.h))[..], "\n"))
+	if r != db::SQL_ROW: db::sql_reset(s)
+	r == db::SQL_ROW
+cell(o byte[>..]&, s db::SqlStmt&, c int, raw bool, flag bool):
+	t := db::sql_col_type(s, c)
+	if t == db::SQL_NULL: o.append("null")
+	else if t == db::SQL_INT: if flag { o.append(if db::sql_col_int(s, c) != 0 { "true" } else { "false" }) } else { format(o, db::sql_col_int(s, c)) }
+	else if t == db::SQL_REAL: json::format_number(o, db::sql_col_real(s, c))
+	else:
+		x := db::sql_col_text(s, c)
+		if raw { o.append(x) } else { json::format_string(o, x[..]) }
+	;
+obj(o byte[>..]&, s db::SqlStmt&):
+	o.push('{')
+	some ~= false
+	for i db::sql_cols(s):
+		n := db::sql_col_name(s, i)
+		k := if n.len > 2 && n[n.len - 2] == '$' { n[n.len - 1] as int } else { 0 }
+		if (k == 'o' || k == 'r') && db::sql_col_type(s, i) == db::SQL_NULL || k == 't' && db::sql_col_int(s, i) == 0: continue
+		if some: o.push(',')
+		some = true
+		json::format_string(o, n[..n.len - (if k != 0 { 2 } else { 0 })])
+		o.push(':')
+		if k == 't' { o.append("true") } else { cell(o, s, i, k == 'j' || k == 'r', k == 'b') }
+	o.push('}');
+rows(s0 db::SqlStmt) byte[>..]:
+	s ~= s0
+	o byte[>..] ~= []
+	o.push('[')
+	while step(s):
+		if o.len > 1: o.push(',')
+		obj(o, s)
+	o.push(']')
+	o
+row(s0 db::SqlStmt) byte[>..]:
+	s ~= s0
+	o byte[>..] ~= []
+	if step(s): obj(o, s); db::sql_reset(s)
+	o
+num(s0 db::SqlStmt, no int = 0) int:
+	s ~= s0
+	if !step(s): return no
+	r := if db::sql_col_type(s, 0) == db::SQL_NULL { no } else { db::sql_col_int(s, 0) }
+	db::sql_reset(s)
+	r
+txt(s0 db::SqlStmt) byte[>..]:
+	s ~= s0
+	o byte[>..] ~= []
+	if step(s): o.append(db::sql_col_text(s, 0)); db::sql_reset(s)
+	o
+has(s db::SqlStmt) bool: num(s, -1 << 40) != -1 << 40
+run(s0 db::SqlStmt) int:
+	s ~= s0
+	while step(s) {}
+	db::sql_changes(DB)
+nums(s0 db::SqlStmt) int[>..]:
+	s ~= s0
+	o int[>..] ~= []
+	while step(s): o.push(db::sql_col_int(s, 0))
+	o
+list(s0 db::SqlStmt) byte[][>..]:
+	s ~= s0
+	o byte[][>..] ~= []
+	while step(s): x := db::sql_col_text(s, 0); o.push(x[..])
+	o
+last() int: db::sql_last_id(DB)
+qs(s const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o, s); o
+yes(b bool) const byte[:]: if b { "true" } else { "false" }
+or_null(s const byte[:]) byte[>..]: if s.len > 0 { qs(s) } else { copy("null") }
+now_ms() int: time_ns() / 1000000
+iso(ahead int = 0) byte[>..]: txt(q("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now',?1||' seconds')", ahead))
+setting(k const byte[:]) byte[>..]: txt(q("SELECT value FROM server_settings WHERE key=?1", k))
+setting_on(k const byte[:]) bool: s := setting(k); s == "true" || s == "1"
+setting_int(k const byte[:], no int) int:
+	s := setting(k)
+	n, ok := parse_int(trim(s[..]))
+	if ok { n } else { no }
+same(a const byte[:], b const byte[:]) bool: a.len == b.len && crypto::ct_eq(a, b)
+hexid(n int) byte[>..]: b := crypto::random_bytes(n); o byte[>..] ~= []; hex_encode(o, b[..]); o
+b64u(b const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	e byte[>..] ~= []
+	base64::encode(e, b)
+	for c e: if c != '=' { o.push(if c == '+' { '-' } else if c == '/' { '_' } else { c }) }
+	o
+unb64u(b const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c b: o.push(if c == '-' { '+' } else if c == '_' { '/' } else { c })
+	while o.len % 4 != 0: o.push('=')
+	r byte[>..] ~= []
+	if base64::decode(r, o[..]) { r } else { copy("") }
+sign_jwt(body const byte[:]) byte[>..]:
+	h := b64u("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")
+	p := b64u(body)
+	t ~= str(h[..], ".", p[..])
+	m := crypto::hmac(crypto::SHA256, KEY[..], t[..])
+	s := b64u(m[..])
+	t.push('.')
+	t.append(s)
+	t
+read_jwt(t const byte[:]) byte[>..]:
+	a := t.find('.')
+	z := rfind(t, ".")
+	if a <= 0 || z <= a: return copy("")
+	m := crypto::hmac(crypto::SHA256, KEY[..], t[..z])
+	s := b64u(m[..])
+	if same(s[..], t[z + 1..]) { unb64u(t[a + 1..z]) } else { copy("") }
+var PI u32[>..]
+pi_div(a u32[:], d uint, from int) int:
+	r uint ~= 0
+	f ~= a.len
+	for i in from..a.len:
+		v := r << 32 | a[i] as uint
+		w := v / d
+		r = v - w * d
+		a[i] = w as! u32
+		if w != 0 && f == a.len: f = i
+	f
+pi_atan(sum u32[>..]&, x uint, mul uint, neg bool):
+	n := sum.len
+	t u32[>..] ~= []
+	t.resize(n, 0)
+	t[0] = mul as! u32
+	u u32[>..] ~= []
+	u.resize(n, 0)
+	f ~= pi_div(t[..], x, 0)
+	k ~= 0
+	while f < n:
+		for i in f..n: u[i] = t[i]
+		g := pi_div(u[..], (2 * k + 1) as! uint, f)
+		c uint ~= 0
+		i ~= n - 1
+		add := (k % 2 == 0) != neg
+		while i >= 0 && (i >= g || c != 0):
+			b uint := if i >= g { u[i] as uint } else { 0 }
+			v uint := if add { sum[i] as uint + b + c } else { sum[i] as uint - b - c }
+			sum[i] = v as! u32
+			c = if add { v >> 32 } else { (v >> 63) & 1 }
+			i -= 1
+		f = pi_div(t[..], x * x, f)
+		k += 1
+	;
+pi_words():
+	if PI.len > 0: return
+	s u32[>..] ~= []
+	s.resize(1047, 0)
+	pi_atan(s, 5, 16, false)
+	pi_atan(s, 239, 4, true)
+	for i 1042: PI.push(s[i + 1])
+	;
+struct Fish { p u32[18], s u32[1024] }
+f_enc(f Fish&, l0 u32, r0 u32) u32, u32:
+	l ~= l0
+	r ~= r0
+	for i in 0..8:
+		l ^= f.p[2 * i]
+		r ^= ((f.s[(l >> 24) as int] + f.s[256 + (l >> 16 & 255) as int]) ^ f.s[512 + (l >> 8 & 255) as int]) + f.s[768 + (l & 255) as int]
+		r ^= f.p[2 * i + 1]
+		l ^= ((f.s[(r >> 24) as int] + f.s[256 + (r >> 16 & 255) as int]) ^ f.s[512 + (r >> 8 & 255) as int]) + f.s[768 + (r & 255) as int]
+	return r ^ f.p[17], l ^ f.p[16]
+f_word(k const byte[:], at int&) u32:
+	w u32 ~= 0
+	for i 4: w = w << 8 | k[at] as u32; at = (at + 1) % k.len
+	w
+f_expand(f Fish&, salt const byte[:], key const byte[:]):
+	a ~= 0
+	for i 18: f.p[i] ^= f_word(key, a)
+	l u32 ~= 0
+	r u32 ~= 0
+	b ~= 0
+	for i in 0..521:
+		if salt.len > 0: l ^= f_word(salt, b); r ^= f_word(salt, b)
+		x, y := f_enc(f, l, r)
+		l = x
+		r = y
+		if i < 9 { f.p[2 * i] = l; f.p[2 * i + 1] = r } else { f.s[2 * i - 18] = l; f.s[2 * i - 17] = r }
+	;
+B64 := "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+b_enc(b const byte[:], n int) byte[>..]:
+	o byte[>..] ~= []
+	for i n:
+		at := i * 6
+		v := (b[at >> 3] as int) << 8 | (if (at >> 3) + 1 < b.len { b[(at >> 3) + 1] as int } else { 0 })
+		o.push(B64[v >> (10 - at % 8) & 63])
+	o
+b_dec(s const byte[:], n int) byte[>..]:
+	o byte[>..] ~= []
+	v ~= 0
+	k ~= 0
+	for c s:
+		v = v << 6 | max(find(B64, c), 0)
+		k += 6
+		if k >= 8 && o.len < n: k -= 8; o.push((v >> k & 255) as! byte)
+	o
+bcrypt_raw(pw const byte[:], salt const byte[:], cost int) byte[>..]:
+	pi_words()
+	k byte[>..] ~= []
+	k.append(pw[..min(pw.len, 72)])
+	if k.len < 72: k.push(0)
+	f ~= default<Fish>()
+	for i 18: f.p[i] = PI[i]
+	for i 1024: f.s[i] = PI[18 + i]
+	f_expand(f, salt, k[..])
+	for i 1 << cost: f_expand(f, "", k[..]); f_expand(f, "", salt)
+	c := "OrpheanBeholderScryDoubt"
+	o byte[>..] ~= []
+	for j 3:
+		a ~= j * 8
+		l u32 ~= f_word(c, a)
+		r u32 ~= f_word(c, a)
+		for i 64: x, y := f_enc(f, l, r); l = x; r = y
+		for w [l, r]: for i 4 { o.push((w >> (24 - 8 * i) & 255) as! byte) }
+	o.resize(23, 0)
+	o
+hash_pw(pw const byte[:]) byte[>..]:
+	s := crypto::random_bytes(16)
+	h := bcrypt_raw(pw, s[..], 10)
+	str("$2b$10$", b_enc(s[..], 22)[..], b_enc(h[..], 31)[..])
+check_pw(pw const byte[:], h const byte[:]) bool:
+	if h.len != 60 || h[0] != '$' || h[1] != '2': return false
+	c, ok := parse_int(h[4..6])
+	if !ok || c < 4 || c > 15: return false
+	s := b_dec(h[7..29], 16)
+	r := bcrypt_raw(pw, s[..], c)
+	e := b_enc(r[..], 31)
+	same(e[..], h[29..])
+SCHEMA := embed_file("host_schema.sql")
+open_db(dir const byte[:]) bool:
+	DIR.clear()
+	DIR.append(dir)
+	make_dir(dir)
+	make_dir(str(dir, "/uploads")[..])
+	d, ok := db::sql_open(str(dir, "/haven.db")[..])
+	if !ok: return false
+	DB = d
+	db::sql_wal(DB)
+	db::sql_busy(DB, 7000)
+	db::sql_exec(DB, "PRAGMA foreign_keys=ON")
+	if num(q("SELECT count(*) FROM sqlite_master")) == 0:
+		db::sql_begin(DB)
+		if !db::sql_exec(DB, SCHEMA): write_stderr(str("schema: ", DB.err[..], "\n")); db::sql_rollback(DB); return false
+		db::sql_commit(DB)
+	p := str(dir, "/key")
+	KEY.clear()
+	if !read_file(p[..], KEY) || KEY.len < 32: k := hexid(48); KEY.clear(); KEY.append(k); write_file_atomic(p[..], k[..])
+	true
