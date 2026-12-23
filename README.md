@@ -35,13 +35,13 @@ Zero WebView. Zero Firebase/Google Play Services. Zero ads.
 Android phones can run a private Haven server from the app. Tap **Host a Server**, type a name and tap **Start my server**. The phone creates the account and shows a code. Friends scan it, type a name and tap **Join**.
 
 - `libhavenhost.so` is a separate Helium program with SQLite built in. It adds about 1.8 MB to the APK and uses no JavaScript engine.
-- `HostService` keeps the server running with the app closed. It restarts the server after a crash, an app update or a reboot.
+- `HostService` keeps the server running with the app closed. It restarts the server after a crash or an app update. After a reboot the server returns once the phone is unlocked.
 - Chats, files and keys live in the app's private `haven-host` folder. Uninstalling the app deletes them.
 - **My sign-in** shows the address, name and password for opening the same account on another device.
 - Phones on the same Wi-Fi or private network connect directly over HTTP on port 3000.
 - Remote access uses the [relay](relay/relay.gold). Set `RELAY` in [mob_host.gold](src/mob_host.gold) to its `wss://` address. Traffic is encrypted to the relay, and the relay's operator can read channel traffic.
 
-The phone server covers accounts, invites, channels, direct messages, files, search, voice signaling and moderation. Role editing, badges, calendars, docs, webhooks and bots need the full Haven server. iPhones can join a phone server but can't host one.
+The phone server covers accounts, invites, channels, direct messages, files, search, voice signaling and moderation. Role editing, badges, calendars, docs, webhooks and bots need the full Haven server. Hosting requires Android.
 
 | Module | Purpose |
 | --- | --- |

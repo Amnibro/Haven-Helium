@@ -1552,6 +1552,12 @@ draw_code(c ui::Context, x f32, y f32, side f32):
 			while k < n && hosting::CODE.dark[r * n + k] != 0: k++
 			if k > from: ui::fill_rect(c, ui::rect(ox + u * from as f32, oy + u * r as f32, u * (k - from) as f32, u), 0.0, ui::rgb(0, 0, 0))
 			k++
+		k = 0
+		while k < n:
+			from := k
+			while k < n && hosting::CODE.dark[k * n + r] != 0: k++
+			if k > from + 1: ui::fill_rect(c, ui::rect(ox + u * r as f32, oy + u * from as f32, u, u * (k - from) as f32), 0.0, ui::rgb(0, 0, 0))
+			k++
 host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); bg u32 := t.bg_primary; on u32 := mob_look::on_accent(t)
 	bar := mob_look::tap(max(52.0 as f32, FS*23.0+12.0)); cy := f.y+bar*0.5
@@ -1634,7 +1640,9 @@ join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		if n.len < 3: m.err = str("Type a name with at least 3 letters")
 		else if m.busy == 0: setbuf(m.user, m.nl, n[..]); hosting::keep(b[..], n[..], pass[..]); host_enter(m, b[..], n[..], pass[..], hosting::TICKET[..])
 	yy += 70.0
-	if m.err.len > 0: yy += draw_wrap(c, m.f_r, m.err[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
+	gone := m.err.len > 0 && m.err[0] >= 'a' && m.err[0] <= 'z'
+	if gone: yy += draw_wrap(c, m.f_r, str("Can't reach ", if hosting::PARTY.len > 0 { hosting::PARTY[..] } else { "this Haven" }, if starts_with(hosting::JOIN[..], "http:") { ". Connect to the same Wi-Fi as your friend and tap Join again." } else { ". Ask your friend to open Haven, then tap Join again." })[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
+	else if m.err.len > 0: yy += draw_wrap(c, m.f_r, m.err[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
 	yy += draw_wrap(c, m.f_sm, "By joining you confirm you're old enough to use Haven and agree to its terms.", fx, yy, fw, 17.0*FS, bg, t.text_muted)+16.0
 	if obtn(c, m, ui::rect(fx, yy, fw, 46.0), "I already have an account", t.text_secondary, t.border, 12.0): b := copy(hosting::JOIN); hosting::leave(); login_reset(m, b[..])
 	ui::layout_space_end(c)
@@ -2209,7 +2217,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 	if s.msgs.len == 0:
 		ROWS.rev = -1; m.mvel = 0.0
-		msg := if s.st == core::S_LIVE { "No messages yet. Say hi!" } else { "Connecting…" }; tw0 := ui::text_width(m.f_r, msg)
+		msg := if s.st != core::S_LIVE { "Connecting…" } else if s.cur.len == 0 && s.list_due > 0.0 { "Loading…" } else { "No messages yet. Say hi!" }; tw0 := ui::text_width(m.f_r, msg)
 		ui::draw_text(c, ui::rect(x + (w - tw0) * 0.5, y + h * 0.45, tw0 + 16.0, 22.0), msg, m.f_r, bg, mob_look::col_opaque(t.text_muted))
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 	gut := mob_look::LOOK.gutter-20.0; top_p := if mob_look::active_fx() == "christmas" { 20.0 } else { 7.0 }
@@ -2914,12 +2922,16 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 		toast(m, "All channels marked read")
 	if ibtn_clear(c, ui::rect(dx + dw - 36.0, y + 138.0, 28.0, 28.0), 26, 22.0, t.text_secondary): open_sheet(m, 8)
 	top_c ~= y + 174.0
-	if m.admin_mode && actions::administrator(s):
+	for j 2:
+		if if j == 0 { !ANDROID || s.base[..] != hosting::base()[..] } else { !m.admin_mode || !actions::administrator(s) }: continue
 		asr := ui::rect(dx, top_c, dw, 36.0)
 		if inside(mpos(), asr): ui::fill_rect(c, asr, 0.0, mob_look::col_opaque(t.bg_hover))
-		mob_icons::draw(c, 23, dx + 24.0, top_c + 18.0, 16.0, t.accent)
-		ui::draw_text(c, ui::rect(dx + 40.0, top_c + 10.0, dw - 52.0, 18.0), "Server Settings", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
-		if tapped(asr): m.dleft = false; sheet::open(m.sh,s,"Server settings","")
+		mob_icons::draw(c, if j == 0 { 26 } else { 23 }, dx + 24.0, top_c + 18.0, 16.0, t.accent)
+		ui::draw_text(c, ui::rect(dx + 40.0, top_c + 10.0, dw - 52.0, 18.0), if j == 0 { "Invite friends" } else { "Server Settings" }, m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
+		if tapped(asr):
+			m.dleft = false
+			if j == 0: host_open(m)
+			else: sheet::open(m.sh, s, "Server settings", "")
 		top_c += 36.0
 	fh_foot := 100.0; fy := y + h - fh_foot
 	draw_chan_tree(c, m, s, dx, top_c, dw, max(40.0, fy - top_c), true, x, y, w, h)
