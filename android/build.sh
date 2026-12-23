@@ -13,10 +13,12 @@ OUT="$D/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$B/src" "$B/wrap" "$OUT"
 (cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib")
 (cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
-(cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$B/src/host.c")
-cp -f "$C/mob95.c" "$B/src/haven.c"
-cp -f "$HRT" "$B/src/hrt.h"
-cat > "$B/wrap/CMakeLists.txt" <<EOW
+(cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$C/host.c")
+same() { cmp -s "$1" "$2" || cp -f "$1" "$2"; }
+same "$C/mob95.c" "$B/src/haven.c"
+same "$C/host.c" "$B/src/host.c"
+same "$HRT" "$B/src/hrt.h"
+cat > "$B/wrap/next.txt" <<EOW
 cmake_minimum_required(VERSION 3.20)
 project(haven_helium95 C CXX)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -52,6 +54,7 @@ target_link_options(havenhost PRIVATE -pie -Wl,-z,max-page-size=16384)
 target_link_libraries(havenhost PRIVATE hostdb z android log m dl)
 set_target_properties(havenhost PROPERTIES PREFIX "lib" SUFFIX ".so" RUNTIME_OUTPUT_DIRECTORY "$OUT")
 EOW
+same "$B/wrap/next.txt" "$B/wrap/CMakeLists.txt"
 cmake -S "$B/wrap" -B "$B/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static > "$B/cmake.log" 2>&1
 cmake --build "$B/cmake" --target main havenhost -j"${JOBS:-$(nproc)}" >> "$B/cmake.log" 2>&1
 "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$OUT/libmain.so" "$OUT/libhavenhost.so"
