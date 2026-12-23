@@ -37,6 +37,7 @@ use prefs
 use tstamp
 use md
 use emo
+use letters
 use sheet
 use defs
 use snd
@@ -461,6 +462,7 @@ add_font_ex(m Mob&, idx int, px f32, merge_fb bool, ascii_only bool) ui::Font:
 		ui::add_font_from_memory(m.atl, m.fb_ttf[..], px, fb, FALLBACK_RANGES[..])
 	f
 FONTGEN ~= 0
+LETTERS letters::Desk ~= letters::Desk{}
 build_fonts(m Mob&, c ui::Context):
 	FONTGEN += 1; settings::WIDTH = 0.0
 	sc := scale(m); fs := fscale(); rd := mob_look::LOOK.readable; ms := mob_look::LOOK.msg_scale; em := if rd { 1.24 } else { 1.088 }
@@ -498,7 +500,8 @@ build_fonts(m Mob&, c ui::Context):
 	body := if ms == 1.0 { m.f_r } else { add_font_ex(m,ir,14.0*fs*ms*em,true,false) }
 	strong := if ms == 1.0 { m.f_b } else { add_font_ex(m,ib,14.0*fs*ms*em,false,false) }
 	m.mdf = md::Fonts{r: body, b: strong, i: m.f_i, m: m.f_m}
-	ui::bake(m.atl,access::raster(sc,fs,ms,rd))
+	ui::bake(m.atl,access::raster(sc,fs,ms,rd)); ui::borrow(true)
+	for f [m.f_sb, m.f_b, m.f_tb, m.f_hd, m.f_xs, m.f_lg, strong]: ui::set_strong(f,true)
 	clear_layout(m)
 	if c.id != 0:
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
@@ -5802,7 +5805,8 @@ main():
 			else: m.err = core::first(core::gs(d, r, "error"), str("Request failed"), str(""))
 		if IS_MOB && host_tick(m, now): awake = now+0.35
 		if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m)
-		pump_health(m); arrived := pump_pics(m); pump_os_emoji(m)
+		pump_health(m); arrived ~= pump_pics(m); pump_os_emoji(m)
+		if letters::pump(LETTERS,dir()[..],IS_MOB && (os_kind() == 1 || file_exists("/system/fonts/Roboto-Regular.ttf")),now): clear_layout(m); arrived = true
 		if IS_MOB:
 			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.shkind != 0 || m.tools || m.sh.def >= 0 || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
 			if can != m.back_st: m.back_st = can; write_file_atomic(str(dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })

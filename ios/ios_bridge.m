@@ -301,6 +301,47 @@ static void hv_glyphs(NSString *body, NSString *root) {
 		if (text.length > 0) @autoreleasepool { hv_glyph(text, (size_t)n, [root stringByAppendingPathComponent:[NSString stringWithFormat:@"%d-%d.rgba", cp, n]]); }
 	}
 }
+static void hv_put(NSMutableData *out, int v) {
+	uint32_t b = CFSwapInt32HostToBig((uint32_t)v);
+	[out appendBytes:&b length:4];
+}
+static void hv_letter(NSString *text, int px, BOOL strong, NSMutableData *out) {
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName: strong ? [UIFont boldSystemFontOfSize:px] : [UIFont systemFontOfSize:px], (id)kCTForegroundColorAttributeName: (id)UIColor.whiteColor.CGColor}];
+	CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+	uint8_t spot[4] = {0};
+	CGContextRef probe = CGBitmapContextCreate(spot, 1, 1, 8, 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+	CGRect b = probe ? CTLineGetImageBounds(line, probe) : CGRectZero;
+	CGContextRelease(probe);
+	BOOL blank = CGRectIsNull(b) || CGRectIsInfinite(b) || b.size.width <= 0 || b.size.height <= 0;
+	int x0 = blank ? 0 : (int)floor(CGRectGetMinX(b)) - 1, y0 = blank ? 0 : (int)floor(CGRectGetMinY(b)) - 1;
+	int w = blank ? 0 : (int)ceil(CGRectGetMaxX(b)) + 1 - x0, h = blank ? 0 : (int)ceil(CGRectGetMaxY(b)) + 1 - y0;
+	if (w > 2048 || h > 2048) w = h = 0;
+	NSMutableData *pix = [NSMutableData dataWithLength:(size_t)w * h * 4];
+	CGContextRef c = w * h > 0 ? CGBitmapContextCreate(pix.mutableBytes, w, h, 8, w * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+	if (c) {
+		CGContextSetTextPosition(c, -x0, -y0);
+		CTLineDraw(line, c);
+		CGContextRelease(c);
+	}
+	uint8_t *p = pix.mutableBytes;
+	for (size_t i = 0; i < pix.length; i += 4) if (p[i + 3]) for (int j = 0; j < 3; j++) p[i + j] = (uint8_t)MIN(255, (p[i + j] * 255 + p[i + 3] / 2) / p[i + 3]);
+	hv_put(out, w); hv_put(out, h); hv_put(out, x0); hv_put(out, h + y0);
+	hv_put(out, (int)lround(CTLineGetTypographicBounds(line, NULL, NULL, NULL) * 64));
+	[out appendData:pix];
+	CFRelease(line);
+	CGColorSpaceRelease(cs);
+}
+static void hv_letters(NSString *body, NSString *path) {
+	NSMutableData *out = [NSMutableData data];
+	for (NSString *row in [body componentsSeparatedByString:@"\n"]) @autoreleasepool {
+		NSRange a = [row rangeOfString:@" "];
+		NSUInteger from = a.location == NSNotFound ? row.length : a.location + 3;
+		if (from >= row.length) { for (int i = 0; i < 5; i++) hv_put(out, 0); continue; }
+		hv_letter([row substringFromIndex:from], MAX(1, row.intValue), [row characterAtIndex:a.location + 1] == '1', out);
+	}
+	[out writeToFile:path atomically:YES];
+}
 void ios_bridge_poll(void) {
 	if (!g_bdir) return;
 	NSFileManager *fm = [NSFileManager defaultManager];
@@ -399,6 +440,13 @@ void ios_bridge_poll(void) {
 		NSString *root = [g_bdir stringByAppendingPathComponent:@"emoji-cache"];
 		[fm removeItemAtPath:emp error:nil];
 		if (body.length > 0) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ hv_glyphs(body, root); });
+	}
+	NSString *glp = [g_bdir stringByAppendingPathComponent:@"glyph-req"];
+	if ([fm fileExistsAtPath:glp]) {
+		NSString *body = [NSString stringWithContentsOfFile:glp encoding:NSUTF8StringEncoding error:nil];
+		NSString *done = [g_bdir stringByAppendingPathComponent:@"glyph-out"];
+		[fm removeItemAtPath:glp error:nil];
+		if (body.length > 0) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ hv_letters(body, done); });
 	}
 	NSString *icp = [g_bdir stringByAppendingPathComponent:@"icon-req"];
 	if ([fm fileExistsAtPath:icp]) {
