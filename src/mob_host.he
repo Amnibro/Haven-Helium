@@ -10,7 +10,6 @@ use qr
 namespace hosting
 PORT := 3000
 PAGE := 52
-RELAY := ""
 LETTERS := "abcdefghijkmnpqrstuvwxyz23456789"
 HOME byte[>..] ~= []
 ON ~= false
@@ -23,6 +22,11 @@ INVITE byte[>..] ~= []
 PUBLIC byte[>..] ~= []
 NEAR byte[>..][>..] ~= []
 AWAY ~= false
+WANTS ~= false
+FRESH ~= false
+SEEKING ~= false
+SEEKAT ~= 0.0
+HOP ~= 0
 MEMBERS ~= 0
 ONLINE ~= 0
 SINCE ~= 0.0
@@ -68,7 +72,6 @@ kept(at const byte[:]) byte[>..], byte[>..]:
 	return copy(t[..cut]), copy(t[cut + 1..])
 wake(): write_file_atomic(str(HOME, "/host-req")[..], "1"); ON = true; STAGE = 1; SINCE = clock(); NUDGE = SINCE + 3.0; DUE = 0.0
 launch():
-	if RELAY.len > 0: write_file_atomic(place("/relay.txt")[..], RELAY)
 	delete_file(place("/stop")[..])
 	delete_file(place("/problem")[..])
 	delete_file(place("/status.json")[..])
@@ -154,7 +157,10 @@ step(now real) bool:
 	NAME = core::gs(d, r, "name")
 	INVITE = core::gs(d, r, "invite")
 	PUBLIC = core::gs(d, r, "public")
-	AWAY = core::gb(d, r, "away")
+	far := core::gb(d, r, "away")
+	FRESH = far && !AWAY && WANTS
+	AWAY = far
+	WANTS = core::gb(d, r, "wants")
 	MEMBERS = core::gi(d, r, "members")
 	ONLINE = core::gi(d, r, "online")
 	NEAR.clear()
@@ -199,7 +205,7 @@ moved(old const byte[:], next const byte[:]):
 	ls byte[>..] ~= []
 	if !list_dir(HOME[..], ls): return
 	for f split(ls[..], '\n'):
-		for head ["e2e-", "prefs-"]:
+		for head ["e2e-", "prefs-", "homes-"]:
 			from := str(head, a)
 			if starts_with(f, from[..]) && f.len > from.len && (f[from.len] == '-' || f[from.len..] == ".json"):
 				d byte[>..] ~= []
@@ -209,7 +215,43 @@ flat(at const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	for c at: if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' { o.push(c) }
 	o
+roam(on bool):
+	if on: delete_file(place("/near-only")[..])
+	else: write_file_atomic(place("/near-only")[..], "1")
+	WANTS = on
+	AWAY = false
+	code();
+perch(at const byte[:]) byte[>..]: str(HOME, "/homes-", flat(at), ".json")
+noted(at const byte[:], homes const byte[:]):
+	b byte[>..] ~= []
+	if homes.len == 0 || at == base() || read_file(perch(at)[..], b) && b == homes: return
+	write_file_atomic(perch(at)[..], homes);
+settle():
+	SEEKAT = 0.0
+	HOP = 0
+	if SEEKING: leave()
+	;
+seek(at const byte[:], token const byte[:], name const byte[:], now real) bool:
+	if SEEKAT == 0.0: SEEKAT = now + 2.0
+	if SEEKING && PROVED: SEEKING = false; return true
+	if now < SEEKAT && (!SEEKING || ASK.len > 0) || JOIN.len > 0 && !SEEKING: return false
+	if SEEKING: leave(); SEEKAT = now + 2.0; return false
+	b byte[>..] ~= []
+	if !read_file(perch(at)[..], b): return false
+	all byte[>..][>..] ~= []
+	for h split(b[..], " "): if h.len > 0 && h != at && sec_vault::url_allowed(h) { all.push(copy(h)) }
+	if all.len == 0: return false
+	JOIN = copy(all[HOP % all.len])
+	PARTY = copy(name)
+	PROVED = false
+	TRY = 0
+	HOP++
+	SEEKAT = now + 5.0
+	SEEKING = challenge(token)
+	if !SEEKING: leave()
+	false
 leave():
+	SEEKING = false
 	PROOF.clear()
 	PROVED = false
 	JOIN.clear()

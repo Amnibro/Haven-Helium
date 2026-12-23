@@ -36,11 +36,11 @@ Android phones can run a private Haven server from the app. Tap **Host a Server*
 
 - `libhavenhost.so` is a separate Helium program with SQLite built in. It adds about 1.8 MB to the APK and uses no JavaScript engine.
 - `HostService` keeps the server running with the app closed. It restarts the server after a crash or an app update. After a reboot the server returns once the phone is unlocked.
-- If the host phone gets a new Wi-Fi address, friends scan its code again. The app checks that it is the same server and moves their chat, sign-in and keys to the new address.
+- Phones remember each server's Wi-Fi and Cloudflare addresses. They move between them on their own after checking that it is the same server. Scanning the code again does the same.
 - Chats, files and keys live in the app's private `haven-host` folder. Uninstalling the app deletes them.
 - **My sign-in** shows the address, name and password for opening the same account on another device.
 - Phones on the same Wi-Fi or private network connect directly over HTTP on port 3000.
-- Remote access uses the [relay](relay/relay.gold). Set `RELAY` in [mob_host.gold](src/mob_host.gold) to its `wss://` address. Traffic is encrypted to the relay, and the relay's operator can read channel traffic.
+- Friends away from the host's Wi-Fi connect through a free Cloudflare quick tunnel that the phone opens for itself. No account, router setup or other server is involved. Traffic is encrypted to Cloudflare and Cloudflare can read channel traffic. The address stays the same across restarts while Cloudflare keeps the tunnel. **Switch to Wi-Fi only** turns it off.
 
 The phone server covers accounts, invites, channels, direct messages, files, search, voice signaling and moderation. Role editing, badges, calendars, docs, webhooks and bots need the full Haven server. Hosting requires Android.
 
@@ -50,7 +50,8 @@ The phone server covers accounts, invites, channels, direct messages, files, sea
 | `host_api`, `host_on`, `host_door` | Accounts, socket events and joining |
 | `host_log`, `host_find`, `host_files` | Messages, search and uploads |
 | `host_voice`, `host_group`, `host_staff`, `host_own` | Calls, group chats, moderation and server settings |
-| [host_link.gold](src/host_link.gold) | Relay connection and status file |
+| [host_link.gold](src/host_link.gold) | Status file and network changes |
+| [host_tunnel.gold](src/host_tunnel.gold) | Cloudflare quick tunnel client |
 | [mob_host.gold](src/mob_host.gold) | Hosting controls in the app |
 
 ## Repository Structure
@@ -63,7 +64,6 @@ Haven-Helium/
 │   └── certs/            # Bundled root CA bundle
 ├── android/              # Android Gradle wrapper, Helium Android bindings, 8 adaptive launcher icons, 16 KB build.sh
 ├── ios/                  # XcodeGen project.yml, ios_main.c, ios_bridge.m, build.sh
-├── relay/                # Stateless relay for reaching phone servers away from home
 ├── ARCHITECTURE.md       # Full architecture diagrams, module map, IPC protocol & storage schema
 ├── PARITY_AUDIT.md       # Complete item-by-item audit vs Haven Android v9.4.2-alpha-mobile
 └── LICENSE

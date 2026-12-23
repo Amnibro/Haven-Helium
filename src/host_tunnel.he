@@ -1,0 +1,612 @@
+use std
+use os
+use json
+use net.sock
+use net.tcp
+use net.tls
+use net.h2
+use net.http
+use net.httpd
+use crypto.rand
+use crypto.x509
+use host_base
+use host_api
+use host_io
+namespace host
+TUN_NEW := "https://api.trycloudflare.com/tunnel"
+TUN_TLS := "h2.cftunnel.com"
+TUN_EDGE := ["198.41.192.7", "198.41.200.13", "198.41.192.27", "198.41.200.23", "198.41.192.107", "198.41.200.113", "198.41.192.227", "198.41.200.193"]
+TUN_EDGE6 := ["2606:4700:a0::1", "2606:4700:a8::1", "2606:4700:a0::7", "2606:4700:a8::7"]
+TUN_CA := "-----BEGIN CERTIFICATE-----\nMIICiTCCAi6gAwIBAgIUXZP3MWb8MKwBE1Qbawsp1sfA/Y4wCgYIKoZIzj0EAwIw\ngY8xCzAJBgNVBAYTAlVTMRMwEQYDVQQIEwpDYWxpZm9ybmlhMRYwFAYDVQQHEw1T\nYW4gRnJhbmNpc2NvMRkwFwYDVQQKExBDbG91ZEZsYXJlLCBJbmMuMTgwNgYDVQQL\nEy9DbG91ZEZsYXJlIE9yaWdpbiBTU0wgRUNDIENlcnRpZmljYXRlIEF1dGhvcml0\neTAeFw0xOTA4MjMyMTA4MDBaFw0yOTA4MTUxNzAwMDBaMIGPMQswCQYDVQQGEwJV\nUzETMBEGA1UECBMKQ2FsaWZvcm5pYTEWMBQGA1UEBxMNU2FuIEZyYW5jaXNjbzEZ\nMBcGA1UEChMQQ2xvdWRGbGFyZSwgSW5jLjE4MDYGA1UECxMvQ2xvdWRGbGFyZSBP\ncmlnaW4gU1NMIEVDQyBDZXJ0aWZpY2F0ZSBBdXRob3JpdHkwWTATBgcqhkjOPQIB\nBggqhkjOPQMBBwNCAASR+sGALuaGshnUbcxKry+0LEXZ4NY6JUAtSeA6g87K3jaA\nxpIg9G50PokpfWkhbarLfpcZu0UAoYy2su0EhN7wo2YwZDAOBgNVHQ8BAf8EBAMC\nAQYwEgYDVR0TAQH/BAgwBgEB/wIBAjAdBgNVHQ4EFgQUhTBdOypw1O3VkmcH/es5\ntBoOOKcwHwYDVR0jBBgwFoAUhTBdOypw1O3VkmcH/es5tBoOOKcwCgYIKoZIzj0E\nAwIDSQAwRgIhAKilfntP2ILGZjwajktkBtXE1pB4Y/fjAfLkIRUzrI15AiEA5UCL\nXYZZ9m2c3fKwIenMMojL1eqydsgqj/wK4p5kagQ=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIEADCCAuigAwIBAgIID+rOSdTGfGcwDQYJKoZIhvcNAQELBQAwgYsxCzAJBgNV\nBAYTAlVTMRkwFwYDVQQKExBDbG91ZEZsYXJlLCBJbmMuMTQwMgYDVQQLEytDbG91\nZEZsYXJlIE9yaWdpbiBTU0wgQ2VydGlmaWNhdGUgQXV0aG9yaXR5MRYwFAYDVQQH\nEw1TYW4gRnJhbmNpc2NvMRMwEQYDVQQIEwpDYWxpZm9ybmlhMB4XDTE5MDgyMzIx\nMDgwMFoXDTI5MDgxNTE3MDAwMFowgYsxCzAJBgNVBAYTAlVTMRkwFwYDVQQKExBD\nbG91ZEZsYXJlLCBJbmMuMTQwMgYDVQQLEytDbG91ZEZsYXJlIE9yaWdpbiBTU0wg\nQ2VydGlmaWNhdGUgQXV0aG9yaXR5MRYwFAYDVQQHEw1TYW4gRnJhbmNpc2NvMRMw\nEQYDVQQIEwpDYWxpZm9ybmlhMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC\nAQEAwEiVZ/UoQpHmFsHvk5isBxRehukP8DG9JhFev3WZtG76WoTthvLJFRKFCHXm\nV6Z5/66Z4S09mgsUuFwvJzMnE6Ej6yIsYNCb9r9QORa8BdhrkNn6kdTly3mdnykb\nOomnwbUfLlExVgNdlP0XoRoeMwbQ4598foiHblO2B/LKuNfJzAMfS7oZe34b+vLB\nyrP/1bgCSLdc1AxQc1AC0EsQQhgcyTJNgnG4va1c7ogPlwKyhbDyZ4e59N5lbYPJ\nSmXI/cAe3jXj1FBLJZkwnoDKe0v13xeF+nF32smSH0qB7aJX2tBMW4TWtFPmzs5I\nlwrFSySWAdwYdgxw180yKU0dvwIDAQABo2YwZDAOBgNVHQ8BAf8EBAMCAQYwEgYD\nVR0TAQH/BAgwBgEB/wIBAjAdBgNVHQ4EFgQUJOhTV118NECHqeuU27rhFnj8KaQw\nHwYDVR0jBBgwFoAUJOhTV118NECHqeuU27rhFnj8KaQwDQYJKoZIhvcNAQELBQAD\nggEBAHwOf9Ur1l0Ar5vFE6PNrZWrDfQIMyEfdgSKofCdTckbqXNTiXdgbHs+TWoQ\nwAB0pfJDAHJDXOTCWRyTeXOseeOi5Btj5CnEuw3P0oXqdqevM1/+uWp0CM35zgZ8\nVD4aITxity0djzE6Qnx3Syzz+ZkoBgTnNum7d9A66/V636x4vTeqbZFBr9erJzgz\nhhurjcoacvRNhnjtDRM0dPeiCJ50CP3wEYuvUzDHUaowOsnLCjQIkWbR7Ni6KEIk\nMOz2U0OBSif3FTkhCgZWQKOOLo1P42jHC3ssUZAtVNXrCk3fw9/E15k8NPkBazZ6\n0iykLhH1trywrKRMVw67F44IE8Y=\n-----END CERTIFICATE-----\n"
+WINDOW := 700000
+CHUNK := 32768
+struct Tap { id int = 0, kind int = 0, fd int = -1, out byte[>..] = [], at int = 0, back byte[>..] = [], bt int = 0, head bool = false, left int = -1, win int = 65535, owed int = 0, fin bool = false, bare bool = false, mute bool = false, eof bool = false, hold byte[>..] = [] }
+struct Way { id byte[>..] = [], name byte[>..] = [], tag byte[>..] = [], key byte[>..] = [] }
+AWAY ~= false
+WISH ~= false
+WAY Way ~= Way{}
+TN net::Tls ~= net::Tls{}
+TN_ST ~= 0
+TN_ON ~= false
+TN_LIVE ~= false
+TN_AT ~= 0
+TN_WAIT ~= 700
+TN_TURN ~= 0
+TN_SEEN ~= 0
+TN_PING ~= 0
+TN_SURE ~= false
+TN_LOOK ~= false
+TN_ME byte[>..] ~= []
+TN_CA crypto::Cert[>..] ~= []
+TN_IN byte[>..] ~= []
+TN_HB byte[>..] ~= []
+TN_HID ~= 0
+TN_HFIN ~= false
+TN_RPC byte[>..] ~= []
+TN_DYN net::H2Dyn ~= net::H2Dyn{}
+TN_WIN ~= 65535
+TN_WIN0 ~= 65535
+TN_CTL ~= 0
+TN_BAD ~= 0
+TN_ASK net::Http[>..] ~= []
+TN_TRY net::Http[>..] ~= []
+TN_NEXT ~= 0
+TN_MISS ~= 0
+TN_GOOD ~= 0
+TN_GAP ~= 0
+TN_PART ~= 0
+TN_SPIN ~= 0
+TAPS Tap[>..] ~= []
+tun_word(v int) byte[>..]: b byte[>..] ~= []; net::h2_put32(b, v); b
+tun_put(ty int, flags int, id int, d const byte[:]):
+	f byte[>..] ~= [((d.len >> 16) & 255) as! byte, ((d.len >> 8) & 255) as! byte, (d.len & 255) as! byte, ty as! byte, flags as! byte]
+	net::h2_put32(f, id)
+	f.append(d)
+	net::tls_write(TN, f[..]);
+tun_b64(b const byte[:]) byte[>..]:
+	o ~= b64u(b)
+	for i o.len: if o[i] == '-' { o[i] = '+' } else if o[i] == '_' { o[i] = '/' }
+	o
+tun_clean(s const byte[:]) bool:
+	for c s: if c == '\r' || c == '\n' || c == 0 as byte { return false }
+	true
+tap_at(id int) int:
+	for i TAPS.len: if TAPS[i].id == id { return i }
+	-1
+tap_end(i int, code int):
+	if code >= 0: tun_put(3, 0, TAPS[i].id, tun_word(code)[..])
+	tun_more(0, TAPS[i].owed + TAPS[i].out.len - TAPS[i].at)
+	if TAPS[i].fd >= 0: net::close(TAPS[i].fd)
+	TAPS.remove_at(i);
+tun_down():
+	for t TAPS: if t.fd >= 0 { net::close(t.fd) }
+	TAPS.clear()
+	if TN_ST > 0: net::tls_close(TN)
+	TN = net::Tls{}
+	TN_DYN = net::H2Dyn{}
+	TN_IN.clear()
+	TN_HB.clear()
+	TN_RPC.clear()
+	TN_ST = 0
+	TN_ON = false
+	TN_CTL = 0
+	TN_HID = 0
+	TN_AT = now_ms() + TN_WAIT
+	TN_WAIT = min(TN_WAIT * 2, 70000);
+way_drop():
+	delete_file(str(DIR, "/tunnel.json")[..])
+	WAY = Way{}
+	PUBLIC.clear()
+	TN_LIVE = false
+	TN_BAD = 0
+	TN_GAP = 0
+	TN_MISS = 0;
+way_read(raw const byte[:]) bool:
+	d json::Doc ~= json::Doc{}
+	r, e := json::parse(raw, d)
+	if r < 0: return false
+	n := json::member(d, r, "result")
+	if n < 0: return false
+	w ~= Way{}
+	a, a_ok := json::as_string(d, json::member(d, n, "id"))
+	b, b_ok := json::as_string(d, json::member(d, n, "hostname"))
+	c, c_ok := json::as_string(d, json::member(d, n, "account_tag"))
+	k, k_ok := json::as_string(d, json::member(d, n, "secret"))
+	if !a_ok || !b_ok || !c_ok || !k_ok || !ends_with(b, ".trycloudflare.com"): return false
+	for x b: if !(x >= 'a' && x <= 'z' || x >= '0' && x <= '9' || x == '-' || x == '.') { return false }
+	h byte[>..] ~= []
+	for x a: if x != '-' { h.push(x) }
+	hex_decode(h[..], w.id)
+	s byte[>..] ~= []
+	for x k: if x == '+' { s.push('-') } else if x == '/' { s.push('_') } else if x != '=' { s.push(x) }
+	w.key = unb64u(s[..])
+	w.name = copy(b)
+	w.tag = copy(c)
+	if w.id.len != 16 || w.key.len == 0 || w.tag.len == 0: return false
+	WAY = w
+	true
+cp_set(b byte[>..]&, at int, v int, n int):
+	for k n: b[at + k] = ((v >> (k * 8)) & 255) as! byte
+	;
+cp_new(b byte[>..]&, slot int, data int, ptrs int) int:
+	at := b.len
+	b.resize(at + (data + ptrs) * 8, 0)
+	cp_set(b, slot, (at - slot - 8) / 8 * 4, 4)
+	cp_set(b, slot + 4, data | (ptrs << 16), 4)
+	at
+cp_list(b byte[>..]&, slot int, size int, count int, words int) int:
+	at := b.len
+	b.resize(at + words * 8, 0)
+	cp_set(b, slot, (at - slot - 8) / 8 * 4 + 1, 4)
+	cp_set(b, slot + 4, size | (count << 3), 4)
+	at
+cp_bytes(b byte[>..]&, slot int, d const byte[:], tail int):
+	at := cp_list(b, slot, 2, d.len + tail, (d.len + tail + 7) / 8)
+	for c, k d: b[at + k] = c
+	;
+cp_send(b const byte[:]):
+	o byte[>..] ~= []
+	o.resize(8, 0)
+	cp_set(o, 4, b.len / 8, 4)
+	o.append(b)
+	tun_put(0, 0, TN_CTL, o[..]);
+cp_num(b const byte[:], at int, n int) int:
+	v ~= 0
+	if at < 0 || at + n > b.len: return 0
+	for k n: v = v | ((b[at + k] as int) << (k * 8))
+	v
+cp_slot(b const byte[:], slot int) int:
+	if slot < 0 || slot + 8 > b.len: return -1
+	lo := cp_num(b, slot, 4)
+	if (lo & 3) != 2: return slot
+	segs := cp_num(b, 0, 4) + 1
+	seg := cp_num(b, slot + 4, 4)
+	if (lo & 4) != 0 || seg >= segs: return -1
+	at ~= (4 + segs * 4 + 7) / 8 * 8
+	for k seg: at += cp_num(b, 4 + k * 4, 4) * 8
+	at += (lo >> 3) * 8
+	if at + 8 > b.len || (cp_num(b, at, 4) & 3) == 2 { -1 } else { at }
+cp_go(b const byte[:], slot int) int:
+	s := cp_slot(b, slot)
+	if s < 0 || cp_num(b, s, 4) == 0 && cp_num(b, s + 4, 4) == 0: return -1
+	lo := cp_num(b, s, 4)
+	to := s + 8 + (if lo >= 0x80000000 { (lo >> 2) - 0x40000000 } else { lo >> 2 }) * 8
+	if to < 0 || to > b.len { -1 } else { to }
+cp_kids(b const byte[:], slot int) int:
+	to := cp_go(b, slot)
+	if to < 0 { -1 } else { to + cp_num(b, cp_slot(b, slot) + 4, 2) * 8 }
+cp_text(b const byte[:], slot int) byte[>..]:
+	to := cp_go(b, slot)
+	if to < 0: return copy("")
+	n := (cp_num(b, cp_slot(b, slot) + 4, 4) >> 3) - 1
+	if n <= 0 || to + n > b.len { copy("") } else { copy(b[to..to + n]) }
+tun_join():
+	a byte[>..] ~= []
+	a.resize(8, 0)
+	m := cp_new(a, 0, 1, 1)
+	cp_set(a, m, 8, 2)
+	cp_new(a, m + 8, 1, 1)
+	cp_send(a[..])
+	b byte[>..] ~= []
+	b.resize(8, 0)
+	top := cp_new(b, 0, 1, 1)
+	cp_set(b, top, 2, 2)
+	ask := cp_new(b, top + 8, 3, 3)
+	cp_set(b, ask, 1, 4)
+	for c, k [0x97 as byte, 0x54, 0xe8, 0x7f, 0xec, 0x95, 0x16, 0xf7]: b[ask + 8 + k] = c
+	who := cp_new(b, ask + 24, 1, 1)
+	cp_set(b, who + 4, 1, 2)
+	cp_new(b, who + 8, 1, 1)
+	load := cp_new(b, ask + 32, 0, 2)
+	args := cp_new(b, load, 1, 3)
+	auth := cp_new(b, args + 8, 0, 2)
+	cp_bytes(b, auth, WAY.tag[..], 1)
+	cp_bytes(b, auth + 8, WAY.key[..], 0)
+	cp_bytes(b, args + 16, WAY.id[..], 0)
+	opts := cp_new(b, args + 24, 1, 2)
+	cp_set(b, opts, 1, 1)
+	me := cp_new(b, opts + 8, 0, 4)
+	cp_bytes(b, me, TN_ME[..], 0)
+	cp_bytes(b, me + 16, "Haven 9.5.0", 1)
+	cp_bytes(b, me + 24, "helium", 1)
+	cp_send(b[..]);
+tun_heard(m const byte[:]):
+	root := (4 + (cp_num(m, 0, 4) + 1) * 4 + 7) / 8 * 8
+	top := cp_go(m, root)
+	if top < 0 || cp_num(m, top, 2) != 3: return
+	reply := cp_kids(m, root)
+	back := cp_go(m, reply)
+	if back < 0 || cp_num(m, back, 4) != 1: return
+	kids := cp_kids(m, reply)
+	why ~= copy("no answer")
+	good ~= false
+	if cp_num(m, back + 6, 2) != 0: why = cp_text(m, cp_kids(m, kids))
+	else:
+		res := cp_kids(m, cp_kids(m, kids))
+		say := cp_go(m, res)
+		good = say >= 0 && cp_num(m, say, 2) == 1
+		if !good: why = cp_text(m, cp_kids(m, cp_kids(m, res)))
+	if good:
+		TN_ON = true
+		PUBLIC = str("https://", WAY.name)
+		TN_BAD = 0
+		TN_MISS = 0
+		TN_WAIT = 700
+		TN_NEXT = now_ms() + 700
+		return
+	write_stderr(str("Away address refused: ", why, "\n"))
+	TN_BAD++
+	if TN_BAD >= 3: way_drop()
+	tun_down();
+tun_talk(d const byte[:]):
+	TN_RPC.append(d)
+	while TN_RPC.len >= 8 && TN_ST > 0:
+		segs := cp_num(TN_RPC[..], 0, 4) + 1
+		head := (4 + segs * 4 + 7) / 8 * 8
+		if segs > 77: tun_down(); return
+		if TN_RPC.len < head: return
+		full ~= head
+		for k segs: full += cp_num(TN_RPC[..], 4 + k * 4, 4) * 8
+		if full > 1 << 20: tun_down(); return
+		if TN_RPC.len < full: return
+		m := copy(TN_RPC[..full])
+		TN_RPC = copy(TN_RPC[full..])
+		tun_heard(m[..])
+	;
+tun_heads(id int, blk const byte[:], done bool):
+	at ~= 0
+	loop:
+		n := min(16384, blk.len - at)
+		last := at + n >= blk.len
+		tun_put(if at == 0 { 1 } else { 9 }, (if last { 4 } else { 0 }) | (if done && at == 0 { 1 } else { 0 }), id, blk[at..at + n])
+		at += n
+		if last: return
+tun_short(id int, code int, done bool):
+	b byte[>..] ~= []
+	net::h2_lit(b, 8, ":status", str(code)[..])
+	net::h2_lit(b, 0, "cf-cloudflared-response-headers", "")
+	net::h2_lit(b, 0, "cf-cloudflared-response-meta", if code == 200 { "{\"src\":\"origin\"}" } else { "{\"src\":\"cloudflared\"}" })
+	tun_heads(id, b[..], done);
+tun_head():
+	b := copy(TN_HB)
+	TN_HB.clear()
+	id := TN_HID
+	TN_HID = 0
+	at ~= 0
+	nm byte[>..] ~= []
+	vl byte[>..] ~= []
+	way ~= copy("")
+	path ~= copy("")
+	name ~= copy("")
+	ip ~= copy("")
+	up ~= copy("")
+	jar ~= copy("")
+	rest ~= copy("")
+	size ~= -1
+	good ~= true
+	while at < b.len:
+		first := b[at] as int
+		if (first & 0xe0) == 0x20:
+			n, ok := net::h2_int_dec(b[..], at, 5)
+			if !ok || n > 4096: tun_down(); return
+			TN_DYN.max_size = n
+			net::h2_dyn_evict(TN_DYN)
+			continue
+		whole := (first & 128) != 0
+		keep := (first & 0xc0) == 64
+		k, k_ok := net::h2_int_dec(b[..], at, if whole { 7 } else if keep { 6 } else { 4 })
+		if !k_ok || (whole || k > 0) && !net::h2_lookup(TN_DYN, k, nm, vl): tun_down(); return
+		if !whole:
+			if k == 0 && !net::h2_str_dec(b[..], at, nm): tun_down(); return
+			if !net::h2_str_dec(b[..], at, vl): tun_down(); return
+			if keep: net::h2_dyn_add(TN_DYN, nm[..], vl[..])
+		if nm.len == 0 || !tun_clean(nm[..]) || !tun_clean(vl[..]): good = false; continue
+		h := lower(nm[..])
+		if h == ":method": way = copy(vl)
+		else if h == ":path": path = copy(vl)
+		else if h == ":authority": name = copy(vl)
+		else if h == "cf-cloudflared-proxy-connection-upgrade": up = copy(vl)
+		else if h == "cf-cloudflared-proxy-src": up = copy("tcp")
+		else if h == "cf-connecting-ip": ip = copy(vl)
+		else if h == "cookie": jar.append(str(if jar.len > 0 { "; " } else { "" }, vl))
+		else if h == "content-length": n, n_ok := parse_int(vl[..]); size = if n_ok && n >= 0 { n } else { -1 }; good = good && n_ok && n >= 0
+		else if h[0] == ':' || find(h[..], ":") >= 0 || starts_with(h[..], "cf-") || starts_with(h[..], "x-forwarded-"): continue
+		else if h == "host" || h == "connection" || h == "upgrade" || h == "keep-alive" || h == "proxy-connection" || h == "transfer-encoding" || h == "te" || h == "expect" || h == "x-real-ip" || h == "sec-websocket-version": continue
+		else: rest.append(str(nm, ": ", vl, "\r\n"))
+	if up == "control-stream":
+		if TN_CTL != 0: return
+		TN_CTL = id
+		tun_short(id, 200, false)
+		tun_join()
+		return
+	j := tap_at(id)
+	if j >= 0: TAPS[j].fin = TN_HFIN; return
+	ws := up == "websocket"
+	if name.len == 0 || path.len == 0 || path[0] != '/' || find(path[..], " ") >= 0 || find(name[..], " ") >= 0 || way.len == 0 || find(way[..], " ") >= 0: good = false
+	if !good || up.len > 0 && !ws: tun_short(id, 400, true); return
+	if TAPS.len >= 200: tun_short(id, 503, true); return
+	for c ip: if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == '.' || c == ':') { ip = copy(""); break }
+	fd := net::connect(net::addr("127.0.0.1", SV.port))
+	if fd < 0: tun_short(id, 502, true); return
+	t ~= Tap{id: id, kind: if ws { 1 } else { 0 }, fd: fd, win: TN_WIN0, fin: TN_HFIN, mute: way == "HEAD"}
+	t.out.append(str(way, " ", path, if ws { " HTTP/1.1" } else { " HTTP/1.0" }, "\r\nHost: ", name, "\r\nX-Forwarded-Proto: https\r\nX-Forwarded-For: ", if ip.len > 0 { ip[..] } else { "0.0.0.0" }, "\r\n", rest))
+	if jar.len > 0: t.out.append(str("Cookie: ", jar, "\r\n"))
+	if ws:
+		t.out.append("Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n")
+		if find(lower(rest[..])[..], "sec-websocket-key:") < 0: t.out.append(str("Sec-WebSocket-Key: ", tun_b64(crypto::random_bytes(16)[..]), "==\r\n"))
+	else: t.out.append("Connection: close\r\n")
+	t.bare = !ws && size < 0 && !TN_HFIN
+	if size >= 0 && !ws: t.out.append(str("Content-Length: ", size, "\r\n"))
+	if !t.bare: t.out.append("\r\n")
+	t.owed = -t.out.len
+	TAPS.push(t);
+tun_more(id int, n int):
+	if n <= 0: return
+	tun_put(8, 0, 0, tun_word(n)[..])
+	if id > 0: tun_put(8, 0, id, tun_word(n)[..])
+	;
+tun_data(id int, d const byte[:], whole int, done bool):
+	if id == TN_CTL:
+		tun_more(id, whole)
+		tun_talk(d)
+		if done && TN_ST > 0: tun_down()
+		return
+	i := tap_at(id)
+	if i < 0: tun_more(0, whole); return
+	if TAPS[i].bare: TAPS[i].hold.append(d)
+	else: TAPS[i].out.append(d)
+	tun_more(id, whole - (if TAPS[i].bare { 0 } else { d.len }))
+	TAPS[i].fin = done
+	if TAPS[i].bare && TAPS[i].hold.len > 7 << 20: tap_end(i, 11); return
+	if TAPS[i].bare && done:
+		TAPS[i].out.append(str("Content-Length: ", TAPS[i].hold.len, "\r\n\r\n"))
+		TAPS[i].out.append(TAPS[i].hold[..])
+		TAPS[i].owed = -TAPS[i].out.len
+		TAPS[i].hold.clear()
+		TAPS[i].bare = false
+	;
+tun_frame(ty int, flags int, id int, d const byte[:]):
+	from ~= 0
+	to ~= d.len
+	if (ty == 0 || ty == 1) && (flags & 8) != 0 && d.len > 0:
+		from = 1
+		to -= d[0] as int
+	if ty == 1 && (flags & 32) != 0: from += 5
+	if from > to || ty != 9 && TN_HID != 0: tun_down(); return
+	if ty == 0: tun_data(id, d[from..to], d.len, (flags & 1) != 0)
+	else if ty == 1 || ty == 9:
+		if ty == 9 && id != TN_HID || TN_HB.len > 1 << 18: tun_down(); return
+		if ty == 1: TN_HID = id; TN_HFIN = (flags & 1) != 0
+		TN_HB.append(d[from..to])
+		if (flags & 4) != 0: tun_head()
+	else if ty == 3:
+		i := tap_at(id)
+		if i >= 0: tap_end(i, -1)
+		if id == TN_CTL: tun_down()
+	else if ty == 4 && (flags & 1) == 0:
+		k ~= 0
+		while k + 6 <= d.len:
+			if d[k] == 0 && d[k + 1] == 4:
+				v := net::h2_get32(d, k + 2)
+				for i TAPS.len: TAPS[i].win += v - TN_WIN0
+				TN_WIN0 = v
+			k += 6
+		tun_put(4, 1, 0, "")
+	else if ty == 6 && (flags & 1) == 0: tun_put(6, 1, 0, d)
+	else if ty == 7: tun_down()
+	else if ty == 8 && d.len == 4:
+		n := net::h2_get32(d, 0) & 0x7fffffff
+		i := if id == 0 { -1 } else { tap_at(id) }
+		if id == 0: TN_WIN += n
+		else if i >= 0: TAPS[i].win += n
+	;
+tap_head(i int) bool:
+	e := find(TAPS[i].back[..], "\r\n\r\n")
+	if e < 0: return TAPS[i].back.len <= 1 << 17
+	text := copy(TAPS[i].back[..e])
+	TAPS[i].back = copy(TAPS[i].back[e + 4..])
+	if text.len < 12: return false
+	code, ok := parse_int(text[9..12])
+	if !ok: return false
+	packed ~= copy("")
+	size ~= -1
+	row ~= 0
+	for l split(text[..], "\r\n"):
+		row++
+		c := find(l, ":")
+		if row == 1 || c <= 0: continue
+		k := lower(l[..c])
+		v := trim(l[c + 1..])
+		if TAPS[i].kind == 0 && (k == "connection" || k == "keep-alive" || k == "transfer-encoding"): continue
+		if k == "content-length": n, n_ok := parse_int(v); size = if n_ok { n } else { -1 }
+		packed.append(str(if packed.len > 0 { ";" } else { "" }, tun_b64(l[..c]), ":", tun_b64(v)))
+	ws := TAPS[i].kind == 1 && code == 101
+	if !ws: TAPS[i].kind = 0
+	none := TAPS[i].mute || code == 204 || code == 304
+	TAPS[i].left = if ws { -1 } else if none { 0 } else { size }
+	TAPS[i].head = true
+	b byte[>..] ~= []
+	net::h2_lit(b, 8, ":status", str(if ws { 200 } else { code })[..])
+	if size >= 0 && !ws && code != 304 && code != 204: net::h2_lit(b, 28, "content-length", str(size)[..])
+	net::h2_lit(b, 0, "cf-cloudflared-response-headers", packed[..])
+	net::h2_lit(b, 0, "cf-cloudflared-response-meta", "{\"src\":\"origin\"}")
+	tun_heads(TAPS[i].id, b[..], TAPS[i].left == 0)
+	true
+tap_step(i int):
+	ws := TAPS[i].kind == 1
+	while TAPS[i].at < TAPS[i].out.len && !TAPS[i].bare:
+		n := net::send(TAPS[i].fd, TAPS[i].out[TAPS[i].at..])
+		if n == net::AGAIN || n == net::NOTCONN || n == net::INPROGRESS: break
+		if n <= 0: break
+		TAPS[i].at += n
+		TAPS[i].owed += n
+	if TAPS[i].at > 0 && (TAPS[i].at == TAPS[i].out.len || TAPS[i].at > 1 << 20):
+		TAPS[i].out = copy(TAPS[i].out[TAPS[i].at..])
+		TAPS[i].at = 0
+	if TAPS[i].owed >= CHUNK || TAPS[i].owed > 0 && TAPS[i].out.len == 0:
+		tun_more(if TAPS[i].fin { 0 } else { TAPS[i].id }, TAPS[i].owed)
+		TAPS[i].owed = 0
+	if ws && TAPS[i].fin && TAPS[i].out.len == 0: tap_end(i, 0); return
+	sent ~= 0
+	for turn 7:
+		if !TAPS[i].eof && TAPS[i].back.len - TAPS[i].bt < CHUNK:
+			got byte[>..] ~= []
+			n := net::recv(TAPS[i].fd, got, CHUNK)
+			if n > 0: TAPS[i].back.append(got[..])
+			else if n != net::AGAIN && n != net::NOTCONN && n != net::INPROGRESS: TAPS[i].eof = true
+		if !TAPS[i].head:
+			if !tap_head(i) || TAPS[i].eof && !TAPS[i].head: tun_short(TAPS[i].id, 502, true); tap_end(i, -1); return
+			if !TAPS[i].head: return
+			if TAPS[i].left == 0: tap_end(i, if TAPS[i].fin { -1 } else { 0 }); return
+		moved ~= false
+		while TAPS[i].bt < TAPS[i].back.len && TAPS[i].win > 0 && TN_WIN > 0 && sent < TN_PART:
+			n ~= min(min(TAPS[i].back.len - TAPS[i].bt, min(16384, TN_PART - sent)), min(TAPS[i].win, TN_WIN))
+			if TAPS[i].left >= 0: n = min(n, TAPS[i].left)
+			last := TAPS[i].left == n
+			tun_put(0, if last { 1 } else { 0 }, TAPS[i].id, TAPS[i].back[TAPS[i].bt..TAPS[i].bt + n])
+			TAPS[i].bt += n
+			TAPS[i].win -= n
+			TN_WIN -= n
+			sent += n
+			moved = true
+			if TAPS[i].left > 0: TAPS[i].left -= n
+			if last: tap_end(i, if TAPS[i].fin { -1 } else { 0 }); return
+		if TAPS[i].bt == TAPS[i].back.len: TAPS[i].back.clear(); TAPS[i].bt = 0
+		if TAPS[i].eof && TAPS[i].back.len == 0:
+			if TAPS[i].left < 0: tun_put(0, 1, TAPS[i].id, "")
+			tap_end(i, if TAPS[i].left > 0 { 2 } else if TAPS[i].fin { -1 } else { 0 })
+			return
+		if !moved: return
+	;
+tun_ask():
+	if TN_ASK.len == 0:
+		TN_ASK.push(net::http_start("POST", TUN_NEW, "Content-Type: application/json\r\n", "{}"))
+		TN_SEEN = now_ms()
+	st := net::http_pump(TN_ASK[0])
+	if st == net::HTTP_PENDING && now_ms() - TN_SEEN < 17000: return
+	if st == net::HTTP_DONE && TN_ASK[0].status == 200 && way_read(TN_ASK[0].body[..]):
+		write_file(str(DIR, "/tunnel.json")[..], TN_ASK[0].body[..])
+		TN_AT = now_ms()
+	else:
+		TN_SURE = false
+		TN_AT = now_ms() + TN_WAIT
+		TN_WAIT = min(TN_WAIT * 2, 900000)
+	TN_ASK.clear();
+tun_check():
+	now := now_ms()
+	if TN_TRY.len == 0:
+		if !TN_ON || now < TN_NEXT: return
+		TN_LOOK = !TN_LIVE && !TN_LOOK
+		TN_TRY.push(net::http_start("GET", (if TN_LOOK { str("https://cloudflare-dns.com/dns-query?type=A&name=", WAY.name) } else { str("https://", WAY.name, "/api/health") })[..], if TN_LOOK { "Accept: application/dns-json\r\n" } else { "" }, ""))
+		TN_NEXT = now + 10000
+		return
+	st := net::http_pump(TN_TRY[0])
+	if st == net::HTTP_PENDING && now < TN_NEXT: return
+	good := st == net::HTTP_DONE && TN_TRY[0].status == 200 && (!TN_LOOK || find(TN_TRY[0].body[..], "\"Answer\"") >= 0)
+	TN_TRY.clear()
+	TN_MISS = if good || !TN_ON { 0 } else { TN_MISS + 1 }
+	if !TN_LOOK: TN_LIVE = good || TN_LIVE && TN_MISS < 3
+	TN_GAP = if good || !TN_ON { 0 } else if TN_GAP == 0 { now } else { TN_GAP }
+	if !good: TN_LOOK = false
+	TN_NEXT = now + (if good && TN_LOOK { 0 } else if good { 300000 } else { min(700 * (TN_MISS + 1), 20000) })
+	if TN_GAP > 0 && TN_MISS > 70 && now - TN_GAP > 2700000: way_drop(); tun_down()
+	;
+tun_open(on bool):
+	WISH = on
+	AWAY = on && !file_exists(str(DIR, "/near-only")[..])
+	raw byte[>..] ~= []
+	if read_file(str(DIR, "/tunnel.json")[..], raw): way_read(raw[..])
+	TN_ME = crypto::random_bytes(16)
+	TN_CA = crypto::x509_pem(TUN_CA)
+	TN_TURN = crypto::random_bytes(1)[0] as int;
+tun_wish():
+	on := WISH && !file_exists(str(DIR, "/near-only")[..])
+	if on == AWAY: return
+	AWAY = on
+	TN_WAIT = 700
+	TN_LIVE = false
+	PUBLIC.clear()
+	TN_TRY.clear()
+	tun_down()
+	TN_AT = now_ms();
+tun_away() bool: AWAY && TN_LIVE && now_ms() - TN_GOOD < 30000
+tun_dial():
+	at := TN_TURN % TUN_EDGE.len
+	TN_TURN++
+	TN = net::Tls{}
+	TN.host.append(TUN_TLS)
+	TN.insecure = true
+	for a net::tcp_resolve(TUN_EDGE[at], 7844): TN.addrs.push(copy(a))
+	for a net::tcp_resolve(TUN_EDGE6[at % TUN_EDGE6.len], 7844): TN.addrs.push(copy(a))
+	TN_ST = 1
+	TN_SEEN = now_ms()
+	TN_PING = TN_SEEN
+	TN_WIN = 65535
+	TN_WIN0 = 65535
+	if TN.addrs.len == 0 || !net::next_addr(TN): tun_down()
+	;
+tun_ready():
+	if crypto::x509_verify(TN.certs[..], TUN_TLS, time() as! int, TN_CA[..]) != crypto::X509_OK:
+		write_stderr("Away address: that is not Cloudflare\n")
+		tun_down()
+		return
+	if WAY.id.len == 0:
+		TN_SURE = true
+		tun_down()
+		TN_AT = now_ms()
+		return
+	TN_ST = 2
+	s byte[>..] ~= [0 as byte, 3, 0, 0, 0, 200, 0, 4]
+	net::h2_put32(s, WINDOW)
+	tun_put(4, 0, 0, s[..])
+	tun_more(0, WINDOW * 7);
+tun_step():
+	if !AWAY: return
+	tun_check()
+	now := now_ms()
+	if TN_ST == 0:
+		if now < TN_AT: return
+		if WAY.id.len == 0 && TN_SURE: tun_ask(); return
+		tun_dial()
+		if TN_ST == 0: return
+	r := net::tls_pump(TN)
+	if r == net::TLS_ERR || r == net::TLS_CLOSED || now - TN_SEEN > (if TN_ON { 70000 } else { 17000 }) || TN_PING > TN_SEEN && now - TN_PING > 17000: tun_down(); return
+	if r == net::TLS_HANDSHAKE: return
+	if TN_ST == 1: tun_ready()
+	if TN_ST == 0: return
+	if net::tls_read(TN, TN_IN) > 0: TN_SEEN = now
+	at ~= 0
+	if TN_ST == 2 && TN_IN.len >= 24:
+		if !starts_with(TN_IN[..], "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"): tun_down(); return
+		TN_ST = 3
+		at = 24
+	while TN_ST == 3 && TN_IN.len - at >= 9:
+		n := ((TN_IN[at] as int) << 16) | ((TN_IN[at + 1] as int) << 8) | (TN_IN[at + 2] as int)
+		if n > 16384: tun_down(); return
+		if TN_IN.len - at < 9 + n: break
+		d := copy(TN_IN[at + 9..at + 9 + n])
+		ty := TN_IN[at + 3] as int
+		flags := TN_IN[at + 4] as int
+		id := net::h2_get32(TN_IN[..], at + 5) & 0x7fffffff
+		at += 9 + n
+		tun_frame(ty, flags, id, d[..])
+	if TN_ST == 0: return
+	if at > 0: TN_IN = copy(TN_IN[at..])
+	if TN_ON: TN_GOOD = now
+	was := TAPS.len
+	TN_PART = if TN.wbuf.len >= 1 << 17 { 0 } else { max(1400, min(TN_WIN, (1 << 17) - TN.wbuf.len) / max(was, 1)) }
+	cut := if was > 0 { TN_SPIN % was } else { 0 }
+	TN_SPIN++
+	i ~= cut - 1
+	while i >= 0:
+		tap_step(i)
+		i--
+	left := cut - was + TAPS.len
+	i = TAPS.len - 1
+	while i >= left:
+		tap_step(i)
+		i--
+	if TN_ON && now - TN_PING >= 25000:
+		TN_PING = now
+		tun_put(6, 0, 0, "Haven950")
+	net::tls_pump(TN);

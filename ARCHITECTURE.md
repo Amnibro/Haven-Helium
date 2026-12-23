@@ -135,7 +135,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 
 ### Phone server
 
-`android/build.sh` builds `src/host_main.he` into `libhavenhost.so` with SQLite linked in. `HostService` starts it as a child process with the app's data folder, port 3000 and its own process ID to watch. The app reads `haven-host/status.json` for the address, invite code and member counts. `mob_host.he` holds the hosting controls and `qr.he` draws the invite code. `host_link.he` keeps the optional connection to `relay/relay.he`.
+`android/build.sh` builds `src/host_main.he` into `libhavenhost.so` with SQLite linked in. `HostService` starts it as a child process with the app's data folder, port 3000 and its own process ID to watch. The app reads `haven-host/status.json` for the address, invite code and member counts. `mob_host.he` holds the hosting controls and `qr.he` draws the invite code. `host_tunnel.he` opens a Cloudflare quick tunnel over HTTP/2 and passes its requests to the local port. `host_link.he` writes the status file and reconnects when the network changes.
 
 ## 5. Private Data Persistence Layout
 
@@ -155,4 +155,4 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
 | `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, and `haven_icons_{native,line,glyphs}.ttf` |
 | `emoji-cache/` | Raw RGBA | On-demand OS-rendered `32×32` color emoji bitmaps |
-| `haven-host/` | SQLite + files | Phone server: `haven.db`, `uploads/`, `key`, `relay.key`, `status.json` for the app and `on` while hosting is enabled |
+| `haven-host/` | SQLite + files | Phone server: `haven.db`, `uploads/`, `key`, `tunnel.json`, `status.json` for the app and `on` while hosting is enabled |

@@ -382,6 +382,7 @@ pump_health(m Mob&):
 		if sr >= 0:
 			sn := core::gs(sd, sr, "server_name"); si := core::gs(sd, sr, "server_icon")
 			if sn.len > 0 && SERVERS[m.at].alias[..] != sn[..]: SERVERS[m.at].alias = sn
+			hosting::noted(SERVERS[m.at].base[..], core::gs(sd, sr, "phone_homes")[..])
 			if si.len > 0: ru := resolve_srv_url(SERVERS[m.at].base[..], si[..]); if ru.len > 0 && m.s_icon[m.at][..] != ru[..] { m.s_icon[m.at] = ru }
 	if m.h_req.len > 0:
 		if net::http_pump(m.h_req[0]) == net::HTTP_PENDING: return
@@ -1530,10 +1531,14 @@ rehome(m Mob&, k int):
 	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
 host_tick(m Mob&, now real) bool:
 	woke ~= hosting::step(now)
+	if hosting::FRESH: hosting::FRESH = false; toast(m, "Friends can join from anywhere now"); woke = true
 	if hosting::PROVED && hosting::TRY > 0 && hosting::TRY <= SERVERS.len: rehome(m, hosting::TRY - 1); return true
 	while hosting::JOIN.len > 0 && hosting::PARTY.len > 0 && hosting::ASK.len == 0 && m.mode == 1 && m.busy == 0 && hosting::TRY < SERVERS.len:
 		k := hosting::TRY; hosting::TRY++
 		if SERVERS[k].token.len > 0 && SERVERS[k].alias == hosting::PARTY && SERVERS[k].base != hosting::JOIN && SERVERS[k].base != hosting::base() && (starts_with(SERVERS[k].base[..], "http:") || hosting::has(SERVERS[k].base[..])): hosting::challenge(SERVERS[k].token[..])
+	adrift := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].st != core::S_LIVE && SERVERS[m.at].token.len > 0 && SERVERS[m.at].base != hosting::base()
+	if !adrift: hosting::settle()
+	else if hosting::seek(SERVERS[m.at].base[..], SERVERS[m.at].token[..], SERVERS[m.at].alias[..], now): rehome(m, m.at); return true
 	away := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].st != core::S_LIVE && hosting::has(SERVERS[m.at].base[..]) && SERVERS[m.at].base != hosting::base()
 	if away && hosting::LOST > 0.0 && hosting::LOST <= now && hosting::LOST > now - 0.7: woke = true
 	hosting::LOST = if !away { 0.0 } else if hosting::LOST == 0.0 { now + 7.0 } else { hosting::LOST }
@@ -1605,10 +1610,10 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 		if hosting::CODE.size > 0:
 			side := min(cw, 280.0); draw_code(c, x+(cw-side)*0.5, y, side); y += side+14.0
 			center(c, m.f_r, "Friends scan this to join", x, y, cw, lh, bg, t.text_primary); y += lh+2.0
-			center(c, m.f_sm, if hosting::AWAY { "Works from anywhere" } else { "Works on the same Wi-Fi" }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
+			center(c, m.f_sm, if hosting::AWAY { "Works from anywhere" } else if hosting::WANTS { "Works on your Wi-Fi now. Anywhere is on its way." } else { "Works on the same Wi-Fi" }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
 			if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Send an invite", t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, "Invite copied") }
 			y += 64.0
-		else: y += draw_wrap(c, m.f_r, "Connect this phone to Wi-Fi to invite friends.", x, y, cw, lh, bg, t.text_secondary)+20.0
+		else: y += draw_wrap(c, m.f_r, if hosting::WANTS { "Getting your invite ready. The first one can take a while. Keep this phone online." } else { "Connect this phone to Wi-Fi to invite friends." }, x, y, cw, lh, bg, t.text_secondary)+20.0
 		if hbtn(c, m, ui::rect(x, y, half, 48.0), "Open chat", t.bg_tertiary, t.text_primary, 12.0, false):
 			k := saved_index(hosting::base()[..])
 			if k >= 0 && SERVERS[k].token.len > 0: switch_srv(m, k); m.shkind = 0; m.mode = 2
@@ -1617,7 +1622,10 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 		y += 58.0
 		if obtn(c, m, ui::rect(x, y, cw, 48.0), "Turn off", t.danger, t.border, 12.0): hosting::VIEW = 2; m.ssc = 0
 		y += 64.0
-		y += draw_wrap(c, m.f_sm, "Keep this phone charged and online. Chats are stored on this phone.", x, y, cw, 17.0*FS, bg, t.text_muted)+24.0
+		y += draw_wrap(c, m.f_sm, "Keep this phone charged and online. Chats are stored on this phone.", x, y, cw, 17.0*FS, bg, t.text_muted)+20.0
+		if obtn(c, m, ui::rect(x, y, cw, 48.0), if hosting::WANTS { "Switch to Wi-Fi only" } else { "Let friends join from anywhere" }, t.text_secondary, t.border, 12.0): hosting::roam(!hosting::WANTS)
+		y += 58.0
+		y += draw_wrap(c, m.f_sm, if hosting::WANTS { "Friends away from your Wi-Fi connect through a free Cloudflare address made just for this phone." } else { "Only people on your Wi-Fi can reach this server." }, x, y, cw, 17.0*FS, bg, t.text_muted)+24.0
 	else if hosting::STAGE == 1:
 		y += area.h*0.27; mob_icons::draw_hex_logo(c, x+cw*0.5, y, 40.0, t.accent); y += 70.0
 		center(c, m.f_hd, "Starting your server…", x, y, cw, 25.0*FS, bg, t.text_primary); y += 40.0*FS
@@ -1632,7 +1640,7 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 			typed := trim(bstr(m.user[..], m.nl)); hosting::WHY = hosting::open(if typed.len > 0 { typed } else { "Host" })
 		y += 70.0
 		if hosting::WHY.len > 0: y += draw_wrap(c, m.f_r, hosting::WHY[..], x, y, cw, lh, bg, t.danger)+12.0
-		y += draw_wrap(c, m.f_sm, "It runs only while you want it to. Keep this phone charged and online.", x, y, cw, 17.0*FS, bg, t.text_muted)+24.0
+		y += draw_wrap(c, m.f_sm, "It runs only while you want it to. Keep this phone charged and online. Friends join from anywhere through a free Cloudflare address, under Cloudflare's website terms.", x, y, cw, 17.0*FS, bg, t.text_muted)+24.0
 	pop_clip(c, f); HOSTTALL = y-top+24.0
 join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); bg u32 := t.bg_primary

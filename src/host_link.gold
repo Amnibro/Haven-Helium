@@ -8,30 +8,17 @@ use os
 use ffi
 use json
 use net.sock
-use net.ws
 use net.tls
 use net.httpd
 use net.httpd_wire
-use net.http_client
-use crypto.rand
 use db.sqlite
 use host_base
 use host_io
 use host_perm
 use host_voice
 use host_api
-WINDOW := 700000
-CHUNK := 32768
-struct Pipe { id int = 0, fd int = -1, out byte[>..] = [], at int = 0, owed int = 0, ended bool = false }
-RELAY byte[>..] ~= []
-RELAY_KEY byte[>..] ~= []
-LK net::Ws ~= net::Ws{}
-LK_ON ~= false
-LK_AT ~= 0
-LK_WAIT ~= 700
-LK_SEEN ~= 0
-LK_PING ~= 0
-PIPES Pipe[>..] ~= []
+use host_set
+use host_tunnel
 CARD byte[>..] ~= []
 extern "libc.so.6" {
 	c_ifaddrs(p uint) i32 = "getifaddrs";
@@ -77,121 +64,28 @@ phone_invite() byte[>..]:
 	run(q("INSERT INTO invite_codes(code,label,created_by) VALUES(?1,'Phone invite',?2)", fresh, uid))
 	fresh
 card():
+	tun_wish()
+	far := tun_away()
+	homes ~= if far { copy(PUBLIC) } else { copy("") }
+	for x split(NEAR[1..NEAR.len - 1], ","): if x.len > 2 { homes.append(str(if homes.len > 0 { " " } else { "" }, "http://", x[1..x.len - 1], ":", SV.port)) }
+	if homes.len > 0 && setting("phone_homes") != homes:
+		save_setting("phone_homes", homes[..])
+		to_all("server-setting-changed", str("{\"key\":\"phone_homes\",\"value\":", qs(homes[..]), "}")[..])
 	n := num(q("SELECT count(*) FROM users"))
 	on int[>..] ~= []
 	for s SK: if s.live && s.uid > 0 && find(on, s.uid) < 0 { on.push(s.uid) }
-	o := str("{\"port\":", SV.port, ",\"name\":", qs(setting("server_name")[..])[..], ",\"invite\":", qs(phone_invite()[..])[..], ",\"near\":", NEAR, ",\"public\":", qs(PUBLIC[..])[..], ",\"away\":", yes(LK_ON && PUBLIC.len > 0), ",\"relay\":", yes(RELAY.len > 0), ",\"members\":", n, ",\"online\":", on.len, "}\n")
+	o := str("{\"port\":", SV.port, ",\"name\":", qs(setting("server_name")[..])[..], ",\"invite\":", qs(phone_invite()[..])[..], ",\"near\":", NEAR, ",\"public\":", qs(PUBLIC[..])[..], ",\"away\":", yes(far), ",\"wants\":", yes(AWAY), ",\"members\":", n, ",\"online\":", on.len, "}\n")
 	if o == CARD: return
 	if write_file(str(DIR, "/status.tmp")[..], o[..]) && write_file(str(DIR, "/status.json")[..], o[..]): CARD = o
 	;
-link_open(relay const byte[:]):
-	RELAY = copy(relay)
-	path := str(DIR, "/relay.key")
-	if !read_file(path[..], RELAY_KEY) || RELAY_KEY.len != 64:
-		RELAY_KEY = copy("")
-		for b crypto::random_bytes(32): RELAY_KEY.append(["0123456789abcdef"[(b >> 4) as int], "0123456789abcdef"[(b & 15) as int]])
-		write_file(path[..], RELAY_KEY[..])
-	NEAR = near_list();
-link_put(kind int, id int, d const byte[:]):
-	b byte[>..] ~= [kind as! byte]
-	for k 4: b.push(((id >> (k * 8)) & 255) as! byte)
-	b.append(d)
-	net::ws_send(LK, b[..], true);
-link_down():
-	net::ws_close(LK, 1000)
-	for p PIPES: net::close(p.fd)
-	PIPES.clear()
-	LK_ON = false
-	PUBLIC.clear()
-	LK_AT = now_ms() + LK_WAIT
-	LK_WAIT = min(LK_WAIT * 2, 70000);
-pipe_at(id int) int:
-	for i PIPES.len: if PIPES[i].id == id { return i }
-	-1
-pipe_end(i int, tell bool):
-	if tell: link_put(3, PIPES[i].id, "")
-	net::close(PIPES[i].fd)
-	PIPES.remove_at(i);
-link_got(m const byte[:]):
-	if m.len < 5: return
-	id := (m[1] as int) | ((m[2] as int) << 8) | ((m[3] as int) << 16) | ((m[4] as int) << 24)
-	if m[0] == 1:
-		fd := net::connect(net::addr("127.0.0.1", SV.port))
-		if fd < 0: link_put(3, id, "")
-		else: PIPES.push(Pipe{id: id, fd: fd})
-		return
-	i := pipe_at(id)
-	if i < 0: return
-	if m[0] == 2: PIPES[i].out.append(m[5..])
-	if m[0] == 3: PIPES[i].ended = true
-	if m[0] == 4 && m.len >= 9: PIPES[i].owed -= (m[5] as int) | ((m[6] as int) << 8) | ((m[7] as int) << 16) | ((m[8] as int) << 24)
-	;
-pipe_step(i int) bool:
-	while PIPES[i].at < PIPES[i].out.len:
-		n := net::send(PIPES[i].fd, PIPES[i].out[PIPES[i].at..])
-		if n == net::AGAIN || n == net::NOTCONN || n == net::INPROGRESS: break
-		if n <= 0:
-			pipe_end(i, true)
-			return false
-		PIPES[i].at += n
-	if PIPES[i].out.len > 0 && PIPES[i].at == PIPES[i].out.len:
-		n := PIPES[i].at
-		PIPES[i].out.clear()
-		PIPES[i].at = 0
-		link_put(4, PIPES[i].id, [(n & 255) as! byte, ((n >> 8) & 255) as! byte, ((n >> 16) & 255) as! byte, ((n >> 24) & 255) as! byte])
-	if PIPES[i].ended && PIPES[i].out.len == 0:
-		pipe_end(i, false)
-		return false
-	for turn 7:
-		if PIPES[i].owed >= WINDOW: break
-		b byte[>..] ~= []
-		n := net::recv(PIPES[i].fd, b, CHUNK)
-		if n == net::AGAIN || n == net::NOTCONN || n == net::INPROGRESS: break
-		if n <= 0:
-			pipe_end(i, true)
-			return false
-		link_put(2, PIPES[i].id, b[..])
-		PIPES[i].owed += n
-	true
-link_step():
-	if RELAY.len == 0: return
-	now := now_ms()
-	if !LK_ON:
-		if now < LK_AT: return
-		LK = net::ws_open(RELAY[..], str("X-Haven-Key: ", RELAY_KEY, "\r\n")[..])
-		LK_ON = true
-		LK_SEEN = now
-		LK_PING = now
-	r := net::ws_pump(LK)
-	if r == net::WS_ERR || r == net::WS_CLOSED || now - LK_SEEN > (if PUBLIC.len > 0 { 70000 } else { 17000 }):
-		link_down()
-		return
-	m byte[>..] ~= []
-	kind ~= net::ws_next(LK, m)
-	while kind != 0:
-		LK_SEEN = now
-		if kind == net::WS_TEXT:
-			PUBLIC = copy(m)
-			LK_WAIT = 700
-		else: link_got(m[..])
-		m.clear()
-		kind = net::ws_next(LK, m)
-	if r == net::WS_OPEN && now - LK_PING >= 25000:
-		LK_PING = now
-		link_put(0, 0, "")
-	i ~= PIPES.len - 1
-	while i >= 0:
-		pipe_step(i)
-		i--
-	net::ws_pump(LK);
 link_watch():
 	if !file_exists(str(DIR, "/status.json")[..]): CARD.clear()
 	n := near_list()
 	if n == NEAR: return
 	NEAR = n
-	LK_WAIT = 700
-	if LK_ON: link_down()
-	;
+	TN_WAIT = 700
+	tun_down()
+	TN_AT = now_ms() + 700;
 nap():
 	p ~= default<net::Poll>()
 	net::clear(p)
@@ -205,10 +99,14 @@ nap():
 		still := c.closing && !c.shut
 		net::add(p, c.fd, (if still { 0 } else { net::READ }) | (if c.tx.len > c.txo { net::WRITE } else { 0 }))
 		if still: ms = min(ms, 20)
-	if LK_ON:
-		net::add(p, net::ws_fd(LK), net::READ | (if net::tls_has_write(LK.c) { net::WRITE } else { 0 }))
-		if PUBLIC.len == 0: ms = min(ms, 77)
-	else if RELAY.len > 0: ms = clamp(LK_AT - now, 0, ms)
-	for x PIPES: net::add(p, x.fd, (if x.owed < WINDOW { net::READ } else { 0 }) | (if x.out.len > x.at { net::WRITE } else { 0 }))
+	if TN_ST > 0 && TN.fd >= 0:
+		net::add(p, TN.fd, (if TN.st > 0 { net::READ } else { 0 }) | (if TN.st == 0 || net::tls_has_write(TN) { net::WRITE } else { 0 }))
+		if TN.app.len > 0: ms = 0
+	if AWAY: ms = clamp((if TN_ST == 0 { TN_AT } else if TN_ON && TN_TRY.len == 0 { TN_NEXT } else { now + 700 }) - now, 0, ms)
+	if TN_ASK.len > 0 || TN_TRY.len > 0: ms = min(ms, 20)
+	for x TAPS:
+		room := x.back.len - x.bt < CHUNK && !x.eof && (!x.head || x.win > 0 && TN_WIN > 0)
+		if x.head && x.bt < x.back.len && x.win > 0 && TN_WIN > 0 && TN.wbuf.len < 1 << 17: ms = 0
+		net::add(p, x.fd, (if room { net::READ } else { 0 }) | (if x.out.len > x.at && !x.bare { net::WRITE } else { 0 }))
 	net::wait(p, ms);
 ```

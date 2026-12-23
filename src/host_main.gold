@@ -22,6 +22,7 @@ use host_find
 use host_auth
 use host_api
 use host_own
+use host_tunnel
 use host_link
 opt(k const byte[:], alt const byte[:]) byte[>..]: v byte[>..] ~= []; if env(k, v) && v.len > 0 { v } else { copy(alt) }
 main() int:
@@ -31,7 +32,8 @@ main() int:
 	host::first_run(str(dir, "/first.json")[..])
 	host::SV = net::httpd_listen(net::addr(opt("HOST_BIND", "0.0.0.0")[..], if port_ok { port } else { 3000 }), net::HttpdCfg{max_body: 107 << 20, max_conns: 512, max_tx: 107 << 20, max_file: 107 << 20, idle_ms: 70000, ..})
 	if host::SV.fd < 0: write_file(str(dir, "/problem")[..], "port"); write_stderr("That port is already in use\n"); return 4
-	host::link_open(opt("HOST_RELAY", "")[..])
+	host::NEAR = host::near_list()
+	host::tun_open(opt("HOST_AWAY", "0")[..] == "1")
 	write_stdout(str("ready ", host::SV.port, "\n"))
 	ev ~= default<net::HttpdEv>()
 	t_ten ~= 0
@@ -68,7 +70,7 @@ main() int:
 		if now - t_hour >= 900000: t_hour = now; host::cleanup()
 		host::voice_tick()
 		host::beat()
-		host::link_step()
+		host::tun_step()
 		if tied && host::parent() != owner && bye == 0: bye = now
 		if now - t_sec >= 700:
 			t_sec = now
