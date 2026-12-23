@@ -30,6 +30,28 @@ Zero WebView. Zero Firebase/Google Play Services. Zero ads.
 - **Built-in offline arcade & utilities:** All `13` playable offline mini-games (`2048`, `Snake`, `Minesweeper`, `Hexsweeper`, `Tetris`, `Connect Four`, `Checkers`, `Chess`, `Sudoku`, `Solitaire`, `Bejeweled`, `Color Blast`, `Tower Defense`) with persisted best scores + all `4` offline utilities (`Calculator`, `Quick Notes`, `Scribblepad` with PNG upload, `Stopwatch & Timer`).
 - **Native Android & iOS OS bridges:** In-app video playback (`VideoViewerActivity` / `AVPlayerViewController`) with Picture-in-Picture, Android `VoiceKeepAliveService` (`microphone|mediaProjection`), Android `MediaProjection` mobile screen sharing, Biometric/PIN App Lock (`KeyguardManager` / `LAContext`), Clipboard image paste, Gallery/Photos image save, `8` dynamic themed launcher icons, and zero-Google Android **UnifiedPush** (`UnifiedPushReceiver`).
 
+## Host from a phone
+
+Android phones can run a private Haven server from the app. Tap **Host a Server**, type a name and tap **Start my server**. The phone creates the account and shows a code. Friends scan it, type a name and tap **Join**.
+
+- `libhavenhost.so` is a separate Helium program with SQLite built in. It adds about 1.8 MB to the APK and uses no JavaScript engine.
+- `HostService` keeps the server running with the app closed. It restarts the server after a crash, an app update or a reboot.
+- Chats, files and keys live in the app's private `haven-host` folder. Uninstalling the app deletes them.
+- **My sign-in** shows the address, name and password for opening the same account on another device.
+- Phones on the same Wi-Fi or private network connect directly over HTTP on port 3000.
+- Remote access uses the [relay](relay/relay.gold). Set `RELAY` in [mob_host.gold](src/mob_host.gold) to its `wss://` address. Traffic is encrypted to the relay, and the relay's operator can read channel traffic.
+
+The phone server covers accounts, invites, channels, direct messages, files, search, voice signaling and moderation. Role editing, badges, calendars, docs, webhooks and bots need the full Haven server. iPhones can join a phone server but can't host one.
+
+| Module | Purpose |
+| --- | --- |
+| [host_main.gold](src/host_main.gold) | Entry point, HTTP routes and event loop |
+| `host_api`, `host_on`, `host_door` | Accounts, socket events and joining |
+| `host_log`, `host_find`, `host_files` | Messages, search and uploads |
+| `host_voice`, `host_group`, `host_staff`, `host_own` | Calls, group chats, moderation and server settings |
+| [host_link.gold](src/host_link.gold) | Relay connection and status file |
+| [mob_host.gold](src/mob_host.gold) | Hosting controls in the app |
+
 ## Repository Structure
 
 ```text
@@ -40,6 +62,7 @@ Haven-Helium/
 │   └── certs/            # Bundled root CA bundle
 ├── android/              # Android Gradle wrapper, Helium Android bindings, 8 adaptive launcher icons, 16 KB build.sh
 ├── ios/                  # XcodeGen project.yml, ios_main.c, ios_bridge.m, build.sh
+├── relay/                # Stateless relay for reaching phone servers away from home
 ├── ARCHITECTURE.md       # Full architecture diagrams, module map, IPC protocol & storage schema
 ├── PARITY_AUDIT.md       # Complete item-by-item audit vs Haven Android v9.4.2-alpha-mobile
 └── LICENSE
@@ -49,7 +72,7 @@ Haven-Helium/
 
 ### Prerequisites
 - Helium compiler (`hcn`) and runtime header (`hrt.h`)
-- Android requires JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `unzip`, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`). Place the libvpx 1.15.0 source under `$HV_BUILD/src/libvpx-1.15.0`. The default build root is `~/.cache/haven-helium-android`.
+- Android requires JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `unzip`, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`). Place the libvpx 1.15.0 source under `$HV_BUILD/src/libvpx-1.15.0`. Place the SQLite amalgamation (`sqlite3.c`, `sqlite3.h`) under `$HV_BUILD/src/sqlite`. The default build root is `~/.cache/haven-helium-android`.
 - For iOS: macOS with Xcode 16+, `xcodegen`, and `arm64` static libraries.
 
 ### Android (`arm64-v8a`, `16 KB` aligned)
