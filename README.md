@@ -40,7 +40,8 @@ Android phones can run a private Haven server from the app. Tap **Host a Server*
 - Chats, files and keys live in the app's private `haven-host` folder. Uninstalling the app deletes them.
 - **My sign-in** shows the address, name and password for opening the same account on another device.
 - Phones on the same Wi-Fi or private network connect directly over HTTP on port 3000.
-- Friends away from the host's Wi-Fi connect through a free Cloudflare quick tunnel that the phone opens for itself. No account, router setup or other server is involved. Traffic is encrypted to Cloudflare and Cloudflare can read channel traffic. The address stays the same across restarts while Cloudflare keeps the tunnel. **Switch to Wi-Fi only** turns it off.
+- Friends away from the host's Wi-Fi connect through a free Cloudflare quick tunnel that the phone opens for itself. No account, router setup or other server is involved. Traffic is encrypted to Cloudflare and Cloudflare can read channel traffic. The address stays the same across restarts while Cloudflare keeps the tunnel. **Switch to Wi-Fi only** turns it off. A new address can take several minutes to open. Until then the invite button reads **Send a Wi-Fi invite** and friends on the same Wi-Fi can join.
+- The app remembers up to seven addresses for each phone server and moves between Wi-Fi and the public address after the server proves its identity.
 
 The phone server covers accounts, invites, channels, direct messages, files, search, voice signaling and moderation. Role editing, badges, calendars, docs, webhooks and bots need the full Haven server. Hosting requires Android.
 

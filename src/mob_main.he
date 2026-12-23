@@ -482,7 +482,7 @@ build_fonts(m Mob&, c ui::Context):
 zt(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
 start_ime(m Mob&, kind int):
 	if gfx::WIN == 0 || !IS_MOB: return
-	p := s_pnew() as! u32
+	m.ime_hit = true; p := s_pnew() as! u32
 	if p == 0: return
 	m.ime_cur = kind; tt := if kind == 7 { 0 } else { kind }
 	kt := zt("SDL.textinput.type"); kc := zt("SDL.textinput.capitalization"); ka := zt("SDL.textinput.autocorrect"); km := zt("SDL.textinput.multiline"); ki := zt("SDL.textinput.android.inputtype")
@@ -1611,7 +1611,7 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 			side := min(cw, 280.0); draw_code(c, x+(cw-side)*0.5, y, side); y += side+14.0
 			center(c, m.f_r, "Friends scan this to join", x, y, cw, lh, bg, t.text_primary); y += lh+2.0
 			center(c, m.f_sm, if hosting::AWAY { "Works from anywhere" } else if hosting::WANTS { "Works on your Wi-Fi now. Anywhere is on its way." } else { "Works on the same Wi-Fi" }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
-			if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Send an invite", t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, "Invite copied") }
+			if hbtn(c, m, ui::rect(x, y, cw, 54.0), if hosting::AWAY { "Send an invite" } else { "Send a Wi-Fi invite" }, t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, "Invite copied") }
 			y += 64.0
 		else: y += draw_wrap(c, m.f_r, if hosting::WANTS { "Getting your invite ready. The first one can take a while. Keep this phone online." } else { "Connect this phone to Wi-Fi to invite friends." }, x, y, cw, lh, bg, t.text_secondary)+20.0
 		if hbtn(c, m, ui::rect(x, y, half, 48.0), "Open chat", t.bg_tertiary, t.text_primary, 12.0, false):
@@ -2239,7 +2239,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 			used := draw_wrap(c, m.f_lg, str("Can't reach ", if s.alias.len > 0 { s.alias[..] } else { "this Haven" })[..], cx, top, cw, 31.0*FS, t.bg_primary, t.text_primary)
 			draw_wrap(c, m.f_r, if starts_with(s.base[..], "http:") { "Connect to the same Wi-Fi as your friend. Still stuck? Scan their code again." } else { "Ask your friend to open Haven on their phone." }, cx, top + used + 12.0, cw, 22.0*FS, t.bg_primary, t.text_muted)
 			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
-		msg := if s.st != core::S_LIVE { "Connecting…" } else if s.cur.len == 0 && s.list_due > 0.0 { "Loading…" } else { "No messages yet. Say hi!" }; tw0 := ui::text_width(m.f_r, msg)
+		msg := if s.st != core::S_LIVE { "Connecting…" } else if (s.cur.len == 0 && s.list_due > 0.0 || clock()-s.asked < 10.0) { "Loading…" } else { "No messages yet. Say hi!" }; tw0 := ui::text_width(m.f_r, msg)
 		ui::draw_text(c, ui::rect(x + (w - tw0) * 0.5, y + h * 0.45, tw0 + 16.0, 22.0), msg, m.f_r, bg, mob_look::col_opaque(t.text_muted))
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 	gut := mob_look::LOOK.gutter-20.0; top_p := if mob_look::active_fx() == "christmas" { 20.0 } else { 7.0 }
@@ -5590,7 +5590,7 @@ main():
 		bg := mob_look::theme().bg_primary
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
 		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.sw_anim > 0.01)
-		m.ime_hit = false
+		if gfx::mouse_pressed(1): m.ime_hit = false
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
 		input_frame(c)
 		mp0 := mpos()
@@ -5615,7 +5615,7 @@ main():
 		if m.remove_server >= 0:
 			si := m.remove_server; m.remove_server = -1
 			remove_saved(m,si,true)
-		if IS_MOB && gfx::WIN != 0 && gfx::mouse_pressed(1) && !m.ime_hit && !m.tools && m.sh.def < 0: s_tstop(gfx::WIN)
+		if IS_MOB && gfx::WIN != 0 && gfx::mouse_released(1) && !m.ime_hit && !m.tools && m.sh.def < 0: s_tstop(gfx::WIN)
 		if gfx::mouse_released(1): m.tdrag = false; DID_DRAG = false
 		ui::render(c, gfx::screen())
 		emo::rest(m.em)
