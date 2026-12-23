@@ -1,0 +1,189 @@
+use std
+namespace qr
+ECC := [10, 16, 26, 18, 24, 16, 18, 22, 22, 26]
+BLOCKS := [1, 1, 1, 2, 2, 4, 4, 4, 5, 5]
+struct Code { size int = 0, dark byte[>..] = [], fixed byte[>..] = [] }
+raw(v int) int:
+	r ~= ((16 * v + 128) * v + 64)
+	n := v / 7 + 2
+	if v >= 2: r -= (25 * n - 10) * n - 55
+	if v >= 7: r -= 36
+	r
+room(v int) int: raw(v) / 8 - ECC[v - 1] * BLOCKS[v - 1]
+mul(a int, b int) int:
+	z ~= 0
+	for k 8:
+		z = (z << 1) ^ ((z >> 7) * 0x11D)
+		z = z ^ (((b >> (7 - k)) & 1) * a)
+	z
+spread(deg int) int[>..]:
+	o int[>..] ~= []
+	for i deg: o.push(if i == deg - 1 { 1 } else { 0 })
+	root ~= 1
+	for i deg:
+		for j deg: o[j] = mul(o[j], root) ^ (if j + 1 < deg { o[j + 1] } else { 0 })
+		root = mul(root, 2)
+	o
+remains(d const int[:], by const int[:]) int[>..]:
+	o int[>..] ~= []
+	for i by.len: o.push(0)
+	for x in d:
+		f := x ^ o[0]
+		for i by.len: o[i] = (if i + 1 < by.len { o[i + 1] } else { 0 }) ^ mul(by[i], f)
+	o
+put(c Code&, x int, y int, on bool): c.dark[y * c.size + x] = (if on { 1 } else { 0 }) as! byte
+pin(c Code&, x int, y int, on bool):
+	put(c, x, y, on)
+	c.fixed[y * c.size + x] = 1
+bits(b byte[>..]&, v int, n int): for k n: b.push(((v >> (n - 1 - k)) & 1) as! byte)
+finder(c Code&, cx int, cy int):
+	for j 9:
+		for i 9:
+			x := cx + i - 4
+			y := cy + j - 4
+			far := max(abs(i - 4), abs(j - 4))
+			if x >= 0 && y >= 0 && x < c.size && y < c.size: pin(c, x, y, far != 2 && far != 4)
+stamp(c Code&, mask int):
+	r ~= mask
+	for k 10: r = (r << 1) ^ ((r >> 9) * 0x537)
+	b := ((mask << 10) | r) ^ 0x5412
+	for i 15:
+		on := ((b >> i) & 1) == 1
+		if i < 6: pin(c, 8, i, on)
+		else if i < 8: pin(c, 8, i + 1, on)
+		else: pin(c, if i == 8 { 7 } else { 14 - i }, 8, on)
+		if i < 8: pin(c, c.size - 1 - i, 8, on)
+		else: pin(c, 8, c.size - 15 + i, on)
+	pin(c, 8, c.size - 8, true)
+frame(c Code&, v int):
+	for i c.size:
+		pin(c, 6, i, i % 2 == 0)
+		pin(c, i, 6, i % 2 == 0)
+	finder(c, 3, 3)
+	finder(c, c.size - 4, 3)
+	finder(c, 3, c.size - 4)
+	n := if v == 1 { 0 } else { v / 7 + 2 }
+	step := if n < 2 { 0 } else { (v * 8 + n * 3 + 5) / (n * 4 - 4) * 2 }
+	for a n:
+		for b n:
+			if a == 0 && b == 0 || a == 0 && b == n - 1 || a == n - 1 && b == 0: continue
+			px := if a == 0 { 6 } else { c.size - 7 - (n - 1 - a) * step }
+			py := if b == 0 { 6 } else { c.size - 7 - (n - 1 - b) * step }
+			for j 5:
+				for i 5: pin(c, px + i - 2, py + j - 2, max(abs(i - 2), abs(j - 2)) != 1)
+	stamp(c, 0)
+	if v < 7: return
+	r ~= v
+	for k 12: r = (r << 1) ^ ((r >> 11) * 0x1F25)
+	t := (v << 12) | r
+	for i 18:
+		on := ((t >> i) & 1) == 1
+		pin(c, c.size - 11 + i % 3, i / 3, on)
+		pin(c, i / 3, c.size - 11 + i % 3, on)
+	;
+flips(m int, x int, y int) bool:
+	k := if m == 0 { (x + y) % 2 } else if m == 1 { y % 2 } else if m == 2 { x % 3 } else if m == 3 { (x + y) % 3 } else if m == 4 { (x / 3 + y / 2) % 2 } else if m == 5 { x * y % 2 + x * y % 3 } else if m == 6 { (x * y % 2 + x * y % 3) % 2 } else { ((x + y) % 2 + x * y % 3) % 2 }
+	k == 0
+veil(c Code&, m int):
+	for y c.size:
+		for x c.size:
+			i := y * c.size + x
+			if c.fixed[i] == 0 && flips(m, x, y): c.dark[i] = (1 - (c.dark[i] as int)) as! byte
+	;
+cost(c const Code&) int:
+	n := c.size
+	total ~= 0
+	black ~= 0
+	for way 2:
+		for a n:
+			run ~= 0
+			last ~= 2
+			past ~= 0
+			for b n:
+				v := (if way == 0 { c.dark[a * n + b] } else { c.dark[b * n + a] }) as int
+				run = if v == last { run + 1 } else { 1 }
+				last = v
+				total += if run == 5 { 3 } else if run > 5 { 1 } else { 0 }
+				past = ((past << 1) | v) & 0x7FF
+				if b >= 10 && (past == 0x5D0 || past == 0x05D): total += 40
+				if way == 0: black += v
+	for y n - 1:
+		for x n - 1:
+			k := (c.dark[y * n + x] as int) + (c.dark[y * n + x + 1] as int) + (c.dark[(y + 1) * n + x] as int) + (c.dark[(y + 1) * n + x + 1] as int)
+			if k == 0 || k == 4: total += 3
+	total + abs(black * 20 - n * n * 10) / (n * n) * 10
+words(text const byte[:], v int) int[>..]:
+	b byte[>..] ~= []
+	bits(b, 4, 4)
+	bits(b, text.len as! int, if v < 10 { 8 } else { 16 })
+	for ch in text: bits(b, ch as int, 8)
+	n := room(v)
+	bits(b, 0, min(4, n * 8 - (b.len as! int)))
+	while b.len % 8 != 0: b.push(0)
+	d int[>..] ~= []
+	for i b.len / 8:
+		k ~= 0
+		for j 8: k = (k << 1) | (b[i * 8 + j] as int)
+		d.push(k)
+	even ~= true
+	while d.len < n:
+		d.push(if even { 0xEC } else { 0x11 })
+		even = !even
+	d
+weave(d const int[:], v int) int[>..]:
+	e := ECC[v - 1]
+	n := BLOCKS[v - 1]
+	all := raw(v) / 8
+	short := n - all % n
+	size := all / n - e
+	by := spread(e)
+	tail int[>..] ~= []
+	for i n:
+		from := i * size + max(0, i - short)
+		r := remains(d[from..from + size + (if i < short { 0 } else { 1 })], by[..])
+		for x in r: tail.push(x)
+	o int[>..] ~= []
+	for k size + 1:
+		for i n:
+			if k < size || i >= short: o.push(d[i * size + max(0, i - short) + k])
+	for k e:
+		for i n: o.push(tail[i * e + k])
+	o
+encode(text const byte[:], mask int = -1) Code:
+	v ~= 1
+	while v <= 10 && text.len * 8 + (if v < 10 { 12 } else { 20 }) > room(v) * 8: v += 1
+	c Code ~= Code{}
+	if v > 10: return c
+	c.size = 17 + 4 * v
+	for i c.size * c.size:
+		c.dark.push(0)
+		c.fixed.push(0)
+	frame(c, v)
+	d := words(text, v)
+	w := weave(d[..], v)
+	at ~= 0
+	right ~= c.size - 1
+	while right >= 1:
+		if right == 6: right = 5
+		for k c.size:
+			for j 2:
+				x := right - j
+				y := if ((right + 1) & 2) == 0 { c.size - 1 - k } else { k }
+				if c.fixed[y * c.size + x] == 0 && at < w.len * 8:
+					put(c, x, y, ((w[at / 8] >> (7 - at % 8)) & 1) == 1)
+					at += 1
+		right -= 2
+	best ~= mask
+	low ~= 1 << 30
+	if mask < 0:
+		for m 8:
+			stamp(c, m)
+			veil(c, m)
+			k := cost(c)
+			veil(c, m)
+			if k < low:
+				low = k
+				best = m
+	stamp(c, best)
+	veil(c, best)
+	c

@@ -18,6 +18,7 @@ use host_find
 use host_auth
 use host_api
 use host_own
+use host_link
 opt(k const byte[:], alt const byte[:]) byte[>..]: v byte[>..] ~= []; if env(k, v) && v.len > 0 { v } else { copy(alt) }
 main() int:
 	dir := opt("HOST_DIR", "./haven-host")
@@ -26,13 +27,17 @@ main() int:
 	host::first_run(str(dir, "/first.json")[..])
 	host::SV = net::httpd_listen(net::addr(opt("HOST_BIND", "0.0.0.0")[..], if port_ok { port } else { 3000 }), net::HttpdCfg{max_body: 107 << 20, max_conns: 512, max_tx: 107 << 20, max_file: 107 << 20, idle_ms: 70000, ..})
 	if host::SV.fd < 0: write_stderr("That port is already in use\n"); return 4
+	host::link_open(opt("HOST_RELAY", "")[..])
 	write_stdout(str("ready ", host::SV.port, "\n"))
 	ev ~= default<net::HttpdEv>()
 	t_ten ~= 0
+	t_sec ~= 0
+	t_near ~= 0
 	t_hour ~= host::now_ms()
 	bye ~= 0
 	while bye == 0 || host::now_ms() < bye:
-		net::httpd_tick(host::SV, 20)
+		host::nap()
+		net::httpd_tick(host::SV, 0)
 		while net::httpd_next(host::SV, ev):
 			if ev.kind == net::HD_REQUEST:
 				if starts_with(ev.req.path[..], "/socket.io/"): host::io_http(ev.conn, ev.req)
@@ -55,6 +60,11 @@ main() int:
 		if now - t_hour >= 900000: t_hour = now; host::cleanup()
 		host::voice_tick()
 		host::beat()
+		host::link_step()
+		if now - t_sec >= 700:
+			t_sec = now
+			host::card()
+			if now - t_near >= 7000: t_near = now; host::link_watch()
 		if bye == 0 && (host::STOP || file_exists(str(dir, "/stop")[..])): bye = now + 700
 	delete_file(str(dir, "/stop")[..])
 	db::sql_exec(host::DB, "PRAGMA wal_checkpoint(TRUNCATE)")

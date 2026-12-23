@@ -1,0 +1,252 @@
+into relay.he
+lang he
+
+```he
+use std
+use os
+use crypto.hash
+use net.sock
+use net.wsproto
+WINDOW := 700000
+CHUNK := 32768
+MAX_STREAMS := 217
+MAX_ALL := 1000
+MAX_HOSTS_PER_IP := 17
+LETTERS := "abcdefghijkmnpqrstuvwxyz23456789"
+NEW := 0
+PHONE := 1
+FRIEND := 2
+struct Conn { fd int = -1, kind int = 0, rx byte[>..] = [], tx byte[>..] = [], at int = 0, name byte[>..] = [], ip byte[>..] = [], sid int = 0, owed int = 0, paid int = 0, seen int = 0, born int = 0, last bool = false, dead bool = false }
+C Conn[>..] ~= []
+NEXT ~= 1
+ADDRESS byte[>..] ~= []
+SLEEPING := "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Haven</title><body style=\"margin:0;min-height:100vh;display:grid;place-items:center;background:#14161e;color:#fff;font:18px system-ui;text-align:center\"><main style=\"padding:28px\"><h1>This Haven is offline</h1><p>It runs on someone's phone. Ask them to open Haven, then try again.</p></main></body></html>"
+now_ms() int: (clock() * 1000.0) as int
+opt(k const byte[:], alt const byte[:]) byte[>..]: v byte[>..] ~= []; if env(k, v) && v.len > 0 { v } else { copy(alt) }
+name_of(key const byte[:]) byte[>..]:
+	h := crypto::sha256(key)
+	o byte[>..] ~= []
+	for i 14:
+		bit := i * 5
+		pair := ((h[bit / 8] as int) << 8) | (h[bit / 8 + 1] as int)
+		o.push(LETTERS[(pair >> (11 - bit % 8)) & 31])
+	o
+head_value(head const byte[:], key const byte[:]) const byte[:]:
+	at ~= find(head, "\r\n")
+	while at >= 0 && at + 2 < head.len:
+		from := at + 2
+		stop ~= find(head[from..], "\r\n")
+		stop = if stop < 0 { head.len } else { from + stop }
+		colon := find(head[from..stop], ":")
+		if colon == key.len as! int && lower(head[from..from + colon])[..] == key: return trim(head[from + colon + 1..stop])
+		at = if stop >= head.len { -1 } else { stop }
+	""
+put(i int, d const byte[:]): C[i].tx.append(d)
+frame(i int, kind int, id int, d const byte[:]):
+	b byte[>..] ~= [kind as! byte]
+	for k 4: b.push(((id >> (k * 8)) & 255) as! byte)
+	b.append(d)
+	o byte[>..] ~= []
+	net::ws_encode(o, 2, true, b[..], "")
+	put(i, o[..])
+phone_named(name const byte[:]) int:
+	for i C.len: if C[i].kind == PHONE && !C[i].dead && C[i].name[..] == name { return i }
+	-1
+friend_of(name const byte[:], sid int) int:
+	for i C.len: if C[i].kind == FRIEND && !C[i].dead && C[i].sid == sid && C[i].name[..] == name { return i }
+	-1
+finish(i int, st const byte[:], kind const byte[:], body const byte[:]):
+	put(i, str("HTTP/1.1 ", st, "\r\nContent-Type: ", kind, "; charset=utf-8\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\nContent-Length: ", body.len, "\r\n\r\n", body)[..])
+	C[i].last = true
+	C[i].kind = FRIEND
+	C[i].sid = 0
+drop(i int):
+	if C[i].dead: return
+	C[i].dead = true
+	if C[i].kind == FRIEND && C[i].sid > 0 && !C[i].last:
+		h := phone_named(C[i].name[..])
+		if h >= 0: frame(h, 3, C[i].sid, "")
+	if C[i].kind == PHONE: for j C.len: if C[j].kind == FRIEND && C[j].name == C[i].name { C[j].last = true }
+	;
+phone_in(i int, head const byte[:]):
+	key := head_value(head, "x-haven-key")
+	ws := head_value(head, "sec-websocket-key")
+	many ~= 0
+	for c C: if c.kind == PHONE && !c.dead && c.ip == C[i].ip { many++ }
+	if key.len != 64 || ws.len == 0 || many >= MAX_HOSTS_PER_IP:
+		finish(i, if key.len == 64 && ws.len > 0 { "429 Too Many Requests" } else { "400 Bad Request" }, "text/plain", "Refused")
+		return
+	name := name_of(key)
+	old := phone_named(name[..])
+	if old >= 0: drop(old)
+	C[i].name = copy(name)
+	C[i].kind = PHONE
+	put(i, str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ", net::ws_accept_key(ws), "\r\n\r\n")[..])
+	star := find(ADDRESS[..], "*")
+	hello := str(ADDRESS[..max(star, 0)], name, ADDRESS[star + 1..])
+	o byte[>..] ~= []
+	net::ws_encode(o, 1, true, hello[..], "")
+	put(i, o[..])
+friend_in(i int, head const byte[:], rest const byte[:]):
+	host := lower(head_value(head, "host"))
+	line := head[..max(find(head, "\r\n"), 0)]
+	name := if starts_with(host, "p-") && host.len >= 16 { copy(host[2..16]) } else { copy("") }
+	h := if name.len > 0 { phone_named(name[..]) } else { -1 }
+	if h < 0:
+		if find(line, " /api/") >= 0 || find(line, " /socket.io/") >= 0: finish(i, "503 Service Unavailable", "application/json", "{\"error\":\"This server is offline right now\"}")
+		else if name.len == 0: finish(i, "404 Not Found", "text/plain", "Nothing here")
+		else: finish(i, "503 Service Unavailable", "text/html", SLEEPING)
+		return
+	many ~= 0
+	for c C: if c.kind == FRIEND && !c.dead && c.sid > 0 && c.name == name { many++ }
+	if many >= MAX_STREAMS:
+		finish(i, "503 Service Unavailable", "application/json", "{\"error\":\"This server is full right now\"}")
+		return
+	up := lower(head_value(head, "upgrade")) == "websocket"
+	seen := head_value(head, "cf-connecting-ip")
+	who := if starts_with(C[i].ip[..], "127.") && seen.len > 0 { copy(seen) } else { copy(C[i].ip) }
+	o ~= str(line, "\r\n")
+	at ~= line.len + 2
+	while at < head.len:
+		stop ~= find(head[at..], "\r\n")
+		stop = if stop < 0 { head.len } else { at + stop }
+		one := head[at..stop]
+		colon := find(one, ":")
+		k := lower(one[..max(colon, 0)])
+		skip := colon <= 0 || starts_with(k, "x-forwarded-") || starts_with(k, "cf-") || k == "x-real-ip" || k == "forwarded" || k == "x-haven-key" || !up && (k == "connection" || k == "keep-alive")
+		if !skip: o.append(str(one, "\r\n"))
+		at = stop + 2
+	o.append(str("X-Forwarded-For: ", who, "\r\nX-Forwarded-Proto: https\r\n", if up { "" } else { "Connection: close\r\n" }, "\r\n"))
+	C[i].kind = FRIEND
+	C[i].name = copy(name)
+	C[i].sid = NEXT
+	NEXT = if NEXT > 2000000000 { 1 } else { NEXT + 1 }
+	frame(h, 1, C[i].sid, "")
+	o.append(rest)
+	C[i].owed = o.len as! int
+	frame(h, 2, C[i].sid, o[..])
+from_phone(i int, m const byte[:]):
+	if m.len < 5: return
+	id := (m[1] as int) | ((m[2] as int) << 8) | ((m[3] as int) << 16) | ((m[4] as int) << 24)
+	if m[0] == 0:
+		frame(i, 0, 0, "")
+		return
+	j := friend_of(C[i].name[..], id)
+	if j < 0: return
+	C[j].seen = now_ms()
+	if m[0] == 2:
+		put(j, m[5..])
+		C[j].paid += m.len - 5
+		if C[j].tx.len - C[j].at > WINDOW * 4: drop(j)
+	if m[0] == 3: C[j].last = true
+	if m[0] == 4 && m.len >= 9: C[j].owed -= (m[5] as int) | ((m[6] as int) << 8) | ((m[7] as int) << 16) | ((m[8] as int) << 24)
+	;
+phone_reads(i int):
+	at ~= 0
+	while !C[i].dead:
+		h := net::ws_head(C[i].rx[..], at, 1 << 20)
+		if h.st < 0 || h.st > 0 && !h.masked:
+			drop(i)
+			return
+		if h.st == 0 || (C[i].rx.len as! int) - at < h.hlen + h.plen: break
+		p byte[>..] ~= []
+		p.append(C[i].rx[at + h.hlen..at + h.hlen + h.plen])
+		net::ws_unmask(p[..], h.mk)
+		at += h.hlen + h.plen
+		if h.op == 8: drop(i)
+		if h.op == 2: from_phone(i, p[..])
+		if h.op == 9:
+			o byte[>..] ~= []
+			net::ws_encode(o, 10, true, p[..], "")
+			put(i, o[..])
+	if at > 0: C[i].rx = copy(C[i].rx[at..])
+	;
+reads(i int):
+	b byte[>..] ~= []
+	n := net::recv(C[i].fd, b, CHUNK)
+	if n == net::AGAIN: return
+	if n <= 0:
+		drop(i)
+		return
+	C[i].seen = now_ms()
+	if C[i].kind == FRIEND:
+		h := if C[i].last { -1 } else { phone_named(C[i].name[..]) }
+		if h >= 0:
+			frame(h, 2, C[i].sid, b[..])
+			C[i].owed += n
+		return
+	C[i].rx.append(b)
+	if C[i].kind == PHONE:
+		phone_reads(i)
+		return
+	e := find(C[i].rx[..], "\r\n\r\n")
+	if e < 0:
+		if C[i].rx.len > 32768: drop(i)
+		return
+	head := copy(C[i].rx[..e])
+	rest := copy(C[i].rx[e + 4..])
+	C[i].rx = copy(rest)
+	if starts_with(head, "GET /_phone ") || starts_with(head, "GET /_phone?"): phone_in(i, head[..])
+	else: friend_in(i, head[..], rest[..])
+	;
+writes(i int):
+	while C[i].at < C[i].tx.len:
+		n := net::send(C[i].fd, C[i].tx[C[i].at..])
+		if n == net::AGAIN: return
+		if n <= 0:
+			drop(i)
+			return
+		C[i].at += n
+	C[i].tx.clear()
+	C[i].at = 0
+	if C[i].paid > 0:
+		n := C[i].paid
+		C[i].paid = 0
+		h := phone_named(C[i].name[..])
+		if h >= 0: frame(h, 4, C[i].sid, [(n & 255) as! byte, ((n >> 8) & 255) as! byte, ((n >> 16) & 255) as! byte, ((n >> 24) & 255) as! byte])
+	;
+main() int:
+	port, good := parse_int(opt("RELAY_PORT", "3020")[..])
+	ADDRESS = opt("RELAY_ADDRESS", "https://p-*.amni-scient.com")
+	door := net::listen(net::addr(opt("RELAY_BIND", "127.0.0.1")[..], if good { port } else { 3020 }), 127)
+	if door < 0:
+		write_stderr("That port is already in use\n")
+		return 4
+	net::blocking(door, false)
+	write_stdout(str("ready ", net::local_port(door), "\n"))
+	p ~= default<net::Poll>()
+	while true:
+		net::clear(p)
+		net::add(p, door, if C.len < MAX_ALL { net::READ } else { 0 }, -1)
+		for c, i C: net::add(p, c.fd, (if c.last || c.kind == FRIEND && c.owed >= WINDOW { 0 } else { net::READ }) | (if c.tx.len > c.at { net::WRITE } else { 0 }), i)
+		n := net::wait(p, 1000)
+		now := now_ms()
+		for k max(n, 0):
+			i := net::tag(p, k)
+			ev := net::events(p, k)
+			if i < 0:
+				while C.len < MAX_ALL:
+					fd := net::accept(door)
+					if fd < 0: break
+					net::blocking(fd, false)
+					net::nodelay(fd, true)
+					a := net::peer_addr(fd)
+					C.push(Conn{fd: fd, ip: str(a.ip >> 24 & 255, ".", a.ip >> 16 & 255, ".", a.ip >> 8 & 255, ".", a.ip & 255), seen: now, born: now})
+			else if !C[i].dead:
+				if (ev & net::READ) != 0: reads(i)
+				else if (ev & (net::HUP | net::ERR)) != 0: drop(i)
+		i ~= 0
+		while i < C.len:
+			if !C[i].dead: writes(i)
+			quiet := now - C[i].seen
+			if !C[i].dead && (C[i].kind == NEW && now - C[i].born > 10000 || C[i].kind == PHONE && quiet > 77000 || C[i].kind == FRIEND && quiet > 127000): drop(i)
+			if C[i].last && C[i].tx.len == 0: C[i].dead = true
+			i++
+		i = C.len - 1
+		while i >= 0:
+			if C[i].dead:
+				net::close(C[i].fd)
+				C.remove_at(i)
+			i--
+	0
+```
