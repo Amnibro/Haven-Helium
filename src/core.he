@@ -1161,6 +1161,24 @@ pip_ask(s Srv&):
 	if s.st != S_LIVE || k < 0: return
 	net::sio_emit(s.ss[0], "get-messages", arg(s.pip[..], "")[..])
 	if s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
+aside(s Srv&, d json::Doc&, n int, nm const byte[:]):
+	id := gi(d,n,"messageId"); code := gs(d,n,"channelCode")
+	if id <= 0 || (code.len > 0 && code[..] != s.cur[..]): return
+	if nm == "message-edited" && s.rootmsg.len > 0 && s.rootmsg[0].id == id: s.rootmsg[0].text = gs(d,n,"content"); s.rootmsg[0].edited = true; s.rev += 1
+	j ~= s.side.len-1
+	while j >= 0 && s.side[j].id != id: j -= 1
+	if j < 0: return
+	s.sidegen += 1; s.rev += 1
+	if nm == "message-deleted": remove_at(s.side,j); return
+	let ms .= s.side[j]
+	ms.hw = 0.0
+	if nm == "message-edited": ms.text = gs(d,n,"content"); ms.edited = true
+	else if nm == "message-burned": ms.burned = true
+	else if nm == "message-pinned" || nm == "message-unpinned": ms.pinned = nm == "message-pinned"
+	else if nm == "message-archived" || nm == "message-unarchived": ms.arch = nm == "message-archived"
+	else if nm == "poll-updated": ms.pv = node(d,json::member(d,n,"votes")); ms.ptv = gi(d,n,"totalVotes")
+	else if nm == "message-bot-parts": ms.parts = parts_of(d,n)
+	else if nm == "reactions-updated": ms.re = reacts(d,json::member(d,n,"reactions"),s.uid)
 amend(s Srv&, d json::Doc&, n int, nm const byte[:]):
 	if gs(d, n, "channelCode")[..] != s.cur[..]: return
 	k := find_msg(s, gi(d, n, "messageId"))
@@ -1475,6 +1493,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 			if mention || personal: s.chans[k].ment += 1
 			s.chans[k].unread += 1
 		return
+	if s.side.len > 0 || s.rootmsg.len > 0: aside(s,d,n,nm)
 	if nm == "message-deleted" || nm == "message-edited":
 		cc := gs(d, n, "channelCode")
 		mid := gi(d,n,"messageId")

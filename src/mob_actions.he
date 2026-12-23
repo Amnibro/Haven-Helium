@@ -9,13 +9,13 @@ use net.sio
 use dictionary
 struct Flags { mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
 label(i int) const byte[:]:
-	v := ["Copy","Copy Link","Reply","Quote","Open Thread","Start Thread","Unpin","Pin","Unprotect","Protect from cleanup","Edit","Delete","Move","Select","Edit Topic","Reopen Topic","Close Topic","Edit Tags","Speak officially","Remove official mark","Mark NSFW","Remove NSFW mark","Seen by","Toggle Original / Translation"]
+	v := ["Copy","Copy Link","Reply","Quote","Open Thread","Start Thread","Unpin","Pin","Unprotect","Protect from cleanup","Edit","Delete","Move","Select","Edit Topic","Reopen Topic","Close Topic","Edit Tags","Speak officially","Remove official mark","Mark NSFW","Remove NSFW mark","Seen by","Toggle Original / Translation","Select Text"]
 	v[i]
 icon(i int) int:
-	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085]
+	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085,0xE04D]
 	v[i]
 choices(f Flags) int[>..]:
-	r int[>..] ~= [0,1]
+	r int[>..] ~= [0,24,1]
 	if !f.inside && !f.ro: r.push(2)
 	if !f.ro: r.push(3)
 	if !f.dm && !f.system && !f.reply && !f.inside && !f.ro: r.push(if f.thread { 4 } else { 5 })
@@ -33,11 +33,11 @@ choices(f Flags) int[>..]:
 	if f.tags: r.push(17)
 	r
 flag(d json::Doc&, n int, key const byte[:]) bool: core::gb(d,n,key) || core::gi(d,n,key) > 0
-inspect(s core::Srv&, k int) Flags:
+inspect(s core::Srv&, ms core::Msg&, inside bool = false) Flags:
 	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
-	a json::Doc ~= json::Doc{}; n,er := json::parse(s.msgs[k].js[..],a)
+	a json::Doc ~= json::Doc{}; n,er := json::parse(ms.js[..],a)
 	ch := core::find_chan(s,s.cur[..]); grp := core::is_grp(s,ch)
-	f ~= Flags{mine:s.msgs[k].uid == s.uid,saved:s.msgs[k].id > 0,group:grp,thread:s.msgs[k].tc > 0,pinned:s.msgs[k].pinned,archived:s.msgs[k].arch}
+	f ~= Flags{inside:inside,mine:ms.uid == s.uid,saved:ms.id > 0,group:grp,thread:ms.tc > 0,pinned:ms.pinned,archived:ms.arch}
 	if ch >= 0: f.ro = s.chans[ch].ro; f.dm = s.chans[ch].dm || s.chans[ch].enc; f.forum = s.chans[ch].forum
 	if ch >= 0:
 		cd json::Doc ~= json::Doc{}; chn,ce := json::parse(s.chans[ch].js[..],cd)
@@ -46,12 +46,12 @@ inspect(s core::Srv&, k int) Flags:
 			f.ro = !s.chans[ch].dm && (disabled || (f.ro && !(r >= 0 && core::gb(d,r,"isAdmin")) && !flag(cd,chn,"canOverrideReadOnly")))
 	if n >= 0:
 		f.reply = core::gi(a,n,"thread_id") > 0; f.system = flag(a,n,"system") || flag(a,n,"is_system")
-		f.nsfw = s.msgs[k].sensitive; f.closed = flag(a,n,"closed"); f.marked = s.msgs[k].marked
+		f.nsfw = ms.sensitive; f.closed = flag(a,n,"closed"); f.marked = ms.marked
 	if r >= 0:
 		f.pin = core::grants(d,r,"pin_message"); f.archive = core::grants(d,r,"archive_messages"); f.move = core::grants(d,r,"move_messages"); f.mod = core::grants(d,r,"delete_message"); f.lower = core::grants(d,r,"delete_lower_messages")
 		f.highlight = core::grants(d,r,"highlight_messages")
 		f.seen = if grp { mob_look::LOOK.read_rcpt && core::in_list(d,r,"features","dm_receipts") } else { mob_look::LOOK.chan_rcpt && core::in_list(d,r,"features","channel_read_receipts") }
-		f.tags = !f.dm && find(s.msgs[k].text[..],"/uploads/") >= 0 && (f.mine || core::grants(d,r,"manage_tags")) && (find(s.settings[..],"max_tags_per_attachment") >= 0 || find(s.settings[..],"max_tag_len") >= 0)
+		f.tags = !f.dm && find(ms.text[..],"/uploads/") >= 0 && (f.mine || core::grants(d,r,"manage_tags")) && (find(s.settings[..],"max_tags_per_attachment") >= 0 || find(s.settings[..],"max_tag_len") >= 0)
 	f
 quote(text const byte[:], name const byte[:], draft const byte[:]) byte[>..]:
 	b byte[>..] ~= []
@@ -66,6 +66,7 @@ ITEMS int[>..] ~= []
 QUICK byte[>..][>..] ~= []
 SLOT ~= -1
 LOADED ~= -1
+WITHIN ~= false
 SERVER byte[>..] ~= []
 REV ~= -1
 SELECT int[>..] ~= []
@@ -138,12 +139,12 @@ mark(s core::Srv&, id int):
 	for j SELECT.len:
 		if SELECT[j] == id: remove_at(SELECT,j); return
 	if id > 0 && SELECT.len < 200: SELECT.push(id)
-refresh(s core::Srv&, k int, xl bool):
+refresh(s core::Srv&, ms core::Msg&, inside bool, xl bool):
 	if SERVER[..] != s.base[..] || QUICK.len == 0: account(s)
-	if LOADED == s.msgs[k].id && CHOSEN[..] == s.cur[..] && REV == s.rev: return
+	if LOADED == ms.id && WITHIN == inside && CHOSEN[..] == s.cur[..] && REV == s.rev: return
 	if LOADED < 0: quick_load(s)
-	LOADED = s.msgs[k].id; CHOSEN = str(s.cur[..]); REV = s.rev
-	ITEMS = choices(inspect(s,k))
+	LOADED = ms.id; WITHIN = inside; CHOSEN = str(s.cur[..]); REV = s.rev
+	ITEMS = choices(inspect(s,ms,inside))
 	if xl: ITEMS.push(23)
 CHANNELS int[>..] ~= []
 CODE byte[>..] ~= []
