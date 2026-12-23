@@ -2,6 +2,7 @@
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
+#import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -314,21 +315,45 @@ void ios_bridge_poll(void) {
 			hv_write_str(@"pick.ok", @"1");
 		});
 	}
-	NSString *sip = [g_bdir stringByAppendingPathComponent:@"save-img-req"];
-	if ([fm fileExistsAtPath:sip]) {
-		NSString *u = [[NSString stringWithContentsOfFile:sip encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+	for (NSString *req in @[@"save-img-req", @"copy-img-req"]) {
+		NSString *sip = [g_bdir stringByAppendingPathComponent:req];
+		if (![fm fileExistsAtPath:sip]) continue;
+		NSString *spec = [[NSString stringWithContentsOfFile:sip encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+		NSString *raw = [g_bdir stringByAppendingPathComponent:@"image-out"];
 		[fm removeItemAtPath:sip error:nil];
-		if ([u hasPrefix:@"http://"] || [u hasPrefix:@"https://"]) {
-			NSURL *url = [NSURL URLWithString:u];
-			if (url) {
-				[[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-					(void)r; (void)e;
-					if (d.length == 0) return;
-					UIImage *im = [UIImage imageWithData:d];
-					if (im) dispatch_async(dispatch_get_main_queue(), ^{ UIImageWriteToSavedPhotosAlbum(im, nil, nil, nil); });
-				}] resume];
-			}
+		NSArray<NSString *> *part = [spec componentsSeparatedByString:@"\n"];
+		NSData *data = [NSData dataWithContentsOfFile:raw];
+		[fm removeItemAtPath:raw error:nil];
+		if (data.length == 0) { hv_write_str(@"image-res", @"error"); continue; }
+		if (part.count > 1) {
+			NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:part[1].lastPathComponent];
+			if (![data writeToFile:tmp options:NSDataWritingAtomic | NSDataWritingFileProtectionComplete error:nil]) { hv_write_str(@"image-res", @"error"); continue; }
+			dispatch_async(dispatch_get_main_queue(), ^{
+				UIViewController *vc = hv_top_vc();
+				if (!vc) { [fm removeItemAtPath:tmp error:nil]; hv_write_str(@"image-res", @"error"); return; }
+				UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:tmp]] applicationActivities:nil];
+				av.completionWithItemsHandler = ^(UIActivityType k, BOOL done, NSArray *r, NSError *e) { (void)k; (void)done; (void)r; (void)e; [fm removeItemAtPath:tmp error:nil]; };
+				av.popoverPresentationController.sourceView = vc.view;
+				av.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
+				[vc presentViewController:av animated:YES completion:nil];
+				hv_write_str(@"image-res", @"shared");
+			});
+			continue;
 		}
+		if ([req isEqualToString:@"copy-img-req"]) {
+			UTType *type = [UTType typeWithFilenameExtension:spec];
+			dispatch_async(dispatch_get_main_queue(), ^{
+				[UIPasteboard.generalPasteboard setData:data forPasteboardType:type ? type.identifier : UTTypePNG.identifier];
+				hv_write_str(@"image-res", @"copied");
+			});
+			continue;
+		}
+		[PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus st) {
+			if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) { hv_write_str(@"image-res", @"denied"); return; }
+			[PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
+				[[PHAssetCreationRequest creationRequestForAsset] addResourceWithType:PHAssetResourceTypePhoto data:data options:nil];
+			} completionHandler:^(BOOL ok, NSError *e) { (void)e; hv_write_str(@"image-res", ok ? @"photos" : @"error"); }];
+		}];
 	}
 	NSString *icp = [g_bdir stringByAppendingPathComponent:@"icon-req"];
 	if ([fm fileExistsAtPath:icp]) {

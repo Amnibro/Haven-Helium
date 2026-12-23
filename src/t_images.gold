@@ -1,10 +1,11 @@
 into t_images.he
 lang he
-use std, os, gfx.codec_png, crypto.aead, crypto.rand
+use std, os, gfx.codec_png, gfx.codec_jpeg, gfx.codec_jpeg_enc, crypto.aead, crypto.rand
 ```he
 use mob_images
 use mob_viewer
 use core
+use mob_location
 use e2e
 FAIL ~= 0
 check(ok bool, name const byte[:]):
@@ -53,6 +54,32 @@ protected_image(raw const byte[:]):
 	group.data[4] = 8
 	denied := images::process(group)
 	check(denied.w == 0 && denied.source.len == 0,"unavailable epoch never exports ciphertext")
+upright():
+	want := [[0,1,2,3],[1,0,3,2],[3,2,1,0],[2,3,0,1],[0,2,1,3],[2,0,3,1],[3,1,2,0],[1,3,0,2]]
+	for o 8:
+		px byte[>..] ~= []; for v [10,20,30,40]: px.append([v as byte,0,0,255])
+		w ~= 2; h ~= 2; images::turn(px,w,h,o+1); good ~= true
+		for i 4: good = good && px[i*4] as int == (want[o][i]+1)*10
+		check(good,str("camera direction ",o+1)[..])
+	strip byte[>..] ~= []; strip.resize(3*2*4,9); strip[0] = 77; w ~= 3; h ~= 2; images::turn(strip,w,h,6)
+	check(w == 2 && h == 3 && strip[4] == 77,"tall photo from a sideways camera")
+photo_ready():
+	px byte[>..] ~= []; px.resize(2400*1200*4,255)
+	for y 1200:
+		for x 2400: px[(y*2400+x)*4] = if x < 1200 { 250 } else { 5 }; px[(y*2400+x)*4+1] = if y < 600 { 250 } else { 5 }
+	raw byte[>..] ~= []; codec_jpeg_enc::encode(px[..],2400,1200,90,raw)
+	tag := location::keep_rotation(6); shot := str(raw[..2]); shot.append([255 as byte,225,0,34,69,120,105,102,0,0]); shot.append(tag[..]); shot.append(raw[2..])
+	base := str("/tmp/hv-photo-",(clock()*1000.0) as int); from := str(base,"-a.jpg"); dest := str(base,"-b.jpg"); write_file(from[..],shot[..])
+	check(location::facing(shot[..]) == 6 && location::facing(raw[..]) == 0,"camera direction found")
+	images::local(from[..],dest[..]); v := take(); made byte[>..] ~= []; read_file(dest[..],made)
+	w,h,ok := codec_jpeg::size(made[..])
+	check(v.path[..] == from[..] && v.source[..] == dest[..] && ok && w == 960 && h == 1920 && made.len <= 950000 && location::facing(made[..]) == 0,"large sideways photo becomes an upright smaller one")
+	out byte[>..] ~= []; gw,gh,good := codec_jpeg::decode(made[..],out); at := (1900*960+20)*4
+	check(good && out[(20*960+20)*4] > 200 && out[(20*960+20)*4+1] < 60 && out[at] < 60 && out[at+1] < 60,"corners land where the camera saw them")
+	images::local(from[..]); tile := take(); check(tile.w == 224 && tile.h == 224 && tile.data[3] == 0 && tile.data[(112*224+112)*4+3] == 255,"rounded preview tile")
+	images::local(dest[..],str(base,"-c.jpg")[..]); same := take(); check(same.source.len == 0 && same.path[..] == dest[..],"small upright photo stays untouched")
+	images::local("/tmp/hv-none.jpg","/tmp/hv-none-out.jpg"); gone := take(); check(gone.source.len == 0 && gone.path.len > 0,"missing photo reports back")
+	delete_file(from[..]); delete_file(dest[..])
 shapes():
 	img byte[>..] ~= []; img.resize(11*7*4,255)
 	img[8] = 77; img[(11*(7-1)+8)*4] = 27
@@ -68,7 +95,7 @@ shapes():
 		check((px[(33*37+29)*4+3] == 255) == (k == 1 || k == 4 || k == 5),"triangle base")
 	check(images::avatar_kind("missing") == 0,"unknown shape falls back to circle")
 main():
-	shapes()
+	shapes(); upright(); photo_ready()
 	album()
 	raw byte[>..] ~= []; px byte[>..] ~= []
 	px.resize(575*345*4,255)

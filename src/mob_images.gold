@@ -1,19 +1,23 @@
 into mob_images.he
 lang he
 namespace images
-use std, os, ffi, math, binary, net.http, net.tls, gfx.codec_png, gfx.codec_jpeg, gfx.codec_webp
+use std, os, ffi, math, binary, net.http, net.tls, gfx.codec_png, gfx.codec_jpeg, gfx.codec_jpeg_enc, gfx.codec_webp
 ```he
 use emo
 use gif
 use sec_vault
 use core
+use mob_location
 extern "libpng16.so.16?" {
 	png_start(im uint, data uint, size uint) i32 = "png_image_begin_read_from_memory";
 	png_end(im uint, bg uint, out uint, stride i32, map uint) i32 = "png_image_finish_read";
 	png_free(im uint) = "png_image_free";
 }
-struct Task { ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], pin byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0 }
-struct Picture { ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [] }
+struct Box { w int = 420, h int = 320, r f32 = 0.0 }
+struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], pin byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{} }
+struct Picture { path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
+TILE := 7
+RAW := 8
 WORKER ~= -1
 ACTIVE ~= 0
 COUNTER ~= 0
@@ -51,7 +55,7 @@ edge_distance(x f32, y f32, r f32, kind int) f32:
 	if kind == 2: return max(dx,dx*0.5+dy*0.8660254)-r*0.8660254
 	if kind == 3: return (dx+dy-r)*0.70710678
 	if kind == 4: return max(y-r,(2.0*dx-y-r)*0.447213595)
-	rad := r*(if kind == 5 { 0.56 } else { 0.4 })
+	rad := r*(if kind == 5 { 0.56 } else if kind == TILE { 0.3125 } else { 0.4 })
 	w := max(0.0,dx-r+rad); h := max(0.0,dy-r+rad)
 	sqrt(w*w+h*h)-rad
 mask_avatar(px byte[>..]&, w int, h int, kind int):
@@ -69,16 +73,65 @@ crop(px byte[>..]&, w int, h int):
 		off := ((y+dy)*w+dx)*4
 		for k n*4: px[y*n*4+k] = px[off+k]
 	px.resize(n*n*4,0)
+turn(px byte[>..]&, w int&, h int&, ori int):
+	if ori < 2 || ori > 8 || w*h*4 != px.len: return
+	src := copy(px); nw := if ori > 4 { h } else { w }; nh := if ori > 4 { w } else { h }
+	for y nh:
+		for x nw:
+			a := if ori > 4 { y } else { x }; b := if ori > 4 { x } else { y }
+			sx := if ori == 2 || ori == 3 || ori == 7 || ori == 8 { w-1-a } else { a }; sy := if ori == 3 || ori == 4 || ori == 6 || ori == 7 { h-1-b } else { b }
+			p := (sy*w+sx)*4; o := (y*nw+x)*4
+			for k 4: px[o+k] = src[p+k]
+	w = nw; h = nh
+soften(px byte[>..]&, w int, h int, r int):
+	if r <= 0 || w < r*2 || h < r*2 || w*h*4 != px.len: return
+	for y r:
+		for x r:
+			dx := r as f32-x as f32-0.5; dy := r as f32-y as f32-0.5; k := clamp(r as f32-sqrt(dx*dx+dy*dy)+0.5,0.0,1.0)
+			if k >= 1.0: continue
+			for c 4:
+				p := ((if c < 2 { y } else { h-1-y })*w+(if c%2 == 0 { x } else { w-1-x }))*4+3
+				px[p] = ((px[p] as f32*k+0.5) as int) as! byte
+slim(job Task&) Picture:
+	img ~= Picture{path:copy(job.path),ticket:job.ticket}
+	raw := job.data[..]; bw,bh,sized := codec_jpeg::size(raw)
+	if raw.len < 12 || raw[0] == 'G' || find(raw[..min(raw.len,77)],"ANIM") >= 0 || (sized && bw*bh > 55000000): return img
+	src byte[>..] ~= []; sz int[>..] ~= []
+	if !dec_pic(raw,src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
+	ori := location::facing(raw); f := min(1.0,1920.0/max(sz[0],sz[1]) as f32)
+	if f == 1.0 && ori < 2 && raw.len <= 950000: return img
+	clear ~= false
+	if raw[0] != 255:
+		for i sz[0]*sz[1]: if src[i*4+3] < 255 { clear = true; break }
+	if clear && f == 1.0 && raw.len <= 4700000: return img
+	w ~= max(1,(sz[0] as f32*f+0.5) as int); h ~= max(1,(sz[1] as f32*f+0.5) as int); px byte[>..] ~= []
+	if f < 1.0: emo::shrink(src[..],sz[0],sz[1],w,h,px)
+	else: px = src
+	if clear:
+		for i w*h:
+			a := px[i*4+3] as int
+			for k 3: px[i*4+k] = ((px[i*4+k] as int*a+255*(255-a))/255) as! byte
+	turn(px,w,h,ori); out byte[>..] ~= []; q ~= 85
+	loop:
+		if !codec_jpeg_enc::encode(px[..],w,h,q,out): return img
+		q -= 10
+		if out.len <= 950000 || q <= 20: break
+	if write_file(job.dest[..],out[..]): img.w = w; img.h = h; img.source = str(job.dest)
+	img
 process(job Task&) Picture:
+	if job.path.len > 0 && !read_file(job.path[..],job.data): return Picture{path:copy(job.path),ticket:job.ticket}
+	if job.dest.len > 0: return slim(job)
 	img ~= Picture{ticket:job.ticket}
 	if job.key.sealed:
 		decoded,ok := core::blob_open(job.key,job.data[..])
 		if !ok: return img
 		job.data = decoded
+	if job.shape == RAW: img.source = job.data; return img
 	src byte[>..] ~= []; sz int[>..] ~= []
 	if !dec_pic(job.data[..],src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
 	if job.small && sz[0] != sz[1]: crop(src,sz[0],sz[1]); sz[0] = min(sz[0],sz[1]); sz[1] = sz[0]
-	bw := if job.full { 4096.0 } else if job.small { 72.0 } else { 420.0 }; bh := if job.full { 4096.0 } else if job.small { 72.0 } else { 320.0 }
+	edge := if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else { job.box.h as f32 }
+	bw := if ori > 4 { ah } else { aw }; bh := if ori > 4 { aw } else { ah }
 	f := min(1.0,min(bw/sz[0] as f32,bh/sz[1] as f32))
 	img.w = max(1,(sz[0] as f32*f) as int); img.h = max(1,(sz[1] as f32*f) as int)
 	if !job.small && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
@@ -86,9 +139,11 @@ process(job Task&) Picture:
 	else if img.clip.frame.ok: img.movie = job.data
 	if f < 1.0: emo::shrink(src[..],sz[0],sz[1],img.w,img.h,img.data)
 	else: img.data = src
+	turn(img.data,img.w,img.h,ori)
 	if job.small: mask_avatar(img.data,img.w,img.h,job.shape)
+	else if !job.full && job.box.r > 0.0 && img.h*job.box.w <= job.box.h*img.w: img.round = (job.box.r*img.w as f32/job.box.w as f32+0.5) as int; soften(img.data,img.w,img.h,img.round)
 	img
-struct Request { ticket int, small bool, deadline real, http net::Http, full bool, key core::MediaKey, shape int }
+struct Request { ticket int, small bool, deadline real, http net::Http, full bool, key core::MediaKey, shape int, box Box }
 MAX_BYTES := 50331648
 CAP := 7
 close_request(list Request[>..]&, i int):
@@ -128,7 +183,7 @@ thread_fn run():
 			else if !reuse(cache,job):
 				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
 				if !h.c.plain && job.pin.len == 32: h.c.want = job.pin
-				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key,job.shape})
+				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key,job.shape,job.box})
 		wait = if list.len == 0 { -1 } else { 5 }
 		i ~= list.len
 		while i > 0:
@@ -139,7 +194,7 @@ thread_fn run():
 				if bytes > prev: wait = 0; list[i].deadline = clock()+35.0
 				continue
 			if rc == net::HTTP_DONE && list[i].http.status == 200 && bytes >= 12 && bytes <= MAX_BYTES:
-				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small,full:list[i].full,key:list[i].key,shape:list[i].shape}
+				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small,full:list[i].full,key:list[i].key,shape:list[i].shape,box:list[i].box}
 				close_request(list,i); keep(cache,work)
 				qput(process(work))
 			else: qput(Picture{ticket:list[i].ticket}); close_request(list,i)
@@ -156,10 +211,12 @@ submit(v Task&) int:
 launch(b const byte[:], small bool) int:
 	if ACTIVE != 0 || b.len < 12 || b.len > MAX_BYTES: return 0
 	v ~= Task{data:str(b),small:small}; submit(v)
-fetch(url const byte[:], headers const byte[:], small bool, full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0) int:
+fetch(url const byte[:], headers const byte[:], small bool, full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}) int:
 	u,ok := net::url_parse(url)
 	if !ok || !sec_vault::url_allowed(url) || find(url,"\r") >= 0 || find(url,"\n") >= 0: return -1
-	v ~= Task{small:small,url:str(url),headers:str(headers),pin:sec_vault::pin_for(u.host[..]),full:full,key:key,prior:prior,shape:shape}; submit(v)
+	v ~= Task{small:small,url:str(url),headers:str(headers),pin:sec_vault::pin_for(u.host[..]),full:full,key:key,prior:prior,shape:shape,box:box}; submit(v)
+local(path const byte[:], dest const byte[:] = "") int:
+	v ~= Task{path:str(path),dest:str(dest),small:true,shape:TILE}; submit(v)
 cancel(ticket int):
 	if ticket > 0: qput(Task{ticket:0-ticket})
 ready() Picture:
