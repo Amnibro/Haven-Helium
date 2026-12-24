@@ -3874,6 +3874,7 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		say(c, nr, fit_text(m.f_sb,shown,tw*0.55)[..], m.f_sb, bg, mob_look::col_opaque(uc))
 		if can && tapped(nr) && !ms.hook: m.profid = ms.uid; ROWHIT.profile = ms.uid; open_sheet(m, 5); hit_sub = true
 		hx ~= tx + min(nw, tw * 0.55) + 7.0
+		if ms.via.len > 0 && hx + 40.0 < x + w - 90.0: vt := lang::f("via @%1$s",ms.via[..]); vw := min(wide(m.f_xs,vt[..])+2.0,x+w-90.0-hx); say(c,ui::rect(hx,ry+4.0,vw,14.0),fit_text(m.f_xs,vt[..],vw)[..],m.f_xs,bg,mob_look::col_opaque(t.text_muted)); hx += vw+6.0
 		rl := user_role(s, ms.uid)
 		if ms.marked && rl.len > 0 && hx + 52.0 < x + w - 20.0:
 			ru := upper_ascii(rl); rw := min(wide(m.f_xs, ru[..]) + 10.0, 74.0)
@@ -3921,7 +3922,7 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		if reaction_bar(c,m,s,ms,tx,ry,x+w-16.0-tx,base,can): hit_sub = true
 		ry += 31.0
 	if ms.tc > 0 && !side:
-		tl := transfer::told(ms.tc,"1 reply","%1$d replies"); tw1 := wide(m.f_sm, tl[..]) + 30.0; tr := ui::rect(tx, ry + 2.0, tw1, 21.0)
+		tl := transfer::told(ms.tc,"View thread · 1 reply","View thread · %1$d replies"); tw1 := wide(m.f_sm, tl[..]) + 30.0; tr := ui::rect(tx, ry + 2.0, tw1, 21.0)
 		ui::fill_rect(c, tr, 9.0, mob_look::cola(t.bg_tertiary, 220))
 		mob_icons::draw(c, 4, tr.x + 11.0, tr.y + 10.5, 14.0, t.accent)
 		say(c, ui::rect(tr.x + 22.0, tr.y + 3.0, tw1 - 24.0, 15.0), tl[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.accent))
@@ -4191,6 +4192,9 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 			cw := min(w - 48.0, 340.0); cx := x + (w - cw) * 0.5; top := y + h * 0.35
 			used := draw_wrap(c, m.f_lg, str("Can't reach ", if s.alias.len > 0 { s.alias[..] } else { "this Haven" })[..], cx, top, cw, 31.0*FS, t.bg_primary, t.text_primary)
 			draw_wrap(c, m.f_r, if starts_with(s.base[..], "http:") { "Connect to the same Wi-Fi as your friend. Still stuck? Scan their code again." } else { "Ask your friend to open Haven on their phone." }, cx, top + used + 12.0, cw, 22.0*FS, t.bg_primary, t.text_muted)
+			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
+		if s.st != core::S_LIVE && s.streak > 1 && s.base != hosting::base() && !demo::mine(s.base[..]):
+			if down_card(c,m,s,ui::rect(x,y,w,h)): core::resume(s); toast(m,lang::t("Connecting…"))
 			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 		msg := if s.st != core::S_LIVE && !hosting::ON && s.base == hosting::base() { "Your server is off" } else if s.st != core::S_LIVE { lang::t("Connecting…") } else if (s.cur.len == 0 && s.list_due > 0.0 || clock()-s.asked < 10.0) { lang::t("Loading...") } else { "No messages yet. Say hi!" }; tw0 := wide(m.f_r, msg)
 		say(c, ui::rect(x + (w - tw0) * 0.5, y + h * 0.45, tw0 + 16.0, 22.0), msg, m.f_r, bg, mob_look::col_opaque(t.text_muted))
@@ -4911,8 +4915,8 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if ac_touch: m.ime_hit = true
 	if HINTS.pending && can_type: offer_focus(c,m)
 	ACLEFT = px; ACEDGE = yy+7.0-grow*0.5
-	entry::IDLE = !can_type; at := core::find_chan(s,s.cur[..]); hint := lang::t(if core::is_grp(s,at) { "Encrypted group message…" } else if at >= 0 && s.chans[at].dm { "Encrypted message…" } else if at >= 0 && s.chans[at].mode == 1 { "Start a new topic…" } else { "Type a message…" })
-	raised := field_box(c, m, wx, wy, px, yy-grow*0.5 + (if focus { 10.0 } else { 7.0 }), pw, 38.0+grow, m.draft[..], m.dl, hint, 0, true, 13.0, true)
+	entry::IDLE = !can_type; at := core::find_chan(s,s.cur[..]); hint := if at >= 0 && s.chans[at].dm && !core::is_grp(s,at) && s.chans[at].name.len > 0 { lang::f("Encrypted message to %1$s…",s.chans[at].name[..]) } else { str(lang::t(if core::is_grp(s,at) { "Encrypted group message…" } else if at >= 0 && s.chans[at].dm { "Encrypted message…" } else if at >= 0 && s.chans[at].mode == 1 { "Start a new topic…" } else { "Type a message…" })) }
+	raised := field_box(c, m, wx, wy, px, yy-grow*0.5 + (if focus { 10.0 } else { 7.0 }), pw, 38.0+grow, m.draft[..], m.dl, hint[..], 0, true, 13.0, true)
 	entry::IDLE = false; ev := if can_type { raised } else { 0 }
 	if ev & ui::EDIT_ACTIVE != 0:
 		image_paste(c,m,false); kc := ui::ctx_get(c,"caret")
@@ -5051,8 +5055,7 @@ dm_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	pop_clip(c,f)
 	area := ui::rect(f.x,f.y+121.0,f.w,max(0.0,f.h-121.0))
 	if actions::DMORDER.len == 0:
-		label_at(c,m.f_r,ui::rect(f.x+21.0,area.y+21.0,f.w-42.0,22.0),"No direct messages yet.",t.bg_primary,t.text_muted,1)
-		label_at(c,m.f_r,ui::rect(f.x+21.0,area.y+44.0,f.w-42.0,22.0),"Open someone's profile to start one.",t.bg_primary,t.text_muted,1)
+		draw_wrap(c,m.f_r,lang::t("No direct messages yet. Open someone's profile to start one."),f.x+24.0,area.y+24.0,f.w-48.0,21.0*FS,t.bg_primary,t.text_muted,true,true)
 		return
 	push_clip(c,area); cy f32 ~= area.y-m.hsc as f32; extent f32 ~= 0.0
 	dm_rows(c,m,s,area,cy,extent,true)
@@ -5539,7 +5542,7 @@ focus_head(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool):
 		ui::fill_rect(c,pr,24.0,mob_look::col_opaque(t.bg_tertiary))
 		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0))
 		label_at(c,m.f_sb,ui::rect(pr.x+53.0,top+(if FS > 1.3 { (size-17.0*FS)*0.5 } else { 7.0 }),max(1.0,pr.w-77.0),19.0*FS),sn[..],t.bg_tertiary,t.text_primary)
-		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0*FS),"Tap to add or switch",t.bg_tertiary,t.text_muted)
+		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0*FS),(if SERVERS.len > 1 { lang::f("%1$d of %2$d servers · swipe to switch",str(m.at+1)[..],str(SERVERS.len)[..]) } else { str(lang::t("Tap to add or switch servers")) })[..],t.bg_tertiary,t.text_muted)
 		mob_icons::draw(c,48,pr.x+pr.w-17.0,top+24.0,15.0,t.text_secondary)
 	if tapped(pr): open_sheet(m,17)
 focus_read(m Mob&, s core::Srv&, i int, jump bool, ring bool):
@@ -5676,7 +5679,7 @@ activity_filters(c ui::Context, m Mob&, b activity::Store&, r ui::Rect):
 activity_row(c ui::Context, m Mob&, a activity::Item&, r ui::Rect, title const byte[:]) int:
 	t := mob_look::theme(); call := a.kind == activity::CALL; accent u32 := if call { t.danger } else { t.accent }
 	chan := a.kind == activity::CHANNEL
-	who := if chan { if a.count == 1 { lang::f("%1$d new message",str(a.count)[..]) } else { lang::f("%1$d new messages",str(a.count)[..]) } } else if a.who.len > 0 { copy(a.who) } else if call { str(lang::t("Incoming call")) } else if notice::direct(a.kind) { str(lang::t("Direct message")) } else if a.kind == activity::THREAD { str(lang::t("Thread")) } else if a.kind == activity::REPLY { str(lang::t("Reply")) } else { str(lang::t("Mention")) }
+	who := if chan { if a.count == 1 { lang::f("%1$d new message",str(a.count)[..]) } else { lang::f("%1$d new messages",str(a.count)[..]) } } else if a.who.len > 0 { copy(a.who) } else if call { str(lang::t("Incoming call")) } else if notice::direct(a.kind) { str(if title.len > 0 { title } else { lang::t("Direct message") }) } else if a.kind == activity::THREAD { str(lang::t("Thread")) } else if a.kind == activity::REPLY { str(lang::t("Reply")) } else { str(lang::t("Mention")) }
 	when := fmt_time(a.at); span := max(1.0,r.w-113.0)
 	at := min(span*0.57,wide(m.f_xs,when[..])+2.0)
 	y := r.y+13.0; x := r.x+74.0
@@ -5725,7 +5728,9 @@ activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 			if threads: thread_list(m,s); core::feed_begin(s,true,true)
 			else: lookup_start(m,s,true)
 		yy += 52.0
-	if s.inbox_data.groups.len == 0:
+	if s.inbox_data.groups.len == 0 && (s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.waiting.len > 0):
+		spinner(c,x+31.0,yy+37.0,10.0,t.accent); label_at(c,m.f_r,ui::rect(x+53.0,yy+27.0,w-70.0,21.0),lang::t("Checking for activity…"),t.bg_primary,t.text_muted)
+	else if s.inbox_data.groups.len == 0:
 		if s.inbox_data.unread: label_at(c,m.f_r,ui::rect(x+14.0,yy+31.0,w-28.0,21.0),lang::t("You're all caught up."),t.bg_primary,t.text_muted,1)
 		else: draw_wrap(c,m.f_r,lang::t("Nothing new. Mentions, replies, threads you follow, DMs and missed calls land here."),x+24.0,yy+31.0,w-48.0,21.0,t.bg_primary,t.text_muted)
 	pick ~= -1; action ~= 0
@@ -5745,7 +5750,7 @@ activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 			if yy >= r.y+r.h: break
 			k := s.inbox_data.groups[i].rows[j]
 			if yy+72.0 >= r.y:
-				hit := activity_row(c,m,s.inbox_data.items[k],ui::rect(x,yy,w,72.0),s.inbox_data.groups[i].title[..])
+				hit := activity_row(c,m,s.inbox_data.items[k],ui::rect(x,yy,w,72.0),core::chan_name(s,s.inbox_data.items[k].code[..])[..])
 				if hit > 0: pick = k; action = hit
 			yy += 72.0
 	pop_clip(c,f)
@@ -6073,6 +6078,12 @@ line_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, sec
 	for i m.pcur.len: m.pcur[i] = 0
 	for i m.pnew.len: m.pnew[i] = 0
 	m.pcul = 0; m.pnwl = 0
+down_card(c ui::Context, m Mob&, s core::Srv&, r ui::Rect) bool:
+	t := mob_look::theme(); if s.streak != DOWNAT && FACTFOR == 0: DOWNAT = s.streak; facts_ask(7)
+	cw := min(r.w-48.0,340.0); x := r.x+(r.w-cw)*0.5; y ~= r.y+r.h*0.3; vpn := probe::facts(FACTS[..]).vpn; lost := s.list_tries >= 3
+	y += draw_wrap(c,m.f_lg,lang::t(if lost { "Couldn't load channels" } else if vpn { "Can't reach this server" } else { "Connection problem" }),x,y,cw,31.0*FS,t.bg_primary,t.text_primary,true,true)+12.0
+	y += draw_wrap(c,m.f_r,lang::t(if lost { "Connected, but the channel list didn't arrive. Tap Retry." } else if vpn { "A VPN looks active and may be blocking Haven. Turn it off, allow Haven through it (split-tunnel), or switch servers — then tap Retry." } else { "Couldn't reach this server. Check your internet and tap Retry, or switch servers." }),x,y,cw,22.0*FS,t.bg_primary,t.text_muted,true,true)+21.0
+	label := lang::t("Retry"); bw := max(117.0,wide(m.f_sb,label)+48.0); hbtn(c,m,ui::rect(r.x+(r.w-bw)*0.5,y,bw,44.0),label,t.accent,mob_look::on_accent(t),14.0,true)
 spinner(c ui::Context, x f32, y f32, rad f32, col u32):
 	a := (if mob_look::LOOK.reduce_motion { 0.0 } else { ((clock()*5.0)%6.2831853) as f32 }); ink := mob_look::col_opaque(col)
 	for i 22: b := a+0.2*i as f32; ui::stroke_line(c,x+cos(b)*rad,y+sin(b)*rad,x+cos(b+0.21)*rad,y+sin(b+0.21)*rad,3.0,ink)
@@ -6092,6 +6103,16 @@ media_sheet(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, sti
 	for i total: if !stick || q.len == 0 || find(lower_ascii(m.ex.s_nm[i][..])[..],q[..]) >= 0 || find(lower_ascii(m.ex.s_pk[i][..])[..],q[..]) >= 0 { picks.push(i) }
 	drag_scroll(m,5,area,m.ssc,max(0,(((picks.len+cols-1)/cols) as f32*pitch-area.h) as int))
 	waiting := if stick { m.ex.s_ld && total == 0 } else { m.ex.g_ld || m.ex.g_due > 0.0 }
+	if !stick && m.ex.g_off && !waiting:
+		mine := s.is_admin || s.can_manage; ty ~= area.y+17.0
+		label_at(c,m.f_tb,ui::rect(area.x,ty,area.w,22.0*FS),lang::t(if mine { "Set Up GIF Search" } else { "GIF Search Not Available" }),bg,t.text_primary,1); ty += 34.0*FS
+		ty += draw_wrap(c,m.f_r,lang::t(if mine { "GIF search is powered by GIPHY and needs a free API key: sign in at developers.giphy.com, click Create an App, choose API, and copy the key." } else { "An admin needs to set a GIPHY API key before GIF search can work." }),area.x+14.0,ty,area.w-28.0,21.0*FS,bg,t.text_muted,true,true)
+		if !mine: return
+		ty += 14.0; save := lang::t("Save"); sw := wide(m.f_sb,save)+30.0; ev := field_box(c,m,wx,wy,area.x+7.0,ty,area.w-sw-21.0,44.0,board::SECRET[..],board::SL,lang::t("Paste your API key…"),4,true,7.0)
+		if hbtn(c,m,ui::rect(area.x+area.w-sw-7.0,ty,sw,44.0),save,t.accent,mob_look::on_accent(t),7.0,true) || ev & ui::EDIT_COMMITTED != 0:
+			board::giphy(s,false)
+			if board::SL == 0: toast(m,lang::t("Saved! Loading GIFs…")); m.ex.g_off = false; m.ex.g_due = clock()+0.5
+		draw_wrap(c,m.f_xs,lang::t("No payment required: the free tiers are generous enough for a private server."),area.x+14.0,ty+54.0,area.w-28.0,16.0*FS,bg,t.text_muted,true,true); return
 	if waiting: spinner(c,x+w*0.5,area.y+38.0,17.0,t.accent)
 	else if total == 0: label_at(c,m.f_r,ui::rect(area.x,area.y+24.0,area.w,22.0),lang::t(if stick { "No stickers on this server" } else { "No GIFs found" }),bg,t.text_muted,1)
 	if waiting && !stick: return
@@ -6183,6 +6204,9 @@ settings_select(c ui::Context, m Mob&, i int, k int):
 		if i == 9: m.at_chat = false; m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { 0 })
 		settings_save(c,m)
 	settings::choose(-1)
+fit_line(c ui::Context, m Mob&, r ui::Rect, v const byte[:], bg u32, fg u32):
+	if wide(m.f_r,v) <= r.w: label_at(c,m.f_r,r,v,bg,fg)
+	else: draw_wrap(c,m.f_sm,v,r.x,r.y-(if wide(m.f_sm,v) > r.w { 8.0 } else { -2.0 }),r.w,18.0*FS,bg,fg)
 label_at(c ui::Context, f ui::Font, r ui::Rect, value const byte[:], bg u32, fg u32, align int = 0):
 	txt := fit_text(f, value, max(1.0, r.w))
 	tw := wide(f, txt[..])
@@ -6231,7 +6255,7 @@ confirm_data(c ui::Context, m Mob&, i int, x f32, y f32, w f32, h f32):
 	ui::fill_rect(c,card,18.0,mob_look::col_opaque(bg))
 	label_at(c,m.f_hd,ui::rect(dx+18.0,dy+17.0,dw-36.0,30.0),settings::ROWS[i].title[..],bg,t.text_primary)
 	period := privacy::option(64,privacy::OPT)
-	msg := if disabled { str("Stop automatically deleting messages on this server?") } else if i == 64 { lang::f("Your messages older than %1$s will be deleted now and automatically from then on. This can't be undone.",period[..]) } else if privacy::OPT == 0 { str(lang::t("Delete all your messages on this server? This can't be undone.")) } else { str("Delete messages and files older than ",period," on this server? This cannot be undone.") }
+	msg := if disabled { str(lang::t("Turn off"),"?") } else if i == 64 { lang::f("Your messages older than %1$s will be deleted now and automatically from then on. This can't be undone.",period[..]) } else if privacy::OPT == 0 { str(lang::t(if final { "Delete all your messages on this server? This can't be undone." } else { "Every message and file you have posted on this server will be removed, in every channel and DM. Threads you started go with them, replies and all. Your account stays." })) } else { lang::f(if final { "Delete your messages older than %1$s on this server? This can't be undone." } else { "Messages and files you posted more than %1$s ago will be removed from every channel and DM. Protected messages are kept. Your account stays." },period[..]) }
 	draw_wrap(c,m.f_r,msg[..],dx+18.0,dy+56.0,dw-36.0,20.0,bg,t.text_primary)
 	if !final: field_box(c,m,x,y,dx+18.0,dy+dh-125.0,dw-36.0,44.0,privacy::SECRET[..],privacy::LEN,lang::t("Current password"),4,false,9.0)
 	if hbtn(c,m,ui::rect(dx+18.0,dy+dh-61.0,bw,44.0),lang::t("Cancel"),bg,t.text_secondary,9.0,false): settings::choose(-1); return
@@ -6374,7 +6398,7 @@ setting_picker(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 			inset := if settings::SHAPES { 77.0 } else { 24.0 }
 			label_at(c,m.f_r,ui::rect(dx+inset,ry+13.0,dw-inset-17.0,22.0),settings::label(i,k),t.bg_secondary,fg)
 		else if i == 30 && k > 0 && k < 11: draw_emoji_sprite(c,m,settings::label(i,k),dx+55.0,ry+11.0,27.0,t.bg_secondary,t.text_primary)
-		else: label_at(c,m.f_r,ui::rect(dx+55.0,ry+13.0,dw-71.0,22.0),settings::label(i,k),t.bg_secondary,if i == 81 && k == 1 { t.danger } else if on { t.accent } else { t.text_primary })
+		else: fit_line(c,m,ui::rect(dx+55.0,ry+13.0,dw-71.0,22.0),settings::long(i,k),t.bg_secondary,if i == 81 && k == 1 { t.danger } else if on { t.accent } else { t.text_primary })
 		if tapped(r): settings_select(c,m,i,k); break
 	pop_clip(c,ui::rect(x,y,w,h))
 toggle_mark(c ui::Context,bx f32,cy f32,on bool):
@@ -6556,6 +6580,7 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 			if on: ui::stroke_rect(c,r,10.0,1.0,mob_look::col_opaque(t.accent))
 			label_at(c,m.f_sm,ui::rect(r.x,r.y+(r.h-17.0*FS)*0.5,r.w,17.0*FS),settings::label(i,k),tint,if on { t.accent } else { t.text_secondary },1)
 			if tapped(r): settings_select(c,m,i,k)
+		if i == 15 && !mob_look::AUTO_ICONS && mob_look::pack_for(mob_look::LOOK.theme[..])[..] != "native" && tapped(ui::rect(x,ty,w,by-ty-4.0)): mob_look::AUTO_ICONS = true; mob_look::set_theme(copy(mob_look::LOOK.theme)[..]); settings_save(c,m)
 		if i == 15:
 			for k, j [23,3,7,29,4,50,17,19,24]: mob_icons::draw(c,k,x+(j as f32+0.5)*w/9.0,by+68.0,21.0,t.text_secondary)
 			label_at(c,m.f_sm,ui::rect(x,by+92.0,w,18.0),lang::t("Icon licenses"),bg,t.accent)
@@ -7035,6 +7060,7 @@ REPNET ~= false
 REPBACK ~= 0
 REPKEPT ~= 0
 FACTS byte[>..] ~= []
+DOWNAT ~= 0
 FACTFOR ~= 0
 TRUSTSC ~= 0
 FACTDUE real ~= 0.0
@@ -7617,7 +7643,7 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 	if i == 22: open_sheet(m,46); return
 	if i == 26: verify_open(m,s,s.chans[k].peer); return
 	if i == 23 || i == 24:
-		if !actions::toggle_pin(s,code[..]): toast(m,lang::f("You can pin up to %1$d DMs","50")[..])
+		if !actions::toggle_pin(s,code[..]): toast(m,lang::f("You can pin up to %1$d DMs","50")[..]) else: toast(m,lang::t(if i == 23 { "DM pinned to the top" } else { "DM unpinned" }))
 		return
 	if i == 16 || i == 17: chan::send(s,"move-channel",core::arg(code[..],if i == 16 { ",\"direction\":\"up\"" } else { ",\"direction\":\"down\"" })[..]); return
 	CHANX = 0; chan::start(s,k,i)
@@ -7737,7 +7763,7 @@ message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 			for j actions::ITEMS.len:
 				if actions::ITEMS[j] == i: tiles.push(i)
 	t := mob_look::theme(); nr := actions::ITEMS.len-tiles.len; rh := if focus { 51.0 as f32 } else { 44.0 as f32 }
-	head := if focus { 207.0 as f32 } else { 63.0 as f32 }
+	said := if ACT.marked { core::office(ACT.js[..]) } else { str("") }; more := if said.len > 0 { 19.0 as f32 } else { 0.0 }; head := (if focus { 207.0 as f32 } else { 63.0 as f32 })+more
 	w := if focus { min(510.0,frame.w) } else { min(frame.w-22.0,578.0) }
 	h := min(frame.h*0.88,head+nr as f32*rh+11.0); x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*(if focus { 1.0 } else { 0.5 })
 	box := ui::rect(x,y,w,h); bg u32 := t.bg_tertiary
@@ -7760,11 +7786,12 @@ message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 		label_at(c,m.f_sb,ui::rect(x+68.0,y+72.0,w-90.0,19.0),ACT.user[..],bg,t.text_primary)
 		label_at(c,m.f_sm,ui::rect(x+68.0,y+94.0,w-90.0,19.0),notice::flat(ACT.text[..],177)[..],bg,t.text_muted)
 		for j tiles.len:
-			i := tiles[j]; cw := (w-28.0)/tiles.len as f32; r := ui::rect(x+14.0+cw*j as f32,y+127.0,cw-4.0,67.0)
+			i := tiles[j]; cw := (w-28.0)/tiles.len as f32; r := ui::rect(x+14.0+cw*j as f32,y+127.0+more,cw-4.0,67.0)
 			ui::fill_rect(c,r,12.0,mob_look::col_opaque(t.bg_secondary))
 			mob_icons::draw(c,actions::icon(i),r.x+r.w*0.5,r.y+21.0,20.0,t.accent)
 			label_at(c,m.f_sm,ui::rect(r.x+1.0,r.y+40.0,r.w-2.0,19.0),actions::label(i),t.bg_secondary,t.text_primary,1)
 			if tapped(r): menu_choice(m,s,i)
+	if said.len > 0: label_at(c,m.f_sm,ui::rect(x+(if focus { 68.0 } else { 22.0 }),y+(if focus { 113.0 } else { 64.0 }),w-90.0,17.0),said[..],bg,t.text_muted)
 	area := ui::rect(x,y+head,w,h-head-10.0)
 	drag_scroll(m,5,area,m.ssc,max(0,(nr as f32*rh-area.h) as int)); push_clip(c,area)
 	yy ~= area.y-m.ssc as f32
@@ -7824,12 +7851,13 @@ emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::R
 		r := ui::rect(tx,tabs.y,widths[i] as f32,tabs.h); tx += r.w
 		if tx <= x || r.x >= x+w: continue
 		if p.focus == i: ui::fill_rect(c,r,17.0,mob_look::cola(t.accent,50))
-		label_at(c,m.f_sm,r,p.groups[i].name[..],t.bg_secondary,if p.focus == i { t.accent } else { t.text_secondary },1)
+		label_at(c,m.f_sm,ui::rect(r.x,r.y+(r.h-17.0*FS)*0.5,r.w,17.0*FS),p.groups[i].name[..],t.bg_secondary,if p.focus == i { t.accent } else { t.text_secondary },1)
 		if tapped(r): emojis::jump(p,i); p.focus = -1; GLIDE = flow::Motion{}; break
 	pop_clip(c,frame)
 	push_clip(c,body)
 	sel byte[>..] ~= []; pick ~= 0
-	if searching:
+	if searching && p.hits.len == 0: draw_wrap(c,m.f_r,lang::f("No emoji match \"%1$s\"",p.last[..])[..],body.x+14.0,body.y+21.0,body.w-28.0,21.0*FS,t.bg_secondary,t.text_muted,true,true)
+	else if searching:
 		pick = emoji_rows(c,m,s,body,body.y-p.y as f32,p.hits[..],sel)
 	else:
 		for i p.groups.len:
@@ -8419,7 +8447,7 @@ lookup_source(s core::Srv&, u FindUi&):
 			v := if a.login.len > 0 { a.login[..] } else { a.name[..] }
 			lookup_option(u,if a.display.len > 0 { a.display[..] } else { a.name[..] },v,str("@",v," · member")[..],true)
 		if u.text.len > 0 && find(u.text[..]," ") < 0:
-			typed := str(trim(u.input[0..u.len])); lookup_option(u,typed[..],typed[..],"",true)
+			typed := str(trim(u.input[0..u.len])); lookup_option(u,lang::f("Use “%1$s”",typed[..])[..],typed[..],"",true)
 	else if u.filter == 1:
 		for j s.chans.len: if !s.chans[j].dm: lookup_option(u,str("#",s.chans[j].name)[..],s.chans[j].code[..],s.chans[j].code[..])
 	else if u.filter == 2:
@@ -8427,7 +8455,7 @@ lookup_source(s core::Srv&, u FindUi&):
 	else if u.filter == 3 && u.due == 0.0 && s.pager.tagq < 0 && !s.pager.tag_error:
 		for j s.pager.tags.len: lookup_option(u,s.pager.tags[j][..],s.pager.tags[j][..],"")
 		if u.rows.len == 0 && u.text.len > 0:
-			v := str(trim(u.input[0..u.len])); lookup_option(u,str("Search for “",v,"”")[..],v[..],"")
+			v := str(trim(u.input[0..u.len])); lookup_option(u,lang::f("Search removed tags: %1$s",v[..])[..],v[..],"")
 	if u.text.len > 0: sort(u.rows[..]) { a,b => a.order < b.order }
 lookup_picker(c ui::Context, m Mob&, s core::Srv&, u FindUi&, f ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); bg u32 := t.bg_tertiary

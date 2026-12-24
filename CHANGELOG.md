@@ -26,6 +26,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Messages written without a connection wait in the conversation and send themselves in order once you are back. A message that fails says why, and a tap retries, deletes or copies it. A reply lost on the way never causes a double post.
 - The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.
+- A server that cannot be reached says why, with a Retry button and a note when a VPN is on.
+- GIF search without a key explains itself, and staff can add the key right there.
+- Official messages name the role behind them, and persona messages name the member.
 
 ### Rebuilt
 
