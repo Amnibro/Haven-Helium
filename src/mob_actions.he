@@ -5,15 +5,16 @@ use prefs
 use mob_look
 use md
 use vfmt
+use mob_flag
 use json
 use net.sio
 use dictionary
-struct Flags { cohost bool = false, mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
+struct Flags { report bool = false, cohost bool = false, mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
 label(i int) const byte[:]:
-	v := [lang::t("Copy"),lang::t("Copy Link"),lang::t("Reply"),lang::t("Quote"),lang::t("Open Thread"),lang::t("Start Thread"),lang::t("Unpin"),lang::t("Pin"),lang::t("Unprotect"),lang::t("Protect from cleanup"),lang::t("Edit"),lang::t("Delete"),lang::t("Move"),lang::t("Select"),lang::t("Edit Topic"),lang::t("Reopen Topic"),lang::t("Close Topic"),lang::t("Edit Tags"),lang::t("Speak officially"),lang::t("Remove official mark"),lang::t("Mark NSFW"),lang::t("Remove NSFW mark"),lang::t("Seen by"),lang::t("Toggle Original / Translation"),lang::t("Select Text"),lang::t("Stop co-hosting")]
+	v := [lang::t("Copy"),lang::t("Copy Link"),lang::t("Reply"),lang::t("Quote"),lang::t("Open Thread"),lang::t("Start Thread"),lang::t("Unpin"),lang::t("Pin"),lang::t("Unprotect"),lang::t("Protect from cleanup"),lang::t("Edit"),lang::t("Delete"),lang::t("Move"),lang::t("Select"),lang::t("Edit Topic"),lang::t("Reopen Topic"),lang::t("Close Topic"),lang::t("Edit Tags"),lang::t("Speak officially"),lang::t("Remove official mark"),lang::t("Mark NSFW"),lang::t("Remove NSFW mark"),lang::t("Seen by"),lang::t("Toggle Original / Translation"),lang::t("Select Text"),lang::t("Stop co-hosting"),lang::t("Report message")]
 	v[i]
 icon(i int) int:
-	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085,0xE04D,0xE057]
+	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085,0xE04D,0xE057,0xE029]
 	v[i]
 choices(f Flags) int[>..]:
 	r int[>..] ~= [0,24,1]
@@ -34,6 +35,7 @@ choices(f Flags) int[>..]:
 	else if f.cohost: r.push(14)
 	if f.cohost: r.push(25)
 	if f.tags: r.push(17)
+	if f.report && !f.mine && !f.system && !f.dm && f.saved: r.push(26)
 	r
 flag(d json::Doc&, n int, key const byte[:]) bool: core::gb(d,n,key) || core::gi(d,n,key) > 0
 inspect(s core::Srv&, ms core::Msg&, inside bool = false) Flags:
@@ -50,6 +52,7 @@ inspect(s core::Srv&, ms core::Msg&, inside bool = false) Flags:
 	if n >= 0:
 		f.reply = core::gi(a,n,"thread_id") > 0; f.system = ms.tell > 0 || flag(a,n,"system") || flag(a,n,"is_system")
 		f.nsfw = ms.sensitive; f.closed = flag(a,n,"closed"); f.marked = ms.marked; f.cohost = f.forum && !f.reply && !f.mine && core::cohosting(ms.js[..],s.uid)
+	f.report = redflag::offered(s) && s.demo.len == 0
 	if r >= 0:
 		f.pin = core::grants(d,r,"pin_message"); f.archive = core::grants(d,r,"archive_messages"); f.move = core::grants(d,r,"move_messages"); f.mod = core::grants(d,r,"delete_message"); f.lower = core::grants(d,r,"delete_lower_messages")
 		f.highlight = core::grants(d,r,"highlight_messages")

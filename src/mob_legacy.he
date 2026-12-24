@@ -90,13 +90,6 @@ java(v const byte[:]) byte[>..]:
 field(raw const byte[:], k const byte[:]) byte[>..]:
 	d json::Doc ~= json::Doc{}; r, e := json::parse(raw,d)
 	if r < 0 { str("") } else { core::gs(d,r,k) }
-person(token const byte[:]) int:
-	bits := split(token,'.')
-	if bits.len < 2: return 0
-	body := e2e::unb(bits[1]); d json::Doc ~= json::Doc{}; r, e := json::parse(body[..],d)
-	if r < 0: return 0
-	n := core::gi(d,r,"id")
-	if n > 0 { n } else { core::gi(d,r,"user_id") }
 seek(list Home[>..]&, base const byte[:]) int:
 	for i list.len: if list[i].base[..] == base: return i
 	-1
@@ -120,7 +113,7 @@ homes(p Item[>..]&) Home[>..]:
 			if list[i].wrap.len == 0: list[i].wrap = text(p,str("e2e_wrapping_key_",u)[..])
 		if list[i].token.len == 0 && trimmed(text(p,"jwt_token_url")[..])[..] == list[i].base[..]: list[i].token = text(p,"jwt_token")
 		if list[i].wrap.len == 0 && trimmed(text(p,"e2e_wrapping_key_url")[..])[..] == list[i].base[..]: list[i].wrap = text(p,"e2e_wrapping_key")
-		list[i].uid = person(list[i].token[..])
+		list[i].uid = core::holder(list[i].token[..])
 		if !stay: list[i].token.clear()
 	list
 tidy(raw const byte[:], counts bool) byte[>..]:
@@ -193,9 +186,12 @@ marks(dir const byte[:], p Item[>..]&):
 keys(dir const byte[:], k Item[>..]&, h Home&):
 	s ~= core::Srv{base:copy(h.base),uid:h.uid,kdir:str(dir)}; f := core::kpath(s)
 	if file_exists(f[..]): return
-	tag := java(h.base[..]); jwk ~= text(k,str("private_jwk_",tag)[..]); pq ~= text(k,str("pq_seeds_",tag)[..])
-	if jwk.len == 0: jwk = text(k,"private_jwk")
-	if pq.len == 0: pq = text(k,"pq_seeds_global")
+	tag := java(h.base[..]); mine := str("_u",h.uid); owner := text(k,str("key_owner_",tag)[..]); heir := h.uid <= 0 || owner.len == 0 || owner[..] == str(h.uid)[..]
+	jwk ~= text(k,str("private_jwk_",tag,mine)[..]); pq ~= text(k,str("pq_seeds_",tag,mine)[..])
+	if jwk.len == 0 && heir: jwk = text(k,str("private_jwk_",tag)[..])
+	if pq.len == 0 && heir: pq = text(k,str("pq_seeds_",tag)[..])
+	if jwk.len == 0 && heir: jwk = text(k,"private_jwk")
+	if pq.len == 0 && heir: pq = text(k,"pq_seeds_global")
 	d := e2e::unb(field(jwk[..],"d")[..]); a := e2e::unb(field(pq[..],"kemSeed")[..]); b := e2e::unb(field(pq[..],"dsaSeed")[..])
 	if d.len == 0 || d.len > 32: return
 	full byte[>..] ~= []; full.resize(32-d.len,0); full.append(d[..])

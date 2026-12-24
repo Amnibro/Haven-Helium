@@ -1,0 +1,31 @@
+into t_tape.he
+lang he
+use std
+```he
+use mob_tape
+use mob_door
+use mob_compose
+verify(ok bool, what const byte[:]): if !ok { print("FAIL ",what,"\n"); exit(1) }
+main():
+	a := tape::file_name(65000); b := tape::file_name(3400); c := tape::file_name(tape::MOST); verify(a[..] == "voice-message-1m05s.m4a" && b[..] == "voice-message-0m03s.m4a" && c[..] == "voice-message-5m00s.m4a","file names")
+	verify(tape::length_ms("voice-message-1m05s.weba") == 65000 && tape::length_ms("voice-message.weba") == 0 && tape::length_ms("song-1m05s.mp3") == 0,"length reads back")
+	d := tape::span(65900); e := tape::span(-4); verify(d[..] == "1:05" && e[..] == "0:00","clock")
+	verify(tape::is_voice("Voice-Message-0m07s.webm") && !tape::is_voice("my-voice-message.mp3"),"voice names")
+	f := compose::preview("[file:voice-message-1m05s.weba](/uploads/a.weba|12 KB)"); g := compose::preview("[file:notes.pdf](/uploads/a.pdf|12 KB)"); verify(f[..] == "🎤 Voice message (1:05)" && g[..] == "📎 notes.pdf","previews")
+	h := door::code_of(" 123 456 "); i := door::code_of("ab12-cd34"); j := door::code_of("١٢٣٤٥٦"); verify(h[..] == "123456" && i[..] == "AB12CD34" && j[..] == "123456","sign-in codes are cleaned")
+	verify(door::code_ready("123456") && door::code_ready("AB12CD34") && !door::code_ready("12345") && !door::code_ready("") && !door::code_ready("ABCDEF"),"short codes wait")
+	home := str("/tmp/hvn-tape-",time() as int); make_dir(home[..]); tape::HOME = str(home)
+	verify(tape::begin("room") && !tape::begin("room") && tape::REC == tape::ASKING,"asks once for the microphone")
+	verify(took("perm-req","mic"),"microphone request"); put("perm-res","denied"); tape::record(); k := tape::said(); verify(tape::REC == tape::IDLE && k.len > 7,"refused microphone explains itself")
+	tape::begin("room"); put("perm-res","mic"); tape::record(); verify(took("rec-req","start") && tape::REC == tape::OPENING,"starts recording"); put("rec-res","on"); tape::record(); verify(tape::REC == tape::ROLLING,"rolling")
+	tape::finish(tape::SEND); l := tape::said(); verify(tape::REC == tape::IDLE && l.len > 7 && took("rec-req","cancel"),"too short to send")
+	tape::begin("room"); put("perm-res","mic"); tape::record(); put("rec-res","on"); tape::record(); tape::SINCE -= 4.2; put("rec-level","32767"); tape::record(); verify(tape::LEVELS.len == 1 && tape::LEVELS[0] > 0.99,"loudness"); put("voice-rec.m4a","sound"); tape::finish(tape::PARK); verify(took("rec-req","stop") && tape::REC == tape::CLOSING,"closing"); put("rec-res","done"); tape::record()
+	m := tape::made(); verify(m.len > 0 && file_exists(m[..]) && m[m.len-23..] == "voice-message-0m04s.m4a" && tape::AFTER == tape::PARK,"finished file"); n := tape::made(); verify(n.len == 0,"handed over once")
+	tape::start("/uploads/a.m4a?x=1","line",4000); verify(tape::busy() && tape::loaded("sound") && tape::STATE == tape::WAITING && tape::FILE[tape::FILE.len-4..] == ".m4a","download handed to the player"); path := copy(tape::FILE)
+	put("sound-res","ready\n/other\n9000"); tape::listen(); verify(tape::STATE == tape::WAITING,"answers for another file are ignored"); put("sound-res",str("ready\n",path,"\n4200")[..]); tape::listen(); verify(tape::STATE == tape::READY && tape::LENGTH == 4200 && tape::alive(),"ready")
+	tape::seek(2000); verify(tape::place() >= 2000 && tape::place() < 2500,"seek"); tape::faster(); o := tape::rate(); verify(o == "1.5x","speed"); tape::pause(); verify(!tape::PLAY && !tape::alive(),"pause")
+	put("sound-res",str("end\n",path,"\n0")[..]); tape::listen(); verify(tape::STATE == tape::IDLE && !file_exists(path[..]),"cleaned up at the end")
+	delete_file(m[..]); print("PASS tape\n")
+put(name const byte[:], v const byte[:]): p := str(tape::HOME,"/",name); write_file_atomic(p[..],v)
+took(name const byte[:], v const byte[:]) bool: o byte[>..] ~= []; p := str(tape::HOME,"/",name); ok := read_file(p[..],o); delete_file(p[..]); ok && o[..] == v
+```

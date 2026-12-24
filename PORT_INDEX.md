@@ -24,6 +24,11 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | File | Original blob | Status | Comparison evidence and remaining work |
 | --- | --- | --- | --- |
 | `A11y.kt` | `9547a7af8c38` | Partial | `mob_access`, `mob_look`, `t_access` · device settings, scale rules, line spacing, link display, reduced motion, contrast and text raster budget. Large sizes outside the checked screens still need review. |
+| `adapter/AudioCard.kt` | `3130a5006083` | Partial | `mob_tape`, `sound_card` in `mob_main`, `t_tape` · play, seek, three speeds, park on background. Real playback on a device untested. |
+| `main/VoiceMessageController.kt` | `8a39b152d973` | Partial | `mob_tape`, `tape_bar` in `mob_main`, `Tune` in `android/bridge/android` · record, level, cancel and send. Microphone on a device untested. |
+| `rules/KeyOwner.kt` | `5748aa01d3b5` | Done | `kslot`, `kadopt` in `core`, `keys` in `mob_legacy`, `t_legacy` |
+| `rules/TwoStepCode.kt` | `5d51b9f6753c` | Done | `code_of`, `code_ready` in `mob_door`, `front_dialog` |
+| `rules/VoiceNotes.kt` | `a3d6dfe8b7c7` | Done | `mob_tape`, `t_tape` |
 | `AccessibilityActivity.kt` | `053475ab04b8` | Partial | `access_page` · full-height page, preview, sizing sliders, radio choices, font licenses and reset. Compared API 35 at default and tested max text size, saved choices, readable font and reset. |
 | `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_lock` · credential-gated enrollment and removal, app-wide timeout, picker grace and private Recent Apps. Checked API 35 including direct overview. Older Android needs checks. |
 | `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |

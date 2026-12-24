@@ -1,0 +1,129 @@
+into mob_flag.he
+lang he
+namespace redflag
+use std, json, net.sio
+```he
+use core
+use lang
+use mob_guild
+use mob_move
+PAGE := 88
+FORM := 1
+LIST := 2
+POLICY := 3
+LOAD := 1
+SENT := 2
+DEALT := 3
+SAVED := 4
+RULES := 5
+ROOM := 28007
+struct Row { id int = 0, message int = 0, channel byte[>..] = [], place byte[>..] = [], kind byte[>..] = [], by byte[>..] = [], whom byte[>..] = [], text byte[>..] = [], why byte[>..] = [], when byte[>..] = [], handler byte[>..] = [], gone bool = false }
+struct Ask { ack int = -1, op int = 0, at real = 0.0, base byte[>..] = [], tab int = 0 }
+VIEW ~= 0
+TARGET ~= 0
+PICK ~= -1
+WORDS byte[28007] ~= [0;28007]
+WL ~= 0
+RULE byte[>..] ~= []
+OWNER byte[>..] ~= []
+ABLE ~= false
+OPEN ~= 0
+TAB ~= 0
+STATE ~= 0
+WHY byte[>..] ~= []
+ROWS Row[>..] ~= []
+EDITOR ~= false
+BUSY ~= false
+TOP ~= false
+ASKS Ask[>..] ~= []
+SAID byte[>..][>..] ~= []
+REVIEW ~= 0
+ALIVE ~= false
+kind(i int) const byte[:]: v := ["harassment","hate","spam","sexual","violence","other"]; v[clamp(i,0,5)]
+title(i int) const byte[:]: v := [lang::t("Harassment or bullying"),lang::t("Hate or discrimination"),lang::t("Spam or scams"),lang::t("Unwanted sexual content"),lang::t("Threats or violence"),lang::t("Something else")]; v[clamp(i,0,5)]
+named(v const byte[:]) const byte[:]:
+	for i 6: if kind(i) == v: return title(i)
+	title(5)
+status(i int) const byte[:]: if i == 0 { "open" } else if i == 1 { "resolved" } else { "dismissed" }
+tab(i int) const byte[:]: lang::t(if i == 0 { "Open" } else if i == 1 { "Resolved" } else { "Dismissed" })
+say(v const byte[:]): if v.len > 0 { SAID.push(str(v)) }
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+offered(s core::Srv&) bool: ABLE && OWNER[..] == s.base[..]
+staff(s core::Srv&) bool:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
+	offered(s) && r >= 0 && (s.is_admin || core::grants(d,r,"delete_message"))
+ask(s core::Srv&, op int, ev const byte[:], body const byte[:]):
+	ack := if live(s) { net::sio_call(s.ss[0],ev,body) } else { -1 }
+	ASKS.push(Ask{ack:ack,op:op,at:if ack < 0 { -99.0 } else { clock() },base:copy(s.base),tab:TAB})
+greet(s core::Srv&):
+	if OWNER[..] != s.base[..]: OWNER = copy(s.base); ABLE = false; OPEN = 0; REVIEW = 0; RULE.clear(); VIEW = 0
+	ASKS.clear(); BUSY = false; ask(s,RULES,"get-community-policy","{}")
+file(s core::Srv&, id int): TARGET = id; VIEW = FORM; PICK = -1; WL = 0; BUSY = false; TOP = true; ask(s,RULES,"get-community-policy","{}")
+load(s core::Srv&): STATE = 0; WHY.clear(); ROWS.clear(); ask(s,LOAD,"get-reports",str("{\"status\":\"",status(TAB),"\"}")[..])
+show(s core::Srv&): VIEW = LIST; TAB = 0; TOP = true; REVIEW = 0; BUSY = false; load(s)
+turn(s core::Srv&, i int): TAB = i; TOP = true; load(s)
+write_rules():
+	VIEW = POLICY; TOP = true; BUSY = false; WL = min(RULE.len,ROOM-7)
+	for i WL: WORDS[i] = RULE[i]
+back() bool:
+	if VIEW == POLICY: VIEW = LIST; TOP = true; return true
+	VIEW = 0; false
+submit(s core::Srv&):
+	if PICK < 0 || BUSY: return
+	BUSY = true; ask(s,SENT,"report-message",str("{\"messageId\":",TARGET,",\"category\":\"",kind(PICK),"\",\"reason\":",core::jq(trim(WORDS[..WL])),"}")[..])
+deal(s core::Srv&, i int, to const byte[:]):
+	if i < 0 || i >= ROWS.len || BUSY: return
+	BUSY = true; ask(s,DEALT,"handle-report",str("{\"id\":",ROWS[i].id,",\"status\":\"",to,"\"}")[..])
+save(s core::Srv&):
+	if BUSY: return
+	BUSY = true; ask(s,SAVED,"set-community-policy",str("{\"text\":",core::jq(trim(WORDS[..WL])),"}")[..])
+exists(d json::Doc&, k int) bool: core::flagged(d,k,"message_exists")
+rows(d json::Doc&, list int):
+	ROWS.clear(); k ~= core::kids(d,list)
+	while k >= 0:
+		at := core::gs(d,k,"created_at")
+		ROWS.push(Row{id:core::gi(d,k,"id"),message:core::gi(d,k,"message_id"),channel:core::gs(d,k,"channel_code"),place:core::gs(d,k,"channel_name"),kind:core::gs(d,k,"category"),by:core::gs(d,k,"reporter_name"),whom:core::gs(d,k,"author_name"),text:core::gs(d,k,"snapshot"),why:core::gs(d,k,"reason"),when:guild::when(at[..],false),handler:core::gs(d,k,"handler_name"),gone:!exists(d,k)})
+		k = d.nodes[k].next
+line(v Row&) byte[>..]:
+	who := if trim(v.whom[..]).len > 0 { copy(v.whom) } else { str(lang::t("a bot or webhook")) }
+	parts byte[>..][>..] ~= []; parts.push(lang::f("%1$s reported %2$s",v.by[..],who[..])); parts.push(if v.place.len > 0 { str("#",v.place) } else { str("") }); parts.push(copy(v.when))
+	guild::dots(parts)
+heading() byte[>..]: str(lang::t("Reported messages"),if OPEN > 0 { str(" (",OPEN,")") } else { str("") })
+settle(s core::Srv&, a Ask, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := if r >= 0 { core::gs(d,r,"error") } else { str(lang::t("No response from the server. Check your connection and try again.")) }; ok := err.len == 0
+	if a.op == RULES:
+		if r >= 0 && json::member(d,r,"text") >= 0: ABLE = true; RULE = core::gs(d,r,"text")
+		return
+	if a.op == LOAD:
+		if a.tab != TAB: return
+		STATE = if ok { 1 } else { 2 }; WHY = copy(err); EDITOR = r >= 0 && core::flagged(d,r,"canEditPolicy")
+		if ok { rows(d,json::member(d,r,"reports")) } else { ROWS.clear() }
+		return
+	BUSY = false
+	if !ok: say(err[..])
+	if a.op == DEALT: load(s); return
+	if !ok: return
+	if a.op == SENT: say(lang::t("Report sent to the moderators")); VIEW = 0; return
+	RULE = str(trim(WORDS[..WL])); say(lang::t("Community policy saved")); VIEW = LIST; TOP = true
+news(s core::Srv&, name const byte[:], body const byte[:]):
+	if name != "reports-changed": return
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,body)
+	if r < 0 || !core::flagged(d,r,"staff"): return
+	n := core::gi(d,r,"open")
+	if VIEW == LIST && TAB == 0 && !BUSY && n != OPEN: load(s)
+	else if n > OPEN: REVIEW = n
+	OPEN = n
+pump(s core::Srv&):
+	if !live(s): ALIVE = false
+	else if !ALIVE || OWNER[..] != s.base[..]: ALIVE = true; greet(s)
+	i ~= 0
+	while i < ASKS.len:
+		b byte[>..] ~= []; got := ASKS[i].ack >= 0 && s.ss.len > 0 && net::sio_ack(s.ss[0],ASKS[i].ack,b)
+		if got || clock()-ASKS[i].at > 8.0 || !live(s) || ASKS[i].base[..] != s.base[..]: a := copy(ASKS[i]); remove_at(ASKS,i); settle(s,a,if got { b[..] } else { "" })
+		else: i += 1
+waiting() byte[>..]: n := REVIEW; REVIEW = 0; if n == 0 { str("") } else { transfer::told(n,"%1$d reported message to review","%1$d reported messages to review") }
+note() byte[>..]: if STATE == 0 { str(lang::t("Loading…")) } else if STATE == 2 { copy(WHY) } else if ROWS.len > 0 { str("") } else { str(lang::t("No reports here.")) }
+```

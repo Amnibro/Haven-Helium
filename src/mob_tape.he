@@ -1,0 +1,164 @@
+namespace tape
+use lang
+use vfmt
+MOST := 300000
+LEAST := 1000
+SHOWN := 77
+IDLE := 0
+ASKING := 1
+OPENING := 2
+ROLLING := 3
+CLOSING := 4
+DROP := 0
+SEND := 1
+PARK := 2
+LOADING := 1
+WAITING := 2
+READY := 3
+HOME byte[>..] ~= []
+REC ~= 0
+WHERE byte[>..] ~= []
+SINCE real ~= 0.0
+NEXT real ~= 0.0
+TOOK ~= 0
+AFTER ~= 0
+LEVELS f32[>..] ~= []
+MADE byte[>..] ~= []
+SAID byte[>..][>..] ~= []
+URL byte[>..] ~= []
+LINE byte[>..] ~= []
+FILE byte[>..] ~= []
+STATE ~= 0
+TICKET ~= 0
+PLAY ~= false
+POS real ~= 0.0
+FROM real ~= 0.0
+LENGTH ~= 0
+SPEED ~= 2
+MARK ~= 0
+COUNT ~= 0
+at(name const byte[:]) byte[>..]: str(HOME,"/",name)
+put(name const byte[:], body const byte[:]) bool: p := at(name); write_file_atomic(p[..],body)
+drop(name const byte[:]): p := at(name); delete_file(p[..])
+fetch(name const byte[:]) byte[>..]:
+	o byte[>..] ~= []; p := at(name)
+	if read_file(p[..],o) && o.len > 0: delete_file(p[..])
+	o
+say(v const byte[:]): SAID.push(str(v))
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+is_voice(name const byte[:]) bool: v := vfmt::lower(trim(name)); starts_with(v[..],"voice-message")
+two(n int) byte[>..]: if n < 10 { str("0",n) } else { str(n) }
+span(ms int) byte[>..]: s := max(0,ms)/1000; str(s/60,":",two(s%60))
+file_name(ms int) byte[>..]: s := (ms+500)/1000; str("voice-message-",s/60,"m",two(s%60),"s.m4a")
+length_ms(name const byte[:]) int:
+	if !is_voice(name): return 0
+	i ~= 0
+	while i < name.len:
+		if name[i] < '0' || name[i] > '9': i += 1; continue
+		a ~= 0; b ~= 0; j ~= i
+		while j < name.len && name[j] >= '0' && name[j] <= '9' && a < 100000: a = a*10+(name[j]-'0') as int; j += 1
+		k ~= j+1
+		while k < name.len && name[k] >= '0' && name[k] <= '9' && b < 100000: b = b*10+(name[k]-'0') as int; k += 1
+		if j < name.len && name[j] == 'm' && k > j+1 && k < name.len && name[k] == 's': return (a*60+b)*1000
+		i = j
+	0
+label(name const byte[:]) byte[>..]: n := length_ms(name); str("🎤 ",lang::t("Voice message"),if n > 0 { str(" (",span(n),")") } else { str("") })
+number(v const byte[:]) int:
+	n, ok := parse_int(trim(v))
+	if ok { n as int } else { 0 }
+elapsed() int: if REC == ROLLING { ((clock()-SINCE)*1000.0) as int } else { 0 }
+begin(where const byte[:]) bool:
+	if REC != IDLE || HOME.len == 0: return false
+	drop("perm-res"); drop("rec-res"); drop("rec-level"); LEVELS.clear(); MADE.clear(); WHERE = str(where); SINCE = clock(); REC = ASKING; pause()
+	put("perm-req","mic")
+halt():
+	if REC >= OPENING: put("rec-req","cancel")
+	REC = IDLE; LEVELS.clear()
+broken(): halt(); say(lang::t("The microphone could not start. Close other apps using it and try again."))
+finish(after int):
+	if REC != ROLLING: return
+	ms := min(MOST,elapsed())
+	if ms < LEAST: halt(); if after == SEND { say(lang::t("That was too short to send.")) }; return
+	TOOK = ms; AFTER = after; SINCE = clock(); REC = CLOSING; put("rec-req","stop")
+keep():
+	raw := at("voice-rec.m4a"); room := at("tapes"); REC = IDLE; LEVELS.clear()
+	make_dir(room[..]); COUNT += 1; box := str(room,"/",(time()*1000.0) as int,"-",COUNT); make_dir(box[..]); path := str(box,"/",file_name(TOOK))
+	if rename_file(raw[..],path[..]): MADE = path
+	else: say(lang::t("The microphone could not start. Close other apps using it and try again."))
+record():
+	if REC == IDLE: return
+	now := clock()
+	if REC == ASKING:
+		word := fetch("perm-res")
+		if word.len == 0: if now-SINCE > 77.0 { REC = IDLE }; return
+		if trim(word[..]) != "mic": REC = IDLE; say(lang::t("Haven needs the microphone for a voice message. Allow it in your phone settings and try again.")); return
+		REC = OPENING; SINCE = now; put("rec-req","start"); return
+	word := fetch("rec-res"); v := trim(word[..])
+	if v == "failed": broken(); return
+	if REC == OPENING:
+		if v == "on": REC = ROLLING; SINCE = now; NEXT = now
+		else if now-SINCE > 7.0: broken()
+		return
+	if REC == CLOSING:
+		if v == "done": keep()
+		else if now-SINCE > 7.0: broken()
+		return
+	if v == "done":
+		TOOK = min(MOST,elapsed()); AFTER = PARK
+		if TOOK < LEAST { REC = IDLE; LEVELS.clear() } else { keep() }
+		return
+	if elapsed() >= MOST: finish(SEND); return
+	if now < NEXT: return
+	NEXT = now+0.1; loud := fetch("rec-level"); LEVELS.push(sqrt(clamp(number(loud[..]) as real/32767.0,0.0,1.0)) as f32)
+	if LEVELS.len > SHOWN: remove_at(LEVELS,0)
+	put("rec-req","level")
+made() byte[>..]: v := copy(MADE); MADE.clear(); v
+rate() const byte[:]: if SPEED == 2 { "1x" } else if SPEED == 3 { "1.5x" } else { "2x" }
+place() int:
+	if STATE != READY: return 0
+	p := if PLAY { POS+(clock()-FROM)*500.0*SPEED as real } else { POS }
+	clamp(p as int,0,max(0,LENGTH))
+order(): put("sound-req",str(FILE,"\n",place(),"\n",if SPEED == 2 { "1.0" } else if SPEED == 3 { "1.5" } else { "2.0" },"\n",if PLAY { "1" } else { "0" },"\n",MARK)[..])
+stop():
+	if STATE >= WAITING: put("sound-req","\n0\n1.0\n0\n0")
+	if FILE.len > 0: delete_file(FILE[..])
+	FILE.clear(); URL.clear(); LINE.clear(); STATE = IDLE; TICKET = 0; PLAY = false; POS = 0.0; LENGTH = 0
+start(url const byte[:], line const byte[:], hint int): stop(); URL = str(url); LINE = str(line); LENGTH = hint; STATE = LOADING; PLAY = true
+loaded(data const byte[:]) bool:
+	TICKET = 0
+	if data.len == 0: return false
+	COUNT += 1; cut := find(URL[..],"?"); clean := if cut >= 0 { URL[..cut] } else { URL[..] }; dot ~= clean.len
+	while dot > 0 && clean[dot-1] != '.' && clean[dot-1] != '/': dot -= 1
+	tail := if dot > 0 && clean[dot-1] == '.' && clean.len-dot < 7 { clean[dot..] } else { "m4a" }
+	FILE = at(str("sound-",COUNT,".",tail)[..])
+	if !write_file_atomic(FILE[..],data): return false
+	STATE = WAITING; POS = 0.0; MARK += 1; drop("sound-res"); order(); true
+pause():
+	if STATE == READY && PLAY: POS = place() as real; PLAY = false; order()
+	else if STATE == LOADING || STATE == WAITING: stop()
+toggle():
+	if STATE != READY: stop(); return
+	if PLAY: pause(); return
+	PLAY = true; FROM = clock(); order()
+seek(ms int):
+	if STATE != READY: return
+	POS = clamp(ms,0,max(0,LENGTH)) as real; FROM = clock(); MARK += 1; order()
+faster():
+	POS = place() as real; FROM = clock(); SPEED = if SPEED == 4 { 2 } else { SPEED+1 }
+	if STATE == READY: order()
+busy() bool: STATE == LOADING || STATE == WAITING
+listen():
+	if STATE < WAITING: return
+	raw := fetch("sound-res")
+	if raw.len == 0: return
+	parts byte[>..][>..] ~= []
+	for p split(raw[..],'\n'): parts.push(str(p))
+	if parts.len < 3 || parts[1][..] != FILE[..]: return
+	kind := parts[0][..]; n := number(parts[2][..])
+	if kind == "ready": STATE = READY; LENGTH = if n > 0 { n } else { LENGTH }; POS = 0.0; FROM = clock()
+	else if kind == "held": POS = n as real; PLAY = false
+	else if kind == "end": stop()
+	else if kind == "fail": stop(); say(lang::t("This audio could not be played"))
+alive() bool: REC != IDLE || STATE == READY && PLAY || busy()

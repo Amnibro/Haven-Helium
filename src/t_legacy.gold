@@ -81,6 +81,16 @@ main():
 	for f ["haven_prefs","haven_e2e","haven_up_keys","amni_inbox","haven_friends","haven_games","haven_tls_pins"]: delete_file(str(root,"/shared_prefs/",f,".xml")[..])
 	for f ["ti_","tr_"]: delete_file(str(root,"/shared_prefs/",f,legacy::java(str(a,"/")[..]),".xml")[..])
 	for f ["servers.json","door.txt","server-marks.json","accessibility","device-lock","notice.txt","push.txt","games.txt","quick-note.txt","cert_pins.json","legacy-import","prefs-shared"]: delete_file(str(dir,"/",f)[..])
+	shared := "https://shared.example.test"; tag := legacy::java(shared); two byte[>..] ~= []; for i 32: two.push((i+40) as! byte)
+	keyed := str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"",e2e::b64u(two[..]),"\"}"); plainkey := str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"",e2e::b64u(d32[..]),"\"}")
+	st legacy::Item[>..] ~= []; st.push(legacy::Item{key:str("private_jwk_",tag,"_u21"),text:copy(keyed)}); st.push(legacy::Item{key:str("key_owner_",tag),text:str("21")}); st.push(legacy::Item{key:str("private_jwk"),text:copy(plainkey)})
+	first ~= core::Srv{base:str(shared),uid:21,kdir:copy(dir)}; second ~= core::Srv{base:str(shared),uid:22,kdir:copy(dir)}
+	for v [21,22]: h ~= legacy::Home{base:str(shared),uid:v}; legacy::keys(dir[..],st,h)
+	check(e2e::unb(e2e::field(slurp(core::kpath(first)[..])[..],"d")[..])[..] == two[..] && !file_exists(core::kpath(second)[..]),"imported keys go to the account that owns them")
+	delete_file(core::kpath(first)[..]); write_file(core::kslot(first,0)[..],slurp(core::kpath(s)[..])[..])
+	core::key_cached(second); check(second.keys.on && !file_exists(core::kslot(first,0)[..]) && file_exists(core::kpath(second)[..]),"an old key file goes to the first account that signs in")
+	core::key_cached(first); check(!first.keys.on,"another account never picks up the key")
+	core::leave(second); check(!file_exists(core::kpath(second)[..]),"logging out removes the key"); print("PASS keys belong to one account")
 	for f [core::kpath(s),core::kpath(other),core::lpath(s,0),core::lpath(other,0),prefs::path(s),prefs::path(other),activity::cache(s)]: delete_file(f[..])
 	delete_dir(str(root,"/shared_prefs")[..]); delete_dir(dir[..]); delete_dir(root[..]); check(!file_exists(root[..]),"test folder removed"); print("PASS runs once and never overwrites")
 ```

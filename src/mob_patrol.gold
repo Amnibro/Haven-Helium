@@ -8,6 +8,7 @@ use lang
 use mob_guild
 use mob_move
 use mob_report
+use mob_flag
 PAGE := 83
 BANS := 1
 IPS := 2
@@ -16,10 +17,11 @@ AUDIT := 4
 SITES := 5
 LOG := 6
 NAMES := 7
+REPORTS := 8
 LOAD := 1
 SAVED := 2
 SCRUBBED := 3
-struct Item { id int = 0, title byte[>..] = [], sub byte[>..] = [], note byte[>..] = [], tail byte[>..] = [], kind int = 0 }
+struct Item { body byte[>..] = [], id int = 0, title byte[>..] = [], sub byte[>..] = [], note byte[>..] = [], tail byte[>..] = [], kind int = 0 }
 struct Ask { ack int = -1, op int = 0, kind int = 0, at real = 0.0 }
 ON ~= false
 MENU ~= false
@@ -53,11 +55,18 @@ said() byte[>..]:
 	if SAID.len == 0: return str("")
 	v := copy(SAID[0]); remove_at(SAID,0); v
 title(kind int) byte[>..]: str(lang::t(if kind == BANS { "Banned users" } else if kind == IPS { "IP bans" } else if kind == INVITES { "Invite links" } else if kind == AUDIT { "Audit log" } else if kind == SITES { "Link policy" } else if kind == LOG { "AutoMod log" } else if kind == NAMES { "Blocked names" } else { "Moderation tools" }))
-label(kind int) byte[>..]: if kind == SITES { str(lang::t("Blocked domains")) } else { title(kind) }
-icon(kind int) int: if kind == IPS { 0xE097 } else if kind == INVITES { 0xE036 } else if kind == AUDIT { 0xE05B } else if kind == SITES { 0xE056 } else if kind == LOG { 0xE045 } else { 0xE02B }
+HELPS ~= false
+HELPREV ~= -1
+HELPFOR byte[>..] ~= []
+helper(s core::Srv&) bool:
+	if HELPREV != s.rev || HELPFOR[..] != s.base[..]: k := kinds(s); HELPS = k.len > 0; HELPREV = s.rev; HELPFOR = copy(s.base)
+	HELPS
+label(kind int) byte[>..]: if kind == REPORTS { redflag::heading() } else if kind == SITES { str(lang::t("Blocked domains")) } else { title(kind) }
+icon(kind int) int: if kind == REPORTS { 0xE029 } else if kind == IPS { 0xE097 } else if kind == INVITES { 0xE036 } else if kind == AUDIT { 0xE05B } else if kind == SITES { 0xE056 } else if kind == LOG { 0xE045 } else { 0xE02B }
 kinds(s core::Srv&) int[>..]:
 	o int[>..] ~= []; d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
 	if r < 0: return o
+	if redflag::staff(s): o.push(REPORTS)
 	runs := s.is_admin || core::grants(d,r,"manage_server")
 	if s.is_admin || core::grants(d,r,"ban_user"): o.push(BANS); o.push(IPS)
 	else if runs: o.push(IPS)

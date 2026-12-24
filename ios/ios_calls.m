@@ -61,11 +61,68 @@ static void hv_live(BOOL on) {
 	[s setCategory:AVAudioSessionCategoryAmbient mode:AVAudioSessionModeDefault options:0 error:nil];
 	[s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
 }
+static AVAudioRecorder *g_tape = nil;
+static AVAudioPlayer *g_tune = nil;
+static NSString *g_song = @"";
+static NSString *g_mark = @"";
+@interface HVTune : NSObject <AVAudioPlayerDelegate, AVAudioRecorderDelegate>
+@end
+static HVTune *g_ear = nil;
+static NSString *hv_tape_path(void) { return [g_bdir stringByAppendingPathComponent:@"voice-rec.m4a"]; }
+static void hv_session(NSString *category, BOOL on) {
+	if (g_live) return;
+	AVAudioSession *s = AVAudioSession.sharedInstance;
+	[s setCategory:on ? category : AVAudioSessionCategoryAmbient mode:AVAudioSessionModeDefault options:[category isEqualToString:AVAudioSessionCategoryPlayAndRecord] && on ? AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothHFP : 0 error:nil];
+	[s setActive:on withOptions:on ? 0 : AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+}
+static void hv_tune_say(NSString *kind, NSTimeInterval at) { hv_write_str(@"sound-res", [NSString stringWithFormat:@"%@\n%@\n%lld", kind, g_song, (long long)(at * 1000.0)]); }
+static void hv_tune_shut(void) {
+	if (!g_tune) return;
+	g_tune.delegate = nil; [g_tune stop]; g_tune = nil; g_song = @"";
+	if (!g_tape) hv_session(AVAudioSessionCategoryPlayback, NO);
+}
+static void hv_tape_shut(void) {
+	if (!g_tape) return;
+	g_tape.delegate = nil; [g_tape stop]; g_tape = nil;
+	hv_session(AVAudioSessionCategoryPlayAndRecord, NO);
+}
+@implementation HVTune
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)p successfully:(BOOL)ok { (void)p; hv_tune_say(ok ? @"end" : @"fail", 0); hv_tune_shut(); }
+- (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)p error:(NSError *)e { (void)p; (void)e; hv_tune_say(@"fail", 0); hv_tune_shut(); }
+- (void)audioRecorderDidFinishRecording:(AVAudioRecorder *)r successfully:(BOOL)ok { if (r != g_tape) return; g_tape = nil; hv_session(AVAudioSessionCategoryPlayAndRecord, NO); hv_write_str(@"rec-res", ok ? @"done" : @"failed"); }
+@end
+static void hv_tape(NSString *word) {
+	if (!g_ear) g_ear = [HVTune new];
+	if ([word isEqualToString:@"level"]) { if (g_tape) { [g_tape updateMeters]; hv_write_str(@"rec-level", [NSString stringWithFormat:@"%d", (int)(32767.0 * pow(10.0, MIN(0.0f, [g_tape peakPowerForChannel:0]) / 20.0))]); } return; }
+	if ([word isEqualToString:@"cancel"]) { hv_tape_shut(); [NSFileManager.defaultManager removeItemAtPath:hv_tape_path() error:nil]; return; }
+	if ([word isEqualToString:@"stop"]) { if (g_tape) [g_tape stop]; else hv_write_str(@"rec-res", @"failed"); return; }
+	hv_tape_shut(); hv_tune_shut(); hv_session(AVAudioSessionCategoryPlayAndRecord, YES);
+	g_tape = [[AVAudioRecorder alloc] initWithURL:[NSURL fileURLWithPath:hv_tape_path()] settings:@{AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @44100, AVNumberOfChannelsKey: @1, AVEncoderBitRateKey: @64000} error:nil];
+	g_tape.delegate = g_ear; g_tape.meteringEnabled = YES;
+	if (g_tape && [g_tape record]) { hv_write_str(@"rec-res", @"on"); return; }
+	hv_tape_shut(); hv_write_str(@"rec-res", @"failed");
+}
+static void hv_tune(NSString *order) {
+	NSArray<NSString *> *p = [order componentsSeparatedByString:@"\n"];
+	if (p.count < 5) return;
+	if (p[0].length == 0) { hv_tune_shut(); return; }
+	if (!g_ear) g_ear = [HVTune new];
+	BOOL fresh = !g_tune || ![g_song isEqualToString:p[0]];
+	if (fresh) {
+		hv_tune_shut(); g_song = p[0]; hv_session(AVAudioSessionCategoryPlayback, YES);
+		g_tune = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:p[0]] error:nil];
+		g_tune.delegate = g_ear; g_tune.enableRate = YES;
+		if (!g_tune || ![g_tune prepareToPlay]) { hv_tune_say(@"fail", 0); g_tune = nil; hv_session(AVAudioSessionCategoryPlayback, NO); return; }
+		hv_tune_say(@"ready", g_tune.duration);
+	} else if (![g_mark isEqualToString:p[4]]) g_tune.currentTime = p[1].doubleValue / 1000.0;
+	g_mark = p[4]; g_tune.rate = p[2].floatValue;
+	if ([p[3] isEqualToString:@"1"]) { hv_session(AVAudioSessionCategoryPlayback, YES); [g_tune play]; } else [g_tune pause];
+}
 static void hv_watch_audio(void) {
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-		[nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if (g_live && [n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeEnded) hv_route(); }];
+		[nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { if (g_tune && [n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) { [g_tune pause]; hv_tune_say(@"held", g_tune.currentTime); } if (g_live && [n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeEnded) hv_route(); }];
 		[nc addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
 			NSUInteger why = [n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
 			if (why == AVAudioSessionRouteChangeReasonNewDeviceAvailable || why == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) g_way = @"";
@@ -154,6 +211,12 @@ void hv_calls_poll(void) {
 	else if ([ask hasPrefix:@"set\n"]) hv_ui(^{ NSString *was = g_way; g_way = [ask substringFromIndex:4]; BOOL ok = hv_route(); if (!ok) { g_way = was; hv_route(); } hv_write_str(@"audio-res", ok ? @"true" : @"false"); });
 	NSString *ring = hv_take(@"ring-req");
 	if (ring) hv_ui(^{ hv_bell([ring hasPrefix:@"1"]); });
+	NSString *tape = hv_take(@"rec-req");
+	if (tape.length > 0) hv_ui(^{ hv_tape(tape); });
+	NSString *tune = hv_take(@"sound-req");
+	if (tune) hv_ui(^{ hv_tune(tune); });
+	NSString *wake = hv_take(@"awake-req");
+	if (wake) hv_ui(^{ UIApplication.sharedApplication.idleTimerDisabled = g_live || [wake hasPrefix:@"1"]; });
 	NSString *perm = hv_take(@"perm-req");
 	if (perm.length > 0) hv_permit(perm);
 	NSString *film = hv_take(@"scr-req");
