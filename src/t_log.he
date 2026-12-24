@@ -1,0 +1,27 @@
+use mob_log
+use os
+FAILED ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAILED += 1; print("FAIL ",name)
+main() int:
+	raw := "09-29 13:45:12.345 W/HavenE2E( 123): Server backup present but unwrap failed — wrong wrapping key\n09-29 13:45:13.001 E/Haven( 123): Connect error: failed to connect to /203.0.113.7 (port 443)\na=candidate:842163049 1 udp 1677729535 198.51.100.4 49203 typ srflx\n{\"kty\":\"EC\",\"d\":\"SECRETD\",\"x\":\"pub\"} token=eyJhbGciOiJIUzI1NiJ9.eyJpZCI6MTIzNDU2Nzg5fQ.c2lnbmF0dXJlc2ln via 2001:db8:85a3:0:0:8a2e:370:7334 and fe80::1"
+	out := dbg::redact(raw)
+	for w ["09-29 13:45:12.345 W/HavenE2E","unwrap failed — wrong wrapping key","Connect error: failed to connect to /[ip] (port 443)","[redacted-ice-candidate]"]: check(find(out[..],w) >= 0,w)
+	for w ["203.0.113.7","198.51.100.4","SECRETD","eyJhbGciOiJIUzI1NiJ9","2001:db8","fe80::1"]: check(find(out[..],w) < 0,w)
+	b := dbg::redact("10:22:01 E login failed :: boom via ::1 and fe80::"); check(b[..] == "10:22:01 E login failed :: boom via [ip6] and [ip6]","bare colons")
+	c := dbg::redact("Password: hunter2 {\"credential\" : \"x y\"}"); check(c[..] == "Password=[redacted] {\"credential\":\"[redacted]\"}","password")
+	home := "/tmp/hvn-home/tt"; dbg::FAKE = 1700000000000
+	for n ["cfg","since","crash","crash-at","log-calls.txt"]: p := str(home,"/debug-",n); if file_exists(p[..]) { delete_file(p[..]) }
+	dbg::begin(home,false); dbg::d(dbg::CALLS,"quiet"); dbg::w(dbg::CALLS,"loud")
+	check(dbg::total() == 0 && find(dbg::events()[..]," W Haven: loud") > 0,"off keeps only warnings")
+	dbg::CFG.all = false; dbg::CFG.areas[dbg::CALLS] = true; dbg::CFG.keep = true; dbg::start(); dbg::d(dbg::CALLS,"one"); dbg::d(dbg::MEDIA,"skip"); dbg::w(dbg::CALLS,"two")
+	check(dbg::count(dbg::CALLS) == 2 && dbg::count(dbg::MEDIA) == 0,"chosen areas"); check(dbg::left() == dbg::DAY,"one day left"); dbg::flush()
+	dbg::RINGS.clear(); dbg::begin(home,false); check(dbg::count(dbg::CALLS) == 2 && dbg::ARMED[dbg::CALLS] && !dbg::ARMED[dbg::MEDIA],"kept across starts")
+	for i 2300: dbg::d(dbg::CALLS,str("n",i)[..])
+	check(dbg::count(dbg::CALLS) == 2000 && ends_with(dbg::lines(dbg::CALLS)[..],"n2299") && find(dbg::lines(dbg::CALLS)[..],"n299\n") < 0,"newest 2000 stay")
+	dbg::flush(); dbg::FAKE += dbg::DAY; dbg::d(dbg::CALLS,"late"); check(!dbg::CFG.on && dbg::tick() && !dbg::tick(),"stops after a day"); check(dbg::count(dbg::CALLS) == 2000,"stopped keeps lines")
+	dbg::FAKE += dbg::KEEP; dbg::begin(home,false); check(dbg::total() == 0 && !file_exists(str(home,"/debug-log-calls.txt")[..]),"gone after three days")
+	dbg::CFG.crash = true; dbg::apply(); dbg::keep_crash("Signal 11"); check(ends_with(dbg::crash()[..],"\nSignal 11"),"crash kept"); dbg::FAKE += dbg::CRASHKEEP+1; check(dbg::crash().len == 0 && !file_exists(str(home,"/debug-crash")[..]),"crash gone after a week")
+	dbg::keep_crash("x"); dbg::CFG.crash = false; dbg::apply(); check(dbg::crash().len == 0,"crash saving off clears it")
+	print(if FAILED == 0 { "log ok" } else { "log failed" })
+	FAILED

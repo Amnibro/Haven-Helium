@@ -1,0 +1,178 @@
+into mob_log.he
+lang he
+namespace dbg
+use std, os, regex, proc
+
+```he
+use tstamp
+AREAS := ["connection","calls","notifications","messages","media","signin","screens"]
+NAMES := ["Connection & sync","Calls & voice","Notifications","Messages & encryption","Photos, files & media","Sign-in & accounts","Screens & layout"]
+CONNECTION := 0
+CALLS := 1
+NOTICES := 2
+MESSAGES := 3
+MEDIA := 4
+SIGNIN := 5
+SCREENS := 7-1
+DAY := 86400000
+KEEP := 3*DAY
+CRASHKEEP := 7*DAY
+MOST := 2000
+FEW := 300
+SLACK := 119
+struct Config { on bool = false, until int = 0, all bool = true, areas bool[7] = [false;7], keep bool = false, crash bool = false }
+struct Ring { lines byte[>..][>..] = [] }
+CFG Config ~= Config{}
+ARMED bool[7] ~= [false;7]
+RINGS Ring[>..] ~= []
+WARNED Ring ~= Ring{}
+HOME byte[>..] ~= []
+FAKE ~= 0
+DUE real ~= 0.0
+STOPPED ~= false
+RULES regex::Regex[>..] ~= []
+CATCH ~= false
+now() int: if FAKE > 0 { FAKE } else { (time()*1000.0) as! int }
+file(name const byte[:]) byte[>..]: str(HOME,"/debug-",name)
+erase(name const byte[:]): p := file(name); if file_exists(p[..]) { delete_file(p[..]) }
+wipe():
+	for a AREAS: erase(str("log-",a,".txt")[..])
+	erase("since")
+load(name const byte[:]) byte[>..]: o byte[>..] ~= []; if HOME.len > 0 { read_file(file(name)[..],o) }; o
+stamp(t int) byte[>..]:
+	secs := t/1000; ls := secs+utc_offset(secs); c := tstamp::civil(ls); m := ((ls%86400)+86400)%86400; ms := t%1000
+	str(tstamp::two(c.m)[..],"-",tstamp::two(c.d)[..]," ",tstamp::two(m/3600)[..],":",tstamp::two(m/60%60)[..],":",tstamp::two(m%60)[..],".",if ms < 10 { "00" } else if ms < 100 { "0" } else { "" },ms)
+push(q Ring&, s byte[>..], most int):
+	q.lines.push(s)
+	if q.lines.len > most+SLACK:
+		kept byte[>..][>..] ~= []; from := q.lines.len-most
+		for i most: kept.push(copy(q.lines[from+i]))
+		q.lines = kept
+tail(q Ring&, most int) byte[>..]:
+	o byte[>..] ~= []; from := max(0,q.lines.len-most)
+	for i q.lines.len-from:
+		if i > 0: o.push('\n')
+		o.append(q.lines[from+i][..])
+	o
+lines(a int) byte[>..]: if a < RINGS.len { tail(RINGS[a],MOST) } else { str("") }
+events() byte[>..]: tail(WARNED,FEW)
+count(a int) int: if a < RINGS.len { min(RINGS[a].lines.len,MOST) } else { 0 }
+total() int: n ~= 0; for i RINGS.len { n += count(i) }; n
+picked(a int) bool: CFG.all || CFG.areas[a]
+left() int: if CFG.on { max(0,CFG.until-now()) } else { 0 }
+save():
+	if HOME.len == 0: return
+	o ~= str(if CFG.on { "1" } else { "0" }," ",CFG.until," ",if CFG.all { "1" } else { "0" }," ",if CFG.keep { "1" } else { "0" }," ",if CFG.crash { "1" } else { "0" }," ")
+	for i 7: o.push(if CFG.areas[i] { '1' } else { '0' })
+	write_file_atomic(file("cfg")[..],o[..])
+apply():
+	t := now()
+	for i 7: ARMED[i] = CFG.on && t < CFG.until && picked(i)
+	save()
+	if CFG.keep: DUE = if DUE > 0.0 { DUE } else { clock()+2.0 }
+	else: DUE = 0.0; wipe()
+	if !CFG.crash: erase("crash"); erase("crash-at")
+start(): CFG.on = true; CFG.until = now()+DAY; apply()
+stop(): CFG.on = false; apply()
+clear():
+	for i RINGS.len: RINGS[i].lines.clear()
+	wipe()
+rec(a int, level byte, msg const byte[:]):
+	t := now(); STOPPED = STOPPED || (ARMED[a] && t >= CFG.until)
+	if ARMED[a] && t >= CFG.until: stop()
+	if level == 'D' && !ARMED[a]: return
+	line := str(stamp(t)[..]," ",[level]," Haven: ",msg)
+	if level != 'D': push(WARNED,copy(line),FEW)
+	if !ARMED[a]: return
+	if RINGS.len == 0: for i 7 { RINGS.push(Ring{}) }
+	push(RINGS[a],line,MOST)
+	if CFG.keep && DUE == 0.0: DUE = clock()+2.0
+d(a int, msg const byte[:]): rec(a,'D',msg)
+w(a int, msg const byte[:]): rec(a,'W',msg)
+since() int: raw := load("since"); v,ok := parse_int(trim(raw[..])); if ok { v as int } else { 0 }
+flush():
+	DUE = 0.0; s := since()
+	if s > 0 && now()-s > KEEP: clear(); return
+	if !CFG.keep || HOME.len == 0 || total() == 0: return
+	if s == 0: write_file_atomic(file("since")[..],str(now())[..])
+	for i 7:
+		name := str("log-",AREAS[i],".txt")
+		if count(i) == 0: erase(name[..])
+		else: write_file_atomic(file(name[..])[..],lines(i)[..])
+restore():
+	s := since()
+	if s == 0: return
+	if !CFG.keep || now()-s > KEEP: clear(); return
+	RINGS.clear()
+	for i 7:
+		RINGS.push(Ring{}); raw := load(str("log-",AREAS[i],".txt")[..])
+		if raw.len > 0: for l split(raw[..],"\n") { push(RINGS[i],str(l),MOST) }
+crash() byte[>..]:
+	raw := load("crash")
+	if raw.len == 0: return raw
+	at := load("crash-at"); v,ok := parse_int(trim(at[..]))
+	if ok && now()-(v as int) > CRASHKEEP: erase("crash"); erase("crash-at"); return str("")
+	raw
+drop_crash(): erase("crash"); erase("crash-at")
+keep_crash(body const byte[:]):
+	secs := now()/1000; ls := secs+utc_offset(secs); c := tstamp::civil(ls)
+	write_file_atomic(file("crash")[..],str("Time: ",c.y,"-",tstamp::two(c.m)[..],"-",tstamp::two(c.d)[..]," ",tstamp::clock(ls,true)[..],"\n",body)[..]); write_file_atomic(file("crash-at")[..],str(now())[..])
+harvest():
+	raw := load("crash-raw"); done := file("crash-raw.ok")
+	if !CATCH || !file_exists(done[..]): return
+	CATCH = false; delete_file(done[..]); erase("crash-raw"); seen := load("crash-seen")
+	last ~= raw.len
+	while last > 0 && raw[last-1] <= 32: last -= 1
+	at ~= last
+	while at > 0 && raw[at-1] != '\n': at -= 1
+	key := str(raw[at..last])
+	if key.len == 0 || starts_with(key[..],"---------") || key[..] == trim(seen[..]): return
+	fresh := seen.len == 0 && load("crash-armed").len == 0
+	write_file_atomic(file("crash-seen")[..],key[..])
+	if !fresh: keep_crash(raw[..last])
+hunt(android bool):
+	if !android || !CFG.crash || HOME.len == 0: return
+	CATCH = true; p := file("crash-raw"); proc::spawn(["sh","-c","logcat -b crash -d -v time -t 400 > \"$1\" 2>/dev/null; touch \"$1.ok\"","_",p[..]],"")
+crash_saving(on bool, android bool):
+	CFG.crash = on; apply()
+	if on: write_file_atomic(file("crash-armed")[..],"1"); hunt(android)
+	else: erase("crash-armed"); erase("crash-seen")
+begin(home const byte[:], android bool):
+	HOME = str(home); raw := load("cfg"); p := split(trim(raw[..]),' ')
+	if p.len >= 7-1 && p[7-2].len == 7:
+		v,ok := parse_int(p[1]); CFG = Config{on:p[0] == "1",until:if ok { v as int } else { 0 },all:p[2] == "1",keep:p[3] == "1",crash:p[4] == "1"}
+		for i 7: CFG.areas[i] = p[7-2][i] == '1'
+	restore(); apply(); crash(); hunt(android)
+tick() bool:
+	if DUE > 0.0 && clock() >= DUE: flush()
+	if CATCH: harvest()
+	if CFG.on && now() >= CFG.until: STOPPED = true; stop()
+	was := STOPPED; STOPPED = false; was
+wordy(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == ':'
+rules():
+	if RULES.len > 0: return
+	octet := "(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)"; part := "[0-9a-f]{1,4}"; more := str(part,"(?::",part,")*")
+	RULES.push(regex::compile("eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"))
+	RULES.push(regex::compile_ignore_case("(token|jwt|password|secret|wrapping_key|private_jwk)\\s*[=:\"]+\\s*\\S+"))
+	RULES.push(regex::compile_ignore_case("[^\\n]*\\bcandidate:[^\\n]*"))
+	RULES.push(regex::compile_ignore_case("\"(d|k|ct|iv|sig|wrappedKey|encryptedKey|signingBackup|credential)\"\\s*:\\s*\"[^\"]*\""))
+	RULES.push(regex::compile(str("\\b(?:",octet,"\\.){3}",octet,"\\b")[..]))
+	RULES.push(regex::compile_ignore_case(str("\\b(?:",part,":){4,7}",part,"\\b")[..]))
+	RULES.push(regex::compile_ignore_case(str("(?:",more[..],"::(?:",more[..],")?|::",more[..],")")[..]))
+redact(s const byte[:]) byte[>..]:
+	rules(); t ~= str(s)
+	for k 7:
+		o byte[>..] ~= []; done ~= 0; hits int[>..][>..] ~= []
+		regex::each_captures(RULES[k],t[..]) { c => hits.push(copy(c.slots)) }
+		for h hits:
+			a := h[0]; z := h[1]; word := if h.len > 3 && h[2] >= 0 { t[h[2]..h[3]] } else { t[0..0] }; bare := k == 7-1 && ((a > 0 && wordy(t[a-1])) || (z < t.len && wordy(t[z])))
+			o.append(t[done..a]); done = z
+			if bare: o.append(t[a..z])
+			else if k == 0: o.append("[redacted-jwt]")
+			else if k == 1: o.append(word); o.append("=[redacted]")
+			else if k == 2: o.append("[redacted-ice-candidate]")
+			else if k == 3: o.push('"'); o.append(word); o.append("\":\"[redacted]\"")
+			else: o.append(if k == 4 { "[ip]" } else { "[ip6]" })
+		o.append(t[done..]); t = o
+	t
+```

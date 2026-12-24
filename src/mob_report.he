@@ -1,0 +1,245 @@
+namespace report
+use core
+use lang
+use tstamp
+use sec_vault
+use mob_log
+use json
+use os
+use net.http
+use crypto.ecc
+use crypto.hash
+use crypto.aead
+use crypto.rand
+LIMIT := 1048576
+BODY := 200000
+TITLE := 120
+TEXT := 8000
+KEY := "04a860dc0f5150ebbf981a6895688bf949bc1f5571dd551c09024b8e065e039b9c822d71a199f305e34bc91fd4d844da85a8aec418bd87486eab7382f7b6c61e7b"
+COMMUNITY := "https://haven.moviethingy.xyz/#298b96cb"
+struct Section { id byte[>..] = [], title byte[>..] = [], body byte[>..] = [], on bool = true, edited bool = false, raw byte[>..] = [] }
+struct Meta { version byte[>..] = [], install byte[>..] = [], title byte[>..] = [], text byte[>..] = [], follow byte[>..] = [] }
+struct Sent { id byte[>..] = [], secret byte[>..] = [], title byte[>..] = [], sent int = 0, state byte[>..] = [], note byte[>..] = [], updated int = 0, stale bool = false }
+struct Job { kind int = 0, id byte[>..] = [], http net::Http = net::Http{}, due real = 0.0 }
+POST := 1
+LOOK := 2
+DROP := 3
+BASE byte[>..] ~= []
+PUB byte[>..] ~= []
+PLATFORM byte[>..] ~= []
+HOME byte[>..] ~= []
+LIST Sent[>..] ~= []
+JOBS Job[>..] ~= []
+SECS Section[>..] ~= []
+SERVERS byte[>..][>..] ~= []
+USER byte[>..] ~= []
+FOLLOW byte[>..] ~= []
+SECRET byte[>..] ~= []
+NAMED byte[>..] ~= []
+SENDING ~= false
+DONE byte[>..] ~= []
+FAIL byte[>..] ~= []
+SAY byte[>..] ~= []
+is_log(id const byte[:]) bool: starts_with(id,"log:") || id == "system"
+quoted(s const byte[:]) byte[>..]: core::jq(s)
+edge(s const byte[:], at int) int: p ~= clamp(at,0,s.len); while p > 0 && p < s.len && (s[p] & 192) == 128 { p -= 1 }; p
+cut(s const byte[:], units int) byte[>..]:
+	p ~= 0; n ~= 0
+	while p < s.len:
+		wide := if s[p] >= 240 { 2 } else { 1 }
+		if n+wide > units: break
+		n += wide; p += 1
+		while p < s.len && (s[p] & 192) == 128: p += 1
+	str(s[..p])
+clean(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; p ~= 0
+	while p < s.len:
+		b := s[p]; n := if b < 128 { 1 } else if b >= 194 && b < 224 { 2 } else if b >= 224 && b < 240 { 3 } else if b >= 240 && b < 245 { 4 } else { 0 }; ok ~= n > 0 && p+n <= s.len
+		if ok: for i n-1 { ok = ok && (s[p+1+i] & 192) == 128 }
+		if ok: o.append(s[p..p+n]); p += n
+		else: o.push('?'); p += 1
+	o
+title(m Meta&) byte[>..]:
+	own := trim(m.title[..])
+	if own.len > 0: return str(trim(cut(own,TITLE)[..]))
+	body := trim(m.text[..]); e := find(body,"\n")
+	str(trim(cut(if e >= 0 { body[..e] } else { body },TITLE)[..]))
+encode(m Meta&, list const Section[:]) byte[>..]:
+	o ~= str("{\"v\":1,\"app\":\"haven\",\"platform\":",quoted(PLATFORM[..]),",\"version\":",quoted(m.version[..]),",\"install\":",quoted(m.install[..]),",\"title\":",quoted(title(m)[..]),",\"text\":",quoted(cut(trim(m.text[..]),TEXT)[..]),",\"follow_up\":",quoted(m.follow[..]),",\"sections\":["); n ~= 0
+	for i list.len:
+		if !list[i].on: continue
+		if n > 0: o.push(',')
+		o.append("{\"id\":"); o.append(quoted(list[i].id[..])[..]); o.append(",\"title\":"); o.append(quoted(list[i].title[..])[..]); o.append(",\"body\":"); o.append(quoted(list[i].body[..])[..]); o.push('}'); n += 1
+	o.append("]}"); o
+drop_oldest(body const byte[:], n int) byte[>..]:
+	p ~= 0
+	while p < body.len && p < n:
+		e := find(body[p..],"\n"); p = if e < 0 { body.len } else { p+e+1 }
+	str(body[p..])
+fit(m Meta&, list const Section[:]) Section[>..]:
+	o Section[>..] ~= []
+	for i list.len:
+		if !list[i].on: continue
+		s ~= copy(list[i]); s.raw.clear()
+		if s.body.len > BODY: s.body = if is_log(s.id[..]) { drop_oldest(s.body[..],s.body.len-BODY) } else { str(s.body[..edge(s.body[..],BODY)]) }
+		o.push(s)
+	size ~= encode(m,o[..]).len
+	while size > LIMIT:
+		over := size-LIMIT; k ~= -1
+		for i o.len: if is_log(o[i].id[..]) && o[i].body.len > 0 && (k < 0 || o[i].body.len > o[k].body.len) { k = i }
+		if k < 0: for i o.len { if k < 0 || o[i].body.len > o[k].body.len { k = i } }
+		if k < 0 || o[k].body.len == 0: break
+		o[k].body = if is_log(o[k].id[..]) { drop_oldest(o[k].body[..],over) } else { str(o[k].body[..edge(o[k].body[..],max(0,o[k].body.len-over))]) }
+		size = encode(m,o[..]).len
+	o
+payload(m Meta&, list const Section[:]) byte[>..]: f := fit(m,list); encode(m,f[..])
+display(id const byte[:]) byte[>..]: if id.len == 8 { str(id[..4],"-",id[4..]) } else { str(id) }
+valid_id(id const byte[:]) bool:
+	if id.len != 8: return false
+	for ch id: if !((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z' && ch != 'I' && ch != 'L' && ch != 'O' && ch != 'U')) { return false }
+	true
+os_name() byte[>..]: str(if PLATFORM[..] == "ios" { "iOS" } else { "Android" })
+text(m Meta&, list const Section[:]) byte[>..]:
+	o ~= str(title(m)[..],"\nHaven ",m.version[..]," · ",os_name()[..]," · ",m.install[..])
+	if m.follow.len > 0: o.append("\nAdds details to report "); o.append(display(m.follow[..])[..])
+	o.append("\n\n"); o.append(cut(trim(m.text[..]),TEXT)[..]); f := fit(m,list)
+	for i f.len: o.append("\n\n===== "); o.append(f[i].title[..]); o.append(" =====\n"); o.append(f[i].body[..])
+	o
+installed(by const byte[:]) byte[>..]: str(if by == "com.android.vending" { "play" } else { "direct" })
+wordy(c byte) bool: c >= 128 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+hide(s const byte[:], word const byte[:], tag const byte[:], person bool) byte[>..]:
+	o byte[>..] ~= []; low := lower(s); w := lower(word); p ~= 0
+	while p < s.len:
+		at := find(low[p..],w[..])
+		if at < 0: break
+		a := p+at; z := a+w.len; before := a > 0 && (wordy(s[a-1]) || (person && (s[a-1] == '.' || s[a-1] == '@' || s[a-1] == '-'))); after := z < s.len && (wordy(s[z]) || (person && s[z] == '-'))
+		if before || after: o.append(s[p..a+1]); p = a+1
+		else: o.append(s[p..a]); o.append(tag); p = z
+	o.append(s[p..]); o
+mask(s const byte[:], hosts const byte[>..][:], user const byte[:]) byte[>..]:
+	used int[>..] ~= []; o ~= str(s)
+	loop:
+		k ~= -1
+		for i hosts.len:
+			taken ~= false
+			for u used: taken = taken || u == i
+			if !taken && hosts[i].len >= 3 && lower(hosts[i][..])[..] != "haven" && (k < 0 || hosts[i].len > hosts[k].len): k = i
+		if k < 0: break
+		used.push(k); o = hide(o[..],hosts[k][..],"[server]",false)
+	if user.len >= 3 { hide(o[..],user,"[user]",true) } else { o }
+kid(pub const byte[:]) byte[>..]: h := crypto::sha256(pub); str(h[..4])
+owner(secret const byte[:]) byte[>..]: h := crypto::sha256(secret); sec_vault::to_hex(h[..])
+seal(pub const byte[:], pt const byte[:], eph const byte[:], nonce const byte[:]) byte[>..], bool:
+	mine, ok := crypto::ec_public(crypto::P256,eph)
+	if !ok || pub.len != 65 || nonce.len != 12: return str(""), false
+	head ~= str("AMR1"); head.append(kid(pub)[..]); head.append(mine[..]); head.append(nonce)
+	shared, met := crypto::ecdh(crypto::P256,eph,pub); info ~= copy(mine); info.append(pub)
+	key, made := crypto::hkdf(crypto::SHA256,shared[..],"amni-report/v1",info[..],32); ct, shut := crypto::aead_seal(crypto::AES_GCM,key[..],nonce,head[..],pt)
+	if !met || !made || !shut: return str(""), false
+	head.append(ct[..]); return head, true
+open(priv const byte[:], env const byte[:]) byte[>..], bool:
+	pub, ok := crypto::ec_public(crypto::P256,priv)
+	if !ok || env.len < 101 || env[..4] != "AMR1" || env[4..8] != kid(pub[..])[..]: return str(""), false
+	shared, met := crypto::ecdh(crypto::P256,priv,env[8..73]); info ~= str(env[8..73]); info.append(pub[..]); key, made := crypto::hkdf(crypto::SHA256,shared[..],"amni-report/v1",info[..],32)
+	if !met || !made: return str(""), false
+	return crypto::aead_open(crypto::AES_GCM,key[..],env[73..85],env[..85],env[85..])
+save():
+	o ~= str("[")
+	for i LIST.len:
+		r := copy(LIST[i]); hid := sec_vault::seal_token(r.secret[..],"report")
+		o.append(str(if i > 0 { "," } else { "" },"{\"id\":",quoted(r.id[..]),",\"secret\":",quoted(hid[..]),",\"title\":",quoted(r.title[..]),",\"sent\":",r.sent,",\"state\":",quoted(r.state[..]),",\"note\":",quoted(r.note[..]),",\"updated\":",r.updated,"}")[..])
+	o.push(']')
+	if HOME.len > 0: write_file_atomic(str(HOME,"/reports.json")[..],o[..])
+begin(home const byte[:], platform const byte[:]):
+	HOME = str(home); PLATFORM = str(platform); a byte[>..] ~= []; env("HN_REPORT_URL",a); b byte[>..] ~= []; env("HN_REPORT_PUB",b); BASE = str(if a.len > 0 { a[..] } else { "https://report.amni-scient.com" }); pub, ok := sec_vault::from_hex(if b.len > 0 { b[..] } else { KEY }); PUB = if ok { pub } else { str("") }
+	LIST.clear(); raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(HOME,"/reports.json")[..],raw): return
+	r, e := json::parse(raw[..],d)
+	if r < 0 || json::kind(d,r) != json::K_ARR: return
+	j ~= core::kids(d,r)
+	while j >= 0:
+		id := core::gs(d,j,"id"); secret, plain := sec_vault::open_token(core::gs(d,j,"secret")[..],"report")
+		if valid_id(id[..]) && secret.len > 0: LIST.push(Sent{id:id,secret:secret,title:core::gs(d,j,"title"),sent:core::gi(d,j,"sent"),state:core::gs(d,j,"state"),note:core::gs(d,j,"note"),updated:core::gi(d,j,"updated")})
+		j = d.nodes[j].next
+at(id const byte[:]) int:
+	for i LIST.len: if LIST[i].id[..] == id: return i
+	-1
+forget(id const byte[:]):
+	k := at(id)
+	if k >= 0: LIST.remove_at(k); save()
+ask(kind int, id const byte[:]):
+	k := at(id)
+	if k < 0: return
+	url := str(BASE,"/v1/reports/",id); head := str("Authorization: Bearer ",LIST[k].secret[..],"\r\n")
+	JOBS.push(Job{kind:kind,id:str(id),http:sec_vault::http_open(if kind == DROP { "DELETE" } else { "GET" },url[..],head[..],""),due:clock()+60.0})
+refresh(): for i LIST.len { if LIST[i].state[..] != "gone" { ask(LOOK,LIST[i].id[..]) } }
+send(m Meta&, list const Section[:]):
+	FAIL.clear(); DONE.clear()
+	if SENDING: return
+	if PUB.len != 65 || PUB[0] != 4: FAIL = str(lang::t("This build can't send reports. Use Copy report instead.")); return
+	SECRET = crypto::random_bytes(32); eph := crypto::ec_generate(crypto::P256); nonce := crypto::random_bytes(12); body := payload(m,list); env, ok := seal(PUB[..],body[..],eph[..],nonce[..]); NAMED = title(m)
+	if !ok: FAIL = str(lang::t("Couldn't send. Try again, or use Copy report.")); return
+	head := str("X-Report-Owner: ",owner(SECRET[..]),"\r\nContent-Type: application/octet-stream\r\n"); SENDING = true
+	JOBS.push(Job{kind:POST,http:sec_vault::http_open("POST",str(BASE,"/v1/reports")[..],head[..],env[..]),due:clock()+60.0})
+refusal(code int) byte[>..]: str(if code == 429 { lang::t("Too many reports from this network right now. Try again in an hour, or use Copy report.") } else if code == 507 { lang::t("Amni-Scient's report inbox is full. Try again later, or use Copy report.") } else if code == 413 { lang::t("This report is too big to send. Switch off a log and try again, or use Share as file.") } else { lang::t("Couldn't send. Try again, or use Copy report.") })
+finish(kind int, id const byte[:], code int, body const byte[:]):
+	d json::Doc ~= json::Doc{}; r, e := json::parse(body,d); k := at(id); good := r >= 0 && json::kind(d,r) == json::K_OBJ
+	if code < 0: dbg::w(dbg::CONNECTION,"report request failed")
+	if kind == POST:
+		SENDING = false; mine := if good { core::gs(d,r,"id") } else { str("") }
+		if code != 201 || !valid_id(mine[..]): FAIL = refusal(code); dbg::w(dbg::SCREENS,"report send failed"); return
+		insert_at(LIST,0,Sent{id:copy(mine),secret:sec_vault::to_hex(SECRET[..]),title:copy(NAMED),sent:(time()*1000.0) as! int,state:str("received")}); SECRET.clear(); save(); DONE = mine
+	else if kind == DROP:
+		if code == 204 || code == 404: forget(id); SAY = str(lang::t("Report deleted"))
+		else: SAY = str(lang::t("Couldn't reach Amni-Scient. Try again."))
+	else if k >= 0:
+		LIST[k].stale = !(code == 404 || (code == 200 && good))
+		if code == 404: LIST[k].state = str("gone"); LIST[k].note.clear()
+		else if code == 200 && good:
+			state := core::gs(d,r,"state")
+			if state.len > 0: LIST[k].state = state
+			LIST[k].note = core::gs(d,r,"note"); LIST[k].updated = core::gi(d,r,"updated")
+		save()
+pump() bool:
+	hit ~= false; i ~= JOBS.len
+	while i > 0:
+		i -= 1; rc := net::http_pump(JOBS[i].http)
+		if rc == net::HTTP_PENDING && clock() < JOBS[i].due: continue
+		kind := JOBS[i].kind; id := copy(JOBS[i].id); code := if rc == net::HTTP_DONE { JOBS[i].http.status } else { -1 }; body := copy(JOBS[i].http.body)
+		if JOBS[i].http.c.fd >= 0: net::tls_close(JOBS[i].http.c)
+		JOBS.remove_at(i); finish(kind,id[..],code,body[..]); hit = true
+	hit
+find_sec(id const byte[:]) int:
+	for i SECS.len: if SECS[i].id[..] == id: return i
+	-1
+opened() bool: k := find_sec("account"); k >= 0 && SECS[k].on
+shown(k int):
+	if !SECS[k].edited: SECS[k].body = if opened() { copy(SECS[k].raw) } else { mask(SECS[k].raw[..],SERVERS[..],USER[..]) }
+add(id const byte[:], name const byte[:], body const byte[:], on bool = true): raw := dbg::redact(clean(body)[..]); SECS.push(Section{id:str(id),title:str(name),body:copy(raw),on:on,raw:raw}); shown(SECS.len-1)
+fill(id const byte[:], body const byte[:]):
+	k := find_sec(id)
+	if k >= 0: SECS[k].raw = dbg::redact(clean(body)[..]); SECS[k].edited = false; shown(k)
+flip(k int, on bool):
+	SECS[k].on = on
+	if SECS[k].id[..] == "account": for i SECS.len { shown(i) }
+edit(k int, body const byte[:]): SECS[k].edited = false; shown(k); SECS[k].edited = body != SECS[k].body[..]; SECS[k].body = str(body)
+reset(k int): SECS[k].edited = false; shown(k)
+gather(device const byte[:], app const byte[:], prefs const byte[:], account const byte[:], system const byte[:]):
+	SECS.clear(); add("device","Device",device); add("app","App",app); add("settings","Settings",prefs); add("network","Network check","",false); fell := dbg::crash()
+	if fell.len > 0: add("crash","Crash",fell[..])
+	for i 7: if dbg::count(i) > 0 { add(str("log:",dbg::AREAS[i])[..],str("Debug log: ",dbg::NAMES[i])[..],dbg::lines(i)[..]) }
+	add("system","System log",system); add("account","Account",account,false)
+name(k int) byte[>..]:
+	id := copy(SECS[k].id)
+	for i 7: if id[..] == str("log:",dbg::AREAS[i])[..]: return lang::f("Debug log: %1$s",lang::t(dbg::NAMES[i]))
+	str(if id[..] == "device" { lang::t("Device") } else if id[..] == "app" { lang::t("App") } else if id[..] == "settings" { lang::t("Settings") } else if id[..] == "network" { lang::t("Network check") } else if id[..] == "crash" { lang::t("Last crash") } else if id[..] == "system" { lang::t("System log") } else { lang::t("Account") })
+lines(s const byte[:]) int: n ~= 1; for ch s { if ch == '\n' { n += 1 } }; n
+hint(k int, busy bool) byte[>..]:
+	id := copy(SECS[k].id)
+	if starts_with(id[..],"log:"): n := lines(SECS[k].body[..]); return str(n,if n == 1 { " line" } else { " lines" })
+	str(if id[..] == "device" { lang::t("Phone model, Android version, screen and language") } else if id[..] == "app" { lang::t("Haven version and how it was installed") } else if id[..] == "settings" { lang::t("Theme, text size, notifications, push and battery settings") } else if id[..] == "network" { if busy { lang::t("Running the connection check…") } else { lang::t("Runs the connection check when switched on") } } else if id[..] == "crash" { lang::t("Time, thread and stack trace of the last crash") } else if id[..] == "system" { lang::t("Recent warnings and errors from Haven") } else { lang::t("Not anonymous. Includes the server address, username and user id.") })
+state(s const byte[:]) byte[>..]: str(if s == "reviewing" { lang::t("Being looked at") } else if s == "fixed" { lang::t("Fixed") } else if s == "needs-logs" { lang::t("Needs more details") } else if s == "closed" { lang::t("Closed") } else if s == "gone" { lang::t("Deleted") } else { lang::t("Received") })
+about(k int) byte[>..]:
+	secs := LIST[k].sent/1000; c := tstamp::civil(secs+utc_offset(secs)); o ~= str(display(LIST[k].id[..])," · ",tstamp::month(c.m,false)," ",c.d,", ",c.y," · ",state(LIST[k].state[..]))
+	if LIST[k].stale: o.append(" · "); o.append(lang::t("couldn't check status"))
+	o

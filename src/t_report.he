@@ -1,0 +1,71 @@
+use core
+use sec_vault
+use mob_log
+use mob_report
+use os
+use json
+use crypto.ecc
+use crypto.hash
+use crypto.rand
+FAILED ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAILED += 1; print("FAIL ",name)
+row(raw const byte[:], key const byte[:]) byte[>..]:
+	for l split(raw,"\n"): if starts_with(l,key) && find(l,": ") == key.len { return str(trim(l[key.len+2..])) }
+	str("")
+raw_of(raw const byte[:], key const byte[:]) byte[>..]: h := row(raw,key); b, ok := sec_vault::from_hex(h[..]); b
+log(name const byte[:], n int) byte[>..]:
+	o byte[>..] ~= []
+	for i n:
+		if i > 0: o.push('\n')
+		s ~= str(name," line ",i+1," ")
+		while s.len < 100: s.push('x')
+		o.append(s[..])
+	o
+fill(n int, ch byte) byte[>..]: o byte[>..] ~= []; o.resize(n,ch); o
+sec(id const byte[:], name const byte[:], body byte[>..], on bool = true) report::Section: report::Section{id:str(id),title:str(name),body:body,on:on}
+main() int:
+	report::PLATFORM = str("android"); words byte[>..] ~= []; env("WORDS",words); base := str(words,"/../../src/report-vectors/")
+	for n ["v1.txt","v2.txt","v3.txt"]:
+		raw byte[>..] ~= []; read_file(str(base,n)[..],raw); pt := raw_of(raw[..],"plaintext"); want := raw_of(raw[..],"envelope"); priv := raw_of(raw[..],"test_private_key"); pub := raw_of(raw[..],"test_public_key"); eph := raw_of(raw[..],"ephemeral_private_key"); nonce := raw_of(raw[..],"nonce")
+		env, ok := report::seal(pub[..],pt[..],eph[..],nonce[..]); check(ok && want.len > 100 && env[..] == want[..],n); back, read := report::open(priv[..],want[..]); check(read && back[..] == pt[..],"opens")
+		bad ~= copy(want); bad[90] = bad[90] ^ 1; lost, fooled := report::open(priv[..],bad[..]); check(!fooled,"tampered")
+	pub, good := sec_vault::from_hex(report::KEY); k := report::kid(pub[..]); check(good && pub.len == 65 && sec_vault::to_hex(k[..])[..] == "730b7a7c","real key")
+	secret byte[>..] ~= []
+	for i 32: secret.push(i as! byte)
+	check(report::owner(secret[..])[..] == "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd","owner")
+	priv := crypto::ec_generate(crypto::P256); mine, made := crypto::ec_public(crypto::P256,priv[..]); a, x := report::seal(mine[..],"hello",crypto::ec_generate(crypto::P256)[..],crypto::random_bytes(12)[..]); b, y := report::open(priv[..],a[..]); check(x && y && b[..] == "hello" && a.len == 106,"round trip")
+	m ~= report::Meta{version:str("9.0.7 (90007)"),install:str("direct"),text:str("Calls drop after 30 seconds\non mobile data \"quoted\" \\ tab\t ünïcødé 🐛"),follow:str("K7QM2XRP")}
+	list := [sec("device","Device",str("Maker: Google")),sec("network","Network check",str(""),false),sec("log:connection","Debug log: Connection & sync",str("a\nb\0\x07"))]
+	s := report::payload(m,list[..]); last ~= -1
+	for key ["\"v\":1","\"app\":\"haven\"","\"platform\":\"android\"","\"version\":","\"install\":","\"title\":","\"text\":","\"follow_up\":","\"sections\":"]: at := find(s[..],key); check(at > last,key); last = at
+	d json::Doc ~= json::Doc{}; r, e := json::parse(s[..],d); check(r >= 0 && core::gs(d,r,"title")[..] == "Calls drop after 30 seconds" && core::gs(d,r,"text")[..] == m.text[..] && core::gs(d,r,"follow_up")[..] == "K7QM2XRP","fields")
+	secs := json::member(d,r,"sections"); one := core::kids(d,secs); two := d.nodes[one].next; check(core::gs(d,one,"id")[..] == "device" && core::gs(d,two,"id")[..] == "log:connection" && core::gs(d,two,"body")[..] == "a\nb\0\x07" && d.nodes[two].next < 0,"sections")
+	long := report::Meta{version:str("1"),install:str("play"),title:str(" ",fill(300,'t')[..]),text:fill(9000,'x')}; none report::Section[>..] ~= []; js := report::payload(long,none[..]); d2 json::Doc ~= json::Doc{}; r2, e2 := json::parse(js[..],d2); check(core::gs(d2,r2,"title").len == 120 && core::gs(d2,r2,"text").len == 8000,"limits")
+	check(report::cut("🐛🐛🐛",5)[..] == "🐛🐛","whole letters")
+	old := log("old",3000); f := report::fit(m,[sec("log:calls","Calls",copy(old)),sec("device","Device",fill(250000,'d'))][..]); check(f[0].body.len <= report::BODY && ends_with(old[..],f[0].body[..]) && starts_with(f[0].body[..],"old line") && f[1].body.len == report::BODY,"long parts")
+	big report::Section[>..] ~= []; big.push(sec("device","Device",fill(150000,'d'))); big.push(sec("settings","Settings",fill(150000,'s')))
+	for i 7: name := str("a",i); big.push(sec(str("log:",name)[..],"Log",log(name[..],1900)))
+	big.push(sec("system","System log",log("sys",1900))); full := report::payload(m,big[..]); g := report::fit(m,big[..]); check(full.len <= report::LIMIT && full.len > report::LIMIT-20000 && g[0].body.len == 150000 && g[1].body.len == 150000,"logs shrink first")
+	for i g.len: if report::is_log(g[i].id[..]) { check(ends_with(big[i].body[..],g[i].body[..]),"newest lines stay") }
+	wide report::Section[>..] ~= []
+	for i 7:
+		body byte[>..] ~= []
+		for j 100000: body.append("é")
+		wide.push(sec(str("s",i)[..],"S",body))
+	h := report::payload(m,wide[..]); d3 json::Doc ~= json::Doc{}; r3, e3 := json::parse(h[..],d3); check(h.len <= report::LIMIT && r3 >= 0,"no logs left to trim")
+	check(report::drop_oldest("a\nb\nc\nd",3)[..] == "c\nd" && report::drop_oldest("a\nb\nc",1)[..] == "b\nc" && report::drop_oldest("abc",1).len == 0,"whole lines")
+	t := report::text(m,[sec("device","Device",str("Maker: X")),sec("account","Account",str("Server: s"),false)][..]); check(starts_with(t[..],"Calls drop after 30 seconds\nHaven 9.0.7 (90007) · Android · direct\nAdds details to report K7QM-2XRP") && find(t[..],"===== Device =====\nMaker: X") > 0 && find(t[..],"Account") < 0,"preview")
+	check(report::installed("com.android.vending")[..] == "play" && report::installed("org.fdroid.fdroid")[..] == "direct" && report::installed("")[..] == "direct","installer")
+	v := report::mask("GET https://chat.example.org:3000/api/health as bob, bobcat and bob@x stay; CHAT.EXAMPLE.ORG too",[str("https://chat.example.org:3000"),str("chat.example.org"),str("ab")][..],"bob"); check(v[..] == "GET [server]/api/health as [user], bobcat and [user]@x stay; [server] too","mask")
+	check(report::mask("ab ok",[str("ab")][..],"ab")[..] == "ab ok","short names stay"); w := report::mask("Haven 9.0.9, Device ok, Dev up, api.dev fine",[str("Haven"),str("dev")][..],""); check(w[..] == "Haven 9.0.9, Device ok, [server] up, api.[server] fine","words only")
+	check(report::valid_id("K7QM2XRP") && !report::valid_id("K7QM2XRU") && !report::valid_id("k7qm2xrp"),"ids"); check(report::clean("ok\xffé")[..] == "ok?é","broken letters")
+	report::SERVERS.push(str("chat.example.org")); report::USER = str("bob"); report::gather("Maker: X","Haven","Theme","Server: chat.example.org\nUsername: bob","at chat.example.org token=abc"); last_sec := report::SECS.len-1
+	check(report::SECS[last_sec].body[..] == "Server: [server]\nUsername: [user]" && report::SECS[last_sec-1].body[..] == "at [server] token=[redacted]","hidden until chosen"); report::flip(last_sec,true); check(find(report::SECS[last_sec].body[..],"bob") > 0 && find(report::SECS[last_sec-1].body[..],"chat.example") > 0,"shown when chosen")
+	report::edit(0,"Maker: Y"); report::flip(last_sec,false); check(report::SECS[0].body[..] == "Maker: Y" && report::SECS[0].edited,"edit stays"); report::reset(0); check(report::SECS[0].body[..] == "Maker: X","reset")
+	home := "/tmp/hvn-home/tt"; p := str(home,"/reports.json"); if file_exists(p[..]) { delete_file(p[..]) }
+	report::begin(home,"android"); report::SECRET = copy(secret); report::NAMED = str("T"); report::finish(report::POST,"",201,"{\"id\":\"K7QM2XRP\"}"); check(report::LIST.len == 1 && report::DONE[..] == "K7QM2XRP","sent"); report::finish(report::LOOK,"K7QM2XRP",200,"{\"state\":\"needs-logs\",\"note\":\"hi\",\"updated\":5}")
+	report::begin(home,"android"); check(report::LIST.len == 1 && report::LIST[0].secret.len == 64 && report::LIST[0].state[..] == "needs-logs" && report::LIST[0].note[..] == "hi","list kept"); report::finish(report::LOOK,"K7QM2XRP",500,""); check(report::LIST[0].stale && report::LIST[0].state[..] == "needs-logs","unknown status")
+	report::finish(report::LOOK,"K7QM2XRP",404,""); check(report::LIST[0].state[..] == "gone" && !report::LIST[0].stale,"gone"); report::finish(report::POST,"",429,"{}"); check(report::FAIL.len > 0,"refused"); report::finish(report::DROP,"K7QM2XRP",204,""); check(report::LIST.len == 0,"deleted")
+	print(if FAILED == 0 { "report ok" } else { "report failed" })
+	FAILED

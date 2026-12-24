@@ -1,0 +1,32 @@
+use mob_check
+use os
+use net.tcp
+FAILED ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAILED += 1; print("FAIL ",name)
+says(f probe::Found&, n probe::Facts&, cell int, st int, part const byte[:], name const byte[:]):
+	got, v := probe::judge(f,n,cell,"https://haven.test")
+	check(got == st && find(v[..],part) >= 0,name)
+trial(local bool, ok bool, tcp bool, plain bool = false) probe::Try: probe::Try{ip:str("9.9.9.9"),local:local,ok:ok,tcp:tcp,plain:plain}
+walk(url const byte[:], asks bool):
+	probe::begin(url,asks); probe::known("net=Wi-Fi\nvalidated=true\nv4=true\npdns=off\ndns=192.168.1.1\n"); end := clock()+45.0
+	while probe::busy() && probe::PHASE != probe::PROMPT && clock() < end: probe::pump(); sleep_ms(20)
+main() int:
+	for pair [["0.0.0.0","1"],["127.0.0.1","1"],["10.1.2.3","1"],["172.20.0.1","1"],["172.40.0.1","0"],["192.168.0.9","1"],["8.8.8.8","0"],["fe80::1","1"],["2606:4700::1111","0"],["fd00::1","1"]]: check(probe::bogon(pair[0]) == (pair[1] == "1"),pair[0])
+	for ip ["::1","2606:4700:4700::1111","fe80::1:0:0:1","1.2.3.4","2001:db8::"]:
+		a := net::tcp_resolve(ip,443); check(a.len > 0 && probe::ip_text(a[0][..])[..] == ip,ip)
+	check(probe::literal("1.2.3.4") && probe::literal("::1") && !probe::literal("a.1") && !probe::literal(""),"addresses")
+	check(probe::answered("HTTP/1.1 302 Found\r\nServer: x\r\nLocation: http://block/\r\n\r\n")[..] == "HTTP/1.1 302 Found · Location: http://block/ · Server: x" && probe::answered("\x15\x03\x01").len == 0 && probe::answered("hey\x01you")[..] == "\"heyyou\"","plain answers")
+	n ~= probe::facts("net=Wi-Fi\nvpn=false\nvalidated=true\ncaptive=false\nv4=true\nv6=false\ndns=1.1.1.1\npdns=automatic\n"); check(n.live && n.kind[..] == "Wi-Fi" && n.v4 && !n.cell && n.secure[..] == "automatic","facts")
+	f ~= probe::Found{host:str("haven.test"),port:443,sys:1,doh:1}; f.good = true; says(f,n,-1,probe::OK,"reachable from this network","reachable"); f.good = false
+	f.tries = [trial(true,false,false)]; says(f,n,-1,probe::FAIL,"Can't reach haven.test on port 443","down"); says(f,n,1,probe::FAIL,"This network blocks connections","blocked"); says(f,n,1,probe::FAIL,"problem is this Wi-Fi network","mobile works")
+	f.tries = [trial(true,false,true,true)]; says(f,n,-1,probe::FAIL,"Something on this network answered","filter"); says(f,n,0,probe::FAIL,"isn't speaking HTTPS on port 443","server at fault"); says(f,n,0,probe::FAIL,"turn Wi-Fi back on","reminder")
+	f.tries = [trial(true,false,true),trial(false,true,true)]; says(f,n,-1,probe::FAIL,"to the wrong place","wrong place"); f.tries = [trial(true,true,true)]; says(f,n,-1,probe::WARN,"didn't answer at https://haven.test/api/health","misconfigured")
+	f.tries[0].ok = false; f.tries[0].untrusted = true; says(f,n,-1,probe::WARN,"isn't trusted by this device","untrusted"); f.tries[0].changed = true; says(f,n,-1,probe::FAIL,"certificate changed","changed")
+	none ~= probe::Found{host:str("haven.test"),port:443,doh:1}; says(none,n,-1,probe::FAIL,"but public DNS can","local lookup"); none.doh = 0; says(none,n,-1,probe::FAIL,"doesn't exist in DNS","typo"); n.vpn = true; says(none,n,-1,probe::FAIL,"A VPN is on","vpn"); n.captive = true; says(none,n,-1,probe::WARN,"sign in first","captive"); n.captive = false; n.proxy = str("p:8080"); says(none,n,-1,probe::FAIL,"(p:8080)","proxy"); off ~= probe::facts("net=none\n"); says(none,off,-1,probe::FAIL,"You're offline","offline")
+	walk("http://127.0.0.1:3988/",true); check(probe::MARK == probe::OK && probe::ROWS[4].st == probe::OK && probe::ROWS[2].st == probe::INFO && probe::ROWS[5].st == probe::INFO,"real server"); print(probe::report("now","")[..])
+	walk("http://127.0.0.1:3987",true); check(probe::PHASE == probe::PROMPT && !probe::again("net=Wi-Fi\n"),"asks for mobile data"); probe::skip(); check(probe::PHASE == probe::DONE && probe::MARK == probe::FAIL,"skipped")
+	walk("https://127.0.0.1:3988",false); check(probe::PHASE == probe::DONE && find(probe::ROWS[3].text[..],"NOT a secure server") >= 0 && find(probe::VERDICT[..],"Something on this network") >= 0,"plain answer on a secure address"); print(probe::ROWS[3].text[..])
+	walk("nope",false); check(probe::MARK == probe::FAIL && find(probe::VERDICT[..],"No valid server") >= 0,"bad address"); probe::stop()
+	print(if FAILED == 0 { "check ok" } else { "check failed" })
+	FAILED
