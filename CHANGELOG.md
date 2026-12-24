@@ -24,6 +24,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Log Out signs out of every server and keeps themes and settings.
 - Report a Bug, Debug recording and Connection check pages. Reports and checks include the real network, installer and power settings of the phone.
 - A certificate the phone cannot verify opens a prompt with its details. A server renewing its certificate keeps working.
+- Notifications name their type: mention, reply, thread, direct message, channel or call. Each type has its own switch, a banner inside the app and a link to the exact message.
+- Mute for a set time, update reminders and custom activity apps.
 - Code in messages uses a monospace font.
 - 112 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.

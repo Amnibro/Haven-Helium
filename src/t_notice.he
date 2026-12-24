@@ -1,0 +1,35 @@
+use lang
+use mob_notice
+use mob_activity
+use os
+FAILS ~= 0
+check(ok bool, name const byte[:]): if !ok { FAILS += 1; print(str("FAIL ",name)) }
+main() int:
+	notice::load("/nowhere/at/all"); now := 1000000000000
+	check(!notice::muted(now) && notice::mute_label(now)[..] == "Off","starts unmuted")
+	notice::mute(8,now); check(notice::muted(now) && notice::mute_label(now)[..] == "8h left" && !notice::muted(now+8*notice::HOUR),"timed mute ends")
+	check(notice::mute_label(now+7*notice::HOUR+60000)[..] == "59m left","minutes left")
+	notice::mute(0,now); check(!notice::muted(now),"unmute")
+	check(notice::due(90501,false,now),"first ask"); notice::answered(90501,now)
+	check(!notice::due(90501,false,now+notice::HOUR*200),"asked version stays quiet")
+	check(!notice::due(90502,false,now+notice::HOUR*167) && notice::due(90502,false,now+notice::HOUR*168),"weekly gap")
+	check(notice::due(90502,true,now) && !notice::due(90501,true,now+1000) && notice::due(90501,true,now+notice::HOUR),"critical gap")
+	notice::DAILY = true; check(notice::due(90502,false,now+1) && !notice::due(0,true,now),"daily and nothing available")
+	n ~= notice::Note{kind:activity::MENTION,code:str("ae7a47f7"),place:str("general"),sender:str("Milo"),text:str("hi\nthere"),msg:9}
+	check(notice::title(n)[..] == "@ you in #general" && notice::body(n)[..] == "Milo: hi there","mention words")
+	n.target = str("everyone"); check(notice::title(n)[..] == "@everyone in #general","everyone words")
+	n.kind = activity::THREAD; n.root = 7; n.lead = str("A very long first message for a thread"); check(notice::title(n)[..] == "Thread · #general › \"A very long first message fo…\"","thread words")
+	n.kind = activity::DM; n.sealed = true; check(notice::title(n)[..] == "Milo" && notice::body(n)[..] == "🔒 Encrypted message","sealed direct message")
+	link := notice::address("https://a.b:3000",n)
+	check(notice::room(link[..])[..] == "ae7a47f7" && notice::part(link[..],"server")[..] == "https://a.b:3000" && notice::number(link[..],"thread") == 7 && notice::number(link[..],"message") == 9,"address round trip")
+	check(notice::room("ae7a47f7")[..] == "ae7a47f7" && notice::number("ae7a47f7","thread") == 0,"plain address")
+	check(!notice::repeated("a",n,now) && notice::repeated("a",n,now+44000) && !notice::repeated("b",n,now) && !notice::repeated("a",n,now+46000),"same message once")
+	n.kind = activity::GROUP; notice::flip(activity::DM); check(!notice::shown(n.kind) && notice::shown(activity::MENTION),"group follows direct messages"); notice::flip(activity::DM)
+	notice::play("  VS Code "); notice::play("Blender"); notice::play("VS Code")
+	check(notice::APPS.len == 2 && notice::APPS[0][..] == "Blender" && notice::ACTIVE[..] == "VS Code","newest first without repeats")
+	notice::stop(); check(notice::ACTIVE.len == 0 && notice::APPS.len == 2,"clear keeps the list")
+	notice::MUTED[activity::REPLY] = true; notice::VIA = 1; notice::CHOSEN = true; notice::HOME = str("notice.txt"); check(notice::save(),"saved")
+	notice::load("."); check(notice::MUTED[activity::REPLY] && !notice::MUTED[activity::DM] && notice::VIA == 1 && notice::CHOSEN && notice::DAILY && notice::APPS.len == 2 && notice::APPS[1][..] == "VS Code" && notice::ASKED == 90501,"kept across starts")
+	delete_file("notice.txt")
+	print(if FAILS == 0 { "PASS notification words, timed mute, reminders and activity list" } else { "FAILED" })
+	if FAILS == 0 { 0 } else { 1 }

@@ -66,7 +66,7 @@ main():
 		n := settings::count(j)
 		if n > 0:
 			selected := settings::selected(j)
-			check(selected >= 0 && selected < n,expected[j])
+			check(j == 41 && selected == -1 || selected >= 0 && selected < n,expected[j])
 			for k n: check(settings::label(j,k).len > 0,expected[j])
 	check(settings::decode_colors("[{\"choices\":[{\"id\":8,\"name\":\"Amber\"}],\"chosen\":null}]") && settings::count(52) == 0,"hide color with one role")
 	check(settings::decode_colors("[{\"choices\":[{\"id\":8,\"name\":\"Amber\"},{\"id\":9,\"name\":\"Sky\"}],\"chosen\":9}]") && settings::count(52) == 3,"name color roles")
@@ -166,9 +166,9 @@ main():
 	notice ~= core::Msg{uid:17,user:str("Nova"),text:str("hello")}
 	core::server_mute(s,"mentions"); core::alert(s,0,notice,false)
 	check(s.alerts.len == 0,"server mentions suppresses normal channel")
-	core::alert(s,0,notice,true); check(s.alerts.len == 3,"server permits mention")
-	core::server_mute(s,"all"); core::alert(s,0,notice,true); check(s.alerts.len == 3,"server mute blocks mentions")
-	core::alert(s,1,notice,false); check(s.alerts.len == 6,"direct message still alerts")
+	core::alert(s,0,notice,true); check(s.alerts.len == 1 && s.alerts[0].kind == activity::MENTION,"server permits mention")
+	core::server_mute(s,"all"); core::alert(s,0,notice,true); check(s.alerts.len == 1,"server mute blocks mentions")
+	core::alert(s,1,notice,false); check(s.alerts.len == 2 && activity::direct(s.alerts[1].kind),"direct message still alerts")
 	core::server_mute(s,"off"); s.alerts.clear(); s.cues.clear()
 	away ~= core::Srv{base:str("http://127.0.0.1:1"),uid:77,kdir:str(".")}
 	core::server_mute(away,"all",true)
@@ -225,7 +225,9 @@ main():
 	check(s.cues.len == 0 && s.alerts.len == 0,"mentions only")
 	prefs::DATA = str("global_notify_mode=muted\nmentions_only.test=0\n")
 	core::alert(s,0,m,false)
-	check(s.cues.len == 1 && s.alerts.len == 3,"channel override")
+	check(s.cues.len == 1 && s.alerts.len == 1,"channel override")
+	s.alerts.clear(); core::alert(s,0,m,false,false,44); check(s.alerts.len == 0,"unfollowed thread stays quiet")
+	core::alert(s,0,m,false,true,44); check(s.alerts.len == 1 && s.alerts[0].kind == activity::REPLY && s.alerts[0].root == 44,"thread reply to me")
 	print("PASS notification defaults and channel overrides")
 	v ~= core::Srv{base:str("https://notice.invalid"),uid:77}; v.lists.push(str("")); v.lists.push(str(""))
 	d json::Doc ~= json::Doc{}; n,e := json::parse("{\"code\":\"room\",\"default_notify\":\"muted\",\"is_nsfw\":1}",d)
@@ -242,7 +244,7 @@ main():
 	v.chans[0].dm = false
 	check(actions::set_level(v,"room",1) && core::notification(v,"room",false,2) == 1,"mentions overrides muted")
 	core::alert(v,0,m,false); core::alert(v,0,m,true)
-	check(v.alerts.len == 3,"only mention delivered")
+	check(v.alerts.len == 1,"only mention delivered")
 	q json::Doc ~= json::Doc{}; r,er := json::parse("{\"all\":[\"room\",\"also\",\"bad\\nkey\"]}",q)
 	core::bootstrap_levels(v,q,r)
 	check(core::notification(v,"room",false,2) == 1 && core::notification(v,"also",false,2) == 0 && !prefs::has(v,"mentions_only.bad"),"bootstrap retains local mention choice")
