@@ -31,7 +31,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Reply to a message, mark it read or silence its channel from the Android notification.
 - Share text, photos, videos and files from other apps into any channel or direct message, up to 10 at a time.
 - The Android app icon follows the theme, with all 51 icons.
-- Code in messages uses a monospace font.
+- Message text: headings, nested lists, quotes, highlights, colors, math, spoilers, code with a Copy button and tables that slide sideways. Mentions open the member card. Channel names and links to a saved server open in the app.
 - 112 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.
 

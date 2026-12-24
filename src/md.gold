@@ -1,12 +1,12 @@
 into md.he
 lang he
 namespace md
-use std, ui, text.utf
-
+use std, ui, text.utf, text.case
 ```he
 use core
 use mob_flow
 use mob_links
+use tstamp
 B := 1
 I := 2
 C := 4
@@ -19,17 +19,40 @@ K := 256
 P := 512
 E := 1024
 U := 2048
-SHORT := 4096
-MASK := 8192
+MARK := 4096
+SUB := 8192
 F := 16384
+LINE := 32768
+X := 65536
+T := 131072
+R := 262144
+CHIP := 524288
+H1 := 1048576
+H2 := 2097152
+H3 := 4194304
+CAP := 8388608
+CELL := 33554432
+HEAD := 67108864
+NL := 134217728
+LINK := 1
+WHO := 2
+ROOM := 3
+COPY := 4
 names byte[>..] ~= []
 LH := 21.0
-PH := 228.0
-FH := 43.0
-EW := 23.0
-struct Fonts { r ui::Font = ui::Font{0}, b ui::Font = ui::Font{0}, i ui::Font = ui::Font{0}, m ui::Font = ui::Font{0} }
-struct Lay { x f32 = 0.0, y f32 = 0.0, w f32 = 0.0 }
-pick(f Fonts&, st int) ui::Font: if (st & (C | K)) != 0 { f.m } else if (st & B) != 0 { f.b } else if (st & I) != 0 { f.i } else { f.r }
+struct Fonts { r ui::Font = ui::Font{0}, b ui::Font = ui::Font{0}, i ui::Font = ui::Font{0}, m ui::Font = ui::Font{0}, x ui::Font = ui::Font{0}, h1 ui::Font = ui::Font{0}, h2 ui::Font = ui::Font{0}, h3 ui::Font = ui::Font{0}, sub ui::Font = ui::Font{0}, cap ui::Font = ui::Font{0}, cr ui::Font = ui::Font{0}, cb ui::Font = ui::Font{0}, px f32 = 14.0 }
+struct Tag { kind byte = 0, key byte[>..] = [], shown byte[>..] = [], val byte[>..] = [], id int = 0, h f32 = 0.0 }
+struct Act { kind int = 0, val byte[>..] = [], label byte[>..] = [], id int = 0 }
+struct Frag { x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, a int = 0, b int = 0, st int = 0, act int = -1, ink u32 = 0 }
+struct Band { y f32 = 0.0, h f32 = 0.0, w f32 = 0.0 }
+struct Grid { y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, seen f32 = 0.0, sc int = 0, from int = 0, to int = 0, cols f32[>..] = [], tops f32[>..] = [] }
+struct Page { live bool = false, fr Frag[>..] = [], text byte[>..] = [], acts Act[>..] = [], bands Band[>..] = [], grids Grid[>..] = [], h f32 = 0.0, wide f32 = 0.0, mul f32 = 0.0 }
+struct Run { a int = 0, b int = 0, st int = 0, act int = -1, ink u32 = 0 }
+struct Bits { work byte[>..] = [], lang byte[>..][>..] = [], code byte[>..][>..] = [], veil byte[>..][>..] = [], sums byte[>..][>..] = [], terms byte[>..][>..] = [] }
+struct Pen { f Fonts = Fonts{}, w f32 = 0.0, cap f32 = 0.0, lh f32 = 0.0, y f32 = 0.0, from int = 0, ink u32 = 0, brk bool = false, copy byte[>..] = [], runs Run[>..] = [] }
+struct Table { n int = 0, next int = 0, al int[>..] = [], cells byte[>..][>..] = [] }
+scale(st int) f32: if st & H1 != 0 { 1.5 } else if st & H2 != 0 { 1.25 } else if st & H3 != 0 { 1.1 } else if st & SUB != 0 { 0.75 } else if st & CAP != 0 { 0.85 } else if st & CELL != 0 { 0.93 } else { 1.0 }
+pick(f Fonts&, st int) ui::Font: if st & CAP != 0 { f.cap } else if st & X != 0 { f.x } else if st & (C | K) != 0 { f.m } else if st & H1 != 0 { f.h1 } else if st & H2 != 0 { f.h2 } else if st & H3 != 0 { f.h3 } else if st & SUB != 0 { f.sub } else if st & CELL != 0 { if st & (HEAD | B | M | R | CHIP) != 0 { f.cb } else { f.cr } } else if st & (B | M | R | CHIP) != 0 { f.b } else if st & (I | Q) != 0 { f.i } else { f.r }
 starts(s const byte[:], p const byte[:]) bool: s.len >= p.len && s[0..p.len] == p
 pline(s const byte[:]) bool: o := if starts(s, "spoiler-img:") { 12 } else { 0 }; r := s[o..s.len]; find(r, " ") < 0 && ((starts(r, "/uploads/") && core::media_kind(r) == 1) || (starts(r, "e2e-img:image/") && find(r, ":/uploads/") > 0))
 word(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
@@ -50,80 +73,6 @@ is_emoji(v int) bool:
 emoji(t const byte[:], i int, b int) int:
 	if (t[i] as int) < 226 || !is_emoji(cpat(t, i, b)): return 0
 	text::grapheme_end(t[..b],i) - i
-frag(out int[>..]&, l Lay&, a int, b int, st int, la int, lb int): out.push(l.x as int); out.push(l.y as int); out.push(a); out.push(b); out.push(st); out.push(la); out.push(lb)
-put(f Fonts&, t const byte[:], a int, b int, st int, la int, lb int, l Lay&, out int[>..]&):
-	ft := pick(f, st); i ~= a
-	while i < b:
-		s0 := i; e ~= i
-		while i < b:
-			j ~= i
-			while j < b && t[j] == ' ': j += 1
-			k ~= j
-			while k < b && t[k] != ' ':
-				k += 1
-				if k-j >= 37 && (k-j)%37 == 0 && k < b && t[k] & 192 != 128 && ui::text_width(ft,t[s0..k]) > l.w: break
-			ww := ui::text_width(ft, t[s0..k])
-			if ww > l.w && l.x == 0.0 && e == s0:
-				last ~= s0; u ~= s0
-				while u < k:
-					v := text::grapheme_end(t[..b],u)
-					if v <= u || u > s0 && ui::text_width(ft,t[s0..v]) > l.w: break
-					last = v; u = v
-				k = max(s0+1,last)
-				e = k; i = k; break
-			if l.x + ww > l.w: break
-			e = k; i = k
-		if e > s0: frag(out, l, s0, e, st, la, lb); l.x += ui::text_width(ft, t[s0..e])
-		if i < b: l.x = 0.0; l.y += LH
-		while i < b && l.x == 0.0 && t[i] == ' ': i += 1
-mark(t const byte[:], i int, b int) int:
-	c := t[i]; d := if i + 1 < b { t[i + 1] } else { ' ' }
-	if c == '*' && d == '*': return 20000 + B
-	if c == '~' && d == '~': return 20000 + S
-	if c == '|' && d == '|': return 20000 + H
-	if c == '_' && (d == '_' || d == ' '): return 0
-	if c == '*' || c == '_': return 10000 + I
-	if c == '`': return 10000 + C
-	0
-line(f Fonts&, t const byte[:], a int, b int, base int, l Lay&, out int[>..]&, labels byte[>..]&):
-	i ~= a; s0 ~= a; st ~= base
-	while i < b:
-		c := t[i]; m := if (st & C) != 0 && c != '`' { 0 } else { mark(t, i, b) }; n := m / 10000; bit := m % 10000; edge := i == a || !word(t[i - 1]); plain := (st & C) == 0
-		if n > 0 && c == '_' && (st & I) == 0 && !edge: i += 1; continue
-		if n > 0 && ((st & bit) != 0 || find(t[i + n..b], t[i..i + n]) >= 0): put(f, t, s0, i, st, 0, 0, l, out); st = st ^ bit; i += n; s0 = i; continue
-		if n > 0: i += n; continue
-		if plain && (starts(t[i..b], "http://") || starts(t[i..b], "https://")):
-			j ~= i
-			while j < b && t[j] > 32 && t[j] != '<' && t[j] != '>' && t[j] != '(' && t[j] != ')' && t[j] != '[' && t[j] != ']': j += 1
-			put(f,t,s0,i,st,0,0,l,out)
-			name := links::short_label(t[i..j]); start := labels.len; labels.append(name[..])
-			put(f,labels[..],start,labels.len,st | L | SHORT,i,j,l,out); i = j; s0 = i; continue
-		if plain && c == '[':
-			p ~= i+1
-			while p < b && t[p] != ']' && t[p] != '[': p += 1
-			if p > i+1 && p+2 < b && t[p] == ']' && t[p+1] == '(':
-				u := p+2; off := find(t[u..b],")")
-				if off > 0:
-					file := starts(t[i..p],"[file:"); bar := if file { find(t[u..u+off],"|") } else { -1 }
-					put(f,t,s0,i,st,0,0,l,out)
-					put(f,t,i+(if bar < 0 { 1 } else { 6 }),p,st | L | (if file { 0 } else { MASK }),u,u+(if bar < 0 { off } else { bar }),l,out)
-					i = u+off+1; s0 = i; continue
-		if plain && c == '@' && edge && i + 1 < b && word(t[i + 1]):
-			j ~= i + 1
-			while j < b && word(t[j]): j += 1
-			put(f, t, s0, i, st, 0, 0, l, out); put(f, t, i, j, st | M, 0, 0, l, out); i = j; s0 = i; continue
-		cj := if plain && c == ':' && names.len > 0 && i + 2 < b { find(t[i + 1..b], ":") } else { -1 }
-		if cj > 0 && cj < 40 && find(names[..], t[i..i + cj + 2]) >= 0:
-			put(f, t, s0, i, st, 0, 0, l, out)
-			if l.x + EW > l.w && l.x > 0.0: l.x = 0.0; l.y += LH
-			frag(out, l, i + 1, i + 1 + cj, st | E | U, 0, 0); l.x += EW; i += cj + 2; s0 = i; continue
-		g := if plain { emoji(t, i, b) } else { 0 }
-		if g > 0:
-			put(f, t, s0, i, st, 0, 0, l, out)
-			if l.x + EW > l.w && l.x > 0.0: l.x = 0.0; l.y += LH
-			frag(out, l, i, i + g, st | E, 0, 0); l.x += EW; i += g; s0 = i; continue
-		i += 1
-	put(f, t, s0, b, st, 0, 0, l, out)
 rtl(t const byte[:]) bool:
 	i ~= 0
 	while i < t.len:
@@ -132,27 +81,440 @@ rtl(t const byte[:]) bool:
 		if v >= 'a' as int && v <= 'z' as int || v >= 'A' as int && v <= 'Z' as int || v >= 0xC0 && !is_emoji(v) && v != 0x200D && v != 0xFE0F: return false
 		i += clen(t[i])
 	flow::FLIP > 0.0
-turn(f Fonts&, t const byte[:], w f32, from int, out int[>..]&, labels byte[>..]&):
-	k ~= from
-	while k + 6 < out.len:
-		st := out[k + 4]; ft := pick(f, st)
-		if st & (P | F) == 0: out[k] = max(0, (w - out[k] as f32 - (if st & E != 0 { EW } else { ui::text_width(ft, if st & SHORT != 0 { labels[out[k + 2]..out[k + 3]] } else { t[out[k + 2]..out[k + 3]] }) })) as int)
-		k += 7
-layout(f Fonts&, t const byte[:], w f32, out int[>..]&, labels byte[>..]&) f32:
-	labels.clear(); out.clear(); l ~= Lay{w: w}; i ~= 0; code ~= false; from ~= 0
+media(t const byte[:], s const byte[:]) int: if pline(s) { P } else if s.len > 10 && (core::card_line(s) || s.len == t.len && starts(s,"http") && find(s," ") < 0 && core::media_kind(s) == 2) { F } else { 0 }
+named(c byte) bool: word(c) || c == '-'
+token(s const byte[:], i int) int:
+	j ~= i+1
+	while j < s.len && named(s[j]) && j-i <= 99: j += 1
+	if j > i+1 && j < s.len && s[j] == ':' { j+1 } else { -1 }
+emote(s const byte[:], i int) int:
+	j ~= if starts(s[i..],"<a:") { i+3 } else if starts(s[i..],"<:") { i+2 } else { return -1 }; a := j
+	while j < s.len && (isalnum(s[j]) || s[j] == '_'): j += 1
+	if j-a < 2 || j-a > 32 || j >= s.len || s[j] != ':': return -1
+	k ~= j+1
+	while k < s.len && isdigit(s[k]): k += 1
+	if k-j-1 >= 15 && k-j-1 <= 25 && k < s.len && s[k] == '>' { k+1 } else { -1 }
+handle(s const byte[:], i int) int:
+	if i > 0 && word(s[i-1]): return -1
+	j ~= i+1
+	while j < s.len && j-i <= 30 && (isalnum(s[j]) || s[j] == '_' || j > i+1 && (s[j] == '.' || s[j] == '-')): j += 1
+	while j > i+1 && (s[j-1] == '.' || s[j-1] == '-'): j -= 1
+	if j > i+1 { j } else { -1 }
+room(s const byte[:], i int) int:
+	if i > 0 && (word(s[i-1]) || s[i-1] == '#' || s[i-1] == '&'): return -1
+	j ~= i+1
+	while j < s.len && named(s[j]) && j-i <= 128: j += 1
+	if j > i+1 { j } else { -1 }
+address(s const byte[:], i int) int:
+	if !starts(s[i..],"http://") && !starts(s[i..],"https://"): return -1
+	j ~= i
+	while j < s.len && s[j] > 32 && find("<>()[]",s[j..j+1]) < 0 && !(j+1 < s.len && s[j] == s[j+1] && find("*|~",s[j..j+1]) >= 0): j += 1
+	while j > i && find(".,!?;:'\"",s[j-1..j]) >= 0: j -= 1
+	if j > i+(if s[i+4] == 's' { 8 } else { 7 }) { j } else { -1 }
+known(tags const Tag[:], kind byte, key const byte[:]) int:
+	for i tags.len: if tags[i].kind == kind && tags[i].key[..] == key: return i
+	-1
+scan(t const byte[:]) Tag[>..]:
+	o Tag[>..] ~= []; i ~= 0
 	while i < t.len:
-		e ~= i
-		while e < t.len && t[e] != '\n': e += 1
-		s := t[i..e]; fence := starts(s, "```"); one := fence && !code && s.len > 6 && s[s.len - 3..s.len] == "```"; h := if starts(s, "### ") { 4 } else if starts(s, "## ") { 3 } else if starts(s, "# ") { 2 } else { 0 }
-		if fence && !one: code = !code; i = e + 1; continue
-		kind := if one { 1 } else if code { 2 } else if pline(s) { 3 } else if s.len > 10 && (core::card_line(s) || s.len == t.len && starts(s,"http") && find(s," ") < 0 && core::media_kind(s) == 2) { 5 } else if starts(s, "> ") { 4 } else { 0 }
-		if kind == 1: put(f, t, i + 3, e - 3, K, 0, 0, l, out)
-		if kind == 2: put(f, t, i, e, K, 0, 0, l, out)
-		if kind == 3: frag(out, l, i, e, P, i, e); l.y += PH - LH
-		if kind == 4: line(f, t, i + 2, e, Q, l, out, labels)
-		if kind == 5: frag(out, l, i, e, F, i, e); l.y += FH - LH
-		if kind == 0: line(f, t, i + h, e, if h > 0 { B } else { 0 }, l, out, labels)
-		if rtl(s) != (flow::FLIP > 0.0): turn(f, t, w, from, out, labels)
-		l.x = 0.0; l.y += LH; i = e + 1; from = out.len
-	max(l.y, LH)
+		if i == 0 || t[i-1] == '\n':
+			n := find(t[i..],"\n"); line := t[i..if n < 0 { t.len } else { i+n }]; k := media(t,line)
+			if k != 0:
+				o.push(Tag{kind:if k == P { 'P' as byte } else { 'F' as byte },key:str(line)}); i += line.len+1; continue
+		c := t[i]
+		if c == '@' || c == '#' || c == ':' || c == '<' || c == 'h':
+			j := if c == '@' { handle(t,i) } else if c == '#' { room(t,i) } else if c == ':' { token(t,i) } else if c == '<' { emote(t,i) } else { address(t,i) }
+			if j > 0:
+				kind byte := if c == '<' { ':' as byte } else { c }; key := if c == '@' || c == '#' { t[i+1..j] } else { t[i..j] }
+				if known(o[..],kind,key) < 0: o.push(Tag{kind:kind,key:str(key)})
+				i = if c == ':' { j-1 } else { j }; continue
+		i += 1
+	o
+hold(out byte[>..]&, list byte[>..][>..]&, kind byte, v const byte[:]):
+	n := str(1000+list.len); list.push(str(v)); out.push(1); out.push(kind); out.append(n[n.len-3..])
+hexed(s const byte[:]) bool:
+	for c s: if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'): return false
+	true
+rgb(s const byte[:]) int, int:
+	e := find(s,")")
+	if s.len == 0 || s[0] != '(' || e < 0: return 0, 0
+	v ~= 0; n ~= 0
+	for q split(s[1..e],','):
+		z := trim(q); k,ok := parse_int(z)
+		if !ok || z.len > 3 || k < 0: return 0, 0
+		v = v*256+min(k,255); n += 1
+	if n == 3 { return e+1, v } else { return 0, 0 }
+gap(s const byte[:], tail bool) bool:
+	r ~= s
+	while r.len > 0 && find("|*_~=",if tail { r[r.len-1..] } else { r[..1] }) >= 0: r = if tail { r[..r.len-1] } else { r[1..] }
+	r.len == 0 || (if tail { r[r.len-1] } else { r[0] }) <= 32
+tint(s const byte[:], plain bool = false) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	if find(s,"c#") < 0: return str(s)
+	while i < s.len:
+		if !starts(s[i..],"c#"): o.push(s[i]); i += 1; continue
+		six := i+8 <= s.len && hexed(s[i+2..i+8]); n,v := rgb(s[min(i+2,s.len)..]); a := if six { i+8 } else { i+2+n }
+		e := if (six || n > 0) && a < s.len { find(s[a+1..],"#c") } else { -1 }
+		if e < 0: o.push(s[i]); i += 1; continue
+		z ~= s[a..a+1+e]; after := s[a+3+e..]
+		while gap(s[..i],true) && z.len > 0 && z[0] == ' ': z = z[1..]
+		while gap(after,false) && z.len > 0 && z[z.len-1] == ' ': z = z[..z.len-1]
+		if !plain:
+			o.push(2)
+			if six: o.append(s[i+2..i+8])
+			else: for q 6: o.push("0123456789abcdef"[(v >> ((5-q)*4)) & 15])
+		o.append(z)
+		if !plain: o.push(3)
+		i = a+3+e
+	o
+prep(t const byte[:]) Bits:
+	b ~= Bits{}; o byte[>..] ~= []; i ~= 0
+	while i < t.len:
+		c := t[i]
+		if starts(t[i..],"```"):
+			e := find(t[i+3..],"```")
+			if e >= 0:
+				body ~= t[i+3..i+3+e]; k ~= 0
+				while k < body.len && word(body[k]) && body[k] < 128: k += 1
+				cut := if k < body.len && body[k] == '\r' { k+1 } else { k }; tongue := cut < body.len && body[cut] == '\n'
+				b.lang.push(str(if tongue { body[..k] } else { "" }))
+				if tongue: body = body[cut+1..]
+				while body.len > 0 && body[body.len-1] == '\n': body = body[..body.len-1]
+				hold(o,b.code,'C',body); i += e+6; continue
+		if c == '`':
+			e := find(t[i+1..],"`")
+			if e > 0 && find(t[i+1..i+1+e],"\n") < 0: b.lang.push(str("")); hold(o,b.code,'I',t[i+1..i+1+e]); i += e+2; continue
+		if starts(t[i..],"->") || starts(t[i..],"<-"): o.append(if c == '-' { "→" } else { "←" }); i += 2; continue
+		if c == 226 && i+2 < t.len && (t[i+1] == 128 && t[i+2] >= 170 && t[i+2] <= 174 || t[i+1] == 129 && t[i+2] >= 166 && t[i+2] <= 169): i += 3; continue
+		if c >= 32 || c == '\n': o.push(c)
+		if c == '\t': o.append("    ")
+		i += 1
+	z := tint(o[..]); o.clear(); i = 0
+	while i < z.len:
+		e := if starts(z[i..],"||") && i+3 < z.len { find(z[i+3..],"||") } else { -1 }
+		if e >= 0: hold(o,b.veil,'S',z[i+2..i+3+e]); i += e+5; continue
+		o.push(z[i]); i += 1
+	y := copy(o); o.clear(); i = 0
+	while i < y.len:
+		if y[i] == '$':
+			two := i+3 < y.len && y[i+1] == '$'; e := if two { find(y[i+3..],"$$") } else { -1 }
+			if e >= 0: hold(o,b.sums,'M',trim(y[i+2..i+3+e])); i += e+5; continue
+			if (i == 0 || y[i-1] != '$') && i+1 < y.len && y[i+1] > 32 && y[i+1] != '$':
+				j ~= i+1
+				while j < y.len && y[j] != '$' && y[j] >= 32: j += 1
+				if j < y.len && y[j] == '$' && y[j-1] > 32 && !(j+1 < y.len && (y[j+1] == '$' || isdigit(y[j+1]))): hold(o,b.terms,'m',y[i+1..j]); i = j+1; continue
+		o.push(y[i]); i += 1
+	b.work = o; b
+put(n Pen&, p Page&, s const byte[:], st int, act int):
+	if s.len == 0: return
+	if n.brk: n.runs.push(Run{st:NL}); n.brk = false
+	a := p.text.len; p.text.append(s); n.runs.push(Run{a,p.text.len,st,act,n.ink})
+mark(s const byte[:], i int, on int) int, int:
+	c := s[i]; two := i+1 < s.len && s[i+1] == c
+	if c == '*' && two && i+2 < s.len && s[i+2] == '*' && (on & (B | I) == B | I || on & (B | I) == 0 && find(s[i+3..],"***") > 0): return B | I, 3
+	bit := if c == '*' { B } else if c == '~' { S } else if c == '_' { LINE } else if c == '=' { MARK } else { return 0, 0 }
+	if two: return if on & bit != 0 || find(s[i+2..],s[i..i+2]) > 0 { bit } else { 0 }, 2
+	if c != '*' || i > 0 && s[i-1] == '*' && on & I == 0: return 0, 0
+	if on & I != 0: return I, 1
+	for j s.len-i-2: if s[i+2+j] == '*' && s[i+1+j] != '*' && (i+3+j == s.len || s[i+3+j] != '*'): return I, 1
+	return 0, 0
+piece(n Pen&, p Page&, s const byte[:], from int, i int, st int, tags const Tag[:]) int:
+	c := s[i]
+	if c == '[':
+		e := find(s[i+1..],"]"); u := i+e+3; z := if e > 0 && u <= s.len && s[u-1] == '(' { find(s[u..],")") } else { -1 }
+		if z <= 0: return 0
+		label := s[i+1..i+1+e]; file := starts(label,"file:"); bar := if file { find(s[u..u+z],"|") } else { -1 }
+		put(n,p,s[from..i],st,-1); p.acts.push(Act{LINK,str(s[u..u+(if bar < 0 { z } else { bar })]),str(if file { "" } else { label })}); put(n,p,if file { label[5..] } else { label },st | L,p.acts.len-1); return u+z+1
+	if c == 'h':
+		j := address(s,i)
+		if j < 0: return 0
+		k := known(tags,'h',s[i..j]); chip := k >= 0 && tags[k].shown.len > 0; label := links::short_label(s[i..j])
+		put(n,p,s[from..i],st,-1); p.acts.push(Act{LINK,str(s[i..j]),str(""),if chip { tags[k].id } else { 0 }}); if chip && tags[k].val.len > 0 { put(n,p,"⬡",st | E | CHIP,p.acts.len-1) }; put(n,p,if chip { tags[k].shown[..] } else { label[..] },st | L | (if chip { CHIP } else { 0 }),p.acts.len-1); return j
+	if c == '<' && starts(s[i..],"<t:"):
+		e := find(s[i..],">"); body := if e > 3 { s[i+3..i+e] } else { return 0 }; bar := find(body,":"); v,ok := parse_int(if bar < 0 { body } else { body[..bar] })
+		if !ok || abs(v) > 8640000000000 || bar >= 0 && (body.len != bar+2 || find("tTdDfFR",body[bar+1..]) < 0): return 0
+		shown := tstamp::text(v,if bar < 0 { 'f' } else { body[bar+1] }); put(n,p,s[from..i],st,-1); put(n,p,shown[..],st | T,-1); return i+e+1
+	j := if c == '@' { handle(s,i) } else if c == '#' { room(s,i) } else if c == ':' { token(s,i) } else if c == '<' { emote(s,i) } else { -1 }
+	if j < 0: return 0
+	kind byte := if c == '<' { ':' } else { c }; key := if c == '@' || c == '#' { s[i+1..j] } else { s[i..j] }; k := known(tags,kind,key)
+	if k < 0 || tags[k].shown.len == 0 && tags[k].val.len == 0: return 0
+	put(n,p,s[from..i],st,-1)
+	if c == ':' || c == '<': put(n,p,if tags[k].shown.len > 0 { tags[k].shown[..] } else { tags[k].val[..] },st | E | (if tags[k].shown.len > 0 { 0 } else { U }),-1); return j
+	if c == '@' && tags[k].id != 0: p.acts.push(Act{kind:WHO,id:tags[k].id})
+	if c == '#': p.acts.push(Act{ROOM,copy(tags[k].val)})
+	put(n,p,str(if c == '@' { "@" } else { "#" },tags[k].shown)[..],st | (if c == '@' { M } else { R }),if c == '#' || tags[k].id != 0 { p.acts.len-1 } else { -1 }); j
+rows(n Pen&, p Page&, v const byte[:], st int):
+	i ~= 0
+	while i <= v.len:
+		e := find(v[i..],"\n"); z := if e < 0 { v.len } else { i+e }; line := replace(v[i..z],"\t","    ")
+		put(n,p,line[..],st,-1)
+		if z < v.len: n.runs.push(Run{st:NL | K})
+		i = z+1
+emit(n Pen&, p Page&, b Bits&, kind byte, k int, st int, act int, tags const Tag[:]):
+	if kind == 'S' && k < b.veil.len: v := copy(b.veil[k]); inline(n,p,b,v[..],st | H,act,tags)
+	if kind == 'I' && k < b.code.len: put(n,p,b.code[k][..],st | C,act)
+	if kind == 'm' && k < b.terms.len: put(n,p,b.terms[k][..],st | X,act)
+	if kind != 'C' && kind != 'M': return
+	if n.runs.len > 0: n.brk = true
+	if kind == 'M' && k < b.sums.len: rows(n,p,b.sums[k][..],st | K | X)
+	if kind == 'C' && k < b.code.len:
+		if b.lang[k].len > 0: put(n,p,str(b.lang[k]," ")[..],st | K | CAP,-1)
+		p.acts.push(Act{COPY,copy(b.code[k])}); put(n,p,n.copy[..],st | K | CAP,p.acts.len-1); n.runs.push(Run{st:NL | K}); rows(n,p,b.code[k][..],st | K)
+	n.brk = true
+inline(n Pen&, p Page&, b Bits&, s const byte[:], base int, act int, tags const Tag[:]):
+	i ~= 0; a ~= 0; on ~= 0
+	while i < s.len:
+		c := s[i]; st := base | on
+		if c < 32:
+			put(n,p,s[a..i],st,act)
+			if c == 1 && i+5 <= s.len: k,ok := parse_int(s[i+2..i+5]); emit(n,p,b,s[i+1],if ok { k } else { 9999 },st,act,tags); i += 5
+			else if c == 2 && i+7 <= s.len: v,ok := parse_int(s[i+1..i+7],16); n.ink = (v | 0xFF000000) as! u32; i += 7
+			else:
+				if c == 3: n.ink = 0
+				if c == '\n': n.runs.push(Run{st:NL})
+				i += 1
+			a = i; continue
+		bit,wide := mark(s,i,on)
+		if bit != 0: put(n,p,s[a..i],st,act); on = on ^ bit; i += wide; a = i; continue
+		if wide > 0: i += wide; continue
+		z := if base & L != 0 { 0 } else { piece(n,p,s,a,i,st,tags) }
+		if z > 0: i = z; a = i; continue
+		g := emoji(s,i,s.len)
+		if g > 0: put(n,p,s[a..i],st,act); put(n,p,s[i..i+g],st | E,act); i += g; a = i; continue
+		i += clen(s[i])
+	put(n,p,s[min(a,s.len)..],base | on,act)
+soft(v int) bool: v >= 0x2E80 && v <= 0x9FFF || v >= 0xAC00 && v <= 0xD7AF || v >= 0xF900 && v <= 0xFAFF || v >= 0xFF00 && v <= 0xFF60 || v >= 0x20000 && v < 0x40000
+shut(v int) bool:
+	for q [0x21,0x29,0x2C,0x2E,0x3A,0x3B,0x3F,0x5D,0x2019,0x201D,0x2026,0x3001,0x3002,0x3005,0x3009,0x300B,0x300D,0x300F,0x3011,0x3015,0x30FB,0x30FC,0xFF01,0xFF09,0xFF0C,0xFF0E,0xFF1A,0xFF1B,0xFF1F]: if q == v: return true
+	false
+ajar(v int) bool: v == 0x28 || v == 0x5B || v == 0x2018 || v == 0x201C || v == 0x3008 || v == 0x300A || v == 0x300C || v == 0x300E || v == 0x3010 || v == 0x3014 || v == 0xFF08
+stop(t const byte[:], i int, b int) int:
+	j ~= i
+	while j < b && t[j] != ' ':
+		n := j+clen(t[j])
+		if n < b && t[n] != ' ':
+			v := cpat(t,j,b); q := cpat(t,n,b)
+			if !shut(q) && !ajar(v) && (soft(v) || soft(q)) || v == '-' && j > i && word(t[j-1]) && word(t[n]) && !isdigit(t[n]): return n
+		j = n
+	min(j,b)
+lead(n Pen&, t const byte[:], from int) f32:
+	o ~= 0.0 as f32
+	for q n.runs.len-from:
+		r := n.runs[from+q]
+		if r.st & (NL | E) != 0: return o
+		j := stop(t,r.a,r.b); o += ui::text_width(pick(n.f,r.st),t[r.a..j])
+		if j < r.b: return o
+	o
+seat(n Pen&, p Page&, slab bool, flip bool):
+	from := n.from
+	while p.fr.len > from && p.fr[p.fr.len-1].st & E == 0 && p.fr[p.fr.len-1].b > p.fr[p.fr.len-1].a && p.text[p.fr[p.fr.len-1].b-1] == ' ':
+		let z .= p.fr[p.fr.len-1]; e ~= z.b
+		while e > z.a && p.text[e-1] == ' ': e -= 1
+		if e == z.a && p.fr.len-1 > from: p.fr.pop(); continue
+		z.b = e; z.w = ui::text_width(pick(n.f,z.st),p.text[z.a..e]); break
+	tall ~= if p.fr.len > from { 0.0 as f32 } else { n.lh }; lift ~= 0.0 as f32; right ~= 0.0 as f32
+	for i p.fr.len-from:
+		let z .= p.fr[from+i]
+		tall = max(tall,n.lh*scale(z.st)); right = max(right,z.x+z.w)
+		if z.st & U != 0: lift = max(lift,z.h-ui::font_height(pick(n.f,z.st & ~(E | U))))
+	for i p.fr.len-from:
+		let z .= p.fr[from+i]; own := n.lh*scale(z.st)
+		if z.st & E != 0: fh := ui::font_height(pick(n.f,z.st & ~(E | U))); z.y = n.y+lift+(if z.st & U != 0 { fh-z.h } else { (fh-z.h)*0.5 })
+		else: z.y = n.y+lift+(tall-own)*0.7; z.h = own
+		if flip: z.x = n.w-z.x-z.w
+	tall += lift; last := p.bands.len-1
+	if slab && last >= 0 && abs(p.bands[last].y+p.bands[last].h-n.y) < 0.5: p.bands[last].h += tall; p.bands[last].w = max(p.bands[last].w,right)
+	else if slab: p.bands.push(Band{n.y,tall,right})
+	n.y += tall; p.wide = max(p.wide,if flip { n.w } else { right }); n.from = p.fr.len
+flush(n Pen&, p Page&):
+	x ~= 0.0 as f32; mid ~= false; slab ~= false; bent ~= false; n.from = p.fr.len; n.brk = false
+	flip := (if n.runs.len > 0 { rtl(p.text[n.runs[0].a..]) } else { flow::FLIP > 0.0 }) != (flow::FLIP > 0.0) && n.w < 9999.0
+	for q n.runs.len:
+		r := n.runs[q]
+		if r.st & NL != 0: seat(n,p,r.st & K != 0,flip); x = 0.0; mid = false; bent = false; continue
+		slab = r.st & K != 0; ft := pick(n.f,r.st)
+		if r.st & E != 0:
+			big := n.f.px*(if r.st & U != 0 { 1.5 } else { 1.2 })*scale(r.st)
+			if x+big > n.w && x > 0.0: seat(n,p,slab,flip); x = 0.0
+			p.fr.push(Frag{x+1.0,0.0,big,big,r.a,r.b,r.st,r.act,r.ink}); x += big+2.0; mid = false; bent = false; continue
+		i ~= r.a
+		while i < r.b:
+			if bent && x == 0.0:
+				while i < r.b && p.text[i] == ' ': i += 1
+				if i == r.b: break
+			bent = false; j ~= stop(p.text[..],i,r.b); w ~= ui::text_width(ft,p.text[i..j])
+			rest := if j == r.b { lead(n,p.text[..],q+1) } else { 0.0 as f32 }
+			if x > 0.0 && !mid && j > i && x+w+rest > n.w && (w+rest <= n.w || x > n.w*0.5): seat(n,p,slab,flip); x = 0.0; bent = true; continue
+			cut ~= false
+			if x+w > n.w && j > i:
+				u ~= i; w = 0.0
+				while u < j:
+					v := max(u+1,text::grapheme_end(p.text[..j],u)); g := ui::text_width(ft,p.text[u..v])
+					if x+w+g > n.w && (x > 0.0 || u > i): break
+					w += g; u = v
+				cut = u < j; j = u
+			k ~= j
+			if !cut:
+				while k < r.b && p.text[k] == ' ': k += 1
+			if k > j: w = ui::text_width(ft,p.text[i..k])
+			last := p.fr.len-1
+			if last >= n.from && p.fr[last].b == i && p.fr[last].st == r.st && p.fr[last].act == r.act && p.fr[last].ink == r.ink: p.fr[last].b = k; p.fr[last].w += w
+			else if k > i: p.fr.push(Frag{x,0.0,w,0.0,i,k,r.st,r.act,r.ink})
+			x += w; mid = k == j && j == r.b; i = k
+			if cut: seat(n,p,slab,flip); x = 0.0; mid = false; bent = true
+	seat(n,p,slab,flip); n.runs.clear()
+bars(s const byte[:]) int:
+	o ~= 0; i ~= 0
+	while i+2 < s.len:
+		if s[i..i+3] == "```" || s[i..i+3] == "~~~": o += 1; i += 3
+		else: i += 1
+	o
+cells(line const byte[:]) byte[>..][>..]:
+	s := trim(line); o byte[>..][>..] ~= []; cur byte[>..] ~= []; i ~= 0; code ~= 0; pipes ~= 0; tail ~= false
+	while i < s.len:
+		c := s[i]; tail = false
+		if c == '\\' && i+1 < s.len:
+			if s[i+1] != '|': cur.push(c)
+			cur.push(s[i+1]); i += 2
+		else if c == '`':
+			n ~= 0
+			while i+n < s.len && s[i+n] == '`': n += 1
+			code = if code == 0 { if find(s[i+n..],s[i..i+n]) >= 0 { n } else { 0 } } else if n == code { 0 } else { code }
+			cur.append(s[i..i+n]); i += n
+		else if c == '|' && code == 0: o.push(str(trim(cur[..]))); cur.clear(); pipes += 1; i += 1; tail = true
+		else: cur.push(c); i += 1
+	if pipes == 0 || s == "|": o.clear(); return o
+	if !tail: o.push(str(trim(cur[..])))
+	if s[0] == '|': remove_at(o,0)
+	o
+line_at(t const byte[:], i int) const byte[:]: n := find(t[min(i,t.len)..],"\n"); t[min(i,t.len)..if n < 0 { t.len } else { i+n }]
+table(t const byte[:], at int) Table:
+	g ~= Table{}; first := line_at(t,at)
+	if find(first,"|") < 0 || at+first.len >= t.len: return g
+	second := line_at(t,at+first.len+1); head := cells(first); marks := cells(second)
+	if head.len == 0 || head.len != marks.len || head.len > 20: return g
+	for v marks:
+		a := v.len > 0 && v[0] == ':'; b := v.len > 1 && v[v.len-1] == ':'; bar := v[(if a { 1 } else { 0 })..(if b { v.len-1 } else { v.len })]
+		if bar.len == 0: return Table{}
+		for c bar: if c != '-': return Table{}
+		g.al.push(if a && b { 1 } else if b { 2 } else { 0 })
+	for v head: g.cells.push(copy(v))
+	i ~= at+first.len+second.len+2; count ~= 0
+	while i < t.len:
+		line := line_at(t,i)
+		if trim(line).len == 0 || bars(line)%2 == 1: break
+		row := cells(line)
+		if row.len == 0: break
+		for k head.len: g.cells.push(if k < row.len { copy(row[k]) } else { str("") })
+		count += 1; i += line.len+1
+	if count > 200: return Table{}
+	g.n = head.len; g.next = min(i,t.len); g
+grid(n Pen&, p Page&, t Table&, tags const Tag[:]):
+	g ~= Grid{y:n.y+4.0,from:p.fr.len}; wide := n.w; top := n.y; deep := n.lh; marks int[>..] ~= [p.fr.len]; hs f32[>..] ~= []; none ~= Bits{}
+	n.w = n.cap; n.lh = deep*0.93; seen := p.wide
+	for i t.n: g.cols.push(0.0)
+	for i t.cells.len:
+		n.y = 0.0; b := prep(t.cells[i][..]); none = b; p.wide = 0.0; n.ink = 0
+		inline(n,p,none,none.work[..],CELL | (if i < t.n { HEAD } else { 0 }),-1,tags); flush(n,p); marks.push(p.fr.len); hs.push(n.y); right ~= 0.0 as f32
+		for q marks[i+1]-marks[i]: right = max(right,p.fr[marks[i]+q].x+p.fr[marks[i]+q].w)
+		g.cols[i%t.n] = max(g.cols[i%t.n],right+20.0)
+	y ~= 0.0 as f32; r ~= 0
+	while r*t.n < t.cells.len:
+		tall ~= 0.0 as f32; x ~= 0.0 as f32
+		for k t.n: tall = max(tall,hs[r*t.n+k]+14.0)
+		g.tops.push(y)
+		for k t.n:
+			i := r*t.n+k; right ~= 0.0 as f32
+			for q marks[i+1]-marks[i]: right = max(right,p.fr[marks[i]+q].x+p.fr[marks[i]+q].w)
+			slack := g.cols[k]-20.0-right; dx := x+10.0+slack*(if t.al[k] == 1 { 0.5 } else if t.al[k] == 2 { 1.0 } else { 0.0 }); dy := y+(tall-hs[i])*0.5
+			for q marks[i+1]-marks[i]: p.fr[marks[i]+q].x += dx; p.fr[marks[i]+q].y += dy
+			x += g.cols[k]+1.0
+		g.w = x-1.0; y += tall+1.0; r += 1
+	g.tops.push(y); g.h = y-1.0; g.to = p.fr.len; g.seen = min(g.w+2.0,wide); n.w = wide; n.lh = deep; n.y = top+g.h+10.0; p.wide = max(seen,g.seen); p.grids.push(g)
+fence(s const byte[:]) bool:
+	v := trim(s)
+	if v.len < 3 || v[0] != '+' || v[v.len-1] != '+': return false
+	for c v: if c != '+' && c != '-': return false
+	true
+whole(b Bits&, s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		if s[i] == 1 && i+5 <= s.len && s[i+1] == 'I': k,ok := parse_int(s[i+2..i+5]); o.append(str("`",b.code[k],"`")[..]); i += 5; continue
+		o.push(s[i]); i += 1
+	o
+chars(s const byte[:]) int:
+	n ~= 0
+	for c s: if c & 192 != 128: n += 1
+	n
+drawn(b Bits&, t const byte[:], at int) byte[>..], int:
+	rows byte[>..][>..][>..] ~= []; o byte[>..] ~= []; i ~= at
+	if !fence(line_at(t,at)): return o, 0
+	i += line_at(t,at).len+1
+	while i < t.len:
+		line := line_at(t,i)
+		if fence(line):
+			i += line.len+1
+			if i >= t.len || find(line_at(t,i),"|") < 0: break
+			continue
+		if find(line,"|") < 0: break
+		v ~= whole(b,trim(line)); row byte[>..][>..] ~= []
+		if v[0] == '|': remove_at(v,0)
+		if v.len > 0 && v[v.len-1] == '|': v.pop()
+		for z split(v[..],'|'): row.push(str(trim(z)))
+		if rows.len > 0 && rows[0].len != row.len: break
+		rows.push(row); i += line.len+1
+		if rows.len > 200: break
+	if rows.len == 0 || rows[0].len < 2: return o, 0
+	ws int[>..] ~= []
+	for k rows[0].len: ws.push(0)
+	for r rows.len: for k ws.len: ws[k] = max(ws[k],chars(rows[r][k][..]))
+	for r rows.len:
+		if r > 0: o.push('\n')
+		o.append("│ ")
+		for k ws.len:
+			o.append(rows[r][k][..])
+			for q ws[k]-chars(rows[r][k][..]): o.push(' ')
+			o.append(if k < ws.len-1 { " │ " } else { " │" })
+		if r == 0:
+			o.append("\n├─")
+			for k ws.len:
+				for q ws[k]: o.append("─")
+				o.append(if k < ws.len-1 { "─┼─" } else { "─┤" })
+	return o, i-at
+styled(n Pen&, p Page&, t const byte[:], tags const Tag[:]):
+	b ~= prep(t); work := copy(b.work); i ~= 0; n.ink = 0
+	while i <= work.len:
+		box,used := drawn(b,work[..],i)
+		if used > 0: rows(n,p,box[..],K); flush(n,p); i += used; continue
+		line := line_at(work[..],i); s ~= line; i += line.len+1
+		while s.len > 0 && s[0] == ' ': s = s[1..]
+		if starts(s,"-# ") && trim(s[3..]).len > 0: inline(n,p,b,s[3..],SUB,-1,tags)
+		else if starts(s,"### "): inline(n,p,b,s[4..],H3,-1,tags)
+		else if starts(s,"## "): inline(n,p,b,s[3..],H2,-1,tags)
+		else if starts(s,"# "): inline(n,p,b,s[2..],H1,-1,tags)
+		else if s.len > 2 && s[1] == ' ' && find("-*+",s[..1]) >= 0:
+			level := min((line.len-s.len)/2,3)
+			for q level: put(n,p,"  ",0,-1)
+			put(n,p,["• ","◦ ","▪ ","▫ "][level],0,-1); inline(n,p,b,s[2..],0,-1,tags)
+		else if s.len > 0 && s[0] == '>': inline(n,p,b,s[(if starts(s,"> ") { 2 } else { 1 })..],Q,-1,tags)
+		else: inline(n,p,b,line,0,-1,tags)
+		flush(n,p)
+layout(f Fonts&, t const byte[:], w f32, cap f32, mul f32, tags const Tag[:], copied const byte[:]) Page:
+	p ~= Page{mul:mul}; n ~= Pen{f:f,w:w,cap:cap,lh:LH*mul,copy:str(copied)}; i ~= 0; a ~= 0; open ~= false; after ~= false
+	while i <= t.len:
+		line := line_at(t,i); k := if open || i >= t.len { 0 } else { media(t,line) }; g ~= if open || k != 0 || i >= t.len { Table{} } else { table(t,i) }
+		if k != 0 || g.n > 0 || i+line.len >= t.len:
+			z ~= if k != 0 || g.n > 0 { max(a,i-1) } else { t.len }; v ~= t[min(a,z)..z]
+			if g.n > 0 || after:
+				while v.len > 0 && v[v.len-1] == '\n': v = v[..v.len-1]
+				while after && v.len > 0 && v[0] == '\n': v = v[1..]
+			if v.len > 0 || z > a: styled(n,p,v,tags)
+			after = false
+		if k != 0:
+			kind byte := if k == P { 'P' } else { 'F' }; q := known(tags,kind,line); h := if q >= 0 { tags[q].h } else { 0.0 as f32 }
+			p.text.append(line); p.fr.push(Frag{0.0,n.y,w,h,p.text.len-line.len,p.text.len,k}); n.y += h; p.wide = max(p.wide,w); i += line.len+1; a = i; continue
+		if g.n > 0: grid(n,p,g,tags); i = g.next; a = i; after = true; continue
+		if bars(line)%2 == 1: open = !open
+		i += line.len+1
+	p.h = max(n.y,LH*mul); p.live = tags.len > 0; p
 ```

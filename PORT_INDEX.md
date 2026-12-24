@@ -211,7 +211,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/SettingsPage.kt` | `147853749e28` | Open | — |
 | `ui/SheetFit.kt` | `d068d8445334` | Open | — |
 | `ui/StickerSheet.kt` | `63eb025fff23` | Open | — |
-| `ui/TableBlock.kt` | `3ea2827d5ade` | Open | — |
+| `ui/TableBlock.kt` | `3ea2827d5ade` | Done | `mob_main` `draw_grid` |
 | `ui/TagUi.kt` | `ae0a24845741` | Partial | `lookup_picker` · filter dialogs, asynchronous suggestions, empty result and retry. Attachment tag editor remains separate |
 | `ui/TermsGate.kt` | `629bcf487581` | Done | `gate_draw`, `mob_door` |
 | `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
@@ -302,7 +302,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/HavenLinks.kt` | `9fa629377855` | Open | — |
 | `rules/HideMedia.kt` | `32cf6699714c` | Open | — |
 | `rules/LinkRules.kt` | `5a312f9cf274` | Open | — |
-| `rules/MarkdownTable.kt` | `2106764006de` | Open | — |
+| `rules/MarkdownTable.kt` | `2106764006de` | Done | `md` tables |
 | `rules/MediaLocation.kt` | `b26c62fe129c` | Partial | `mob_location`, `t_location` · bounded ISO boxes, location keys, WebP flag clearing, preserved media offsets and original fixtures. |
 | `rules/MentionRank.kt` | `2cd014193176` | Partial | `mob_match.rank`, `t_compose` · exact, prefix, boundary, substring and display vs login. |
 | `rules/MentionsInbox.kt` | `89cab6d22e91` | Partial | `mob_search`, `t_search` · ID limit, merge, receipts, clear, reply and personal mention boundaries, legacy fallback. Check migration and muted channel changes |

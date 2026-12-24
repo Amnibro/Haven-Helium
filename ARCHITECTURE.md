@@ -18,7 +18,7 @@ flowchart TD
         MG["mob_games.he\n13 Playable Offline Mini-Games + High Scores"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
         SH["sheet.he + defs.he\n69 Dynamic Server/Admin/Mod Panels"]
-        MD["md.he + vfmt.he + emo.he + gif.he\nMarkdown, Emoji Atlas, Animated GIF"]
+        MD["md.he + vfmt.he + emo.he + gif.he\nMessage text engine, Emoji Atlas, Animated GIF"]
         E2E["e2e.he + grp.he + dsa.he\nX25519 + ML-KEM + ML-DSA + Group Epochs"]
         RTC["rtc.he + dtls.he + vpx.he + cam.he + gnm.he + snd.he\nNative Opus / SpeexDSP / VP8 / DTLS WebRTC"]
         MM --> ML & MI & MF & MX & ME & SV & MU & MG & CR & SH & MD
@@ -153,6 +153,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
 | Settings | `mob_board` | `core`, `mob_ask` | Rows, sliders and GIF key field of the Server Settings page |
+| Message text | `md`, `mob_main` | `ui`, `emojis`, `core`, `tstamp` | `md::scan` lists the names, links and media lines a message needs. `md_tags` fills them from members, channels, emoji and saved servers. `md::layout` returns a `Page` of fragments, actions, code bands and tables in final pixels. `draw_md_body` paints it. Pages with lookups refresh when members or channels change |
 | Settings | `mob_news` | `core`, `prefs`, `sec_vault` | Release notes: version rules, Markdown, word layout and the popup after a server update |
 | Settings | `mob_log` | `prefs` | Debug recording: areas, ring of lines, automatic stop, saved recordings |
 | Settings | `mob_report` | `core`, `mob_log`, `sec_vault` | Anonymous bug reports: editable sections, encryption to the report server, sent list with replies |
@@ -198,6 +199,6 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
-| `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, DejaVuSansMono for code, and `haven_icons_{native,line,glyphs}.ttf` |
+| `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, DejaVuSansMono (upright and oblique) for code, and `haven_icons_{native,line,glyphs}.ttf` |
 | `emoji-cache/` | Raw RGBA | On-demand OS-rendered `32×32` color emoji bitmaps |
 | `haven-host/` | SQLite + files | Phone server: `haven.db`, `uploads/`, `key`, `tunnel.json`, `status.json` for the app and `on` while hosting is enabled |

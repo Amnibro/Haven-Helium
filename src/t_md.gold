@@ -1,0 +1,58 @@
+into t_md.he
+lang he
+use std, os, ui
+```he
+use md
+use tstamp
+FT ~= md::Fonts{}
+TAGS md::Tag[>..] ~= []
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+page(t const byte[:], w f32 = 700.0) md::Page: md::layout(FT,t,w,220.0,1.0,TAGS[..],"Copy")
+spell(p md::Page&) byte[>..]:
+	o byte[>..] ~= []; y ~= 0.0 as f32
+	for i p.fr.len:
+		let f .= p.fr[i]
+		if i > 0: o.append(if f.y > y+9.0 { " / " } else { "|" })
+		y = f.y; o.append(p.text[f.a..f.b]); o.append(str("^",f.st)[..])
+	o
+is(t const byte[:], want const byte[:], w f32 = 700.0):
+	p := page(t,w); got := spell(p)
+	if got[..] != want: print("FAIL ",t,"\n want ",want,"\n  got ",got); exit(1)
+size(a ui::FontAtlas, raw const byte[:], px f32) ui::Font: ui::add_font_from_memory(a,raw,px,ui::FontConfig{},[0x20 as u32,0x24F as u32,0x2000 as u32,0x25FF as u32][..])
+main():
+	atlas := ui::create_font_atlas(); base byte[>..] ~= []; raw byte[>..] ~= []; env("HN_FONTS",base)
+	check(read_file(str(if base.len > 0 { base[..] } else { "../app/fonts" },"/DejaVuSans.ttf")[..],raw),"test font")
+	f := size(atlas,raw[..],14.0)
+	FT = md::Fonts{r:f,b:f,i:f,m:f,x:f,h1:size(atlas,raw[..],21.0),h2:size(atlas,raw[..],17.5),h3:size(atlas,raw[..],15.4),sub:size(atlas,raw[..],10.5),cap:f,cr:f,cb:f,px:14.0}
+	ui::bake(atlas,1.0)
+	TAGS.push(md::Tag{kind:'@',key:str("milo"),shown:str("Milo B"),id:3}); TAGS.push(md::Tag{kind:'@',key:str("everyone"),shown:str("everyone")})
+	TAGS.push(md::Tag{kind:'#',key:str("general"),shown:str("general"),val:str("ae7a47f7")}); TAGS.push(md::Tag{kind:':',key:str(":wave:"),shown:str("👋")}); TAGS.push(md::Tag{kind:':',key:str(":cat:"),val:str(":cat:")})
+	is("hello","hello^0"); is("a **b** c","a ^0|b^1| c^0"); is("*i* ~~s~~ __u__ ==m==","i^2| ^0|s^8| ^0|u^32768| ^0|m^4096"); is("***x***","x^3"); is("_x_ 2 ** 3 snake_case_name","_x_ 2 ** 3 snake_case_name^0")
+	is("**bold *both* bold**","bold ^1|both^3| bold^1"); is("5 * 4","5 * 4^0"); is("~~~x","~~~x^0")
+	is("# Big\n## Mid\n### Low\n-# small\n#none","Big^1048576 / Mid^2097152 / Low^4194304 / small^8192 / #none^0")
+	is("- a\n  * b\n    + c\n      - d\n        - e","• a^0 /   ◦ b^0 /     ▪ c^0 /       ▫ d^0 /       ▫ e^0"); is("> q\n>r","q^64 / r^64")
+	is("`a *b*` c","a *b*^4| c^0"); is("a -> b <- c `->`","a → b ← c ^0|->^4")
+	is("||hid **b**|| x","hid ^128|b^129| x^0"); is("||two\nlines||","two^128 / lines^128"); is("$a+b$ costs $5 and $6","a+b^65536| costs $5 and $6^0"); is("$$x\ny$$","x^65792 / y^65792")
+	is("c#FF0000red#c on","red^0| on^0"); p1 := page("c#FF0000red#c c#(0,255,0)go#c"); check(p1.fr[0].ink == 0xFFFF0000 as u32 && p1.fr[2].ink == 0xFF00FF00 as u32 && p1.fr[1].ink == 0 as u32,"ink")
+	is("hi @milo. @everyone @nobody a@milo","hi ^0|@Milo B^32|. ^0|@everyone^32| @nobody a@milo^0"); is("#general #nope &#general","#general^262144| #nope &#general^0"); is("`@milo`","@milo^4")
+	is(":wave: :zzz: :cat:","👋^1024| :zzz: ^0|:cat:^3072"); is("👋🏽 ok","👋🏽^1024| ok^0")
+	p2 := page("[Go](x.y) https://haven.example/a/b?c=1. [a]()"); check(p2.acts.len == 2 && p2.acts[0].val[..] == "x.y" && p2.acts[0].label[..] == "Go" && p2.acts[1].val[..] == "https://haven.example/a/b?c=1" && p2.fr[0].st == md::L,"links")
+	p3 := page("@milo #general"); check(p3.acts.len == 2 && p3.acts[0].kind == md::WHO && p3.acts[0].id == 3 && p3.acts[1].kind == md::ROOM && p3.acts[1].val[..] == "ae7a47f7","tap targets")
+	p4 := page("at <t:1798106400:R> or <t:12:q>"); check(p4.fr.len == 3 && p4.fr[1].st == md::T && p4.fr[2].st == 0,"time marks")
+	p5 := page("see\n```he\nx := 1\n\ty\n```\nend"); check(p5.bands.len == 1 && p5.acts[0].kind == md::COPY && p5.acts[0].val[..] == "x := 1\n\ty","code block")
+	p6 := page("top\n| A | B |\n|:-:|--:|\n| **x** | `a|b` |\n| 1 |\nafter"); check(p6.grids.len == 1 && p6.grids[0].cols.len == 2 && p6.grids[0].tops.len == 4 && p6.grids[0].from == 1 && p6.fr[p6.fr.len-1].y >= p6.grids[0].y+p6.grids[0].h,"table")
+	check(page("```\n| A | B |\n|---|---|\n```").grids.len == 0 && page("| A |\n|---|---|").grids.len == 0 && page("a | b").grids.len == 0,"not tables")
+	p7 := page("+---+---+\n| a | bb |\n+---+---+\n| c | d |\n+---+---+\nx"); check(find(p7.text[..],"│ a │ bb │") == 0 && find(p7.text[..],"├───┼────┤") > 0 && p7.bands.len == 1,"drawn table")
+	long := "The quick brown fox jumps over the lazy dog and keeps running until the river bends"; p8 := page(long,150.0); check(p8.fr.len > 3 && p8.wide <= 150.5 && p8.h > 60.0,"wrapping"); joined byte[>..] ~= []
+	for i p8.fr.len: joined.append(trim(p8.text[p8.fr[i].a..p8.fr[i].b])); joined.append(if i+1 < p8.fr.len { " " } else { "" })
+	check(joined[..] == long,"no words lost"); p9 := page("Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",100.0); check(p9.fr.len > 3 && p9.wide <= 100.5,"long word")
+	check(page("").h > 0.0 && page("\n\n").h > 40.0 && page("**").fr.len == 1 && page("||||").fr.len == 1 && page("```").fr.len == 1 && page("[](").fr.len == 1 && page("c#(1,2").fr.len == 1 && page("<:").fr.len == 1 && page("$").fr.len == 1,"loose ends")
+	seed ~= 77; parts := ["**","*","||","`","```","\n","c#FF0000","#c","$","$$","| a |","|-|","[a](b)","@milo","#general",":cat:","<t:1>","é","👋","x y ","- ","> ","-# ","+---+","==","~~","__","https://a.b "]
+	for turn 2700:
+		msg byte[>..] ~= []
+		for q 1+turn%17: seed = (seed*1103515245+12345) & 0x7FFFFFFF; msg.append(parts[(seed >> 8)%parts.len])
+		z := page(msg[..],47.0+(turn%7) as f32*47.0)
+		for i z.fr.len: check(z.fr[i].a >= 0 && z.fr[i].b <= z.text.len && z.fr[i].a <= z.fr[i].b && z.fr[i].act < z.acts.len && z.fr[i].x >= -0.5 && z.fr[i].y >= -2.0,str("random text stays in bounds: ",msg)[..])
+	print("md ok")
+```
