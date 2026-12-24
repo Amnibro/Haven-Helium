@@ -1,0 +1,266 @@
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_chan
+use host_own
+use host_forum
+use host_staff
+use host_music
+NOT_TOPIC := "Not a forum topic"
+NOT_NSFW := "You can't change the NSFW mark on this message"
+NO_FILE := "That message has no attachment to tag"
+mark_num(id int, c const byte[:]) int: num(q(str("SELECT COALESCE(", c, ",0) FROM messages WHERE id=?1")[..], id))
+nulled(k const byte[:]) bool: n := nd(k); n >= 0 && json::is_null(RQ, n)
+mark_audit(act const byte[:], id int, cid int, more const byte[:]):
+	if !is_dm(cid): audit(act, "message", id, txt(q("SELECT COALESCE(u.display_name,u.username) FROM messages m JOIN users u ON u.id=m.user_id WHERE m.id=?1", id)), str("{\"channel\":", qs(col(cid, "name")), more, "}"))
+	;
+mark_official():
+	id := pi("messageId")
+	cid := mark_num(id, "channel_id")
+	if cid == 0 || is_dm(cid): return
+	mine := mark_num(id, "user_id") == UID
+	if pb("on"):
+		if !mine || mark_num(id, "persona_id") != 0 || mark_num(id, "is_webhook") != 0: return
+		if !can("highlight_messages", cid): err("You don't have permission to post official messages"); return
+		run(q("INSERT OR REPLACE INTO message_highlights(message_id,role_id,user_id) VALUES(?1,json_extract(?2,'$.id'),?3)", id, role_of(UID, cid)[..], UID))
+	else:
+		if !mine && !can("delete_message", cid): err("You don't have permission to change that message"); return
+		run(q("DELETE FROM message_highlights WHERE message_id=?1", id))
+	glow := txt(q(str("SELECT ", glow_sql("?1"))[..], id))
+	code := code_of(cid)
+	emit(chan_room(code), "message-highlight", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",\"highlight\":", if glow.len > 0 { glow[..] } else { "null" }, "}"));
+nsfw_free(id int, cid int, on bool) bool:
+	mine := mark_num(id, "user_id") == UID
+	by := mark_num(id, "nsfw_by")
+	if is_dm(cid) { mine } else { can("delete_message", cid) || mine && (on || mark_num(id, "nsfw") == 0 || by == 0 || by == UID) }
+nsfw_save(id int, on bool): run(q("UPDATE messages SET nsfw=?2,nsfw_by=CASE WHEN ?2<>0 THEN ?3 END WHERE id=?1", id, on, UID));
+mark_nsfw():
+	id := pi("messageId")
+	if !isint("messageId") || !isbool("nsfw"): ack_err("Invalid request"); return
+	on := pb("nsfw")
+	cid := mark_num(id, "channel_id")
+	if cid == 0 || is_dm(cid) && !member(UID, cid) || !reach_in(cid): ack_err("Message not found"); return
+	if !nsfw_free(id, cid, on): ack_err(NOT_NSFW); return
+	nsfw_save(id, on)
+	code := code_of(cid)
+	up := mark_num(id, "thread_id")
+	emit(chan_room(code), "message-nsfw", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",\"threadId\":", if up > 0 { str(up) } else { copy("null") }, ",\"nsfw\":", yes(on), "}"))
+	by := mark_num(id, "user_id")
+	if by != UID && !is_dm(cid): audit(if on { "message_nsfw_on" } else { "message_nsfw_off" }, "channel", cid, col(cid, "name"), str("{\"messageId\":", id, ",\"author\":", if by > 0 { str(by) } else { copy("null") }, "}"))
+	ack("{\"success\":true}")
+mark_keep(on bool):
+	if !isint("messageId"): return
+	id := pi("messageId")
+	cid := cid_of(SK[ME].cur)
+	if !can("archive_messages", cid): err(str("You don't have permission to ", if on { "archive" } else { "unarchive" }, " messages")); return
+	if cid == 0 || is_dm(cid) && !member(UID, cid) || !reach_in(cid): return
+	if mark_num(id, "channel_id") != cid: err("Message not found"); return
+	if kept(id) == on: err(if on { "Message is already archived" } else { "Message is not archived" }); return
+	run(q(if on { "UPDATE messages SET is_archived=1,destruct_at=NULL,burn_seconds=0,burning_started_at=NULL WHERE id=?1" } else { "UPDATE messages SET is_archived=0 WHERE id=?1" }, id))
+	mark_audit(if on { "message_protect" } else { "message_unprotect" }, id, cid, "")
+	code := code_of(cid)
+	emit(chan_room(code), if on { "message-archived" } else { "message-unarchived" }, if on { str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",\"archivedBy\":", qs(SK[ME].disp), "}") } else { one(code, id) });
+tag_most() int: clamp(setting_int("max_tags_per_attachment", 3), 1, 20)
+tag_paths(s const byte[:]) byte[][>..]:
+	o byte[][>..] ~= []
+	i ~= find(s, "/uploads/")
+	while i >= 0:
+		e ~= i + 9
+		while e < s.len && s[e] > ' ' && find(")|\"'<>", s[e]) < 0: e++
+		if e > i + 9 && !tag_in(o, s[i..e], false): o.push(copy(s[i..e]))
+		i = find(s, "/uploads/", e)
+	o
+tag_in(xs byte[][>..]&, x const byte[:], fold bool) bool:
+	for s xs: if s[..] == x || fold && lower(s) == lower(x) { return true }
+	false
+tag_name(v const byte[:], long int) byte[>..]:
+	t := squash(trim(v))
+	if t.len == 0 || jslen(t) > long: return copy("")
+	i ~= 0
+	while i < t.len:
+		c, w := rune(t, i)
+		odd := if c < 128 { !wordc(c as byte) && find(" _+.&'!?-", c as byte) < 0 } else { c < 0xC0 && c != 0xAA && c != 0xB5 && c != 0xBA || c == 0xD7 || c == 0xF7 || c >= 0x2000 && c < 0x2C00 || c >= 0x3000 && c < 0x3005 || c >= 0xE000 && c < 0xF900 || c >= 0xFE00 && c < 0xFE10 || c >= 0x1F000 && c < 0x20000 }
+		if odd: return copy("")
+		i += w
+	t
+tag_pick(n int, most int) byte[][>..]:
+	o byte[][>..] ~= []
+	long := clamp(setting_int("max_tag_len", 20), 1, 50)
+	for i json::count(RQ, n):
+		if o.len >= most: break
+		v, ok := json::as_string(RQ, json::element(RQ, n, i))
+		t := if ok { tag_name(v, long) } else { copy("") }
+		if t.len > 0 && !tag_in(o, t, true): o.push(copy(t))
+	o
+tag_free(tid int, cid int) bool: num(q("SELECT ?2<>0 OR t.role_id IS NULL OR EXISTS(SELECT 1 FROM user_roles u WHERE u.user_id=?3 AND u.role_id=t.role_id AND (u.channel_id IS NULL OR u.channel_id IN (?4,(SELECT parent_channel_id FROM channels WHERE id=?4)))) FROM upload_tags t WHERE t.id=?1", tid, SK[ME].admin, UID, cid)) != 0
+tag_link(id int, cid int, path const byte[:], names byte[][>..]&, room int, make bool) byte[][>..]:
+	o byte[][>..] ~= []
+	for n, k names:
+		if k >= room: break
+		tid ~= num(q("SELECT id FROM upload_tags WHERE name_norm=?1", lower(n)[..]))
+		if if tid > 0 { !tag_free(tid, cid) } else { !make }: continue
+		if tid == 0:
+			run(q("INSERT INTO upload_tags(name,name_norm,created_by) VALUES(?1,?2,?3)", n[..], lower(n)[..], UID))
+			tid = last()
+		run(q("INSERT OR IGNORE INTO attachment_tags(message_id,rel_path,tag_id) VALUES(?1,?2,?3)", id, path, tid))
+		o.push(copy(n))
+	o
+tag_names(id int, path const byte[:]) byte[>..]: txt(q("SELECT json_group_array(name) FROM (SELECT DISTINCT t.name,t.name_norm FROM attachment_tags a JOIN upload_tags t ON t.id=a.tag_id WHERE a.message_id=?1 AND (?2='' OR a.rel_path=?2) ORDER BY t.name_norm)", id, path))
+tag_first(xs byte[][>..]&) byte[>..]:
+	for x xs: return copy(x)
+	copy("")
+tag_json(xs byte[][>..]&) byte[>..]:
+	o ~= copy("[")
+	for x, i xs: format(o, if i > 0 { "," } else { "" }, qs(x))
+	o.push(']')
+	o
+tag_less(xs byte[][>..]&, gone byte[][>..]&) byte[][>..]:
+	o byte[][>..] ~= []
+	for x xs: if !tag_in(gone, x, true) { o.push(copy(x)) }
+	o
+tag_sent(id int, cid int, text const byte[:]):
+	paths ~= tag_paths(text)
+	if paths.len == 0: return
+	make := can("manage_tags", cid)
+	many := nd("mediaTags")
+	if many >= 0 && json::kind(RQ, many) == json::K_ARR:
+		done byte[][>..] ~= []
+		for i min(json::count(RQ, many), 50):
+			e := json::element(RQ, many, i)
+			url, ok := json::as_string(RQ, json::member(RQ, e, "url"))
+			if !ok || !tag_in(paths, url, false) || tag_in(done, url, false): continue
+			done.push(copy(url))
+			names ~= tag_pick(json::member(RQ, e, "tags"), tag_most())
+			tag_link(id, cid, url, names, tag_most(), make)
+	else if nd("attachmentTags") >= 0:
+		names ~= tag_pick(nd("attachmentTags"), tag_most())
+		tag_link(id, cid, tag_first(paths), names, tag_most(), make)
+	;
+tag_message():
+	n := nd("tags")
+	if !isint("messageId") || n < 0 || json::kind(RQ, n) != json::K_ARR: return
+	if flood("tagEdit", 20): err("Slow down a moment"); return
+	id := pi("messageId")
+	cid := mark_num(id, "channel_id")
+	if cid == 0: err("Message not found"); return
+	paths ~= tag_paths(txt(q("SELECT content FROM messages WHERE id=?1", id)))
+	if paths.len == 0: err(NO_FILE); return
+	if is_dm(cid): return
+	if !reach_in(cid): err("Not a member of this channel"); return
+	make := can("manage_tags", cid)
+	if mark_num(id, "user_id") != UID && !make: err("You cannot edit tags on this message"); return
+	url := copy(ps("url"))
+	if url.len > 0 && !tag_in(paths, url, false): err(NO_FILE); return
+	most := tag_most()
+	said byte[>..] ~= []
+	if url.len > 0 || paths.len == 1:
+		goal := if url.len > 0 { copy(url) } else { tag_first(paths) }
+		stay byte[][>..] ~= []
+		for t nums(q("SELECT tag_id FROM attachment_tags WHERE message_id=?1 AND (?2<2 OR rel_path=?3)", id, paths.len, goal[..])):
+			if tag_free(t, cid) { run(q("DELETE FROM attachment_tags WHERE message_id=?1 AND tag_id=?2 AND (?3<2 OR rel_path=?4)", id, t, paths.len, goal[..])) } else { stay.push(txt(q("SELECT name FROM upload_tags WHERE id=?1", t))) }
+		picks ~= tag_pick(n, most)
+		names ~= tag_less(picks, stay)
+		put_ ~= tag_link(id, cid, goal, names, max(0, most - stay.len), make)
+		said = if stay.len > 0 { tag_names(id, goal) } else { tag_json(put_) }
+	else:
+		picks ~= tag_pick(n, most * paths.len)
+		have byte[][>..] ~= []
+		for t nums(q("SELECT DISTINCT tag_id FROM attachment_tags WHERE message_id=?1", id)):
+			name := txt(q("SELECT name FROM upload_tags WHERE id=?1", t))
+			if tag_in(picks, name, true) { have.push(copy(name)) } else if tag_free(t, cid) { run(q("DELETE FROM attachment_tags WHERE message_id=?1 AND tag_id=?2", id, t)) }
+		names ~= tag_less(picks, have)
+		for p paths: tag_link(id, cid, p, names, max(0, most - num(q("SELECT COUNT(*) FROM attachment_tags WHERE message_id=?1 AND rel_path=?2", id, p[..]))), make)
+		said = tag_names(id, "")
+	code := code_of(cid)
+	emit(chan_room(code), "message-tags-updated", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",\"tags\":", if url.len > 0 { tag_names(id, "") } else { copy(said) }, "}"));
+topic_meta():
+	if !isint("messageId"): return
+	id := pi("messageId")
+	cid := mark_num(id, "channel_id")
+	if cid == 0 || !bitc(cid, "is_forum") || mark_num(id, "thread_id") != 0: err(NOT_TOPIC); return
+	mine := mark_num(id, "user_id") == UID
+	boss := can("delete_message", cid)
+	if !mine && !boss: err("You don't have permission to edit this topic"); return
+	if !reach_in(cid): err(NOT_TOPIC); return
+	if !boss:
+		no := muted(UID)
+		why := if no.len > 0 { copy(no) } else if !may(UID, "edit_own_messages", cid) { copy("You don't have permission to edit messages") } else if kept(id) { copy("This message is protected. Unprotect it first.") } else { copy("") }
+		if why.len > 0: err(why); return
+	title := clean(jscut(squash(trim(ps("title"))), 120))
+	if title.len > 0 && mod_refused(title, "edit", cid): return
+	tags := tag_list(nd("tags"))
+	topic_tags(cid, tags)
+	flip_ := isbool("nsfw") && pb("nsfw") != (mark_num(id, "nsfw") != 0)
+	if flip_ && !nsfw_free(id, cid, pb("nsfw")): err(NOT_NSFW); return
+	run(q("UPDATE messages SET title=NULLIF(?2,''),tags=NULLIF(?3,'[]') WHERE id=?1", id, title[..], tags[..]))
+	if isbool("closed"): run(q("UPDATE messages SET closed=?2 WHERE id=?1", id, pb("closed")))
+	if nulled("requestStatus") || picked(STATES, ps("requestStatus")): run(q("UPDATE messages SET request_status=NULLIF(?2,'') WHERE id=?1", id, ps("requestStatus")))
+	if nulled("topicKind") || picked(KINDS, ps("topicKind")): run(q("UPDATE messages SET topic_kind=NULLIF(?2,'') WHERE id=?1", id, ps("topicKind")))
+	jobs := nd("subtasks")
+	if jobs >= 0 && json::kind(RQ, jobs) == json::K_ARR: run(q("UPDATE messages SET subtasks=NULLIF(?2,'[]') WHERE id=?1", id, task_list(jobs)[..]))
+	if flip_: nsfw_save(id, pb("nsfw"))
+	now := row(q("SELECT title,CASE WHEN json_valid(tags) THEN tags ELSE '[]' END AS tags$j,COALESCE(closed,0) AS closed$b,COALESCE(nsfw,0) AS nsfw$b,request_status,topic_kind,CASE WHEN json_valid(subtasks) THEN subtasks ELSE '[]' END AS subtasks$j FROM messages WHERE id=?1", id))
+	code := code_of(cid)
+	emit(chan_room(code), "topic-updated", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",", now[1..]))
+	if !mine: mark_audit("topic_edit", id, cid, str(",\"title\":", or_null(title), ",\"tags\":", tags, ",\"closed\":", yes(mark_num(id, "closed") != 0)))
+	;
+hex_color(k const byte[:]) byte[>..]:
+	v := lower(ps(k))
+	fit ~= v.len == 7 && v[0] == '#'
+	for i 1..v.len: if !(v[i] >= '0' && v[i] <= '9' || v[i] >= 'a' && v[i] <= 'f') { fit = false }
+	copy(if fit { v[..] } else { "" })
+banner_color():
+	v := hex_color("color")
+	if v.len == 0 && !nulled("color"): err("Invalid banner color"); return
+	run(q("UPDATE users SET banner_color=NULLIF(?2,'') WHERE id=?1", UID, v[..]))
+	out("banner-color-updated", str("{\"color\":", or_null(v), "}"));
+profile_colors():
+	a := hex_color("top")
+	b := hex_color("bottom")
+	off := nulled("top") && nulled("bottom")
+	if !off && (a.len == 0 || b.len == 0): err("Invalid profile theme"); return
+	run(q("UPDATE users SET profile_theme_top=NULLIF(?2,''),profile_theme_bottom=NULLIF(?3,'') WHERE id=?1", UID, a[..], b[..]))
+	out("profile-theme-updated", if off { copy("{\"theme\":null}") } else { str("{\"theme\":{\"top\":", qs(a), ",\"bottom\":", qs(b), "}}") });
+push_add():
+	url := copy(ps("endpoint"))
+	k := nd("keys")
+	key, kok := json::as_string(RQ, json::member(RQ, k, "p256dh"))
+	seal, sok := json::as_string(RQ, json::member(RQ, k, "auth"))
+	if !kok || !sok || key.len == 0 || seal.len == 0 || key.len > 256 || seal.len > 256 || url.len > 1024 || !starts_with(url, "https://"): return
+	tail := url[8..]
+	cut ~= 0
+	while cut < tail.len && (wordc(tail[cut]) || tail[cut] == '.' || tail[cut] == '-'): cut++
+	where_ := copy(tail[..cut])
+	if cut < tail.len && tail[cut] != '/' && tail[cut] != ':' || find(where_, '.') < 1 || ip_bytes(where_).len > 0 || ends_with(where_, ".local") || ends_with(where_, ".localhost") || ends_with(where_, ".internal"): return
+	run(q("DELETE FROM push_subscriptions WHERE endpoint=?1 AND user_id<>?2", url[..], UID))
+	run(q("INSERT INTO push_subscriptions(user_id,endpoint,p256dh,auth) VALUES(?1,?2,?3,?4) ON CONFLICT(user_id,endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth", UID, url[..], key, seal))
+	if ps("scope") == "all" || ps("scope") == "mentions": run(q("UPDATE push_subscriptions SET scope=?3 WHERE user_id=?1 AND endpoint=?2", UID, url[..], ps("scope")))
+	run(q("DELETE FROM push_subscriptions WHERE user_id=?1 AND id NOT IN (SELECT id FROM push_subscriptions WHERE user_id=?1 ORDER BY id DESC LIMIT 10)", UID))
+	out("push-subscribed", "");
+push_drop():
+	if ps("endpoint").len == 0: return
+	run(q("DELETE FROM push_subscriptions WHERE user_id=?1 AND endpoint=?2", UID, ps("endpoint")))
+	out("push-unsubscribed", "");
+play_game():
+	name := game_name(ps("game"))
+	if name != game_name(SK[ME].game): SK[ME].game_at = now_ms()
+	SK[ME].game = copy(if name.len > 0 { ps("game") } else { "" })
+	presence_all(UID);
+mark_event(ev const byte[:]) bool:
+	if ev == "set-message-highlight": mark_official(); return true
+	if ev == "set-message-nsfw": mark_nsfw(); return true
+	if ev == "archive-message" || ev == "unarchive-message": mark_keep(ev == "archive-message"); return true
+	if ev == "set-message-tags": tag_message(); return true
+	if ev == "set-topic-meta": topic_meta(); return true
+	if ev == "set-banner-color": banner_color(); return true
+	if ev == "set-profile-theme": profile_colors(); return true
+	if ev == "push-subscribe": push_add(); return true
+	if ev == "push-unsubscribe": push_drop(); return true
+	if ev == "set-game-activity": play_game(); return true
+	false

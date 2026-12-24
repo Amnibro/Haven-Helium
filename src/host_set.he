@@ -8,6 +8,8 @@ use host_text
 use host_msg
 use host_chan
 use host_user
+use host_role
+use host_own
 use host_mod
 SECRET := " giphy_api_key klipy_api_key tenor_api_key server_code registration_token turn_password turnstile_secret_key auto_translate_api_key auto_translate_endpoint audit_events_channel blocked_name_words voice_relay_mode voice_relay_port voice_relay_workers voice_relay_address "
 HIDDEN := " ferry_bot_token import_authors_cleared fcm_hide_default_applied jwt_secret "
@@ -139,7 +141,7 @@ menu_roles(entries byte[>..]&, lines byte[>..]&) byte[>..]:
 		if !SK[ME].admin && has(q("SELECT 1 FROM role_permissions WHERE role_id=?1 AND allowed=1 AND (permission IN ('transfer_admin','manage_roles','manage_server','delete_channel','view_all_channels') OR NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE value=permission OR value='*'))", id, perms(UID, true))): return str("You can't hand out ", name)
 		used.append(str(id, "|", face, "|"))
 		entries.append(str(if entries.len > 0 { "," } else { "" }, "{\"roleId\":", id, ",\"emoji\":", qs(face), "}"))
-		lines.append(str("\n", face, " ", name))
+		lines.append(str("\n", face, "  ", name))
 	copy(if entries.len == 0 { "Pick at least one role with an emoji" } else { "" })
 make_menu():
 	if !can("manage_roles") && !can("promote_user"): ack_err("You lack permission to hand out roles"); return
@@ -156,25 +158,15 @@ make_menu():
 	if young_refused(c.id): ack_err("New accounts have to wait before posting"); return
 	text := str("🎭 ", (if title.len > 0 { title[..] } else { "Pick your roles" }), lines)
 	if mod_refused(text, "message", c.id): ack_err("That message was blocked"); return
+	kinds := num(q("SELECT json_array_length(?1)", str("[", entries, "]")[..]))
 	p ~= default<Post>()
 	p.text = copy(text)
 	id := save_post(c, UID, p)
-	run(q("INSERT INTO role_menus(message_id,channel_id,created_by,title,data) VALUES(?1,?2,?3,?4,?5)", id, c.id, UID, title, str("{\"roles\":[", entries, "]}")))
+	run(q("INSERT INTO role_menus(message_id,channel_id,created_by,title,data) VALUES(?1,?2,?3,?4,?5)", id, c.id, UID, title, str("{\"roles\":[", entries, "]", if pn("maxPicks") > 0 && pn("maxPicks") < kinds { str(",\"maxPicks\":", min(pn("maxPicks"), 20)) } else { copy("") }, "}")))
 	run(q("INSERT OR IGNORE INTO reactions(message_id,user_id,emoji) SELECT ?1,?2,json_extract(value,'$.emoji') FROM json_each(?3)", id, UID, str("[", entries, "]")))
-	announce(c, id, false)
+	menu_show(c, id)
 	ack(str("{\"success\":true,\"messageId\":", id, "}"))
 	audit("role_menu_create", "channel", c.id, txt(q("SELECT name FROM channels WHERE id=?1", c.id)), str("{\"messageId\":", id, ",\"roles\":[", entries, "]}"));
-menu_pick(id int, face const byte[:], add bool):
-	rid := num(q("SELECT json_extract(j.value,'$.roleId') FROM role_menus r,json_each(r.data,'$.roles') j WHERE r.message_id=?1 AND json_extract(j.value,'$.emoji')=?2", id, face))
-	if rid == 0 || !has(q("SELECT 1 FROM roles WHERE id=?1", rid)): return
-	held := has(q("SELECT 1 FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, rid))
-	if held == add: return
-	if add { run(q("INSERT OR IGNORE INTO user_roles(user_id,role_id,channel_id,granted_by) VALUES(?1,?2,NULL,?1)", UID, rid)) } else { run(q("DELETE FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, rid)) }
-	sync_gate(UID)
-	to_user(UID, "roles-updated", str("{\"roles\":", roles_of(UID), ",\"effectiveLevel\":", level(UID), ",\"permissions\":", perms(UID, false), "}"))
-	presence_all(UID)
-	lists()
-	toast(str(if add { "You now have " } else { "Removed " }, txt(q("SELECT name FROM roles WHERE id=?1", rid))));
 set_event(ev const byte[:]) bool:
 	if ev == "get-server-settings": get_settings(); return true
 	if ev == "update-server-setting": set_setting(); return true

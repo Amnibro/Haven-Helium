@@ -8,6 +8,9 @@ use db.sqlite
 use host_base
 use host_io
 use host_forum
+use host_text
+use host_voice
+use host_music
 UP := "(SELECT parent_channel_id FROM channels WHERE id=?3)"
 T_ONLINE := 1
 T_LISTS := 2
@@ -120,6 +123,26 @@ presence_all(uid int):
 	for c list(q("SELECT c.code FROM channels c JOIN channel_members m ON m.channel_id=c.id WHERE c.is_dm=1 AND m.user_id=?1", uid)): presence(c)
 	;
 MEMBER := "SELECT u.id,COALESCE(u.display_name,u.username) AS username,o.value IS NOT NULL AS online$b,COALESCE((SELECT hs.score FROM high_scores hs WHERE hs.user_id=u.id AND hs.game='flappy' AND hs.score>0 AND NOT EXISTS(SELECT 1 FROM user_preferences up WHERE up.user_id=u.id AND up.key='hide_score_badge' AND up.value='true')),0) AS highScore,COALESCE(u.status,'online') AS status,COALESCE(u.status_text,'') AS statusText,u.avatar,COALESCE(u.avatar_shape,'circle') AS avatarShape,u.border,CASE WHEN json_valid(u.border_transform) AND json_array_length(u.border_transform)>0 THEN u.border_transform END AS borderTransform$j,COALESCE(u.animate_profile,'trigger') AS animateProfile,u.is_guest AS isGuest$b,u.is_bot AS bot$b,CASE WHEN u.birthday_hidden=0 THEN substr(u.birthday,6) END AS birthday FROM users u JOIN channel_members cm ON cm.user_id=u.id AND cm.channel_id=?1 LEFT JOIN json_each(?2) o ON o.value=u.id LEFT JOIN bans b ON b.user_id=u.id WHERE b.id IS NULL AND (?3=1 OR o.value IS NOT NULL) ORDER BY (o.value IS NOT NULL AND COALESCE(u.status,'')<>'invisible') DESC,lower(COALESCE(u.display_name,u.username))"
+GAMES := "|flappy=Shippy Container|flight=Flight|learn-to-fly-3=Learn to Fly 3|bubble-tanks-3=Bubble Tanks 3|tanks=Tanks|super-smash-flash-2=Super Smash Flash 2|io-games=.io Games|willowmere=Birch|arcade-pool=Pool|arcade-minigolf=Minigolf|earthborne=Earthborne|"
+game_name(id const byte[:]) byte[>..]:
+	i := if id.len > 0 && find(id, '|') < 0 && find(id, '=') < 0 { find(GAMES, str("|", id, "=")) } else { -1 }
+	if i < 0: return copy("")
+	a := i + id.len + 2
+	copy(GAMES[a..find(GAMES, "|", a)])
+activity(uid int) byte[>..]:
+	g ~= -1
+	for i SK.len: if SK[i].live && SK[i].uid == uid && SK[i].game.len > 0 && (g < 0 || SK[i].game_at > SK[g].game_at) { g = i }
+	d ~= -1
+	for v VU: if v.uid == uid && d < 0 { d = deck(v.code) }
+	if d >= 0 && !DK[d].on: d = -1
+	if g < 0 && d < 0 || has(q("SELECT 1 FROM users WHERE id=?1 AND status='invisible'", uid)) || !shares(uid, "share_activity"): return copy("null")
+	if g >= 0 && !shares(uid, "share_game_activity"): g = -1
+	if d >= 0 && !shares(uid, "share_music_activity"): d = -1
+	if g < 0 && d < 0: return copy("null")
+	a := if g < 0 { copy("null") } else { str("{\"type\":\"playing\",\"name\":", qs(game_name(SK[g].game)), ",\"details\":\"\",\"image\":null,\"source\":\"haven-game\",\"startedAt\":", SK[g].game_at, "}") }
+	b := if d < 0 { copy("null") } else { str("{\"type\":\"listening\",\"name\":", qs(jscut(DK[d].song.title, 120)), ",\"details\":", qs(jscut(txt(q("SELECT name FROM channels WHERE code=?1", DK[d].code[..])), 80)), ",\"image\":null,\"source\":\"haven\",\"startedAt\":", DK[d].since, "}") }
+	str("{\"playing\":", a, ",\"listening\":", b, "}")
+shares(uid int, k const byte[:]) bool: !has(q("SELECT 1 FROM user_preferences WHERE user_id=?1 AND key=?2 AND value='false'", uid, k))
 struct Mb { id int, up bool, hid bool, full byte[>..], slim byte[>..], pub byte[>..], pslim byte[>..] }
 PLAINS := ["", "", "", "0", "", "\"\"", "null", "\"circle\"", "null", "null", "\"trigger\"", "false", "false", "null"]
 online_ids() int[>..]:
@@ -159,8 +182,9 @@ crowd(cid int, mode const byte[:]) Mb[>..]:
 	for m o:
 		if gated && !admin(m.id) && !gate_ok(m.id, cid): continue
 		r := role_of(m.id, cid)
-		x := str(",\"role\":", r[..], ",\"activity\":null")
-		y := if r == "null" { copy("") } else { str(",\"role\":", r[..]) }
+		act := activity(m.id)
+		x := str(",\"role\":", r[..], ",\"activity\":", act)
+		y := str(if r == "null" { "" } else { ",\"role\":" }, if r == "null" { "" } else { r[..] }, if act == "null" { "" } else { ",\"activity\":" }, if act == "null" { "" } else { act[..] })
 		kept.push(Mb{id: m.id, up: m.up, hid: m.hid, full: str("{", m.full[..], x[..], "}"), slim: str("{", m.slim[..], y[..], "}"), pub: str("{", m.pub[..], x[..], "}"), pslim: str("{", m.pslim[..], y[..], "}")})
 	kept
 crowd_list(ms const Mb[:], uid int, slim bool, mode const byte[:], only bool) byte[>..]:

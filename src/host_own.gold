@@ -125,8 +125,8 @@ set_topic():
 	logged(cid, "topic", qs(t))
 	code := code_of(cid)
 	emit(chan_room(code), "channel-topic-changed", str("{\"code\":", qs(code), ",\"topic\":", qs(t), "}"))
-category(own int) byte[>..]:
-	want := copy(jscut(trim(ps("category")), 30))
+category(own int, said const byte[:]) byte[>..]:
+	want := copy(jscut(trim(said), 30))
 	was := txt(q("SELECT category FROM channels WHERE category IS NOT NULL AND id<>?1 AND category=?2 COLLATE NOCASE LIMIT 1", own, want))
 	if was.len > 0 { was } else { want }
 set_category():
@@ -134,7 +134,7 @@ set_category():
 	if cid < 0: return
 	if cid == 0: err("Channel not found"); return
 	if !runs_subs(top(cid)): err("You don't have permission to set categories"); return
-	v := category(cid)
+	v := category(cid, ps("category"))
 	run(q("UPDATE channels SET category=NULLIF(?2,'') WHERE id=?1", cid, v))
 	lists()
 	toast(if v.len > 0 { str("Category set to \"", v, "\"") } else { copy("Category removed") })
@@ -458,7 +458,7 @@ create_sub():
 	until := if h > 0 { iso(min(720, h) * 3600) } else { copy("") }
 	run(q("INSERT INTO channels(code,name,created_by,parent_channel_id,position,is_private,expires_at) VALUES(?1,?2,?3,?4,?5,?6,NULLIF(?7,''))", new_code(), name, UID, up, next_spot(up), priv, until))
 	id := last()
-	run(q("UPDATE channels SET category=NULLIF(?2,''),subserver_id=(SELECT subserver_id FROM channels WHERE id=?3),role_gate=(SELECT s.role_gate FROM channels p JOIN subservers s ON s.id=p.subserver_id WHERE p.id=?3) WHERE id=?1", id, category(id), up))
+	run(q("UPDATE channels SET category=NULLIF(?2,''),subserver_id=(SELECT subserver_id FROM channels WHERE id=?3),role_gate=(SELECT s.role_gate FROM channels p JOIN subservers s ON s.id=p.subserver_id WHERE p.id=?3) WHERE id=?1", id, category(id, ps("category")), up))
 	if priv { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) VALUES(?1,?2)", id, UID)) } else { run(q("INSERT OR IGNORE INTO channel_members(channel_id,user_id) SELECT ?1,user_id FROM channel_members WHERE channel_id=?2", id, up)) }
 	creator_role(id)
 	audit("channel_create", "channel", id, name, str("{\"parent\":", qs(col(up, "name")), ",\"isPrivate\":", yes(priv), ",\"temporary\":", yes(until.len > 0), "}"))
@@ -572,12 +572,12 @@ where_in():
 		if o.len > 0: o.push(',')
 		o.append(row(q("SELECT code,name,parent_channel_id IS NOT NULL AS sub$b,?2 AS inChannel$b,?3 AS canAdd$b,?4 AS canRemove$b FROM channels WHERE id=?1", cid, in_, add, cut)))
 	ack(str("{\"channels\":[", o, "]}"))
-crew_change():
-	add := ints("add", 10000)
+crew_change(old bool):
+	add := ints(if old { "userIds" } else { "add" }, 10000)
 	cut := ints("remove", 10000)
 	if add.len == 0 && cut.len == 0: ack_err("Invalid request"); return
 	c := crew(spot())
-	if c.id == 0 || add.len > 0 && !c.add || cut.len > 0 && !c.cut: ack_err("You don't have permission to manage members here"); return
+	if c.id == 0 || add.len > 0 && !c.add || cut.len > 0 && !c.cut: ack_err(str("You don't have permission to ", if old { "add" } else { "manage" }, " members here")); return
 	name := col(c.id, "name")
 	sub := top(c.id) > 0
 	came int[>..] ~= []
@@ -595,7 +595,7 @@ crew_change():
 		audit("channel_add_members", "channel", c.id, name, str("{\"added\":", came.len, "}"))
 	if went > 0: hide_codes(c.id); audit("channel_remove_members", "channel", c.id, name, str("{\"removed\":", went, "}"))
 	if came.len > 0 || went > 0: lists(); presence(code_of(c.id))
-	ack(str("{\"success\":true,\"added\":", came.len, ",\"removed\":", went, "}"))
+	ack(if old { str("{\"success\":true,\"added\":", came.len, "}") } else { str("{\"success\":true,\"added\":", came.len, ",\"removed\":", went, "}") })
 forum_look():
 	cid := spot()
 	if cid < 0: ack_err("Invalid channel"); return
@@ -877,7 +877,7 @@ own_event(ev const byte[:]) bool:
 	if ev == "add-all-members": add_all(); return true
 	if ev == "get-channel-add-members": crew_list(); return true
 	if ev == "get-member-channels": where_in(); return true
-	if ev == "update-channel-members": crew_change(); return true
+	if ev == "update-channel-members" || ev == "add-channel-members": crew_change(ev == "add-channel-members"); return true
 	if ev == "set-forum-layout": forum_look(); return true
 	if ev == "set-forum-tags": forum_tags(); return true
 	if ev == "set-forum-votes": forum_vote_mode(); return true

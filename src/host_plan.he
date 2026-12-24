@@ -1,0 +1,330 @@
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_chan
+use host_own
+PLAN_T := ["calendar_events", "brackets", "docs"]
+PLAN_FLAG := ["is_calendar", "is_bracket", "is_docs"]
+PLAN_GONE := ["Calendar not found", "Brackets not found", "Documents not found"]
+PLAN_MISS := ["Event not found", "Bracket not found", "Document not found"]
+PLAN_SHUT := ["Only some members can add events to this calendar", "Only some members can start brackets here", "Only some members can write documents here"]
+PLAN_EDIT := ["You can only edit your own events", "Only the person who started this bracket can change it", "Only the person who wrote this document can change it"]
+PLAN_DROP := ["You can only delete your own events", "Only the person who started this bracket can delete it", "Only the person who wrote this document can delete it"]
+EASY := "Slow down a moment"
+NO_TIME := -(1 << 60)
+DAY_MS := 86400000
+LAST_MS := 7258118400000
+struct Duel { r int, i int, a int, b int, win int, bye bool, note byte[>..] }
+var PD json::Doc
+plan_in(kind int, cid int) int: if cid > 0 && !is_dm(cid) && reach_in(cid) && bitc(cid, PLAN_FLAG[kind]) { cid } else { 0 }
+plan_id(kind int) int:
+	id := if isint("id") { pi("id") } else { 0 }
+	if id > 0 && plan_in(kind, num(q(str("SELECT channel_id FROM ", PLAN_T[kind], " WHERE id=?1")[..], id))) > 0 { id } else { 0 }
+plan_col(kind int, id int, c const byte[:]) byte[>..]: txt(q(str("SELECT ", c, " FROM ", PLAN_T[kind], " WHERE id=?1")[..], id))
+plan_num(kind int, id int, c const byte[:]) int: num(q(str("SELECT ", c, " FROM ", PLAN_T[kind], " WHERE id=?1")[..], id))
+plan_no(kind int, cid int) byte[>..]:
+	if SK[ME].admin: return copy("")
+	if bitc(cid, "read_only") && !can("read_only_override", cid): return copy(PLAN_SHUT[kind])
+	m := muted(UID)
+	if kind > 0: return copy(if m.len > 0 { "You are muted" } else { "" })
+	if m.len > 0: return m
+	n := young_wait(UID, cid)
+	if n > 0 { young_text(n) } else { copy("") }
+hollow(k const byte[:]) bool: !ph(k) || isstr(k) && ps(k).len == 0
+lit(k const byte[:]) bool:
+	t := raw(nd(k))
+	!(t == "null" || t == "false" || t == "0" || t == "\"\"")
+given(kind int, id int, k const byte[:]) byte[>..]: if nd(k) >= 0 { copy(ps(k)) } else if id > 0 { plan_col(kind, id, k) } else { copy("") }
+tidy(s const byte[:]) byte[>..]:
+	t := clean(s)
+	copy(trim(t[..]))
+ms_text(s const byte[:]) int:
+	if s.len < 10 || s.len > 40 || s[4] != '-' || s[7] != '-': return NO_TIME
+	if txt(q("SELECT strftime('%Y-%m-%d',substr(?1,1,10))", s)) != s[..10]: return NO_TIME
+	num(q("SELECT CAST(round((julianday(?1)-2440587.5)*86400000.0) AS INTEGER)", s), NO_TIME)
+ms_node(k const byte[:]) int:
+	v, ok := json::as_i64(RQ, nd(k))
+	if ok { v } else { ms_text(ps(k)) }
+ms_day(t int) int: if t == NO_TIME { t } else { t - ((t % DAY_MS) + DAY_MS) % DAY_MS }
+iso_ms(t int) byte[>..]: txt(q("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',?1/1000.0,'unixepoch')", t))
+EVENT := "SELECT e.id,e.title,e.description,e.location,e.starts_at AS startsAt,e.ends_at AS endsAt,e.all_day AS allDay$b,NULLIF(e.color,'') AS color,e.created_by AS createdBy,COALESCE(NULLIF(u.display_name,''),u.username) AS creatorName,(SELECT count(*) FROM calendar_rsvps r WHERE r.event_id=e.id AND r.status='going') AS going,(SELECT count(*) FROM calendar_rsvps r WHERE r.event_id=e.id AND r.status='maybe') AS maybe,e.updated_at AS updatedAt"
+MINE := ",(SELECT status FROM calendar_rsvps r WHERE r.event_id=e.id AND r.user_id=?1) AS mine"
+EVENT_OF := " FROM calendar_events e LEFT JOIN users u ON u.id=e.created_by "
+event_json(id int, mine bool) byte[>..]: row(q(str(EVENT, if mine { MINE } else { "" }, EVENT_OF, "WHERE e.id=?2")[..], UID, id))
+event_told(id int, cid int):
+	c := code_of(cid)
+	emit(chan_room(c), "calendar-changed", str("{\"channelCode\":", qs(c), ",\"event\":", event_json(id, false), "}"))
+	ack(str("{\"ok\":true,\"event\":", event_json(id, true), "}"));
+event_audit(act const byte[:], id int, cid int, by int, title const byte[:]):
+	if by == UID: return
+	audit(act, "calendar_event", id, txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", by)), str("{\"channel\":", qs(col(cid, "name")), ",\"title\":", qs(title), "}"));
+event_read(id int) byte[>..], byte[>..]:
+	none byte[>..] ~= []
+	title := given(0, id, "title")
+	about := given(0, id, "description")
+	place := given(0, id, "location")
+	if trim(title).len == 0: return none, copy("Give the event a title")
+	if jslen(trim(title)) > 100: return none, copy("Titles can be up to 100 characters")
+	if ph("description") && !isstr("description") || jslen(about) > 2000: return none, copy("Descriptions can be up to 2000 characters")
+	if ph("location") && !isstr("location") || jslen(trim(place)) > 200: return none, copy("Locations can be up to 200 characters")
+	day := if nd("allDay") >= 0 { lit("allDay") } else { id > 0 && plan_num(0, id, "all_day") != 0 }
+	from0 := if nd("startsAt") >= 0 { ms_node("startsAt") } else if id > 0 { ms_text(plan_col(0, id, "starts_at")) } else { NO_TIME }
+	kept_end := nd("endsAt") < 0 && nd("startsAt") < 0 && nd("allDay") < 0 && id > 0
+	to0 := if kept_end { ms_text(plan_col(0, id, "ends_at")) } else if hollow("endsAt") { from0 + (if day { 0 } else { 3600000 }) } else { ms_node("endsAt") }
+	from := if day { ms_day(from0) } else { from0 }
+	to := if day && to0 > NO_TIME { ms_day(to0) + DAY_MS - 1 } else { to0 }
+	if from < 0 || from >= LAST_MS: return none, copy("Pick a valid start time")
+	if to < -DAY_MS * 400000 || to >= LAST_MS + DAY_MS: return none, copy("Pick a valid end time")
+	if to < from: return none, copy("The event has to end after it starts")
+	if to - from > 31 * DAY_MS: return none, copy("An event can last up to 31 days")
+	color := lower(given(0, id, "color"))
+	hex := color.len == 0 || color.len == 7 && color[0] == '#' && hexy(color[1..])
+	if ph("color") && !isstr("color") || !hex: return none, copy("Invalid color")
+	return str("{\"title\":", qs(tidy(title)), ",\"description\":", qs(tidy(about)), ",\"location\":", qs(tidy(place)), ",\"from\":", qs(iso_ms(from)), ",\"to\":", qs(iso_ms(to)), ",\"day\":", if day { "1" } else { "0" }, ",\"color\":", or_null(color), "}"), none
+hexy(s const byte[:]) bool:
+	for x s: if !(x >= '0' && x <= '9' || x >= 'a' && x <= 'f') { return false }
+	true
+event_save(id int, cid int):
+	e, why := event_read(id)
+	if why.len > 0: ack_err(why); return
+	text := txt(q("SELECT group_concat(v,char(10)) FROM (SELECT json_extract(?1,'$.title') v UNION ALL SELECT json_extract(?1,'$.location') UNION ALL SELECT json_extract(?1,'$.description')) WHERE v<>''", e))
+	if !has(q("SELECT 1 WHERE json_extract(?1,'$.title')<>''", e)) || mod_refused(text, "message", cid): ack("{\"blocked\":true}"); return
+	if id == 0 && num(q("SELECT count(*) FROM calendar_events WHERE channel_id=?1", cid)) >= 5000: ack_err("This calendar is full. Delete some old events first"); return
+	was := if id > 0 { plan_col(0, id, "title") } else { copy("") }
+	by := if id > 0 { plan_num(0, id, "created_by") } else { UID }
+	if id == 0: run(q("INSERT INTO calendar_events(channel_id,created_by,title,description,location,starts_at,ends_at,all_day,color) SELECT ?1,?2,json_extract(?3,'$.title'),json_extract(?3,'$.description'),json_extract(?3,'$.location'),json_extract(?3,'$.from'),json_extract(?3,'$.to'),json_extract(?3,'$.day'),json_extract(?3,'$.color')", cid, UID, e))
+	else: run(q("UPDATE calendar_events SET title=json_extract(?2,'$.title'),description=json_extract(?2,'$.description'),location=json_extract(?2,'$.location'),starts_at=json_extract(?2,'$.from'),ends_at=json_extract(?2,'$.to'),all_day=json_extract(?2,'$.day'),color=json_extract(?2,'$.color'),updated_at=CURRENT_TIMESTAMP WHERE id=?1", id, e))
+	now := if id > 0 { id } else { last() }
+	if id > 0: event_audit("calendar_event_update", id, cid, by, was)
+	event_told(now, cid);
+plan_view(kind int, cid int, key const byte[:], list_ const byte[:]):
+	no := plan_no(kind, cid)
+	ack(str("{\"ok\":true,\"", key, "\":", list_, ",\"canPost\":", yes(no.len == 0), ",\"canModerate\":", yes(can("delete_message", cid)), "}"));
+event_list(cid int):
+	from := ms_node("from")
+	to := ms_node("to")
+	if from == NO_TIME || to == NO_TIME || to <= from: ack_err("Invalid range"); return
+	if to - from > 100 * DAY_MS: ack_err("That range is too long"); return
+	plan_view(0, cid, "events", rows(q(str(EVENT, MINE, EVENT_OF, "WHERE e.channel_id=?2 AND e.starts_at<?3 AND e.ends_at>=?4 ORDER BY e.starts_at,e.id LIMIT 500")[..], UID, cid, iso_ms(to + DAY_MS), iso_ms(from - DAY_MS))));
+event_answer():
+	if flood("event", 60): ack_err(EASY); return
+	st := copy(ps("status"))
+	clear_ := nd("status") >= 0 && !ph("status")
+	if !clear_ && st != "going" && st != "maybe" && st != "declined": ack_err("Invalid answer"); return
+	id := plan_id(0)
+	if id == 0: ack_err(PLAN_MISS[0]); return
+	m := if SK[ME].admin { copy("") } else { muted(UID) }
+	if m.len > 0: ack_err(m); return
+	if clear_ { run(q("DELETE FROM calendar_rsvps WHERE event_id=?1 AND user_id=?2", id, UID)) } else { run(q("INSERT INTO calendar_rsvps(event_id,user_id,status) VALUES(?1,?2,?3) ON CONFLICT(event_id,user_id) DO UPDATE SET status=excluded.status,updated_at=CURRENT_TIMESTAMP", id, UID, st)) }
+	event_told(id, plan_num(0, id, "channel_id"));
+seeds(n int) int[>..]:
+	size ~= 2
+	while size < n: size *= 2
+	o int[>..] ~= []
+	o.push(1)
+	while o.len < size:
+		sum := o.len * 2 + 1
+		t int[>..] ~= []
+		for s o: t.push(s); t.push(sum - s)
+		o = copy(t)
+	o
+ladder(n int, results const byte[:]) Duel[>..]:
+	o Duel[>..] ~= []
+	root, e := json::parse(results, PD)
+	feed ~= seeds(n)
+	for i feed.len: feed[i] = if feed[i] <= n { feed[i] - 1 } else { -1 }
+	r ~= 0
+	while feed.len > 1:
+		next int[>..] ~= []
+		for i feed.len / 2:
+			a := feed[2 * i]
+			b := feed[2 * i + 1]
+			bye := a == -1 || b == -1
+			at := if bye || a < 0 || b < 0 || e.len > 0 { -1 } else { json::member(PD, root, str(r, ":", i)[..]) }
+			note, ok := json::as_string(PD, json::member(PD, at, "note"))
+			win := if bye { if a == -1 { 1 } else { 0 } } else if at < 0 { -1 } else { node_int(PD, json::member(PD, at, "winner"), -1) }
+			o.push(Duel{r: r, i: i, a: a, b: b, win: win, bye: bye, note: copy(if ok { note } else { "" })})
+			next.push(if win < 0 { -2 } else if win == 0 { a } else { b })
+		feed = copy(next)
+		r++
+	o
+side(n int) byte[>..]: if n == -2 { copy("null") } else { str(n) }
+bracket_size(id int) int: num(q("SELECT json_array_length(entrants) FROM brackets WHERE id=?1", id))
+bracket_json(id int) byte[>..]:
+	ds := ladder(bracket_size(id), plan_col(1, id, "results"))
+	o ~= copy("[")
+	for &d, k ds:
+		o.append(if d.i > 0 { "," } else if k > 0 { "],[" } else { "[" })
+		format(o, "{\"round\":", d.r, ",\"slot\":", d.i, ",\"sides\":[", side(d.a), ",", side(d.b), "],\"winner\":", if d.win < 0 { "null" } else if d.win == 0 { "0" } else { "1" }, ",\"note\":", qs(d.note), ",\"bye\":", yes(d.bye), "}")
+	o.append(if ds.len > 0 { "]]" } else { "]" })
+	z := ds.len - 1
+	top_ := if z < 0 || ds[z].win < 0 { -2 } else if ds[z].win == 0 { ds[z].a } else { ds[z].b }
+	row(q("SELECT b.id,b.title,b.description,b.entrants AS entrants$j,?2 AS rounds$j,?3 AS champion$j,b.created_by AS createdBy,COALESCE(NULLIF(u.display_name,''),u.username) AS creatorName,b.updated_at AS updatedAt FROM brackets b LEFT JOIN users u ON u.id=b.created_by WHERE b.id=?1", id, o, side(top_)))
+bracket_told(id int, cid int):
+	c := code_of(cid)
+	b := bracket_json(id)
+	emit(chan_room(c), "bracket-changed", str("{\"channelCode\":", qs(c), ",\"bracket\":", b, "}"))
+	ack(str("{\"ok\":true,\"bracket\":", b, "}"));
+bracket_save(id int, cid int):
+	title := given(1, id, "title")
+	about := given(1, id, "description")
+	if trim(title).len == 0: ack_err("Give the bracket a name"); return
+	if jslen(trim(title)) > 100: ack_err("Names can be up to 100 characters"); return
+	if ph("description") && !isstr("description") || jslen(about) > 1000: ack_err("Details can be up to 1000 characters"); return
+	n := nd("entrants")
+	names byte[][>..] ~= []
+	odd ~= n < 0 && id == 0 || n >= 0 && json::kind(RQ, n) != json::K_ARR
+	if n >= 0 && !odd: for i json::count(RQ, n) { v, ok := json::as_string(RQ, json::element(RQ, n, i)); if ok { names.push(trim(v)) } else { odd = true } }
+	if n < 0 && id > 0: names = list(q("SELECT value FROM json_each((SELECT entrants FROM brackets WHERE id=?1))", id))
+	if odd: ack_err("List the entrants"); return
+	if names.len < 2: ack_err("A bracket needs at least 2 entrants"); return
+	if names.len > 64: ack_err("A bracket can have up to 64 entrants"); return
+	for s names: if s.len == 0 { ack_err("Every entrant needs a name"); return }
+	for s names: if jslen(s) > 60 { ack_err("Entrant names can be up to 60 characters"); return }
+	if id > 0 && names.len != bracket_size(id) && plan_col(1, id, "results").len > 2: ack_err("Clear the results before changing how many entrants there are"); return
+	t := tidy(title)
+	d := tidy(about)
+	if t.len == 0: ack_err("Give the bracket a name"); return
+	text ~= str(t, if d.len > 0 { "\n" } else { "" }, d)
+	all ~= copy("[")
+	for s, i names:
+		x := tidy(s)
+		if x.len == 0: ack_err("Every entrant needs a name"); return
+		format(text, "\n", x)
+		format(all, if i > 0 { "," } else { "" }, qs(x))
+	all.push(']')
+	if mod_refused(text, "message", cid): ack("{\"blocked\":true}"); return
+	if id == 0 && num(q("SELECT count(*) FROM brackets WHERE channel_id=?1", cid)) >= 200: ack_err("This channel has as many brackets as it can hold. Delete an old one first"); return
+	if id > 0 { run(q("UPDATE brackets SET title=?2,description=?3,entrants=?4,updated_at=CURRENT_TIMESTAMP WHERE id=?1", id, t, d, all)) } else { run(q("INSERT INTO brackets(channel_id,created_by,title,description,entrants) VALUES(?1,?2,?3,?4,?5)", cid, UID, t, d, all)) }
+	bracket_told(if id > 0 { id } else { last() }, cid);
+bracket_result(id int, cid int):
+	r := if isint("round") { pi("round") } else { -1 }
+	i := if isint("slot") { pi("slot") } else { -1 }
+	if r < 0 || i < 0: ack_err("Match not found"); return
+	win := if isint("winner") { pi("winner") } else if nd("winner") >= 0 && !ph("winner") { -1 } else { 7 }
+	if win < -1 || win > 1 || isint("winner") && win < 0: ack_err("Pick a winner"); return
+	if ph("note") && !isstr("note") || jslen(trim(ps("note"))) > 60: ack_err("Notes can be up to 60 characters"); return
+	note := if win < 0 { copy("") } else { tidy(ps("note")) }
+	if note.len > 0 && mod_refused(note, "message", cid): ack("{\"blocked\":true}"); return
+	ds := ladder(bracket_size(id), plan_col(1, id, "results"))
+	at ~= -1
+	up ~= -1
+	for &d, k ds: at = if d.r == r && d.i == i { k } else { at }; up = if d.r == r + 1 && d.i == i / 2 { k } else { up }
+	if at < 0: ack_err("Match not found"); return
+	if ds[at].bye: ack_err("That entrant has a bye"); return
+	if ds[at].a == -2 || ds[at].b == -2: ack_err("That match is still waiting for its entrants"); return
+	if win != ds[at].win && up >= 0 && ds[up].win >= 0: ack_err("The next match already has a result. Clear that one first"); return
+	key := str("$.\"", r, ":", i, "\"")
+	if win < 0 { run(q("UPDATE brackets SET results=json_remove(results,?2),updated_at=CURRENT_TIMESTAMP WHERE id=?1", id, key)) } else { run(q("UPDATE brackets SET results=json_set(results,?2,json(?3)),updated_at=CURRENT_TIMESTAMP WHERE id=?1", id, key, str("{\"winner\":", win, if note.len > 0 { str(",\"note\":", qs(note)) } else { copy("") }, "}"))) }
+	bracket_told(id, cid);
+lettered(w const byte[:]) bool:
+	i ~= 0
+	while i < w.len:
+		c := w[i] as int
+		n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+		sign := n == 3 && (c == 0xE2 || c == 0xE3 && i + 1 < w.len && w[i + 1] == 0x80) || n == 4 && i + 1 < w.len && w[i + 1] == 0x9F || n == 2 && c == 0xC2
+		if c < 128 && wordc(w[i]) && w[i] != '_' || c >= 192 && !sign: return true
+		i += n
+	false
+word_count(s const byte[:]) int:
+	n ~= 0
+	for w words(s): if lettered(w) { n++ }
+	n
+doc_json(id int, full bool) byte[>..]: row(q("SELECT d.id,d.title,d.shared AS shared$b,d.version,?2 AS words,d.created_by AS createdBy,COALESCE(NULLIF(c.display_name,''),c.username) AS creatorName,d.updated_by AS updatedBy,COALESCE(NULLIF(e.display_name,''),e.username) AS editorName,d.created_at AS createdAt,d.updated_at AS updatedAt,CASE WHEN ?3 THEN d.body END AS body$o FROM docs d LEFT JOIN users c ON c.id=d.created_by LEFT JOIN users e ON e.id=d.updated_by WHERE d.id=?1", id, word_count(plan_col(2, id, "body")), full))
+doc_save(id int, cid int, owner bool):
+	if id > 0 && !isint("version"): ack_err("Invalid document"); return
+	title := given(2, id, "title")
+	if trim(title).len == 0: ack_err("Give the document a title"); return
+	if jslen(trim(title)) > 120: ack_err("Titles can be up to 120 characters"); return
+	if ph("body") && !isstr("body"): ack_err("Invalid document"); return
+	one := replace(given(2, id, "body")[..], "\r\n", "\n")
+	text := replace(one[..], "\r", "\n")
+	if jslen(text) > 50000: ack_err("A document can be up to 50,000 characters"); return
+	if qs(text).len > 63000: ack_err("This document is too large to save in one piece. Split it into two documents."); return
+	shared := if nd("shared") >= 0 && owner { lit("shared") } else { id > 0 && plan_num(2, id, "shared") != 0 }
+	t := tidy(title)
+	if t.len == 0: ack_err("Give the document a title"); return
+	z ~= text.len
+	while z > 0 && is_space(text[z - 1]): z--
+	body := clean(text[..z])
+	if mod_refused(str(t, if body.len > 0 { "\n" } else { "" }, body), "message", cid): ack("{\"blocked\":true}"); return
+	if id == 0 && num(q("SELECT count(*) FROM docs WHERE channel_id=?1", cid)) >= 500: ack_err("A channel can hold up to 500 documents"); return
+	if id > 0 && run(q("UPDATE docs SET title=?2,body=?3,shared=?4,updated_by=?5,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?1 AND version=?6", id, t, body, shared, UID, pi("version"))) == 0: ack(str("{\"error\":\"Someone saved a newer version while you were writing\",\"conflict\":true,\"doc\":", doc_json(id, true), "}")); return
+	if id == 0: run(q("INSERT INTO docs(channel_id,title,body,shared,created_by,updated_by) VALUES(?1,?2,?3,?4,?5,?5)", cid, t, body, shared, UID))
+	now := if id > 0 { id } else { last() }
+	c := code_of(cid)
+	emit(chan_room(c), "doc-changed", str("{\"channelCode\":", qs(c), ",\"doc\":", doc_json(now, false), "}"))
+	ack(str("{\"ok\":true,\"doc\":", doc_json(now, true), "}"));
+plan_list(kind int, cid int):
+	o ~= copy("[")
+	for id nums(q(if kind == 1 { "SELECT id FROM brackets WHERE channel_id=?1 ORDER BY id DESC LIMIT 200" } else { "SELECT id FROM docs WHERE channel_id=?1 ORDER BY updated_at DESC,id DESC" }, cid)): format(o, if o.len > 1 { "," } else { "" }, if kind == 1 { bracket_json(id) } else { doc_json(id, false) })
+	o.push(']')
+	plan_view(kind, cid, PLAN_T[kind], o);
+plan_save(kind int, fresh bool):
+	if !SK[ME].admin && flood("message", 10): ack_err(EASY); return
+	id := if fresh { 0 } else { plan_id(kind) }
+	cid := if fresh { plan_in(kind, cid_of(trim(ps("code")))) } else if id > 0 { plan_num(kind, id, "channel_id") } else { 0 }
+	if cid == 0: ack_err(if fresh { PLAN_GONE[kind] } else { PLAN_MISS[kind] }); return
+	no := plan_no(kind, cid)
+	if fresh && no.len > 0: ack_err(no); return
+	owner := fresh || can("delete_message", cid) || no.len == 0 && plan_num(kind, id, "created_by") == UID
+	if !owner && !(kind == 2 && no.len == 0 && plan_num(2, id, "shared") != 0): ack_err(PLAN_EDIT[kind]); return
+	if kind == 0 { event_save(id, cid) } else if kind == 1 { bracket_save(id, cid) } else { doc_save(id, cid, owner) };
+plan_drop(kind int):
+	if kind == 0 && flood("event", 60): ack_err(EASY); return
+	id := plan_id(kind)
+	if id == 0: ack_err(PLAN_MISS[kind]); return
+	cid := plan_num(kind, id, "channel_id")
+	by := plan_num(kind, id, "created_by")
+	if !can("delete_message", cid) && (by != UID || kind == 2 && plan_no(2, cid).len > 0): ack_err(PLAN_DROP[kind]); return
+	was := plan_col(kind, id, "title")
+	run(q(str("DELETE FROM ", PLAN_T[kind], " WHERE id=?1")[..], id))
+	if kind == 0: event_audit("calendar_event_delete", id, cid, by, was)
+	c := code_of(cid)
+	emit(chan_room(c), if kind == 0 { "calendar-removed" } else if kind == 1 { "bracket-removed" } else { "doc-removed" }, str("{\"channelCode\":", qs(c), ",\"id\":", id, "}"))
+	ack("{\"ok\":true}");
+LASTING := "m.thread_id IS NULL AND COALESCE(m.burn_seconds,0)=0 AND m.destruct_at IS NULL AND COALESCE(m.type,'user')='user' AND (?2 OR COALESCE(m.nsfw,0)=0)"
+AUTHOR := "COALESCE(m.persona_username,m.webhook_username,u.display_name,u.username,'[Deleted User]') AS author"
+overview():
+	cid := cid_of(trim(ps("code")))
+	if cid == 0 || is_dm(cid) || !reach_in(cid) || !bitc(cid, "is_overview"): ack_err("Overview not found"); return
+	nsfw := bitc(cid, "is_nsfw")
+	open int[>..] ~= []
+	for c nums(q("SELECT c.id FROM channels c JOIN channel_members m ON m.channel_id=c.id AND m.user_id=?1 WHERE c.is_dm=0 AND COALESCE(c.is_group,0)=0 AND (c.is_calendar=1 OR c.is_forum=1 OR c.notification_type='announcement') AND (?2 OR COALESCE(c.is_nsfw,0)=0)", UID, nsfw)): if SK[ME].admin || gate_ok(UID, c) { open.push(c) }
+	ids := arr(open)
+	at := " JOIN channels c ON c.id="
+	of := " IN (SELECT value FROM json_each(?1))"
+	where_ := ",c.code AS channelCode,c.name AS channelName"
+	soon := rows(q(str(EVENT, MINE, where_, " FROM calendar_events e LEFT JOIN users u ON u.id=e.created_by", at, "e.channel_id WHERE c.is_calendar=1 AND c.id IN (SELECT value FROM json_each(?2)) AND e.starts_at>=?3 AND e.starts_at<?4 AND e.ends_at>=CASE WHEN e.all_day=1 THEN ?5 ELSE ?6 END ORDER BY e.starts_at,e.id LIMIT 7")[..], UID, ids, iso_ms(now_ms() - 32 * DAY_MS), iso_ms(now_ms() + 366 * DAY_MS), iso_ms(now_ms() - DAY_MS), iso_ms(now_ms())))
+	news := rows(q(str("SELECT m.id,", AUTHOR, ",m.user_id AS userId,substr(m.content,1,300) AS excerpt,", stamp("m.created_at"), " AS createdAt", where_, " FROM messages m LEFT JOIN users u ON u.id=m.user_id", at, "m.channel_id WHERE c.notification_type='announcement' AND c.is_calendar=0 AND c.is_forum=0 AND c.is_overview=0 AND c.id", of, " AND ", LASTING, " ORDER BY m.created_at DESC,m.id DESC LIMIT 5")[..], ids, nsfw))
+	threads := rows(q(str("SELECT t.id,t.title,t.excerpt,t.author,t.userId,(SELECT count(*) FROM messages r WHERE r.thread_id=t.id) AS replies,t.closed AS closed$b,", stamp("t.made"), " AS createdAt,", stamp("t.act"), " AS activityAt,t.channelCode,t.channelName FROM (SELECT m.id,COALESCE(m.title,'') AS title,substr(m.content,1,300) AS excerpt,m.created_at AS made,COALESCE(m.closed,0) AS closed,m.user_id AS userId,", AUTHOR, ",COALESCE((SELECT MAX(r.created_at) FROM messages r WHERE r.thread_id=m.id),m.created_at) AS act", where_, " FROM messages m LEFT JOIN users u ON u.id=m.user_id", at, "m.channel_id WHERE c.is_forum=1 AND c.id", of, " AND ", LASTING, " ORDER BY act DESC,m.id DESC LIMIT 5) t ORDER BY t.act DESC,t.id DESC")[..], ids, nsfw))
+	watch := rows_text(q("SELECT json_group_array(c.code) FROM json_each(?1) j JOIN channels c ON c.id=j.value", ids))
+	ack(str("{\"ok\":true,\"events\":", soon, ",\"announcements\":", news, ",\"topics\":", threads, ",\"watch\":", watch, "}"));
+plan_event(ev const byte[:]) bool:
+	if ev == "overview-data": overview(); return true
+	kind := if starts_with(ev, "calendar-") { 0 } else if starts_with(ev, "bracket-") { 1 } else if starts_with(ev, "doc-") { 2 } else { -1 }
+	if kind < 0: return false
+	op := ev[find(ev, '-') + 1..]
+	if op == "create" || op == "update": plan_save(kind, op == "create"); return true
+	if op == "delete": plan_drop(kind); return true
+	if op == "rsvp": event_answer(); return true
+	if op == "list" || op == "events":
+		cid := plan_in(kind, cid_of(trim(ps("code"))))
+		if cid == 0 { ack_err(PLAN_GONE[kind]) } else if kind == 0 { event_list(cid) } else { plan_list(kind, cid) }
+		return true
+	if op != "event" && op != "get" && op != "result": return false
+	if op == "result" && !SK[ME].admin && flood("message", 10): ack_err(EASY); return true
+	id := plan_id(kind)
+	if id == 0: ack_err(PLAN_MISS[kind]); return true
+	at := plan_num(kind, id, "channel_id")
+	if kind == 0: ack(str("{\"ok\":true,\"event\":", event_json(id, true), ",\"attendees\":", rows(q("SELECT r.user_id AS userId,COALESCE(NULLIF(u.display_name,''),u.username) AS name,r.status FROM calendar_rsvps r JOIN users u ON u.id=r.user_id WHERE r.event_id=?1 ORDER BY CASE r.status WHEN 'going' THEN 0 WHEN 'maybe' THEN 1 ELSE 2 END,LOWER(COALESCE(u.display_name,u.username)),r.user_id LIMIT 500", id)), "}"))
+	else if kind == 2: ack(str("{\"ok\":true,\"doc\":", doc_json(id, true), "}"))
+	else if !can("delete_message", at) && (plan_no(1, at).len > 0 || plan_num(1, id, "created_by") != UID): ack_err("Only the person who started this bracket can report results")
+	else: bracket_result(id, at)
+	true

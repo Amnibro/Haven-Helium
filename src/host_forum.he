@@ -37,15 +37,20 @@ tag_list(n int) byte[>..]:
 		if !dup: format(o, if seen.len > 0 { "," } else { "" }, qs(t)); seen.push(lower(t))
 	o.push(']')
 	o
+task_id(k const byte[:]) bool:
+	for c k: if !wordc(c) && c != '-' { return false }
+	k.len > 0 && k.len <= 16
 task_list(n int) byte[>..]:
 	o ~= copy("[")
+	seen ~= copy(" ")
 	for i min(json::count(RQ, n), 40):
 		e := json::element(RQ, n, i)
 		v, ok := json::as_string(RQ, json::member(RQ, e, "title"))
 		k, kok := json::as_string(RQ, json::member(RQ, e, "id"))
 		d, dok := json::as_bool(RQ, json::member(RQ, e, "done"))
 		t := if ok { clean(jscut(squash(v), 140)) } else { copy("") }
-		if t.len > 0: format(o, if o.len > 1 { "," } else { "" }, "{\"id\":", if kok && is_code(k) { qs(k) } else { qs(hexid(4)) }, ",\"title\":", qs(t), ",\"done\":", if dok && d { "true" } else { "false" }, "}")
+		mark := if kok && task_id(k) && !contains(seen, str(" ", k, " ")) { copy(k) } else { hexid(4) }
+		if t.len > 0: format(seen, mark, " "); format(o, if o.len > 1 { "," } else { "" }, "{\"id\":", qs(mark), ",\"title\":", qs(t), ",\"done\":", if dok && d { "true" } else { "false" }, "}")
 	o.push(']')
 	o
 topic_save(id int, cid int):
@@ -53,6 +58,8 @@ topic_save(id int, cid int):
 	state := if picked(STATES, ps("requestStatus")) { copy(ps("requestStatus")) } else if picked(" request report bug feature chore idea docs ", kind) { copy("planned") } else { copy("") }
 	tags := tag_list(nd("tags"))
 	run(q("UPDATE messages SET title=NULLIF(?2,''),tags=NULLIF(?3,'[]'),request_status=NULLIF(?4,''),topic_kind=?5,subtasks=NULLIF(?6,'[]'),nsfw=?7 WHERE id=?1", id, clean(jscut(squash(ps("title")), 120))[..], tags[..], state[..], kind[..], task_list(nd("subtasks"))[..], pb("nsfw")))
-	n := run(q("UPDATE channels SET forum_tags=(SELECT json_group_array(json(v)) FROM (SELECT value v FROM json_each(COALESCE(channels.forum_tags,'[]')) UNION ALL SELECT json_object('name',t.value) FROM json_each(?2) t WHERE lower(t.value) NOT IN (SELECT lower(json_extract(value,'$.name')) FROM json_each(COALESCE(channels.forum_tags,'[]'))) LIMIT 40)) WHERE id=?1 AND EXISTS(SELECT 1 FROM json_each(?2) t WHERE lower(t.value) NOT IN (SELECT lower(json_extract(value,'$.name')) FROM json_each(COALESCE(channels.forum_tags,'[]'))))", cid, tags[..]))
+	topic_tags(cid, tags);
+topic_tags(cid int, tags const byte[:]):
+	n := run(q("UPDATE channels SET forum_tags=(SELECT json_group_array(json(v)) FROM (SELECT value v FROM json_each(COALESCE(channels.forum_tags,'[]')) UNION ALL SELECT json_object('name',t.value) FROM json_each(?2) t WHERE lower(t.value) NOT IN (SELECT lower(json_extract(value,'$.name')) FROM json_each(COALESCE(channels.forum_tags,'[]'))) LIMIT 40)) WHERE id=?1 AND EXISTS(SELECT 1 FROM json_each(?2) t WHERE lower(t.value) NOT IN (SELECT lower(json_extract(value,'$.name')) FROM json_each(COALESCE(channels.forum_tags,'[]'))))", cid, tags))
 	if n > 0: lists()
 	;

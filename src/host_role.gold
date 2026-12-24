@@ -1,0 +1,268 @@
+into host_role.he
+lang he
+```he
+namespace host
+use std
+use json
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_mod
+use host_msg
+use host_chan
+use host_own
+use host_set
+use host_user
+use host_voice
+PERMS := "[\"edit_own_messages\",\"delete_own_messages\",\"delete_message\",\"delete_lower_messages\",\"move_messages\",\"pin_message\",\"archive_messages\",\"kick_user\",\"mute_user\",\"ban_user\",\"ban_ip\",\"rename_channel\",\"rename_sub_channel\",\"set_channel_topic\",\"manage_sub_channels\",\"manage_channel_settings\",\"create_channel\",\"create_temp_channel\",\"invite_users\",\"upload_files\",\"use_voice\",\"use_tts\",\"send_self_destruct\",\"manage_webhooks\",\"manage_bots\",\"mention_everyone\",\"view_history\",\"use_ferry\",\"view_all_members\",\"view_all_channels\",\"view_channel_members\",\"manage_emojis\",\"manage_stickers\",\"manage_soundboard\",\"manage_music_queue\",\"manage_tags\",\"manage_badges\",\"promote_user\",\"transfer_admin\",\"manage_roles\",\"manage_server\",\"delete_channel\",\"read_only_override\",\"view_audit_log\",\"manage_display_names\",\"highlight_messages\"]"
+TOP_PERMS := "('transfer_admin','manage_roles','manage_server','delete_channel','view_all_channels')"
+ROLE_ROWS := "SELECT r.*,(SELECT json_group_array(permission) FROM (SELECT permission FROM role_permissions WHERE role_id=r.id AND allowed=1 ORDER BY rowid)) AS permissions$j FROM roles r ORDER BY r.level DESC"
+MENU := "(SELECT json_patch(json_object('title',COALESCE(x.title,''),'roles',json((SELECT json_group_array(json_object('id',r.id,'name',r.name,'color',r.color,'color2',r.color2,'color_shimmer',r.color_shimmer,'icon',r.icon,'emoji',json_extract(e.value,'$.emoji'))) FROM json_each(x.data,'$.roles') e CROSS JOIN roles r ON r.id=json_extract(e.value,'$.roleId'))),'held',json((SELECT json_group_array(json_extract(e.value,'$.roleId')) FROM json_each(x.data,'$.roles') e WHERE EXISTS(SELECT 1 FROM user_roles v JOIN roles r ON r.id=v.role_id WHERE v.user_id=?1 AND v.channel_id IS NULL AND v.role_id=json_extract(e.value,'$.roleId')))),'pickers',json("
+MENU_END := ")),CASE WHEN json_type(x.data,'$.maxPicks')='integer' AND json_extract(x.data,'$.maxPicks') BETWEEN 1 AND 20 THEN json_object('maxPicks',json_extract(x.data,'$.maxPicks')) ELSE '{}' END) FROM role_menus x WHERE x.message_id=m.id AND EXISTS(SELECT 1 FROM json_each(x.data,'$.roles') e JOIN roles r ON r.id=json_extract(e.value,'$.roleId')))"
+PICKERS := "(SELECT COALESCE(json_group_object(CAST(r.id AS TEXT),json_object('names',json((SELECT json_group_array(n) FROM (SELECT COALESCE(u.display_name,u.username) n FROM reactions z JOIN user_roles v ON v.user_id=z.user_id AND v.role_id=r.id AND v.channel_id IS NULL JOIN users u ON u.id=z.user_id WHERE z.message_id=x.message_id AND z.emoji=json_extract(e.value,'$.emoji') ORDER BY z.id LIMIT 20))),'total',(SELECT COUNT(*) FROM reactions z JOIN user_roles v ON v.user_id=z.user_id AND v.role_id=r.id AND v.channel_id IS NULL JOIN users u ON u.id=z.user_id WHERE z.message_id=x.message_id AND z.emoji=json_extract(e.value,'$.emoji')))),'{}') FROM json_each(x.data,'$.roles') e CROSS JOIN roles r ON r.id=json_extract(e.value,'$.roleId') WHERE COALESCE(r.show_on_profile,1)<>0)"
+struct Plan { cid int, up int, was int, at int, set_at bool, tagged bool, tag byte[>..], name byte[>..] }
+menu_sql() byte[>..]: str(MENU, PICKERS, MENU_END)
+menu_json(id int, uid int) byte[>..]: txt(q(str("SELECT ", menu_sql(), " FROM messages m WHERE m.id=?2")[..], uid, id))
+menu_show(c Ch&, id int):
+	base := live_row(id, c.forum)
+	for i SK.len: if SK[i].live && !SK[i].dead && in_room(i, chan_room(c.code)) { to_sock(i, "new-message", str("{\"channelCode\":", qs(c.code), ",\"message\":", base[..base.len - 1], ",\"roleMenu\":", menu_json(id, SK[i].uid), "}}")) }
+	;
+pickers_tell(id int):
+	code := txt(q("SELECT c.code FROM role_menus x JOIN channels c ON c.id=x.channel_id WHERE x.message_id=?1", id))
+	if code.len > 0: emit(chan_room(code), "role-menu-pickers", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",\"pickers\":", txt(q(str("SELECT ", PICKERS, " FROM role_menus x WHERE x.message_id=?1")[..], id)), "}"))
+	;
+role_fresh(uid int):
+	to_user(uid, "roles-updated", str("{\"roles\":", roles_of(uid), ",\"effectiveLevel\":", level(uid), ",\"permissions\":", perms(uid, false), ",\"globalPermissions\":", perms(uid, true), "}"))
+	to_user(uid, "server-setting-changed", str("{\"key\":\"max_upload_mb_effective\",\"value\":\"", upload_mb(uid), "\"}"))
+	if has(q("SELECT 1 FROM subservers LIMIT 1")): to_user(uid, "subservers-changed", "")
+	if !admin(uid):
+		for cid nums(q("SELECT id FROM channels WHERE role_gate IS NOT NULL AND is_dm=0")): if member(uid, cid) && !gate_ok(uid, cid) { cut_off(uid, cid, false, "This channel needs a role you do not hold") }
+		sync_gate(uid)
+	for c list(q("SELECT c.code FROM channels c JOIN channel_members m ON m.channel_id=c.id WHERE m.user_id=?1", uid)): presence(c)
+	lists();
+role_unreach(role int, uid int):
+	for cid nums(q("SELECT a.channel_id FROM role_channel_access a JOIN roles r ON r.id=a.role_id JOIN channels c ON c.id=a.channel_id WHERE a.role_id=?1 AND a.revoke_on_demote=1 AND r.link_channel_access=1 AND c.is_dm=0", role)): if run(q("DELETE FROM channel_members WHERE channel_id=?1 AND user_id=?2", cid, uid)) > 0 && !admin(uid) { cut_off(uid, cid, false, "You no longer have access to this channel") }
+	;
+see_less(uid int):
+	if admin(uid) || may(uid, "view_all_channels"): return
+	for c list(q("SELECT c.code FROM channel_members m JOIN channels c ON c.id=m.channel_id WHERE m.user_id=?1 AND m.auto_all_channels=1", uid)): leave_user(uid, chan_room(c))
+	run(q("DELETE FROM channel_members WHERE user_id=?1 AND auto_all_channels=1", uid));
+self_put(role int, held bool, by int, id int) bool:
+	was := has(q("SELECT 1 FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, role))
+	if was == held: return false
+	if held:
+		run(q("INSERT INTO user_roles(user_id,role_id,channel_id,granted_by) VALUES(?1,?2,NULL,?3)", UID, role, by))
+		role_reach(role, UID)
+	else:
+		role_unreach(role, UID)
+		run(q("DELETE FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, role))
+		run(q("DELETE FROM user_role_perms WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL AND allowed=1", UID, role))
+		see_less(UID)
+	role_fresh(UID)
+	audit(if held { "role_self_take" } else { "role_self_drop" }, "user", UID, SK[ME].disp, str("{\"roleId\":", role, ",\"roleName\":", or_null(role_name(role)), ",\"messageId\":", id, "}"))
+	true
+role_name(role int) byte[>..]: txt(q("SELECT name FROM roles WHERE id=?1", role))
+menu_face(id int, role int) byte[>..]: txt(q("SELECT json_extract(e.value,'$.emoji') FROM role_menus x,json_each(x.data,'$.roles') e JOIN roles r ON r.id=json_extract(e.value,'$.roleId') WHERE x.message_id=?1 AND r.id=?2", id, role))
+self_tell(id int, role int, held bool): to_user(UID, "self-role-updated", str("{\"messageId\":", id, ",\"roleId\":", role, ",\"held\":", yes(held), "}"));
+pick_limit(id int, role int, by int) byte[>..]:
+	most := num(q("SELECT CASE WHEN json_type(data,'$.maxPicks')='integer' AND json_extract(data,'$.maxPicks') BETWEEN 1 AND 20 THEN json_extract(data,'$.maxPicks') ELSE 0 END FROM role_menus WHERE message_id=?1", id))
+	held := nums(q("SELECT r.id FROM role_menus x,json_each(x.data,'$.roles') e JOIN roles r ON r.id=json_extract(e.value,'$.roleId') JOIN user_roles v ON v.role_id=r.id AND v.user_id=?2 AND v.channel_id IS NULL WHERE x.message_id=?1 AND r.id<>?3", id, UID, role))
+	if most == 0 || held.len < most: return copy("")
+	if most > 1: return str("You can pick up to ", most, " roles here. Drop one first.")
+	for h held:
+		if self_put(h, false, by, id):
+			run(q("DELETE FROM reactions WHERE message_id=?1 AND user_id=?2 AND emoji=?3", id, UID, menu_face(id, h)[..]))
+			self_tell(id, h, false)
+	copy("")
+self_ok() bool: !SK[ME].guest && !has(q("SELECT 1 FROM users WHERE id=?1 AND is_bot=1", UID))
+menu_by(id int) int: num(q("SELECT created_by FROM role_menus WHERE message_id=?1", id))
+menu_pick(id int, face const byte[:], add bool):
+	role := num(q("SELECT r.id FROM role_menus x,json_each(x.data,'$.roles') e JOIN roles r ON r.id=json_extract(e.value,'$.roleId') WHERE x.message_id=?1 AND json_extract(e.value,'$.emoji')=?2", id, face))
+	if role == 0: return
+	by := menu_by(id)
+	fine := !add || grant_refusal(role, by).len == 0 && (by != UID || SK[ME].admin) && self_ok()
+	why := if add && fine { pick_limit(id, role, by) } else { copy("") }
+	if why.len > 0:
+		run(q("DELETE FROM reactions WHERE message_id=?1 AND user_id=?2 AND emoji=?3", id, UID, face))
+		faces_tell(SK[ME].cur, id)
+		err(why)
+	if fine && why.len == 0 && self_put(role, add, by, id): self_tell(id, role, add)
+	pickers_tell(id);
+self_role():
+	id := pi("messageId")
+	role := pi("roleId")
+	if id <= 0 || role <= 0: ack_err("Invalid request"); return
+	cid := num(q("SELECT channel_id FROM role_menus WHERE message_id=?1", id))
+	if cid == 0: ack_err("That role menu is gone"); return
+	if !SK[ME].admin && (!member(UID, cid) || !gate_ok(UID, cid)): ack_err("Not a member of this channel"); return
+	face := menu_face(id, role)
+	if face.len == 0: ack_err("That role is not on the menu"); return
+	has_ := has(q("SELECT 1 FROM user_roles WHERE user_id=?1 AND role_id=?2 AND channel_id IS NULL", UID, role))
+	held := if nd("held") < 0 { !has_ } else { pb("held") }
+	by := menu_by(id)
+	if held:
+		if !self_ok(): ack_err("Roles are not available to this account"); return
+		if grant_refusal(role, by).len > 0: ack_err("This menu can no longer hand out that role"); return
+		if by == UID && !SK[ME].admin: ack_err("You can't take a role from your own menu"); return
+		why := if has_ { copy("") } else { pick_limit(id, role, by) }
+		if why.len > 0: ack_err(why); return
+	self_put(role, held, by, id)
+	run(q(if held { "INSERT OR IGNORE INTO reactions(message_id,user_id,emoji) VALUES(?1,?2,?3)" } else { "DELETE FROM reactions WHERE message_id=?1 AND user_id=?2 AND emoji=?3" }, id, UID, face[..]))
+	faces_tell(code_of(cid), id)
+	pickers_tell(id)
+	self_tell(id, role, held)
+	ack(str("{\"success\":true,\"held\":", yes(held), "}"));
+role_rows():
+	all := rows(q(ROLE_ROWS))
+	if ACK >= 0: ack(str("{\"roles\":", all, "}")); return
+	out("roles-list", all);
+under(uid int, cid int) bool: SK[ME].admin || !admin(uid) && level(uid, cid) < level(UID, cid)
+role_common(word const byte[:], uid int, role int, cid int) byte[>..]:
+	if !can("promote_user"): return str("You lack permission to ", word, " roles")
+	if uid <= 0 || role <= 0: return copy("Missing userId or roleId")
+	if uid == UID && !SK[ME].admin: return copy("You cannot modify your own roles")
+	give := word == "assign"
+	if give && role_name(role).len == 0: return copy("Role not found")
+	mine := level(UID)
+	if !SK[ME].admin && num(q("SELECT level FROM roles WHERE id=?1", role)) >= mine: return str("You can only ", word, " roles below your level (", mine, ")")
+	if give:
+		why := grant_refusal(role, UID)
+		if why.len > 0: return why
+	if isint("channelId") && (cid <= 0 || !has(q("SELECT 1 FROM channels WHERE id=?1 AND is_dm=0", cid)) || !reach_in(cid)): return copy("Channel not found")
+	copy(if under(uid, cid) { "" } else { "You can only change roles for people ranked below you" })
+give_role():
+	uid := pi("userId")
+	role := pi("roleId")
+	cid := pi("channelId")
+	why := role_common("assign", uid, role, cid)
+	if why.len > 0: ack_err(why); return
+	if !has(q("SELECT 1 FROM users WHERE id=?1", uid)): ack_err("Failed to assign role"); return
+	base := num(q("SELECT level FROM roles WHERE id=?1", role))
+	asked := if pn("customLevel") >= 1 && pn("customLevel") <= 99 { pn("customLevel") } else { base }
+	mine := level(UID)
+	if asked != base && !SK[ME].admin && asked >= mine: ack_err(str("Custom level must be below your level (", mine, ")")); return
+	run(q("DELETE FROM user_roles WHERE user_id=?1 AND role_id=?2 AND COALESCE(channel_id,0)=?3", uid, role, cid))
+	run(q("INSERT INTO user_roles(user_id,role_id,channel_id,granted_by,custom_level) VALUES(?1,?2,NULLIF(?3,0),?4,NULLIF(?5,?6))", uid, role, cid, UID, asked, base))
+	n := nd("customPerms")
+	if n >= 0 && json::kind(RQ, n) == json::K_ARR:
+		run(q("DELETE FROM user_role_perms WHERE user_id=?1 AND role_id=?2 AND COALESCE(channel_id,0)=?3", uid, role, cid))
+		run(q(str("INSERT INTO user_role_perms(user_id,role_id,channel_id,permission,allowed) WITH own(p) AS (SELECT value FROM json_each(?6)), base(p) AS (SELECT permission FROM role_permissions WHERE role_id=?2 AND allowed=1), want(p) AS (SELECT DISTINCT value FROM json_each(?4) WHERE type='text' AND value IN (SELECT value FROM json_each(?5)) AND (?7 OR value NOT IN ", TOP_PERMS, " AND ('*' IN own OR value IN own)) UNION SELECT p FROM base WHERE NOT ?7 AND (p IN ", TOP_PERMS, " OR p NOT IN own)) SELECT ?1,?2,NULLIF(?3,0),p,1 FROM want WHERE p NOT IN base UNION ALL SELECT ?1,?2,NULLIF(?3,0),p,0 FROM base WHERE p NOT IN want")[..], uid, role, cid, raw(n)[..], PERMS, perms(UID, true)[..], SK[ME].admin))
+	role_reach(role, uid)
+	role_fresh(uid)
+	ack("{\"success\":true}")
+	audit("role_assign", "user", uid, face_name(uid), str("{\"roleId\":", role, ",\"roleName\":", qs(role_name(role)), ",\"channelId\":", if cid > 0 { str(cid) } else { copy("null") }, ",\"customLevel\":", if asked != base { str(asked) } else { copy("null") }, "}"));
+face_name(uid int) byte[>..]: txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", uid))
+take_role():
+	uid := pi("userId")
+	role := pi("roleId")
+	cid := pi("channelId")
+	why := role_common("revoke", uid, role, cid)
+	if why.len > 0: ack_err(why); return
+	if !has(q("SELECT 1 FROM user_roles WHERE user_id=?1 AND role_id=?2 AND COALESCE(channel_id,0)=?3", uid, role, cid)): ack_err("They do not have that role"); return
+	role_unreach(role, uid)
+	run(q("DELETE FROM user_roles WHERE user_id=?1 AND role_id=?2 AND COALESCE(channel_id,0)=?3", uid, role, cid))
+	run(q("DELETE FROM user_role_perms WHERE user_id=?1 AND role_id=?2 AND COALESCE(channel_id,0)=?3", uid, role, cid))
+	name := face_name(uid)
+	ack(str("{\"success\":true,\"message\":", qs(str("Revoked role from ", if name.len > 0 { name[..] } else { "user" })), "}"))
+	audit("role_revoke", "user", uid, name, str("{\"roleId\":", role, ",\"roleName\":", or_null(role_name(role)), ",\"channelId\":", if cid > 0 { str(cid) } else { copy("null") }, "}"))
+	role_fresh(uid)
+	see_less(uid);
+room_level(uid int, cid int, base int) int: if admin(uid) { 100 } else { max(base, num(q("SELECT COALESCE(MAX(COALESCE(v.custom_level,r.level)),0) FROM user_roles v JOIN roles r ON r.id=v.role_id WHERE v.user_id=?1 AND v.channel_id IN (?2,(SELECT parent_channel_id FROM channels WHERE id=?2))", uid, cid))) }
+base_level(uid int) int: if admin(uid) { 100 } else { num(q("SELECT COALESCE(MAX(COALESCE(v.custom_level,r.level)),0) FROM user_roles v JOIN roles r ON r.id=v.role_id WHERE v.user_id=?1 AND v.channel_id IS NULL AND r.scope='server'", uid)) }
+role_desk():
+	if !can("promote_user") && !can("manage_roles"): ack_err("You lack permission to manage roles"); return
+	boss := SK[ME].admin
+	mine := level(UID)
+	home := base_level(UID)
+	rooms := nums(q("SELECT c.id FROM channel_members m JOIN channels c ON c.id=m.channel_id WHERE m.user_id=?1 AND c.is_dm=0", UID))
+	people byte[>..] ~= []
+	places byte[>..] ~= []
+	for uid nums(q("SELECT u.id FROM users u WHERE u.id IN (SELECT m.user_id FROM channel_members m WHERE m.channel_id IN (SELECT value FROM json_each(?1))) AND (COALESCE(u.is_admin,0)=0 OR u.id=?2) AND u.id<>?3 ORDER BY COALESCE(u.display_name,u.username)", arr(rooms)[..], UID, if boss { -1 } else { UID })):
+		lv := base_level(uid)
+		if !boss && lv >= mine: continue
+		both int[>..] ~= []
+		for c nums(q("SELECT channel_id FROM channel_members WHERE user_id=?1 AND channel_id IN (SELECT value FROM json_each(?2)) ORDER BY channel_id", uid, arr(rooms)[..])): if boss || room_level(UID, c, home) > room_level(uid, c, lv) { both.push(c) }
+		if !boss && both.len == 0: continue
+		held := rows(q("SELECT v.role_id,v.channel_id,r.name,r.level,r.color,r.color2,r.color_shimmer,(SELECT json_group_array(p) FROM (SELECT p FROM (SELECT permission p FROM role_permissions WHERE role_id=v.role_id AND allowed=1 UNION SELECT permission FROM user_role_perms WHERE user_id=v.user_id AND role_id=v.role_id AND channel_id IS v.channel_id AND allowed=1) WHERE p NOT IN (SELECT permission FROM user_role_perms WHERE user_id=v.user_id AND role_id=v.role_id AND channel_id IS v.channel_id AND allowed=0) ORDER BY p)) AS effectivePerms$j FROM user_roles v JOIN roles r ON r.id=v.role_id WHERE v.user_id=?1 GROUP BY v.role_id,COALESCE(v.channel_id,-1) ORDER BY v.role_id,COALESCE(v.channel_id,-1)", uid))
+		one_ := row(q("SELECT id,username,COALESCE(display_name,username) AS displayName,NULLIF(avatar,'') AS avatar,COALESCE(avatar_shape,'circle') AS avatarShape FROM users WHERE id=?1", uid))
+		format(people, if people.len > 0 { "," } else { "" }, one_[..one_.len - 1], ",\"serverLevel\":", lv, ",\"currentRoles\":", held, "}")
+		format(places, if places.len > 0 { "," } else { "" }, "\"", uid, "\":", arr(both))
+	ack(str("{\"users\":[", people, "],\"userChannelMap\":{", places, "},\"channels\":", rows(q("SELECT id,name,code,parent_channel_id AS parentId,position FROM channels WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY position NULLS FIRST,name", arr(rooms)[..])), ",\"roles\":", rows(q(ROLE_ROWS)), ",\"callerPerms\":", perms(UID, false), ",\"callerLevel\":", mine, ",\"callerIsAdmin\":", yes(boss), ",\"callerCanServerWide\":", yes(can("promote_user")), "}"));
+quoted(cid int) byte[>..]: str("\"", col(cid, "name"), "\"")
+under_plan(ps_ Plan[>..<]&, cid int) int:
+	for i ps_.len: if ps_[i].cid == cid { return ps_[i].up }
+	top(cid)
+plan_no(ps_ Plan[>..<]&, i int) byte[>..]:
+	cid := ps_[i].cid
+	up := ps_[i].up
+	was := ps_[i].was
+	if !SK[ME].admin && !member(UID, cid): return copy("you don't have access to this channel")
+	if up != was:
+		if up > 0:
+			if up == cid: return copy("a channel cannot go under itself")
+			if under_plan(ps_, up) > 0: return str(quoted(up), " is a sub-channel, so it cannot have sub-channels")
+			for k nums(q("SELECT id FROM channels WHERE is_dm=0 AND id<>?1", cid)): if under_plan(ps_, k) == cid { return copy("it has sub-channels, so it cannot become one") }
+			if !SK[ME].admin && !member(UID, up): return str("you don't have access to ", quoted(up))
+		no := "you don't have permission to move channels"
+		if (up == 0 || was == 0) && !can("create_channel"): return copy(no)
+		if up > 0 && !can("manage_sub_channels", up) || was > 0 && !can("manage_sub_channels", was): return copy(no)
+		if up > 0 && was == 0 && !can("delete_channel", cid): return copy("you don't have permission to move a top-level channel under another")
+	copy(if (ps_[i].tagged || ps_[i].set_at) && !runs_subs(up) { "you don't have permission to organize these channels" } else { "" })
+lay_out():
+	n := nd("changes")
+	count_ := if n >= 0 && json::kind(RQ, n) == json::K_ARR { json::count(RQ, n) } else { 0 }
+	if count_ == 0: ack_err("Nothing to save"); return
+	if count_ > 500: ack_err("Too many changes at once"); return
+	ps_ Plan[>..<] ~= []
+	for i count_:
+		e := json::element(RQ, n, i)
+		code := trim(sub(e, "code"))
+		cid := if is_code(code) { num(q("SELECT id FROM channels WHERE code=?1 AND is_dm=0", code)) } else { -1 }
+		twice ~= false
+		for k ps_.len: if cid > 0 && ps_[k].cid == cid { twice = true }
+		if cid < 0 || twice: ack_err("Invalid change"); return
+		if cid == 0: ack_err("Channel not found"); return
+		p ~= default<Plan>()
+		p.cid = cid
+		p.was = top(cid)
+		p.up = p.was
+		u := json::member(RQ, e, "parentCode")
+		if u >= 0 && json::is_null(RQ, u): p.up = 0
+		else if u >= 0 && json::kind(RQ, u) == json::K_STR:
+			p.up = num(q("SELECT id FROM channels WHERE code=?1 AND is_dm=0", trim(sub(e, "parentCode"))))
+			if p.up == 0: ack_err("Parent channel not found"); return
+		a := json::member(RQ, e, "position")
+		if a >= 0 && !json::is_null(RQ, a):
+			v, ok := json::as_i64(RQ, a)
+			if !ok: ack_err("Invalid position"); return
+			p.at = v as int
+			p.set_at = true
+		t := json::member(RQ, e, "category")
+		if t >= 0:
+			if json::kind(RQ, t) != json::K_STR && !json::is_null(RQ, t): ack_err("Invalid tag"); return
+			p.tagged = true
+			p.tag = category(cid, sub(e, "category"))
+		ps_.push(p)
+	for i ps_.len:
+		why := plan_no(ps_, i)
+		if why.len > 0: ack_err(str(quoted(ps_[i].cid), ": ", why)); return
+	run(q("BEGIN"))
+	for i ps_.len:
+		up := ps_[i].up
+		moved := up != ps_[i].was
+		spot_ := if ps_[i].set_at { ps_[i].at } else if moved { num(q("SELECT COALESCE(MAX(position)+1,0) FROM channels WHERE COALESCE(parent_channel_id,0)=?1 AND is_dm=0", up)) } else { num(q("SELECT position FROM channels WHERE id=?1", ps_[i].cid)) }
+		run(q("UPDATE channels SET parent_channel_id=NULLIF(?2,0),position=?3,category=CASE WHEN ?4 THEN NULLIF(?5,'') WHEN ?6 THEN NULL ELSE category END WHERE id=?1", ps_[i].cid, up, spot_, ps_[i].tagged, ps_[i].tag[..], moved))
+	run(q("COMMIT"))
+	audit("channel_layout_update", "server", 0, "", str("{\"channels\":", ps_.len, "}"))
+	lists()
+	ack(str("{\"ok\":true,\"changed\":", ps_.len, "}"));
+role_event(ev const byte[:]) bool:
+	if ev == "get-roles": role_rows(); return true
+	if ev == "assign-role": give_role(); return true
+	if ev == "revoke-role": take_role(); return true
+	if ev == "get-role-assignment-data": role_desk(); return true
+	if ev == "toggle-self-role": self_role(); return true
+	if ev == "apply-channel-layout": lay_out(); return true
+	false
+```

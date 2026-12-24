@@ -11,7 +11,7 @@ use host_text
 use host_mod
 use host_voice
 struct Song { uid int, id byte[>..], url byte[>..], title byte[>..], who byte[>..] }
-struct Deck { code byte[>..], song Song, on bool, pos f64, dur f64, at int, done int[>..], queue Song[>..<] }
+struct Deck { code byte[>..], song Song, on bool, pos f64, dur f64, at int, since int, done int[>..], queue Song[>..<] }
 var DK Deck[>..<]
 deck(code const byte[:]) int:
 	for d, i DK: if d.code == code { return i }
@@ -39,17 +39,20 @@ begin(code const byte[:], s Song&):
 	DK[at].pos = 0.0
 	DK[at].dur = -1.0
 	DK[at].at = now_ms()
+	DK[at].since = now_ms()
 	DK[at].done.clear()
+	heard(code)
 	vtell(code, 0, "music-shared", shared(DK[at]))
 	queue_tell(code);
 stopped(code const byte[:], uid int, who0 const byte[:]):
 	at := deck(code)
 	if at >= 0: DK.remove_at(at)
+	heard(code)
 	vtell(code, 0, "music-stopped", str("{\"userId\":", uid, ",\"username\":", qs(who0), ",\"channelCode\":", qs(code), "}"))
 	queue_tell(code);
 music_end(code const byte[:]):
 	at := deck(code)
-	if at >= 0: DK.remove_at(at)
+	if at >= 0: DK.remove_at(at); heard(code)
 	;
 music_hello(code const byte[:]):
 	at := deck(code)
@@ -81,9 +84,14 @@ control(code const byte[:], at int):
 	if !among_acts(act) || !owner(code, at, if act == "play" || act == "pause" { "Only the requestor or a moderator can pause/resume playback" } else { "Only the requestor or a moderator can skip tracks" }): return
 	DK[at].pos = max(0.0, f64_of("positionSeconds", place(DK[at])))
 	DK[at].dur = if f64_of("durationSeconds", -1.0) >= 0.0 { f64_of("durationSeconds", -1.0) } else { DK[at].dur }
+	if act == "play" && !DK[at].on: DK[at].since = now_ms()
 	DK[at].on = if act == "play" { true } else if act == "pause" { false } else { DK[at].on }
 	DK[at].at = now_ms()
-	vtell(code, UID, "music-control", str("{\"action\":", qs(act), ",\"userId\":", UID, ",\"username\":", qs(SK[ME].disp), ",\"channelCode\":", qs(code), ",\"syncState\":", sync_json(DK[at]), "}"));
+	vtell(code, UID, "music-control", str("{\"action\":", qs(act), ",\"userId\":", UID, ",\"username\":", qs(SK[ME].disp), ",\"channelCode\":", qs(code), ",\"syncState\":", sync_json(DK[at]), "}"))
+	heard(code);
+heard(code const byte[:]):
+	for v VU: if v.code == code { presence_all(v.uid) }
+	;
 among_acts(a const byte[:]) bool: a == "play" || a == "pause" || a == "next" || a == "prev" || a == "shuffle"
 seek(code const byte[:], at int):
 	if !owner(code, at, "Only the requestor or a moderator can seek"): return
