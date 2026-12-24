@@ -26,7 +26,7 @@ android {
     }
     buildFeatures { resValues = true }
     sourceSets { getByName("main") { java.srcDir(sdlJava) } }
-    keys?.let { k -> signingConfigs { create("haven") { storeFile = file(k.getProperty("storeFile")); storePassword = k.getProperty("storePassword"); keyAlias = k.getProperty("keyAlias"); keyPassword = k.getProperty("keyPassword") } } }
+    keys?.let { k -> signingConfigs { create("haven") { storeFile = file(System.getenv("HV_KEYS")).resolveSibling(file(k.getProperty("storeFile")).name); storePassword = k.getProperty("storePassword"); keyAlias = k.getProperty("keyAlias"); keyPassword = k.getProperty("keyPassword") } } }
     buildTypes { release { signingConfig = signingConfigs.getByName(if (keys != null) "haven" else "debug"); isMinifyEnabled = false } }
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
