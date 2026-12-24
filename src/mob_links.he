@@ -134,3 +134,86 @@ assess(url const byte[:], label const byte[:], dm bool, trusted const byte[>..][
 	for i trusted.len: if trusted[i][..] == p.host[..]: return f
 	if dm: f.verdict = 1
 	f
+MESSAGE := 1
+CHANNEL := 2
+INVITE := 3
+APP := 4
+ROOT := 5
+PATH := 7
+struct Target { base byte[>..] = [], host byte[>..] = [], path byte[>..] = [], channel byte[>..] = [], invite byte[>..] = [], port int = -1, message int = 0, kind int = 0 }
+struct Health { on bool = false, name byte[>..] = [], icon byte[>..] = [] }
+coded(s const byte[:], least int, most int) bool:
+	if s.len < least || s.len > most: return false
+	for i s.len: if !isalnum(s[i]) && s[i] != '_' && s[i] != '-': return false
+	true
+hexed(s const byte[:]) bool:
+	for i s.len: if !isdigit(s[i]) && !(s[i] >= 'a' && s[i] <= 'f') && !(s[i] >= 'A' && s[i] <= 'F'): return false
+	s.len == 8
+number(s const byte[:]) int:
+	if s.len == 0 || s.len > 12 || !isdigit(s): return 0
+	n,ok := parse_int(s)
+	if ok && n > 0 && n <= 2147483647 { n } else { 0 }
+nibble(b byte) int: if b >= '0' && b <= '9' { (b-'0') as int } else if b >= 'a' && b <= 'f' { (b-'a') as int+10 } else if b >= 'A' && b <= 'F' { (b-'A') as int+10 } else { -1 }
+query(q const byte[:], name const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for part in split(q,'&' as byte):
+		at := find(part,"=")
+		if at < 0 || part[..at] != name: continue
+		o.clear(); i ~= at+1
+		while i < part.len:
+			hex := part[i] == '%' && i+2 < part.len && nibble(part[i+1]) >= 0 && nibble(part[i+2]) >= 0
+			o.push(if hex { (nibble(part[i+1])*16+nibble(part[i+2])) as byte } else if part[i] == '+' { ' ' as byte } else { part[i] })
+			i += if hex { 3 } else { 1 }
+	str(trim(o[..]))
+bare_path(p const byte[:]) const byte[:]:
+	e ~= p.len
+	while e > 0 && p[e-1] == '/': e -= 1
+	p[..e]
+leaf(p const byte[:]) bool:
+	a ~= p.len
+	while a > 0 && p[a-1] != '/': a -= 1
+	low := lower(p[a..]); low[..] == "app" || low[..] == "app.html" || low[..] == "index.html"
+base_path(p const byte[:]) const byte[:]:
+	d := bare_path(p); a ~= d.len
+	if !leaf(d): return d
+	while a > 0 && d[a-1] != '/': a -= 1
+	bare_path(d[..a])
+own_port(p const Parts&) int: if p.port == (if p.secure { 443 } else { 80 }) { -1 } else { p.port }
+own_host(h const byte[:]) byte[>..]: low := lower(h); str(if starts_with(low[..],"www.") { low[4..] } else { low[..] })
+target(raw const byte[:]) Target:
+	t ~= Target{}; s := trim(raw); e ~= s.len
+	while e > 0 && find(".,!?;:)>\"'",s[e-1..e]) >= 0: e -= 1
+	u := s[..e]; p := parts(u)
+	if !p.web || p.invalid || p.user: return t
+	rest := u[p.end..]; h := find(rest,"#"); front := if h < 0 { rest } else { rest[..h] }; q := find(front,"?"); way := if q < 0 { front } else { front[..q] }; ask := if q < 0 { "" } else { front[q+1..] }
+	t.host = copy(p.host); t.port = own_port(p); room := query(ask,"channel")
+	a ~= if h < 0 { rest.len } else { h+1 }; z ~= rest.len
+	while a < z && rest[a] == '/': a += 1
+	while z > a && rest[z-1] == '/': z -= 1
+	tag := rest[a..z]; cut := find(tag,"/"); code := if cut < 0 { tag } else { tag[..cut] }; tail := if cut < 0 { "" } else { tag[cut+1..] }
+	inv ~= -1; full := bare_path(way); low := lower(full)
+	for i low.len: if starts_with(low[i..],"/invite/") && i+8 < low.len && find(low[i+8..],"/") < 0: inv = i
+	if coded(room[..],1,64): t.channel = if hexed(room[..]) { lower(room[..]) } else { copy(room) }; t.message = number(query(ask,"message")[..])
+	else if hexed(code) && (cut < 0 || number(tail) > 0): t.channel = lower(code); t.message = number(tail)
+	if t.channel.len > 0: t.kind = if t.message > 0 { MESSAGE } else { CHANNEL }; t.path = str(base_path(way))
+	else:
+		said := if inv >= 0 { str(full[inv+8..]) } else { query(ask,"invite") }
+		if coded(said[..],3,32): t.invite = said
+		if inv >= 0 && t.invite.len == 0: return t
+		t.kind = if t.invite.len > 0 { INVITE } else if full.len == 0 { ROOT } else if leaf(full) { APP } else { PATH }
+		t.path = str(base_path(if inv >= 0 { full[..inv] } else { full }))
+	t.base = str(if p.secure { "https://" } else { "http://" },if find(t.host[..],":") >= 0 { str("[",t.host,"]") } else { copy(t.host) },if t.port > 0 { str(":",t.port) } else { str("") },t.path)
+	t
+same(t const Target&, server const byte[:]) bool:
+	s := trim(server); p := parts(s)
+	if t.kind == 0 || !p.web || p.host.len == 0 || own_port(p) != t.port || own_host(p.host[..])[..] != own_host(t.host[..])[..]: return false
+	rest := s[p.end..]; e ~= rest.len
+	for i rest.len: if rest[i] == '?' || rest[i] == '#' { e = i; break }
+	base_path(rest[..e]) == t.path[..]
+worth(t const Target&, label const byte[:]) bool: t.kind != 0 && t.kind != PATH && !starts_with(t.host[..],"xn--") && find(t.host[..],".xn--") < 0 && shown(label,t.host[..]).len == 0
+word(d json::Doc&, n int, key const byte[:]) byte[>..]: v,ok := json::as_string(d,json::member(d,n,key)); if ok { str(trim(v)) } else { str("") }
+health(body const byte[:]) Health:
+	d json::Doc ~= json::Doc{}; r,err := json::parse(trim(body),d); h ~= Health{}
+	if r < 0 || err.len > 0: return h
+	if word(d,r,"status")[..] != "online": return h
+	h.on = true; name := word(d,r,"name"); h.name = str(name[..limit(name[..],100)]); h.icon = word(d,r,"icon"); h

@@ -1,0 +1,54 @@
+namespace hop
+use mob_links
+use sec_vault
+use net.http
+PAGE := 75
+CHECKING := 1
+OFFER := 2
+MENU := 3
+HAVEN := 1
+ELSEWHERE := 2
+UNSURE := 3
+struct Found { key byte[>..] = [], base byte[>..] = [], name byte[>..] = [], icon byte[>..] = [], at real = 0.0, state int = 0 }
+struct Trip { to links::Target = links::Target{}, url byte[>..] = [], label byte[>..] = [], mode int = 0, since real = 0.0, hops int = 0, got Found = Found{} }
+NOW ~= Trip{}
+WAITING ~= links::Target{}
+HOME byte[>..] ~= []
+UNTIL ~= 0.0
+KNOWN Found[>..] ~= []
+CALL net::Http[>..] ~= []
+hold(base const byte[:], t const links::Target&): HOME = str(base); WAITING = if t.channel.len > 0 || t.invite.len > 0 { copy(t) } else { links::Target{} }; UNTIL = clock()+700.0
+held(base const byte[:]) bool: WAITING.kind != 0 && clock() < UNTIL && links::bare_path(base) == links::bare_path(HOME[..])
+invite(base const byte[:]) byte[>..]: if held(base) { copy(WAITING.invite) } else { str("") }
+take(base const byte[:]) links::Target:
+	if !held(base): return links::Target{}
+	t := copy(WAITING); WAITING = links::Target{}; t
+known(key const byte[:]) int:
+	for i KNOWN.len: if KNOWN[i].key[..] == key: return if clock()-KNOWN[i].at < (if KNOWN[i].state == HAVEN { 1800.0 } else { 300.0 }) { i } else { -1 }
+	-1
+store(f const Found&):
+	for i KNOWN.len: if KNOWN[i].key[..] == f.key[..] { remove_at(KNOWN,i); break }
+	KNOWN.push(copy(f)); if KNOWN.len > 70: remove_at(KNOWN,0)
+ask(base const byte[:]): CALL.clear(); CALL.push(sec_vault::http_open("GET",str(base,"/api/health")[..],"Accept: application/json\r\n",""))
+begin(t const links::Target&, url const byte[:], label const byte[:]):
+	NOW = Trip{to:copy(t),url:str(url),label:str(label),mode:CHECKING,since:clock()}; i := known(t.base[..])
+	if i >= 0: NOW.got = copy(KNOWN[i])
+	else: ask(t.base[..])
+menu(url const byte[:]): CALL.clear(); NOW = Trip{url:str(url),mode:MENU}
+cancel(): CALL.clear(); NOW = Trip{}
+settle(base const byte[:], state int, h const links::Health&): CALL.clear(); NOW.got = Found{key:copy(NOW.to.base),base:str(base),name:copy(h.name),icon:copy(h.icon),at:clock(),state:state}; store(NOW.got)
+step() bool:
+	if NOW.mode != CHECKING: return false
+	if NOW.got.state > 0: return true
+	if CALL.len == 0: return false
+	got := net::http_pump(CALL[0])
+	if got == net::HTTP_PENDING && clock()-NOW.since < 2.5: return false
+	if got != net::HTTP_DONE: settle(NOW.to.base[..],if find(CALL[0].err[..],"certificate rejected") >= 0 || find(CALL[0].c.err[..],"certificate rejected") >= 0 { UNSURE } else { ELSEWHERE },links::Health{}); return true
+	st := CALL[0].status; away := net::http_header(CALL[0].head[..],"location")
+	if st >= 300 && st < 400 && away.len > 0 && NOW.hops < 5:
+		NOW.hops += 1; from := if NOW.got.base.len > 0 { copy(NOW.got.base) } else { copy(NOW.to.base) }; next := if starts_with(away[..],"/") { str(from[..links::parts(from[..]).end],away) } else { copy(away) }; e := find(next[..],"/api/health")
+		if e > 0: NOW.got.base = str(next[..e]); ask(next[..e]); return false
+	h := if st >= 200 && st < 300 { links::health(CALL[0].body[..min(CALL[0].body.len,65536)]) } else { links::Health{} }
+	at := if NOW.got.base.len > 0 { copy(NOW.got.base) } else { copy(NOW.to.base) }
+	settle(at[..],if h.on { HAVEN } else { ELSEWHERE },h); true
+welcome() bool: NOW.got.state == HAVEN || NOW.got.state == UNSURE && NOW.to.kind != links::ROOT && NOW.to.kind != links::PATH

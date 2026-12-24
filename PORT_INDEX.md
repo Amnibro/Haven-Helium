@@ -73,7 +73,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ReportEnvelope.kt` | `14e8778da7c2` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `SearchActivity.kt` | `bbe4d7592feb` | Partial | `lookup_page`, `core.search_response` · scopes, chips, sorting, paging, retry, jump and private search. Video stills, rich cards and tag links need review |
 | `SearchCache.kt` | `d53d25143324` | Partial | `core.search` and `lookup_source` · device-local DM filtering, recent authors and channel roster. Opening a new private search reads the currently loaded messages |
-| `ServerLinks.kt` | `0b2c78ea1c4f` | Open | — |
+| `ServerLinks.kt` | `0b2c78ea1c4f` | Done | `mob_hop`, `mob_main` `hop_*` |
 | `ServerRegistry.kt` | `29328cf2e033` | Open | — |
 | `ServerSettingsActivity.kt` | `9a51b24d1172` | Partial | `mob_board`, `mob_ask`, `board_page` · every row, slider, cleanup, server code, GIF key and admin transfer. Channel types are still open |
 | `SettingsActivity.kt` | `e17c07bf4449` | Partial | `mob_settings`, `mob_look`, `prefs` · pickers, jumping between sections and saving preferences. Some destinations still use older forms |
@@ -299,7 +299,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/GifSearch.kt` | `b3cd961f8f0f` | Open | — |
 | `rules/GroupKeyRules.kt` | `770c7e230644` | Open | — |
 | `rules/GuildPages.kt` | `60cc2350e8ea` | Open | — |
-| `rules/HavenLinks.kt` | `9fa629377855` | Open | — |
+| `rules/HavenLinks.kt` | `9fa629377855` | Done | `mob_links` `target` |
 | `rules/HideMedia.kt` | `32cf6699714c` | Open | — |
 | `rules/LinkRules.kt` | `5a312f9cf274` | Open | — |
 | `rules/MarkdownTable.kt` | `2106764006de` | Done | `md` tables |

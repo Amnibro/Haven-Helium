@@ -55,6 +55,7 @@ use mob_images
 use mob_viewer
 use mob_host
 use mob_door
+use mob_hop
 use mob_notice
 use mob_push
 use mob_inbox
@@ -659,17 +660,17 @@ poll_links(m Mob&):
 				at := origin(u[..]); k := saved_index(at[..])
 				if find(u[..], "phone=1") >= 0 && k >= 0 && SERVERS[k].token.len > 0: hosting::leave(); switch_srv(m, k); m.mode = 2; m.shkind = 0; return
 				if find(u[..], "phone=1") >= 0 && hosting::invited(u[..], at[..]): login_reset(m, at[..]); m.shkind = 0; m.mode = 1; return
-				if m.mode == 2 && SERVERS.len > 0 && core::follow(SERVERS[m.at], u[..]): m.at_chat = true; m.dleft = false; m.stick = true
-				else:
-					o := origin(u[..])
-					if o.len > 0: login_reset(m, o[..]); m.mode = 1
+				to := links::target(u[..]); own := to.kind != 0 && to.kind != links::PATH
+				if own && m.mode == 2 && m.at >= 0 && m.at < SERVERS.len && home_of(m,to) >= 0: hop_to(m,SERVERS[m.at],u[..],""); m.dleft = false; m.stick = true
+				else if own: hop_join(m,to.base[..],to)
+				else if at.len > 0: login_reset(m, at[..]); m.mode = 1
 	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
 	if read_file(shp[..], sh):
 		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; lost := mob_inbox::HELD.skipped
 		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 100 MB).",str(lost)[..])[..])
 		signed := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0
 		if mob_inbox::waiting() && !signed: toast(m,lang::t("Sign in to Haven, then share again"))
-	offer_share(m)
+	hop_tick(m); offer_share(m)
 INBOX := 67
 offer_share(m Mob&):
 	if !mob_inbox::waiting() || m.shkind == INBOX: return
@@ -706,9 +707,83 @@ open_url_now(m Mob&, fu const byte[:]):
 visit_link(m Mob&, address const byte[:]):
 	if IS_MOB && core::media_kind(address) > 1: write_file_atomic(str(dir(),"/play-video")[..],address); return
 	open_url_now(m,address)
-open_ext(m Mob&, s core::Srv&, u const byte[:], label const byte[:] = "", profile bool = false):
-	lc byte[>..] ~= []
-	if !profile && label.len == 0 && core::link_of(s,u,lc) >= 0: m.follow = str(u); m.at_chat = true; m.stick = true; return
+hop_apply(m Mob&, s core::Srv&, t const links::Target&):
+	if t.invite.len > 0: core::channel_submit(s,true,t.invite[..],false)
+	if t.channel.len > 0: visit_channel(m,s,t.channel[..],t.message)
+hop_show(m Mob&):
+	if m.shkind == hop::PAGE: return
+	m.ex.lg_back = m.shkind; m.ex.lg_prev = m.ssc; m.shkind = hop::PAGE; GLIDE = flow::Motion{}
+hop_to(m Mob&, s core::Srv&, u const byte[:], label const byte[:]) bool:
+	t := links::target(u)
+	if t.kind == 0 || demo::mine(s.base[..]): return false
+	i := home_of(m,t)
+	if i >= 0 && i == m.at: hop_apply(m,s,t); return true
+	if i >= 0: hop::hold(SERVERS[i].base[..],t); m.goto_server = i; m.at_chat = true; return true
+	if !links::worth(t,label): return false
+	haptic(); hop::begin(t,u,label); return true
+hop_join(m Mob&, base const byte[:], t const links::Target&):
+	at := str(base); hop::hold(at[..],t); hop::cancel(); save_srv(m); m.shkind = 0; m.at_chat = false; m.dleft = false; login_reset(m,at[..]); m.mode = 0; connect_go(m)
+hop_tick(m Mob&):
+	if hop::NOW.mode == hop::CHECKING && m.mode != 2: hop::cancel()
+	if m.mode != 2 || m.at < 0 || m.at >= SERVERS.len: return
+	if hop::step():
+		if hop::welcome(): hop::NOW.mode = hop::OFFER; hop_show(m)
+		else:
+			u := copy(hop::NOW.url); label := copy(hop::NOW.label); hop::cancel()
+			if m.shkind == hop::PAGE: dismiss_link(m)
+			open_ext(m,SERVERS[m.at],u[..],label[..],false,true)
+	else if hop::NOW.mode == hop::CHECKING && clock()-hop::NOW.since > 0.3: hop_show(m)
+	if m.shkind == hop::PAGE && hop::NOW.mode == 0: dismiss_link(m)
+	let s .= SERVERS[m.at]
+	if hop::held(s.base[..]) && !WARP.on && live_io(s) && (s.chans.len > 0 || hop::WAITING.invite.len > 0): t := hop::take(s.base[..]); hop_apply(m,s,t)
+hop_dialog(c ui::Context, m Mob&, f ui::Rect):
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; w := min(497.0,f.w-28.0)-40.0; fh := ui::font_height(m.f_r); mode := hop::NOW.mode
+	if mode == 0: return
+	if mode == hop::CHECKING:
+		said := lang::f("Checking %1$s…",hop::NOW.to.host[..]); tall := max(28.0 as f32,draw_wrap(c,m.f_tb,said[..],0.0,0.0,w-44.0,fh+4.0,bg,t.text_primary,false)); r := ui::rect(f.x+(f.w-w-40.0)*0.5,f.y+(f.h-tall-40.0)*0.5,w+40.0,tall+40.0)
+		ui::fill_rect(c,f,0.0,mob_look::cola(0,151)); ui::fill_rect(c,r,17.0,mob_look::col_opaque(bg)); spinner(c,r.x+34.0,r.y+r.h*0.5,12.0,t.accent); draw_wrap(c,m.f_tb,said[..],r.x+64.0,r.y+(r.h-tall)*0.5+(if tall > 28.0 { 0.0 } else { (28.0-fh)*0.5 }),w-44.0,fh+4.0,bg,t.text_primary)
+		if tapped(f) && !inside(mpos(),r): hop::cancel(); dismiss_link(m)
+		return
+	lh := ui::font_height(m.f_m)+3.0; url := copy(hop::NOW.url)
+	if mode == hop::MENU:
+		tall := min(lh*4.0,draw_wrap(c,m.f_m,url[..],0.0,0.0,w,lh,bg,t.text_primary,false)); h := tall+197.0; r := ui::rect(f.x+(f.w-w-40.0)*0.5,f.y+(f.h-h)*0.5,w+40.0,h)
+		ui::fill_rect(c,f,0.0,mob_look::cola(0,151)); ui::fill_rect(c,r,17.0,mob_look::col_opaque(bg)); push_clip(c,ui::rect(r.x+20.0,r.y+20.0,w,tall)); draw_wrap(c,m.f_m,url[..],r.x+20.0,r.y+20.0,w,lh,bg,t.text_secondary); pop_clip(c,f)
+		rows := [lang::t("Open in Haven"),lang::t("Open in browser"),lang::t("Copy link")]
+		for k rows.len:
+			row := ui::rect(r.x,r.y+tall+33.0+k as f32*50.0,r.w,50.0); over := inside(mpos(),row); on u32 := if over { t.bg_hover } else { bg }
+			if over: ui::fill_rect(c,row,0.0,mob_look::col_opaque(on))
+			label_at(c,m.f_r,ui::rect(row.x+20.0,row.y+(50.0-fh)*0.5,w,fh+4.0),rows[k],on,t.text_primary)
+			if tapped(row):
+				hop::cancel(); dismiss_link(m)
+				if k == 0: hop_to(m,SERVERS[m.at],url[..],"")
+				else if k == 1: open_ext(m,SERVERS[m.at],url[..],"",false,true)
+				else: gfx::set_clipboard(url[..]); toast(m,lang::t("Link copied"))
+				return
+		if tapped(f) && !inside(mpos(),r): hop::cancel(); dismiss_link(m)
+		return
+	name := if hop::NOW.got.name.len > 0 { copy(hop::NOW.got.name) } else { copy(hop::NOW.to.host) }; title := lang::f("Join %1$s?",name[..]); hh := ui::font_height(m.f_hd)+3.0; th := draw_wrap(c,m.f_hd,title[..],0.0,0.0,w,hh,bg,t.text_primary,false)
+	uh := min(lh*3.0,draw_wrap(c,m.f_m,url[..],0.0,0.0,w-58.0,lh,bg,t.text_muted,false)); box := max(44.0 as f32,uh); warn := hop::NOW.got.state != hop::HAVEN; note := if warn { lang::t("Haven couldn't verify this server yet. You'll see its certificate when you connect.") } else { "" }
+	nh := if warn { draw_wrap(c,m.f_sm,note,0.0,0.0,w,18.0*FS,bg,t.text_secondary,false)+12.0 } else { 0.0 }; add := lang::t("Add server"); web := lang::t("Open in browser"); stop := lang::t("Cancel")
+	aw := ui::text_width(m.f_sb,add)+35.0; ww := ui::text_width(m.f_r,web)+27.0; sw := ui::text_width(m.f_r,stop)+27.0; wide := aw+ww+sw+17.0 <= w+20.0; h := 20.0+th+14.0+box+nh+(if wide { 71.0 } else { 118.0 })
+	r := ui::rect(f.x+(f.w-w-40.0)*0.5,f.y+(f.h-h)*0.5,w+40.0,h); ui::fill_rect(c,f,0.0,mob_look::cola(0,151)); ui::fill_rect(c,r,17.0,mob_look::col_opaque(bg))
+	y ~= r.y+20.0; draw_wrap(c,m.f_hd,title[..],r.x+20.0,y,w,hh,bg,t.text_primary); y += th+14.0
+	face := ui::rect(r.x+20.0,y+(box-44.0)*0.5,44.0,44.0); icon := if hop::NOW.got.icon.len > 0 { resolve_srv_url(hop::NOW.got.base[..],hop::NOW.got.icon[..]) } else { str("") }; k := if icon.len > 0 { pic_of(m,icon[..],true) } else { -1 }
+	ui::fill_circle(c,face,mob_look::col_opaque(t.bg_secondary))
+	if k >= 0 && m.pics[k].st == 2: ui::draw_image(c,face,picture(m,k),ui::rgb(255,255,255))
+	else: for q 7: a := q as f32*1.0471976+0.5235988; b := a+1.0471976; ui::stroke_line(c,face.x+22.0+cos(a)*11.0,face.y+22.0+sin(a)*11.0,face.x+22.0+cos(b)*11.0,face.y+22.0+sin(b)*11.0,2.0,mob_look::col_opaque(t.accent))
+	push_clip(c,ui::rect(r.x+78.0,y+(box-uh)*0.5,w-58.0,uh)); draw_wrap(c,m.f_m,url[..],r.x+78.0,y+(box-uh)*0.5,w-58.0,lh,bg,t.text_muted); pop_clip(c,f); y += box
+	if warn: draw_wrap(c,m.f_sm,note,r.x+20.0,y+12.0,w,18.0*FS,bg,t.text_secondary)
+	by := r.y+r.h-54.0; pick ~= 0
+	if hbtn(c,m,ui::rect(r.x+r.w-aw-14.0,by,aw,44.0),add,bg,t.accent,7.0,true): pick = 1
+	if hbtn(c,m,ui::rect(r.x+r.w-aw-sw-17.0,by,sw,44.0),stop,bg,t.text_secondary,7.0,false): pick = 2
+	if hbtn(c,m,ui::rect(if wide { r.x+7.0 } else { r.x+r.w-ww-14.0 },if wide { by } else { by-47.0 },ww,44.0),web,bg,t.accent,7.0,false): pick = 3
+	if tapped(f) && !inside(mpos(),r): pick = 2
+	if pick == 1: base := copy(hop::NOW.got.base); to := copy(hop::NOW.to); hop_join(m,base[..],to)
+	else if pick > 0:
+		label := copy(hop::NOW.label); hop::cancel(); dismiss_link(m)
+		if pick == 3: open_ext(m,SERVERS[m.at],url[..],label[..],false,true)
+open_ext(m Mob&, s core::Srv&, u const byte[:], label const byte[:] = "", profile bool = false, routed bool = false):
+	if !profile && !routed && hop_to(m,s,u,label): return
 	if u.len == 0: return
 	local := starts_with(u,"/") && !starts_with(u,"//")
 	fu := if local { str(s.base,u) } else if starts_with(u,"//") { str("https:",u) } else if find(u,"://") < 0 && label.len > 0 { str("https://",u) } else { str(u) }
@@ -756,7 +831,7 @@ link_dialog(c ui::Context, m Mob&, f ui::Rect):
 		r := ui::rect(x+12.0+2.0*bw*k as f32,box.y+box.h-57.0,bw*(if k == 2 { 3.0 } else { 2.0 }),48.0)
 		label_at(c,m.f_sb,ui::rect(r.x,r.y+24.0-9.0*FS,r.w,21.0*FS),buttons[k],bg,if k == 2 { fg } else { t.text_secondary },1)
 		if tapped(r):
-			if k == 0: gfx::set_clipboard(m.ex.lg_url[..]); toast(m,"URL copied")
+			if k == 0: gfx::set_clipboard(m.ex.lg_url[..]); toast(m,lang::t("Link copied"))
 			if k == 2:
 				if !bad && m.ex.lg_tr: host := copy(m.ex.lg.host); mob_extra::trust_host(m.ex,dir()[..],host[..])
 				visit_link(m,m.ex.lg_url[..])
@@ -963,16 +1038,15 @@ room_is(s core::Srv&, q const byte[:]) int:
 		name := lower_ascii(s.chans[i].name[..])
 		if pass == 0 && s.chans[i].code[..] == q || pass == 1 && s.chans[i].name[..] == q || pass == 2 && (name[..] == low[..] || name[..] == spaced[..]) || pass == 3 && thin.len > 0 && slug(s.chans[i].name[..])[..] == thin[..]: return i
 	-1
-home_of(m Mob&, u const byte[:]) int:
+home_of(m Mob&, t const links::Target&) int:
 	for k SERVERS.len+1:
 		i := if k == 0 { m.at } else { k-1 }
-		if i >= SERVERS.len || SERVERS[i].base.len == 0 || !starts_with(u,SERVERS[i].base[..]): continue
-		if u.len == SERVERS[i].base.len || find("/?#",u[SERVERS[i].base.len..SERVERS[i].base.len+1]) >= 0: return i
+		if i >= 0 && i < SERVERS.len && SERVERS[i].base.len > 0 && links::same(t,SERVERS[i].base[..]): return i
 	-1
 link_face(m Mob&, g md::Tag&):
-	at := home_of(m,g.key[..])
+	to := links::target(g.key[..]); at := home_of(m,to)
 	if at < 0: return
-	code byte[>..] ~= []; id := core::link_ref(SERVERS[at].base[..],g.key[..],code); tail := if id > 0 { str(" › ",lang::t("message")) } else { str("") }
+	code := copy(to.channel); tail := if to.message > 0 { str(" › ",lang::t("message")) } else { str("") }
 	k := if at == m.at && code.len > 0 { core::find_chan(SERVERS[at],code[..]) } else { -1 }
 	if k >= 0: g.shown = str(if SERVERS[at].chans[k].dm { "@" } else { "#" },SERVERS[at].chans[k].name,tail); return
 	sync_smeta(m); g.id = at+1; g.val = str("server"); g.shown = str(if SERVERS[at].alias.len > 0 { SERVERS[at].alias[..] } else { links::parts(SERVERS[at].base[..]).host[..] },tail)
@@ -1764,7 +1838,7 @@ back_action(m Mob&) bool:
 	if STAGE.open && m.shkind == 0: STAGE.open = false; return true
 	if m.gm.active >= 0: mob_games::save_best(m.gm, dir()[..]); m.gm.active = -1; return true
 	if m.ut.active >= 0: m.ut.active = -1; return true
-	if m.shkind == 24: dismiss_link(m); return true
+	if m.shkind == 24 || m.shkind == hop::PAGE: hop::cancel(); dismiss_link(m); return true
 	if NESTED: thread_back(m); return true
 	if m.shkind == 15 && access::ABOUT: access::ABOUT = false; GLIDE = flow::Motion{}; return true
 	if m.shkind == 7 && LOOKUP.filter >= 0: LOOKUP.filter = -1; return true
@@ -2368,7 +2442,7 @@ login_submit(m Mob&):
 	if m.reg && FRONT.site.len > 0 && FRONT.proof.len == 0 && IS_MOB: m.err.clear(); human_ask(); return
 	k := ensure_srv(m, base[..]); m.at = k; SERVERS[k].chal.clear(); SERVERS[k].hold.clear()
 	if IS_MOB: write_file_atomic(str(dir(), "/af-commit")[..], "1")
-	m.err.clear(); m.busy = 1; FRONT.say = str(if m.reg { "Creating account…" } else { "Logging in…" }); code := str(trim(bstr(m.regtok[..],m.rtl)))
+	m.err.clear(); m.busy = 1; FRONT.say = str(if m.reg { "Creating account…" } else { "Logging in…" }); typed := str(trim(bstr(m.regtok[..],m.rtl))); code := if typed.len > 0 { copy(typed) } else { hop::invite(base[..]) }
 	core::auth(SERVERS[k], base[..], if m.reg { 1 } else { 0 }, trim(u[..]), p[..], if m.reg { str(if FRONT.plain { "" } else { code[..] },"\n",code,"\n",FRONT.proof) } else { str("") }); FRONT.proof.clear()
 login_back(m Mob&): old := origin(bstr(m.url[..],m.ul)); login_reset(m,old[..]); FRONT.code = false; FRONT.stuck = false; FRONT.plain = false; door::AUTO = false; door::save(); m.mode = 0
 login_failed(m Mob&, i int):
@@ -3091,9 +3165,9 @@ GRAB ~= Grab{}
 frag_ink(m Mob&, t mob_look::Pal&, f md::Frag&, burned bool, bg u32) u32:
 	st := f.st
 	if burned { t.text_muted } else if st & md::K != 0 && st & md::X == 0 && f.act < 0 || st & md::C != 0 { t.text_secondary } else if st & (md::K | md::X | md::M) != 0 { mob_look::readable(t.accent,bg) } else if st & (md::L | md::R | md::CHIP) != 0 { t.text_link } else if st & md::T != 0 { t.text_primary } else if f.ink != 0 { f.ink } else if st & (md::SUB | md::Q) != 0 { t.text_muted } else if INK.on { INK.color } else { t.text_primary }
-visit_channel(m Mob&, s core::Srv&, code const byte[:]):
+visit_channel(m Mob&, s core::Srv&, code const byte[:], id int = 0):
 	if core::find_chan(s,code) < 0: toast(m,lang::t("You don't have access to that channel")); return
-	m.follow = str(s.base,"/#",code); m.at_chat = true; m.stick = true; m.shkind = 0
+	m.follow = str(s.base,"/?channel=",code,"&message=",id); m.at_chat = true; m.stick = true; m.shkind = 0
 frag_tap(m Mob&, s core::Srv&, a md::Act&):
 	if a.kind == md::LINK: open_ext(m,s,a.val[..],a.label[..])
 	else if a.kind == md::WHO: m.profid = a.id; ROWHIT.profile = a.id; open_sheet(m,5)
@@ -3125,6 +3199,7 @@ draw_frag(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte[:]
 		for q (if bold { 2 } else { 1 }): ui::draw_text(c,ui::rect(x+q as f32*0.5,y,f.w+7.0,fh+3.0),seg[..],ft,mob_look::col_opaque(bg),mob_look::col_opaque(fg))
 		if st & md::S != 0: ui::fill_rect(c,ui::rect(x,y+fh*0.56,f.w,1.2),0.0,mob_look::col_opaque(fg))
 		if st & md::LINE != 0 || st & md::L != 0 && (mob_look::LOOK.underline || inside(mpos(),r)): ui::fill_rect(c,ui::rect(x,y+fh+0.5,f.w,1.0),0.0,mob_look::col_opaque(fg))
+	if f.act >= 0 && f.act < m.pg[z].acts.len && m.p_down && !m.p_held && m.pg[z].acts[f.act].kind == md::LINK && inside(mpos(),r) && home_of(m,links::target(m.pg[z].acts[f.act].val[..])) >= 0 && held(m,r): hop::menu(m.pg[z].acts[f.act].val[..]); hop_show(m); return true
 	if f.act >= 0 && f.act < m.pg[z].acts.len && tapped(r): act := copy(m.pg[z].acts[f.act]); frag_tap(m,s,act); return true
 	if st & md::H != 0 && tapped(r): sp_toggle(m,ms.id); return true
 	return false
@@ -7520,6 +7595,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); ep := ease_out(m.sh_p); on_acc u32 := mob_look::on_accent(t)
 	frame := ui::rect(x,y,w,h)
 	if kind == 24: link_dialog(c,m,frame); return
+	if kind == hop::PAGE: hop_dialog(c,m,frame); return
 	if kind == hosting::PAGE: host_page(c,m,frame,wx,wy); return
 	if kind == REPORT: report_page(c,m,frame,wx,wy); return
 	if kind == RECORD: record_page(c,m,frame); return

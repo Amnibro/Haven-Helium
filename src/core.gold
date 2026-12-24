@@ -7,6 +7,7 @@ use lang
 use prefs
 use sec_vault
 use mob_trust
+use mob_links
 use vfmt
 use e2e
 use grp
@@ -338,22 +339,7 @@ jump(s Srv&, id int):
 	if id <= 0 || s.st != S_LIVE || s.cur.len == 0: return
 	s.jump = id; s.hunt = false; s.rev += 1
 	if find_msg(s, id) < 0: s.older = false; s.newer = false; net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], str(",\"around\":", id)[..])[..])
-link_part(r const byte[:], key const byte[:]) byte[>..]:
-	o byte[>..] ~= []; k := find(r, key); i ~= k + key.len
-	if k < 0: return o
-	while i < r.len && r[i] != '&' && r[i] != '#' && o.len < 64: o.push(r[i]); i += 1
-	o
-link_ref(base const byte[:], u const byte[:], code byte[>..]&) int:
-	code.clear()
-	if base.len == 0 || !begins(u, base): return -1
-	r := u[base.len..u.len]; q := find(r, "?"); h := find(r, "#"); cut := if q >= 0 { q } else if h >= 0 { h } else { r.len }; leaf := r[0..cut]; sl := if h >= 0 { find(r[h..r.len], "/") } else { -1 }
-	if !(leaf.len == 0 || leaf == "/" || leaf == "/app" || leaf == "/app.html" || leaf == "/index.html"): return -1
-	cd := if q >= 0 { link_part(r, "channel=") } else if h >= 0 { str(r[h + 1..if sl > 0 { h + sl } else { r.len }]) } else { str("") }; idt := if q >= 0 { link_part(r, "message=") } else if sl > 0 { str(r[h + sl + 1..r.len]) } else { str("") }; id, ok := parse_int(idt[..])
-	if cd.len == 0: return -1
-	code.append(cd[..]); if ok && id > 0 && idt.len < 11 { id } else { 0 }
-link_of(s Srv&, u const byte[:], code byte[>..]&) int: id := link_ref(s.base[..],u,code); if s.st != S_LIVE || code.len == 0 || find_chan(s,code[..]) < 0 { -1 } else { id }
-follow(s Srv&, u const byte[:]) bool:
-	code byte[>..] ~= []; id := link_of(s, u, code); return jump_to(s,code[..],id)
+follow(s Srv&, u const byte[:]) bool: t := links::target(u); links::same(t,s.base[..]) && t.channel.len > 0 && s.st == S_LIVE && jump_to(s,t.channel[..],t.message)
 jump_to(s Srv&, code const byte[:], id int) bool:
 	same := code == s.cur[..]
 	if !same && (find_chan(s,code) < 0 || s.st != S_LIVE || s.ss.len == 0): return false
