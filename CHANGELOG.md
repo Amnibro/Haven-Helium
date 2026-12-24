@@ -12,6 +12,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - A forum topic can have co-hosts who edit it with you. Topics show who last edited them, and a co-host can step down at any time.
 - If someone else edits a topic while you are editing, Haven shows both versions and keeps your text.
 - Admins can sign people out after a set time away in Server Settings.
+- Servers hosted on a phone support topic co-hosts, warn when two people edit the same topic, and can sign people out after a set time away.
 - Home-screen widgets show unread and mention counts for one server or all of them, plus a strip of your servers. They list channel names only, never message text or people's names. Placed widgets carry over from earlier versions.
 - Try Demo opens a sample server with no account.
 - Host a Haven server from an Android phone and share it with friends.

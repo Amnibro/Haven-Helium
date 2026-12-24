@@ -20,12 +20,14 @@ use host_log
 use host_plan
 use host_mark
 use host_role
-VERSION := "4.33.0-beta.4"
+VERSION := "4.34.0-beta.1"
 LATER := "This isn't available on a phone server."
 DESKTOP := " voice-relay-save voice-relay-install voice-relay-detect-address create-webhook delete-webhook toggle-webhook update-webhook clear-media-cache create-badge update-badge delete-badge grant-badge revoke-badge set-badge-hidden set-bot-audit-stream create-bot regenerate-bot-token set-bot-disabled rename-bot bot-avatar-changed add-bot-creator remove-bot-creator delete-bot set-bot-catalog-url bot-catalog-install bot-interaction submit-bot-modal calendar-availability-set vote-piece set-topic-mute vote-topic vote-layout set-member-defaults clear-member-defaults push-member-defaults apply-member-defaults bulk-tag-messages update-scheduled-message set-user-server-perm reset-user-server-perms report-message handle-report set-community-policy update-role-menu create-role update-role delete-role reset-roles-to-default update-groups subserver-reorder admin-list-tags admin-set-tag-role admin-create-tag admin-rename-tag admin-delete-tag set-birthday find-user clear-integration-key set-integration-key link-lastfm unlink-connection "
 T_LEFT := 8
 T_OUT := 9
-struct Who { uid int, pwv int, name byte[>..] }
+IDLE_EVERY := 300000
+var IDLE_AT int = 0
+struct Who { uid int, pwv int, name byte[>..], iat int, pass byte[>..] }
 struct Door { key uint, n int, bad int, until int }
 var DOOR Door[>..<]
 var JD json::Doc
@@ -48,11 +50,26 @@ who_token(t const byte[:]) Who:
 	w.uid = node_int(JD, json::member(JD, r, "id"), 0)
 	w.pwv = max(node_int(JD, json::member(JD, r, "pwv"), 1), 1)
 	w.name = if ok { copy(n) } else { copy("") }
+	w.iat = node_int(JD, json::member(JD, r, "iat"), 0)
+	w.pass = sha_hex(t)
 	w
+seen_now(pass const byte[:], uid int): if pass.len > 0 && uid > 0 { run(q("INSERT INTO session_activity(token_key,user_id,last_seen) SELECT ?1,id,?3 FROM users WHERE id=?2 ON CONFLICT(token_key) DO UPDATE SET last_seen=excluded.last_seen", pass, uid, now_ms())) };
+idle(w Who&) bool:
+	hours := setting_int("idle_signout_hours", 0)
+	if hours < 1 || hours > 8760: return false
+	now := now_ms()
+	now - num(q("SELECT last_seen FROM session_activity WHERE token_key=?1", w.pass[..]), if w.iat > 0 { w.iat * 1000 } else { now }) > hours * 3600000
+idle_sweep(now int):
+	if now < IDLE_AT: return
+	if IDLE_AT > 0:
+		for i SK.len: if SK[i].live && !SK[i].dead { seen_now(SK[i].pass[..], SK[i].uid) }
+		run(q("DELETE FROM session_activity WHERE last_seen<?1", now - 34560000000))
+	IDLE_AT = now + IDLE_EVERY;
 stands(w Who&) byte[>..]:
 	if w.uid <= 0: return copy("Invalid token")
 	if has(q("SELECT 1 FROM bans WHERE user_id=?1", w.uid)): return copy("You have been banned from this server")
 	if !has(q("SELECT 1 FROM users WHERE id=?1 AND username=?2 AND COALESCE(password_version,1)<=?3", w.uid, w.name, w.pwv)): return copy("Session expired")
+	if idle(w): return copy("Invalid token")
 	copy("")
 token_for(uid int) byte[>..]:
 	days := setting_int("session_duration_days", 0)
@@ -89,6 +106,8 @@ enter() byte[>..]:
 	SK[ME].uid = w.uid
 	SK[ME].pwv = w.pwv
 	SK[ME].name = copy(w.name)
+	SK[ME].pass = copy(w.pass)
+	seen_now(w.pass[..], w.uid)
 	SK[ME].disp = txt(q("SELECT COALESCE(display_name,username) FROM users WHERE id=?1", w.uid))
 	SK[ME].admin = admin(w.uid)
 	SK[ME].guest = num(q("SELECT is_guest FROM users WHERE id=?1", w.uid)) != 0
@@ -181,6 +200,7 @@ left(i int):
 	was := SK[i].live
 	guest := SK[i].guest
 	voice_gone(i)
+	if was: seen_now(SK[i].pass[..], uid)
 	SK[i].live = false
 	SK[i].game.clear()
 	if was:
@@ -206,6 +226,7 @@ timer(t Tm&):
 	;
 timers():
 	now := now_ms()
+	idle_sweep(now)
 	due Tm[>..] ~= []
 	i ~= TMS.len - 1; while i >= 0: if TMS[i].at <= now { due.push(TMS[i]); TMS.remove_at(i) }; i--
 	for &t due: ME = -1; UID = 0; ACK = -1; timer(t)

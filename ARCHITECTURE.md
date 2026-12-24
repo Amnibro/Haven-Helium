@@ -214,10 +214,10 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 |---|---|
 | `host_main` | Starts up, opens the database and runs one loop: requests, timers, tunnel, downloads, pushes |
 | `host_base`, `host_text` | SQL helpers, JSON output, tokens, time. Text cleaning, length limits and file links that match the original server |
-| `host_io`, `host_on` | Socket.IO connections, rooms, pings every 25 seconds, event dispatch, sessions and timers |
+| `host_io`, `host_on` | Socket.IO connections, rooms, pings every 25 seconds, event dispatch, sessions, idle sign-out and timers |
 | `host_api`, `host_files` | HTTP routes: health, export, personas, keys for browser pushes. Uploads, downloads, pictures and sounds |
 | `host_auth`, `host_door` | Register, log in, terms, two-factor. Invites, domain lists, appeals, blocked names |
-| `host_perm`, `host_role`, `host_staff`, `host_mod`, `host_mark` | Who may do what, role menus, kicks, bans and warnings, AutoMod, message marks and tags |
+| `host_perm`, `host_role`, `host_staff`, `host_mod`, `host_mark` | Who may do what, role menus, kicks, bans and warnings, AutoMod, message marks and tags. `host_mark` and `host_msg` also handle topic co-hosts and edit conflicts. |
 | `host_chan`, `host_own`, `host_group`, `host_forum`, `host_plan` | Channels and direct messages, channel settings, group chats and their keys, forum topics, calendars and brackets |
 | `host_msg`, `host_find`, `host_log`, `host_set` | Messages, threads, polls. Search, moving, scheduled sends, cleanup. Log channels. Server settings |
 | `host_voice`, `host_music`, `host_user` | Calls and call signaling, shared music, profiles, encryption keys, devices |

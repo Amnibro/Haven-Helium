@@ -190,8 +190,11 @@ topic_meta():
 	if cid == 0 || !bitc(cid, "is_forum") || mark_num(id, "thread_id") != 0: err(NOT_TOPIC); return
 	mine := mark_num(id, "user_id") == UID
 	boss := can("delete_message", cid)
-	if !mine && !boss: err("You don't have permission to edit this topic"); return
 	if !reach_in(cid): err(NOT_TOPIC); return
+	fresh ~= false
+	helper := !mine && !boss && cohost(id, UID)
+	if !mine && !boss && !helper: err("You don't have permission to edit this topic"); return
+	if helper && isbool("closed") && pb("closed") != (mark_num(id, "closed") != 0): err("Only the author or a moderator can close or reopen this topic"); return
 	if !boss:
 		no := muted(UID)
 		why := if no.len > 0 { copy(no) } else if !may(UID, "edit_own_messages", cid) { copy("You don't have permission to edit messages") } else if kept(id) { copy("This message is protected. Unprotect it first.") } else { copy("") }
@@ -202,6 +205,7 @@ topic_meta():
 	topic_tags(cid, tags)
 	flip_ := isbool("nsfw") && pb("nsfw") != (mark_num(id, "nsfw") != 0)
 	if flip_ && !nsfw_free(id, cid, pb("nsfw")): err(NOT_NSFW); return
+	if helper && has(q("SELECT 1 FROM messages WHERE id=?1 AND (COALESCE(title,'')<>?2 OR COALESCE(tags,'[]')<>?3)", id, title[..], tags[..])): credit(id); fresh = true
 	run(q("UPDATE messages SET title=NULLIF(?2,''),tags=NULLIF(?3,'[]') WHERE id=?1", id, title[..], tags[..]))
 	if isbool("closed"): run(q("UPDATE messages SET closed=?2 WHERE id=?1", id, pb("closed")))
 	if nulled("requestStatus") || picked(STATES, ps("requestStatus")): run(q("UPDATE messages SET request_status=NULLIF(?2,'') WHERE id=?1", id, ps("requestStatus")))
@@ -212,8 +216,40 @@ topic_meta():
 	now := row(q("SELECT title,CASE WHEN json_valid(tags) THEN tags ELSE '[]' END AS tags$j,COALESCE(closed,0) AS closed$b,COALESCE(nsfw,0) AS nsfw$b,request_status,topic_kind,CASE WHEN json_valid(subtasks) THEN subtasks ELSE '[]' END AS subtasks$j FROM messages WHERE id=?1", id))
 	code := code_of(cid)
 	emit(chan_room(code), "topic-updated", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",", now[1..]))
+	if fresh: tell_hosts(id, code[..])
 	if !mine: mark_audit("topic_edit", id, cid, str(",\"title\":", or_null(title), ",\"tags\":", tags, ",\"closed\":", yes(mark_num(id, "closed") != 0)))
 	;
+topic_here(id int) int:
+	cid := if isint("messageId") && id > 0 { mark_num(id, "channel_id") } else { 0 }
+	if cid == 0 || !bitc(cid, "is_forum") || is_dm(cid) || mark_num(id, "thread_id") != 0 || !reach_in(cid) { 0 } else { cid }
+pick_hosts():
+	id := pi("messageId")
+	cid := topic_here(id)
+	if cid == 0: ack_err(NOT_TOPIC); return
+	if mark_num(id, "user_id") != UID: ack_err("Only the author can choose co-hosts"); return
+	no := muted(UID)
+	why := if SK[ME].admin { copy("") } else if no.len > 0 { copy(no) } else if !may(UID, "edit_own_messages", cid) { copy("You don't have permission to edit messages") } else if kept(id) { copy("This message is protected. Unprotect it first.") } else { copy("") }
+	if why.len > 0: ack_err(why[..]); return
+	n := nd("userIds")
+	want := ints("userIds")
+	if n < 0 || json::kind(RQ, n) != json::K_ARR || want.len > COHOSTS || want.len != json::count(RQ, n): ack_err(str("A post can have up to ", COHOSTS, " co-hosts")[..]); return
+	list := arr(want[..])
+	new := nums(q("SELECT DISTINCT j.value FROM json_each(?2) j WHERE j.value<>?3 AND j.value NOT IN (SELECT user_id FROM topic_cohosts WHERE topic_id=?1)", id, list[..], UID))
+	for uid new: if !has(q("SELECT 1 FROM users WHERE id=?1", uid)) || has(q("SELECT 1 FROM bans WHERE user_id=?1", uid)) || !member(uid, cid) || !admin(uid) && !gate_ok(uid, cid) { ack_err("A co-host has to be a member of this channel"); return }
+	gone := run(q("DELETE FROM topic_cohosts WHERE topic_id=?1 AND user_id NOT IN (SELECT value FROM json_each(?2))", id, list[..]))
+	if gone == 0 && new.len == 0: ack("{\"success\":true}"); return
+	for uid new: run(q("INSERT INTO topic_cohosts(topic_id,user_id) VALUES(?1,?2)", id, uid))
+	tell_hosts(id, code_of(cid)[..])
+	said := str("{\"type\":\"info\",\"message\":", qs(str(SK[ME].disp, " made you a co-host of a post in #", col(cid, "name"), ". You can edit it now")[..]), "}")
+	for uid new: to_user(uid, "toast", said[..])
+	ack("{\"success\":true}");
+leave_hosts():
+	id := pi("messageId")
+	cid := topic_here(id)
+	if cid == 0 || !cohost(id, UID): ack_err("You are not a co-host of this post"); return
+	run(q("DELETE FROM topic_cohosts WHERE topic_id=?1 AND user_id=?2", id, UID))
+	tell_hosts(id, code_of(cid)[..])
+	ack("{\"success\":true}");
 hex_color(k const byte[:]) byte[>..]:
 	v := lower(ps(k))
 	fit ~= v.len == 7 && v[0] == '#'
@@ -258,6 +294,8 @@ mark_event(ev const byte[:]) bool:
 	if ev == "archive-message" || ev == "unarchive-message": mark_keep(ev == "archive-message"); return true
 	if ev == "set-message-tags": tag_message(); return true
 	if ev == "set-topic-meta": topic_meta(); return true
+	if ev == "set-topic-cohosts": pick_hosts(); return true
+	if ev == "leave-topic-cohosts": leave_hosts(); return true
 	if ev == "set-banner-color": banner_color(); return true
 	if ev == "set-profile-theme": profile_colors(); return true
 	if ev == "push-subscribe": push_add(); return true

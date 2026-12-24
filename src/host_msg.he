@@ -57,9 +57,19 @@ glow_sql(id const byte[:]) byte[>..]: str("(SELECT json_object('role',r.name,'co
 LABELS := "(SELECT NULLIF(json_group_array(name),'[]') FROM (SELECT DISTINCT t.name,t.name_norm FROM attachment_tags a JOIN upload_tags t ON t.id=a.tag_id WHERE a.message_id=m.id ORDER BY t.name_norm)) AS attachmentTags$r,"
 extras() byte[>..]: str(LABELS, glow_sql("m.id"), " AS highlight$r,(SELECT quote_of FROM message_quotes WHERE message_id=m.id) AS quoteOf$o,m.silent AS silent$t,m.nsfw AS nsfw$t,COALESCE(u.is_bot,0) AS bot$t,(m.type='missed_call' OR m.user_id IS NULL AND m.webhook_username IS NOT NULL AND COALESCE(m.is_webhook,0)=0 AND m.imported_from IS NULL) AS system$t,CASE WHEN m.type='welcome' THEN u.username END AS welcomeName$o,CASE WHEN json_valid(m.poll_data) THEN json_set(m.poll_data,'$.votes',", VOTES, ",'$.totalVotes',", VOTED, ") END AS poll$r")
 board() byte[>..]: copy("m.title,CASE WHEN json_valid(m.tags) THEN m.tags ELSE '[]' END AS tags$j,m.request_status,m.topic_kind,CASE WHEN json_valid(m.subtasks) THEN m.subtasks ELSE '[]' END AS subtasks$j")
+COHOSTS := 10
+HOSTS_SQL := "(SELECT NULLIF(json_group_array(json_object('id',id,'name',name,'credited',json(seen))),'[]') FROM (SELECT x.id AS id,COALESCE(x.display_name,x.username) AS name,CASE WHEN h.credited<>0 THEN 'true' ELSE 'false' END AS seen FROM topic_cohosts h JOIN users x ON x.id=h.user_id WHERE h.topic_id=m.id AND (h.credited<>0 OR h.user_id=?1 OR m.user_id=?1 OR EXISTS(SELECT 1 FROM users WHERE id=?1 AND is_admin<>0)) ORDER BY name COLLATE NOCASE,x.id))"
+EDITOR_SQL := ",(SELECT COALESCE(e.display_name,e.username) FROM users e WHERE e.id=m.edited_by AND m.edited_by IS NOT m.user_id) AS edited_by_name$o,"
+cohost(id int, uid int) bool: has(q("SELECT 1 FROM topic_cohosts WHERE topic_id=?1 AND user_id=?2", id, uid))
+credit(id int): run(q("UPDATE topic_cohosts SET credited=1 WHERE topic_id=?1 AND user_id=?2", id, UID));
+tell_hosts(id int, code const byte[:]):
+	for i SK.len:
+		if !in_room(i, chan_room(code)[..]) || !SK[i].live: continue
+		to_sock(i, "topic-cohosts", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",\"cohosts\":", txt(q(str("SELECT COALESCE(", HOSTS_SQL, ",'[]') FROM messages m WHERE m.id=?2")[..], SK[i].uid, id)), "}"))
+	;
 thread_of(topic bool) byte[>..]:
 	t := str("'count',COUNT(*),'lastReplyAt',", stamp("MAX(t.created_at)"), ",'lastReplyId',COALESCE(MAX(t.id),0),'participants',json(", FACES, ")")
-	if topic { str("(SELECT json_patch(json_object(", t, ",'unread',json(CASE WHEN ", SEEN, " IS NULL THEN CASE WHEN COALESCE(m.user_id,0)<>?1 OR COUNT(*)>0 THEN 'true' ELSE 'false' END WHEN COALESCE(MAX(t.id),0)>", SEEN, " THEN 'true' ELSE 'false' END)),json_object('muted',json(CASE WHEN EXISTS(SELECT 1 FROM forum_topic_mutes f WHERE f.user_id=?1 AND f.topic_id=m.id) THEN 'true' END))) FROM messages t WHERE t.thread_id=m.id) AS thread$j,(SELECT json_object('likes',COALESCE(SUM(value=1),0),'dislikes',COALESCE(SUM(value=-1),0),'mine',COALESCE(MAX(CASE WHEN user_id=?1 THEN value END),0)) FROM forum_votes WHERE message_id=m.id) AS votes$j,COALESCE(m.closed,0) AS closed$b,", board()) } else { str("(SELECT CASE WHEN COUNT(*)>0 THEN json_patch(json_object(", t, "),json_object('newCount',", FRESH, ")) END FROM messages t WHERE t.thread_id=m.id) AS thread$j") }
+	if topic { str("(SELECT json_patch(json_object(", t, ",'unread',json(CASE WHEN ", SEEN, " IS NULL THEN CASE WHEN COALESCE(m.user_id,0)<>?1 OR COUNT(*)>0 THEN 'true' ELSE 'false' END WHEN COALESCE(MAX(t.id),0)>", SEEN, " THEN 'true' ELSE 'false' END)),json_object('muted',json(CASE WHEN EXISTS(SELECT 1 FROM forum_topic_mutes f WHERE f.user_id=?1 AND f.topic_id=m.id) THEN 'true' END))) FROM messages t WHERE t.thread_id=m.id) AS thread$j,(SELECT json_object('likes',COALESCE(SUM(value=1),0),'dislikes',COALESCE(SUM(value=-1),0),'mine',COALESCE(MAX(CASE WHEN user_id=?1 THEN value END),0)) FROM forum_votes WHERE message_id=m.id) AS votes$j,COALESCE(m.closed,0) AS closed$b,", HOSTS_SQL, " AS cohosts$r", EDITOR_SQL, board()) } else { str("(SELECT CASE WHEN COUNT(*)>0 THEN json_patch(json_object(", t, "),json_object('newCount',", FRESH, ")) END FROM messages t WHERE t.thread_id=m.id) AS thread$j") }
 row_sql(topic bool) byte[>..]: str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,m.reply_to,", stamp("m.edited_at"), " AS edited_at,CASE WHEN m.is_webhook=1 THEN 'true' ELSE '0' END AS is_webhook$j,m.webhook_username,m.webhook_avatar,m.imported_from,COALESCE(m.is_archived,0) AS is_archived$b,m.poll_data,m.burn_seconds,m.burning_started_at,m.destruct_at,m.persona_id,m.persona_username,m.persona_avatar,m.break_chain,m.ferry_target,m.type,COALESCE(u.display_name,u.username,'[Deleted User]') AS real_username,", face(), ",", context(), ",", RX, ",EXISTS(SELECT 1 FROM pinned_messages WHERE message_id=m.id) AS pinned$b,", thread_of(topic), ",", menu_sql(), " AS roleMenu$r,", extras(), SRC)
 live_sql(topic bool) byte[>..]: str("SELECT m.id,m.content,", stamp("m.created_at"), " AS created_at,", face(), ",m.reply_to,", context(), ",", RX, ",NULL AS edited_at,NULL AS thread,", extras(), ",NULLIF(m.burn_seconds,0) AS burn_seconds$o,m.destruct_at AS destruct_at$o,NULLIF(m.break_chain,0) AS break_chain$o,", if topic { replace(replace(board()[..], "ELSE '[]' END AS tags$j,m.request_status", "END AS tags$r,m.request_status AS request_status$o")[..], "ELSE '[]' END AS subtasks$j", "END AS subtasks$r") } else { copy("?1 AS viewer$o") }, SRC, "m.id=?2")
 live_row(id int, topic bool) byte[>..]:
@@ -213,7 +223,10 @@ edit_message():
 	if has(q("SELECT 1 FROM messages WHERE id=?1 AND (poll_data IS NOT NULL OR type<>'user' OR is_webhook=1 OR imported_from IS NOT NULL)", id)): err("This message cannot be edited"); return
 	z := size_refusal(ask, c.id, false)
 	if z.len > 0: err(z); return
-	if who_ != UID: err("You can only edit your own messages"); return
+	topic := c.forum && !c.dm && has(q("SELECT 1 FROM messages WHERE id=?1 AND thread_id IS NULL", id))
+	helper := topic && who_ != UID && cohost(id, UID)
+	if who_ != UID && !helper: err("You can only edit your own messages"); return
+	if topic && isstr("was") && has(q("SELECT 1 FROM messages WHERE id=?1 AND content<>?2 AND (?3<>0 OR EXISTS(SELECT 1 FROM topic_cohosts WHERE topic_id=?1))", id, ps("was"), helper)): err("Someone else changed this post while you were editing. Your version is back in the window, and saving again replaces theirs."); return
 	if kept(id): err("This message is protected. Unprotect it first."); return
 	env := sealed(ask)
 	if (c.grp || c.enc) && env < 3: err("Encrypted channel messages must be end-to-end encrypted. Update Haven to send here."); return
@@ -231,8 +244,11 @@ edit_message():
 	was := txt(q("SELECT content FROM messages WHERE id=?1", id))
 	if starts_with(text, "/uploads/") && !starts_with(was, "/uploads/"): err("Cannot change a text message into an image"); return
 	log_edit(id, text[..])
-	run(q("UPDATE messages SET content=?2,edited_at=datetime('now') WHERE id=?1", id, text[..]))
-	emit(chan_room(c.code), "message-edited", str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, ",\"userId\":", UID, ",\"content\":", qs(text), ",\"editedAt\":", qs(iso()), "}"))
+	run(q("UPDATE messages SET content=?2,edited_at=datetime('now'),edited_by=CASE WHEN ?3<>0 THEN ?4 ELSE edited_by END WHERE id=?1", id, text[..], topic, UID))
+	if helper: credit(id); mark_audit("topic_edit", id, c.id, "")
+	emit(chan_room(c.code), "message-edited", str("{\"channelCode\":", qs(c.code), ",\"messageId\":", id, ",\"userId\":", UID, ",\"content\":", qs(text), if helper { str(",\"editedBy\":", qs(SK[ME].disp)) } else { copy("") }, ",\"editedAt\":", qs(iso()), "}"))
+	if helper: tell_hosts(id, c.code[..])
+	;
 used(rel const byte[:]) bool: has(q("SELECT 1 WHERE EXISTS(SELECT 1 FROM messages WHERE content LIKE '%'||?1||'%' OR e2e_files LIKE '%'||?1||'%' OR poll_data LIKE '%'||?1||'%') OR EXISTS(SELECT 1 FROM users WHERE avatar LIKE '%'||?1 OR banner LIKE '%'||?1 OR border LIKE '%'||?1) OR EXISTS(SELECT 1 FROM server_settings WHERE value LIKE '%'||?1||'%') OR EXISTS(SELECT 1 FROM custom_emojis WHERE filename=?1) OR EXISTS(SELECT 1 FROM scheduled_messages WHERE content LIKE '%'||?1||'%')", rel))
 release(texts byte[][>..]&, uid int):
 	for t texts:
