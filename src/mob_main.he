@@ -194,23 +194,6 @@ struct Feed { tex gfx::Texture = gfx::Texture{0}, uid int = 0, track int = -1, f
 clear_feeds(m Mob&, keep int):
 	while m.feeds.len > keep:
 		z := m.feeds.len - 1; gfx::release(m.feeds[z].tex); remove_at(m.feeds, z)
-video_strip(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
-	ts int[>..] ~= []; core::tiles(s, ts); clear_feeds(m, ts.len)
-	if ts.len == 0: return 0.0
-	cols := if ts.len < 3 { ts.len } else { 3 }; rows := (ts.len + cols - 1) / cols
-	cw := w / cols as f32; ch := min(157.0 / rows as f32, cw * 0.75)
-	for q ts.len:
-		i := ts[q] / 8; j := ts[q] % 8; uid := s.call[0].peers[i].id; iw := s.call[0].peers[i].vs[j].w; ih := s.call[0].peers[i].vs[j].h; n := s.call[0].peers[i].vs[j].n
-		if q == m.feeds.len: m.feeds.push(Feed{})
-		if iw <= 0 || ih <= 0: continue
-		if m.feeds[q].w != iw || m.feeds[q].h != ih:
-			if m.feeds[q].tex.id != 0: gfx::release(m.feeds[q].tex)
-			m.feeds[q] = Feed{tex: gfx::texture2d(iw, ih), w: iw, h: ih}
-		if m.feeds[q].uid != uid || m.feeds[q].track != j || m.feeds[q].frame != n:
-			gfx::update_texture(m.feeds[q].tex, s.call[0].peers[i].vs[j].rgba[..]); m.feeds[q].uid = uid; m.feeds[q].track = j; m.feeds[q].frame = n
-		scale := min(cw / iw as f32, ch / ih as f32); dw := iw as f32 * scale; dh := ih as f32 * scale
-		ui::draw_image(c, ui::rect(x + (q % cols) as f32 * cw + (cw - dw) * 0.5, y + (q / cols) as f32 * ch + (ch - dh) * 0.5, dw, dh), ui::image_id(m.feeds[q].tex.id), ui::rgb(255, 255, 255))
-	ch * rows as f32
 stop_share(m Mob&):
 	if m.sharing || m.request == 3: write_file_atomic(str(dir(), "/scr-req")[..], "0")
 	m.sharing = false
@@ -220,8 +203,14 @@ hangup(m Mob&, s core::Srv&):
 	if m.vc_svc: write_file_atomic(str(dir(), "/voice-svc")[..], "0"); m.vc_svc = false
 ask_call(m Mob&, s core::Srv&, kind int):
 	if m.request != 0: return
-	if kind > 0 && (!IS_MOB || os_kind() == 1 || s.call[0].vid == kind): stop_share(m); core::call_video(s, kind); return
-	if !IS_MOB || os_kind() == 1: core::call_join(s, 0.0, false); m.shkind = 0; return
+	if kind > 0 && !core::in_call(s): toast(m, lang::t("Join voice first")); return
+	if kind == 1 && core::showing(s, 1): core::call_video(s, 0); return
+	if kind == 2 && core::showing(s, 2): core::call_share(s); stop_share(m); return
+	if !IS_MOB || os_kind() == 1:
+		if kind == 0: core::call_join(s, 0.0, false)
+		else if kind == 1: core::call_video(s, 1)
+		else: core::call_share(s)
+		return
 	m.request = kind + 1; m.req_at = clock(); m.req_dest = core::destination(s)
 	if kind == 2:
 		delete_file(str(dir(), "/screen-res")[..]); write_file_atomic(str(dir(), "/scr-req")[..], str("1\n", if s.kdir.len > 0 { copy(s.kdir) } else { dir() }, "\n")[..])
@@ -231,23 +220,24 @@ call_result(m Mob&, s core::Srv&):
 	live := core::in_call(s)
 	if !live: clear_feeds(m, 0)
 	if !IS_MOB || os_kind() == 1: return
-	if m.sharing && (!live || s.call[0].vid != 2): stop_share(m)
+	if m.sharing && (!live || !core::showing(s, 2)): stop_share(m)
 	if m.request == 0 && !m.sharing: return
-	if m.request != 0 && (clock() - m.req_at > 77.0 || m.req_dest[..] != core::destination(s)[..] || (m.request > 1) != live || m.shkind != 11):
+	if m.request != 0 && (clock() - m.req_at > 77.0 || m.req_dest[..] != core::destination(s)[..] || (m.request > 1) != live):
 		if m.request == 3: stop_share(m)
 		m.request = 0; return
 	screen := m.request == 3 || m.request == 0; path := str(dir(), if screen { "/screen-res" } else { "/perm-res" }); result byte[>..] ~= []
 	if !read_file(path[..], result): return
 	delete_file(path[..]); req := m.request; m.request = 0
 	if req == 1 && result[..] == "mic":
-		core::call_join(s, 0.0, false); m.shkind = 0
+		if ANDROID: gfx::hint("SDL_AUDIO_DEVICE_STREAM_ROLE", "Communications")
+		core::call_join(s, 0.0, false)
 		if core::in_call(s): s.call[0].sens = 10
-	else if req == 2 && result[..] == "cam": stop_share(m); core::call_video(s, 1)
-	else if req == 3 && result[..] == "1": m.sharing = true; core::call_video(s, 2)
+	else if req == 2 && result[..] == "cam": core::call_video(s, 1)
+	else if req == 3 && result[..] == "1": m.sharing = true; core::call_share(s)
 	else if screen:
-		if m.sharing && live && s.call[0].vid == 2: core::call_video(s, 0)
-		m.sharing = false; toast(m, "Screen sharing stopped")
-	else: toast(m, if req == 1 { "Allow microphone access to join voice" } else { "Allow camera access to start video" })
+		if m.sharing && live && core::showing(s, 2): core::call_share(s)
+		m.sharing = false; toast(m, lang::t("Screen sharing stopped"))
+	else: toast(m, lang::t(if req == 1 { "Allow microphone access to join voice" } else { "Allow camera access to start video" }))
 sync_status(m Mob&, s core::Srv&):
 	changed := m.statuid != s.uid || m.statbase[..] != s.base[..]
 	if !changed && (m.statrev == s.state_rev || m.shkind == 14): return
@@ -1135,7 +1125,7 @@ media_choice(m Mob&, s core::Srv&, id int):
 	else if id == 4: pick_file(m,8)
 	else if id == 5: pick_file(m,9)
 	else if id == 6: pick_file(m,0)
-	else if id == 7 && core::in_call(s): open_sheet(m,11); ask_call(m,s,1)
+	else if id == 7: ask_call(m,s,1)
 	else if id == 8:
 		if !share::allowed(s): toast(m,"Send later is not available in direct messages or encrypted chats"); return
 		LATER = share::Draft{owner:core::destination(s),date:(time() as int/60+60)*60}
@@ -1587,8 +1577,18 @@ visit_chan(m Mob&, s core::Srv&, code const byte[:]):
 	m.dleft = false; m.dright = false; m.at_chat = true; m.quote = 0; m.reply = 0; m.edit = 0; m.shkind = 0; m.stick = true; m.mvel = 0.0; m.seen_id = 0
 	if s.uid > 0: prefs::set(s, "last_channel", code)
 	if s.cur[..] != code && live_io(s): core::enter(s, code)
+voice_only(m Mob&, code const byte[:]):
+	if m.at >= SERVERS.len || envs("HN_DEMO")[..] == "1": return
+	k := core::find_chan(SERVERS[m.at], code)
+	if k < 0 || SERVERS[m.at].chans[k].dm || SERVERS[m.at].chans[k].text_ok || !SERVERS[m.at].chans[k].voice || STAGE.due > 0.0: return
+	if !core::in_call(SERVERS[m.at]) || SERVERS[m.at].call[0].code[..] != code: join_soon(SERVERS[m.at], code, 0.3)
 back_action(m Mob&) bool:
 	if m.ex.locked: return false
+	if ring_server() >= 0: return true
+	if STAGE.pick > 0: STAGE.pick = 0; return true
+	if STAGE.more: STAGE.more = false; return true
+	if STAGE.full: end_full(m); return true
+	if STAGE.open && m.shkind == 0: STAGE.open = false; return true
 	if m.gm.active >= 0: mob_games::save_best(m.gm, dir()[..]); m.gm.active = -1; return true
 	if m.ut.active >= 0: m.ut.active = -1; return true
 	if m.shkind == 24: dismiss_link(m); return true
@@ -2668,7 +2668,7 @@ focus_choice(m Mob&, s core::Srv&, k int, id int):
 		lookup_start(m,s)
 		if id == 18: setbuf(m.search,m.sl,"has:image"); core::search(s,m.search[0..m.sl])
 	else if id == 19 || id == 21: m.ch_act = copy(s.cur); open_sheet(m,if id == 19 { 34 } else { 21 })
-	else if id == 20: open_sheet(m,11)
+	else if id == 20: toggle_voice(m,s)
 focus_grid(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, info bool):
 	k := core::find_chan(s,s.cur[..])
 	if k < 0 || SHAREDEST[..] != core::destination(s)[..]: m.shkind = 0; return
@@ -2726,10 +2726,13 @@ focus_header(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool
 	if n >= 0 && tapped(ui::rect(x0,y+4.0,space,57.0)): SHAREDEST = core::destination(s); open_sheet(m,48)
 	for j 2:
 		r := ui::rect(x+w-105.0+50.0*j as f32,y+12.0,43.0,43.0)
-		active := if j == 0 { s.pin_dot } else { core::in_call(s) }
-		if ibtn(c,r,if j == 0 { 5 } else { 0xE064 },19.0,if active { t.bg_active } else { t.bg_tertiary },t.accent,22.0):
+		here := core::in_call(s) && s.call[0].code[..] == s.cur[..]; active := if j == 0 { s.pin_dot } else { here }
+		if ibtn(c,r,if j == 0 { 5 } else if here { 0xE066 } else { 0xE064 },19.0,if j == 1 && here { t.accent } else if active { t.bg_active } else { t.bg_tertiary },if j == 1 && here { mob_look::on_accent(t) } else { t.accent },22.0):
 			if j == 0: core::pins(s); open_sheet(m,3)
-			else: open_sheet(m,11)
+			else if here: STAGE.open = true
+			else:
+				if core::in_call(s): hangup(m,s)
+				ask_call(m,s,0)
 		if active: ui::stroke_circle(c,r,1.1,mob_look::col_opaque(t.accent))
 draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool) f32:
 	t := mob_look::theme(); focus := mob_look::LOOK.layout[..] == "amniview"; bh := if focus { max(67.0 as f32,17.0+31.0*FS) } else { max(52.0 as f32,14.0+31.0*FS) }
@@ -2755,7 +2758,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		rx := x + w - 56.0
 		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 7, 24.0, t.text_secondary): m.dright = !m.dright; m.dleft = false
 		rx -= 40.0
-		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 6, 24.0, if core::in_call(s) { t.success } else { t.text_secondary }): open_sheet(m, 11)
+		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), if core::in_call(s) { 0xE00F } else { 0xE00E }, 24.0, if core::in_call(s) { t.danger } else { t.text_secondary }): toggle_voice(m, s)
 		rx -= 40.0
 		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 5, 24.0, t.text_secondary): core::pins(s); open_sheet(m, 3)
 		if s.pin_dot: ui::fill_circle(c,ui::rect(rx+26.0,y+12.0,8.0,8.0),mob_look::col_opaque(t.accent))
@@ -2787,20 +2790,402 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		if ibtn(c, ui::rect(x + w - 40.0, my + 4.0, 32.0, 26.0), 20, 14.0, t.bg_tertiary, t.danger, 7.0): core::mus_stop(s)
 		extra += 34.0
 	bh + extra
-draw_voice_bar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
+struct Stage { on bool = false, since real = 0.0, full bool = false, open bool = false, more bool = false, show real = 0.0, focus int = 0, pick int = 0, outs byte[>..][>..] = [], out byte[>..] = [], asked real = 0.0, base byte[>..] = [], code byte[>..] = [], due real = 0.0, ringing bool = false, pop bool = false, pop_ok bool = false, lsc int = 0 }
+STAGE Stage ~= Stage{}
+seen_video(s core::Srv&) int:
+	if !core::in_call(s): return 0
+	ts int[>..] ~= []; core::tiles(s, ts)
+	(if ts.len > 0 { 1 } else { 0 }) | (if core::showing(s, 1) { 2 } else { 0 }) | (if core::showing(s, 2) { 4 } else { 0 })
+video_title(v int, full bool) const byte[:]:
+	lang::t(if v > 1 && v & 1 == 1 { "Video Call" } else if v == 6 { "Camera + Screen" } else if v == 1 { if full { "Remote Stream" } else { "Remote Video" } } else if v == 4 { "Screen Share" } else if full { "Camera" } else { "Camera Preview" })
+clock_text(at real) byte[>..]:
+	n := max(0, at as int); h := n / 3600; q := n / 60 % 60; z := n % 60
+	str(if h > 0 { str(h, ":", if q < 10 { "0" } else { "" }) } else { str("") }, q, ":", if z < 10 { "0" } else { "" }, z)
+call_line(s core::Srv&) byte[>..]:
+	k := core::find_chan(s, s.call[0].code[..]); up ~= 0; bad ~= false; n := s.call[0].peers.len
+	for i n:
+		if s.call[0].peers[i].tx.len > 0: up += 1
+		if s.call[0].peers[i].bad: bad = true
+	if clock() - STAGE.since < 0.7: return str(lang::t("Connecting…"))
+	if bad && up == 0: return str(lang::t("ICE FAILED — hoster must enable TURN"))
+	if n > 0 && up == 0: return str(lang::t("ICE: Connecting…"))
+	lang::f("Voice — # %1$s", if k >= 0 { s.chans[k].name[..] } else { "" })
+half_mirror(px const byte[:], w int, h int) byte[>..]:
+	o byte[>..] ~= []; hw := w / 2; hh := h / 2; o.resize(hw * hh * 4, 0)
+	for y hh:
+		for x hw:
+			a := (y * 2 * w + (w - 1 - x * 2)) * 4; b := (y * hw + x) * 4
+			o[b] = px[a]; o[b + 1] = px[a + 1]; o[b + 2] = px[a + 2]; o[b + 3] = px[a + 3]
+	o
+feed(m Mob&, q int, uid int, track int, n int, px const byte[:], w int, h int) bool:
+	while m.feeds.len <= q: m.feeds.push(Feed{})
+	if w <= 0 || h <= 0 || px.len < w * h * 4: return m.feeds[q].tex.id != 0 && m.feeds[q].uid == uid && m.feeds[q].track == track
+	if m.feeds[q].w != w || m.feeds[q].h != h:
+		if m.feeds[q].tex.id != 0: gfx::release(m.feeds[q].tex)
+		m.feeds[q] = Feed{tex: gfx::texture2d(w, h), w: w, h: h}
+	if m.feeds[q].uid != uid || m.feeds[q].track != track || m.feeds[q].frame != n: gfx::update_texture(m.feeds[q].tex, px[..w * h * 4]); m.feeds[q].uid = uid; m.feeds[q].track = track; m.feeds[q].frame = n
+	true
+paint_feed(c ui::Context, m Mob&, q int, r ui::Rect, cover bool):
+	iw := m.feeds[q].w as f32; ih := m.feeds[q].h as f32; k := if cover { max(r.w / iw, r.h / ih) } else { min(r.w / iw, r.h / ih) }
+	vw := min(iw, r.w / k); vh := min(ih, r.h / k); dw := vw * k; dh := vh * k
+	ui::draw_image(c, ui::rect(r.x + (r.w - dw) * 0.5, r.y + (r.h - dh) * 0.5, dw, dh), ui::subimage_id(m.feeds[q].tex.id, m.feeds[q].w as! u16, m.feeds[q].h as! u16, ui::rect((iw - vw) * 0.5, (ih - vh) * 0.5, vw, vh)), ui::rgb(255, 255, 255))
+own_feed(c ui::Context, m Mob&, q int, r ui::Rect, src const cam::Src&, screen bool):
+	ui::fill_rect(c, r, 4.0, ui::rgb(0, 0, 0))
+	stale := m.feeds.len <= q || m.feeds[q].frame != src.n || m.feeds[q].uid != 0 || m.feeds[q].track != (if screen { 9 } else { 8 }); flip := !screen && src.face == 0 && src.px.len >= src.w * src.h * 4
+	ok := if !stale { true } else if flip { px := half_mirror(src.px[..], src.w, src.h); feed(m, q, 0, 8, src.n, px[..], src.w / 2, src.h / 2) } else { feed(m, q, 0, if screen { 9 } else { 8 }, src.n, src.px[..], src.w, src.h) }
+	if ok && m.feeds[q].w > 0: paint_feed(c, m, q, r, true)
+	ui::stroke_rect(c, r, 4.0, 1.0, ui::rgb(68, 68, 68))
+draw_stage(c ui::Context, m Mob&, s core::Srv&, r ui::Rect, focus int):
+	ui::fill_rect(c, r, 0.0, ui::rgb(0, 0, 0))
+	ts int[>..] ~= []; core::tiles(s, ts); i ~= ts.len; q ~= 0
+	while i > 0 && focus > 0: i -= 1; if s.call[0].peers[ts[i] / 8].id != focus { remove_at(ts, i) }
+	cols := max(1, ceil(sqrt(ts.len as f32)) as int); rows := max(1, (ts.len + cols - 1) / cols); cw := r.w / cols as f32; ch := r.h / rows as f32
+	for k ts.len:
+		a := ts[k] / 8; b := ts[k] % 8; cell := ui::rect(r.x + (k % cols) as f32 * cw, r.y + (k / cols) as f32 * ch, cw, ch)
+		if feed(m, q, s.call[0].peers[a].id, b, s.call[0].peers[a].vs[b].n, rtc::sight(s.call[0].peers[a].vs[b]), s.call[0].peers[a].vs[b].w, s.call[0].peers[a].vs[b].h): paint_feed(c, m, q, cell, ts.len == 1 && focus == 0)
+		q += 1
+	scr := focus == 0 && core::showing(s, 2) && s.call[0].shot.len > 0; face := focus == 0 && core::showing(s, 1) && s.call[0].src.len > 0
+	tw := if scr && face { (min(208.0 as f32, r.w - 16.0) - 8.0) * 0.5 } else { 100.0 }; th := if scr && face { 128.0 } else { 133.0 }
+	if scr: own_feed(c, m, q, ui::rect(r.x + r.w - 8.0 - tw - (if face { tw + 8.0 } else { 0.0 }), r.y + 8.0, tw, th), s.call[0].shot[0], true); q += 1
+	if face: own_feed(c, m, q, ui::rect(r.x + r.w - 8.0 - tw, r.y + 8.0, tw, th), s.call[0].src[0], false); q += 1
+	clear_feeds(m, q)
+veil_text(c ui::Context, f ui::Font, r ui::Rect, x const byte[:]): ui::draw_text(c, r, x, f, ui::rgba(0, 0, 0, 0), ui::rgb(255, 255, 255))
+video_strip(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, tall f32) f32:
+	v := seen_video(s)
+	if v == 0: clear_feeds(m, 0); return 0.0
+	h := if tall < 500.0 { 140.0 } else { 240.0 }; r := ui::rect(x, y, w, h)
+	if !STAGE.full: draw_stage(c, m, s, r, 0)
+	name := video_title(v, false); lw := ui::text_width(m.f_xs, name) + 12.0; lb := ui::rect(x + 8.0, y + h - 27.0, lw, 19.0)
+	ui::fill_rect(c, lb, 0.0, ui::rgba(0, 0, 0, 102)); veil_text(c, m.f_xs, ui::rect(lb.x + 6.0, lb.y + 3.0, lw, 15.0), name)
+	n := if v & 2 != 0 { 3 } else { 2 }; bw := n as f32 * 36.0 + 4.0; bx := x + w - 8.0 - bw; by := y + h - 48.0
+	ui::fill_rect(c, ui::rect(bx, by, bw, 40.0), 0.0, ui::rgba(0, 0, 0, 102))
+	if n == 3 && ibtn_clear(c, ui::rect(bx + 2.0, by + 2.0, 36.0, 36.0), 0xE011, 24.0, 0xFFFFFFFF as u32): cam::flip(s.call[0].src[0])
+	if ibtn_clear(c, ui::rect(bx + bw - 74.0, by + 2.0, 36.0, 36.0), 0xE012, 24.0, 0xFFFFFFFF as u32): go_full(m)
+	if ibtn_clear(c, ui::rect(bx + bw - 38.0, by + 2.0, 36.0, 36.0), 0xE022, 24.0, 0xFFFFFFFF as u32): stop_video(m, s)
+	h
+go_full(m Mob&): STAGE.full = true; STAGE.focus = 0; STAGE.show = clock() + 4.0; STAGE.more = false; if ANDROID || APPLE { gfx::set_fullscreen(true) }
+end_full(m Mob&):
+	if STAGE.full && (ANDROID || APPLE): gfx::set_fullscreen(false)
+	STAGE.full = false; STAGE.focus = 0
+stop_video(m Mob&, s core::Srv&):
+	if core::showing(s, 2): core::call_share(s)
+	if core::showing(s, 1): core::call_video(s, 0)
+	stop_share(m)
+silence(m Mob&, s core::Srv&, stream bool, voices bool):
+	core::call_silence(s, voices, stream)
+	toast(m, lang::t(if stream && voices { "Stream + voice muted" } else if stream { "Stream audio muted" } else if voices { "Voice chat muted" } else { "Incoming audio on" }))
+ask_outputs(m Mob&): delete_file(str(dir(), "/audio-list")[..]); write_file_atomic(str(dir(), "/audio-req")[..], "list"); STAGE.asked = clock()
+choice_box(c ui::Context, m Mob&, f ui::Rect, title const byte[:], names const byte[>..][:], sel int, cancel bool) int:
+	t := mob_look::theme(); n := names.len; foot := if cancel { 52.0 } else { 16.0 }; dw := min(f.w - 44.0, 427.0); dh := min(f.h - 72.0, 54.0 + n as f32 * 48.0 + foot)
+	box := ui::rect(f.x + (f.w - dw) * 0.5, f.y + (f.h - dh) * 0.5, dw, dh); pick ~= -1
+	ui::fill_rect(c, f, 0.0, ui::rgba(0, 0, 0, 157))
+	if !inside(mpos(), box) && tapped(f): return -2
+	ui::fill_rect(c, box, 18.0, mob_look::col_opaque(t.bg_secondary))
+	label_at(c, m.f_hd, ui::rect(box.x + 20.0, box.y + 15.0, dw - 40.0, 30.0), title, t.bg_secondary, t.text_primary)
+	area := ui::rect(box.x, box.y + 54.0, dw, dh - 54.0 - foot); limit := max(0, (n as f32 * 48.0 - area.h) as int)
+	drag_scroll(m, 131, area, m.ssc, limit); push_clip(c, area)
+	for k n:
+		r := ui::rect(box.x, area.y + k as f32 * 48.0 - m.ssc as f32, dw, 48.0)
+		if r.y + 48.0 < area.y || r.y > area.y + area.h: continue
+		ui::stroke_circle(c, ui::rect(r.x + 20.0, r.y + 15.0, 18.0, 18.0), 2.0, mob_look::col_opaque(if k == sel { t.accent } else { t.text_muted }))
+		if k == sel: ui::fill_circle(c, ui::rect(r.x + 24.0, r.y + 19.0, 10.0, 10.0), mob_look::col_opaque(t.accent))
+		label_at(c, m.f_r, ui::rect(r.x + 55.0, r.y + 13.0, dw - 71.0, 22.0), names[k][..], t.bg_secondary, if k == sel { t.accent } else { t.text_primary })
+		if tapped(r): pick = k
+	pop_clip(c, f)
+	if cancel:
+		cw := ui::text_width(m.f_sb, lang::t("Cancel")) + 28.0
+		if hbtn(c, m, ui::rect(box.x + dw - cw - 13.0, box.y + dh - 46.0, cw, 38.0), lang::t("Cancel"), t.bg_secondary, t.accent, 9.0, true): return -2
+	pick
+people_with_video(s core::Srv&) int[>..]:
+	o int[>..] ~= []; ts int[>..] ~= []; core::tiles(s, ts)
+	for k ts.len:
+		id := s.call[0].peers[ts[k] / 8].id; had ~= false
+		for i o.len: if o[i] == id: had = true
+		if !had: o.push(id)
+	o
+stream_name(s core::Srv&, uid int) byte[>..]:
+	if uid == 0: return str(lang::t("All streams"))
+	share ~= false
+	for i s.vst.len: if s.vst[i].id == uid && s.vst[i].scron: share = true
+	str(core::uname(s, uid), " · ", lang::t(if share { "Screen Share" } else { "Camera" }))
+call_full(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	v := seen_video(s)
+	if v == 0: end_full(m); return
+	who := people_with_video(s); there ~= false
+	for i who.len: if who[i] == STAGE.focus: there = true
+	if !there: STAGE.focus = 0
+	draw_stage(c, m, s, f, STAGE.focus)
+	if STAGE.pop || clock() > STAGE.show: tapped_full(f, true); return
+	many := who.len > 1; name := if many { str(stream_name(s, STAGE.focus), " ▾") } else { str(video_title(v, true)) }
+	lw := ui::text_width(m.f_sm, name[..]) + 24.0; lb := ui::rect(f.x + 16.0, f.y + 16.0, lw, 32.0)
+	ui::fill_rect(c, lb, 0.0, ui::rgba(0, 0, 0, 102)); veil_text(c, m.f_sm, ui::rect(lb.x + 12.0, lb.y + 8.0, lw, 18.0), name[..])
+	bar := ui::rect(f.x, f.y + f.h - 56.0, f.w, 56.0); ui::fill_rect(c, bar, 0.0, ui::rgba(0, 0, 0, 153))
+	step := min(60.0 as f32, (f.w - 32.0) / 7.0); x0 := f.x + (f.w - step * 7.0) * 0.5; hit ~= -1; quiet := s.nostream || s.call[0].deaf
+	for i 7:
+		r := ui::rect(x0 + i as f32 * step + (step - 44.0) * 0.5, bar.y + 7.0, 44.0, 44.0)
+		dim := i == 0 && v & 4 == 0 || i == 1 && v & 2 == 0 || i == 4 && !quiet
+		kind := if i == 0 { 0xE010 } else if i == 1 { if v & 2 != 0 { 0xE006 } else { 0xE007 } } else if i == 2 { if s.call[0].mute { 0xE00A } else { 0xE009 } } else if i == 3 { 0xE000 } else if i == 4 { 0xE00C } else if i == 5 { 0xE014 } else { 0xE013 }
+		if ibtn_clear(c, r, kind, 24.0, if dim { 0xFF999999 as u32 } else { 0xFFFFFFFF as u32 }): hit = i
+	if hit >= 0: STAGE.show = clock() + 4.0
+	if hit == 0: ask_call(m, s, 2)
+	else if hit == 1: ask_call(m, s, 1)
+	else if hit == 2: core::call_mute(s)
+	else if hit == 3: ask_outputs(m)
+	else if hit == 4: STAGE.pick = 1; m.ssc = 0
+	else if hit == 5: write_file_atomic(str(dir(), "/pip-req")[..], "1")
+	else if hit == 6: end_full(m)
+	else if many && tapped(lb): STAGE.pick = 2; m.ssc = 0
+	else if !inside(mpos(), bar): tapped_full(f, false)
+tapped_full(f ui::Rect, show bool):
+	if tapped(f): STAGE.show = if show { clock() + 4.0 } else { 0.0 }
+ring_server() int:
+	for i SERVERS.len: if SERVERS[i].rings.len > 0: return i
+	-1
+ring_box(c ui::Context, m Mob&, z int, f ui::Rect):
+	t := mob_look::theme(); s := z; group := SERVERS[s].rings[0].group; who := copy(SERVERS[s].rings[0].who); code := copy(SERVERS[s].rings[0].code)
+	title := if group { if SERVERS[s].rings[0].title.len > 0 { copy(SERVERS[s].rings[0].title) } else { str(lang::t("Group DM")) } } else { copy(who) }
+	body := if group { lang::f("%1$s is calling the group", who[..]) } else { str(lang::t("Incoming call")) }
+	dw := min(f.w - 44.0, 427.0); lines := draw_wrap(c, m.f_r, body[..], 0.0, 0.0, dw - 48.0, 21.0, t.bg_secondary, t.text_secondary, false); dh := 120.0 + lines; box := ui::rect(f.x + (f.w - dw) * 0.5, f.y + (f.h - dh) * 0.5, dw, dh)
+	ui::fill_rect(c, f, 0.0, ui::rgba(0, 0, 0, 157)); ui::fill_rect(c, box, 18.0, mob_look::col_opaque(t.bg_secondary))
+	mob_icons::draw(c, 0xE00E, box.x + 34.0, box.y + 33.0, 22.0, t.accent)
+	if group: mob_icons::draw(c, 0xE040, box.x + 60.0, box.y + 33.0, 22.0, t.text_primary)
+	inset := if group { 78.0 } else { 53.0 }
+	label_at(c, m.f_hd, ui::rect(box.x + inset, box.y + 21.0, dw - inset - 20.0, 27.0), title[..], t.bg_secondary, t.text_primary)
+	draw_wrap(c, m.f_r, body[..], box.x + 24.0, box.y + 59.0, dw - 48.0, 21.0, t.bg_secondary, t.text_secondary)
+	yes := lang::t("Accept"); no := lang::t("Decline"); aw := ui::text_width(m.f_sb, yes) + 28.0; nw := ui::text_width(m.f_sb, no) + 28.0
+	if hbtn(c, m, ui::rect(box.x + dw - aw - 13.0, box.y + dh - 49.0, aw, 40.0), yes, t.bg_secondary, t.success, 9.0, true):
+		core::ring_end(SERVERS[s], code[..], false)
+		if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
+		STAGE.base = copy(SERVERS[s].base); STAGE.code = copy(code); STAGE.due = clock() + 0.5
+		if s != m.at: switch_srv(m, s)
+		else: enter_chan(m, code[..])
+	else if hbtn(c, m, ui::rect(box.x + dw - aw - nw - 20.0, box.y + dh - 49.0, nw, 40.0), no, t.bg_secondary, t.danger, 9.0, true): core::decline(SERVERS[s])
+join_soon(s core::Srv&, code const byte[:], wait real): STAGE.base = copy(s.base); STAGE.code = str(code); STAGE.due = clock() + wait
+call_tick(m Mob&):
+	ringing := !m.ex.locked && ring_server() >= 0; loud ~= false
+	for i SERVERS.len:
+		for j SERVERS[i].rings.len: if core::notification(SERVERS[i], SERVERS[i].rings[j].code[..], true, 0, true) < 2: loud = true
+		if SERVERS[i].missed.len > 0: toast(m, lang::f("Missed call from %1$s", SERVERS[i].missed[..])[..]); SERVERS[i].missed.clear()
+	if loud != STAGE.ringing: STAGE.ringing = loud; write_file_atomic(str(dir(), "/ring-req")[..], if loud { "1" } else { "0" })
+	if m.at < 0 || m.at >= SERVERS.len || m.mode != 2: STAGE.on = false; STAGE.open = false; end_full(m); return
+	live := core::in_call(SERVERS[m.at])
+	if live && !STAGE.on: STAGE.since = clock(); STAGE.open = mob_look::LOOK.layout[..] == "amniview"
+	if !live && STAGE.on: if ANDROID { gfx::hint("SDL_AUDIO_DEVICE_STREAM_ROLE", "Media") }; STAGE.open = false; STAGE.more = false; STAGE.pick = 0; end_full(m)
+	STAGE.on = live
+	if STAGE.due > 0.0 && clock() > STAGE.due:
+		if STAGE.base[..] != SERVERS[m.at].base[..] || clock() > STAGE.due + 14.0: STAGE.due = 0.0
+		else if live && SERVERS[m.at].call[0].code[..] == STAGE.code[..]: STAGE.due = 0.0
+		else if SERVERS[m.at].st == core::S_LIVE && core::find_chan(SERVERS[m.at], STAGE.code[..]) >= 0:
+			if SERVERS[m.at].cur[..] != STAGE.code[..]: enter_chan(m, STAGE.code[..])
+			else:
+				STAGE.due = 0.0
+				if live: hangup(m, SERVERS[m.at])
+				ask_call(m, SERVERS[m.at], 0)
+	if STAGE.asked > 0.0:
+		raw byte[>..] ~= []
+		if read_file(str(dir(), "/audio-list")[..], raw):
+			delete_file(str(dir(), "/audio-list")[..]); STAGE.asked = 0.0; STAGE.outs.clear()
+			for line split(raw[..], "\n"): if line.len > 0: STAGE.outs.push(str(line))
+			if STAGE.outs.len > 0: STAGE.pick = 3; m.ssc = 0
+		else if clock() - STAGE.asked > 3.0: STAGE.asked = 0.0
+	res byte[>..] ~= []
+	if read_file(str(dir(), "/audio-res")[..], res): delete_file(str(dir(), "/audio-res")[..]); if res[..] == "false" { toast(m, lang::t("Device unavailable")) }
+	shown := live && seen_video(SERVERS[m.at]) != 0
+	if shown != STAGE.pop_ok: STAGE.pop_ok = shown; write_file_atomic(str(dir(), "/pipok-req")[..], if shown { "1" } else { "0" })
+call_picks(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	names byte[>..][>..] ~= []; sel ~= -1
+	if STAGE.pick == 1: names = [str(lang::t("Stream / video audio only")), str(lang::t("Voice chat only")), str(lang::t("Stream + voice chat")), str(lang::t("Unmute all"))]; sel = if s.nostream && s.call[0].deaf { 2 } else if s.call[0].deaf { 1 } else if s.nostream { 0 } else { 3 }
+	ids int[>..] ~= [0]
+	if STAGE.pick == 2:
+		ids.append(people_with_video(s)[..])
+		for i ids.len: names.push(stream_name(s, ids[i])); if ids[i] == STAGE.focus { sel = i }
+	if STAGE.pick == 3:
+		for i STAGE.outs.len: at := find(STAGE.outs[i][..], "\t"); names.push(str(lang::t(STAGE.outs[i][at + 1..]))); if STAGE.outs[i][..max(at, 0)] == STAGE.out[..] { sel = i }
+	got := choice_box(c, m, f, lang::t(if STAGE.pick == 1 { "Silence what?" } else if STAGE.pick == 2 { "Stream" } else { "Audio output" }), names[..], sel, STAGE.pick == 1)
+	if got == -1: return
+	if got >= 0 && STAGE.pick == 1: silence(m, s, got == 0 || got == 2, got == 1 || got == 2)
+	if got >= 0 && STAGE.pick == 2: STAGE.focus = ids[got]; STAGE.show = clock() + 4.0
+	if got >= 0 && STAGE.pick == 3: at := find(STAGE.outs[got][..], "\t"); STAGE.out = str(STAGE.outs[got][..max(at, 0)]); write_file_atomic(str(dir(), "/audio-req")[..], str("set\n", STAGE.out)[..])
+	STAGE.pick = 0
+person_tile(c ui::Context, m Mob&, s core::Srv&, i int, r ui::Rect, ring bool, av f32):
+	t := mob_look::theme(); id := s.vu[i].id; me := id == s.uid; name := if me { str(lang::t("You")) } else { core::uname(s, id) }
+	quiet := if me { s.call[0].mute || s.call[0].deaf } else { s.vu[i].mute || s.vu[i].deaf }
+	ui::fill_rect(c, r, 18.0, mob_look::col_opaque(t.bg_hover)); ui::stroke_rect(c, r, 18.0, 2.0, mob_look::col_opaque(if ring { t.accent } else if core::talking(s, i) { t.success } else { t.border }))
+	top := r.y + (r.h - av - 26.0) * 0.5
+	draw_avatar(c, m, r.x + (r.w - av) * 0.5, top, av, id, s.vu[i].name[..], user_avatar(s, id, ""))
+	label_at(c, m.f_sb, ui::rect(r.x + 4.0, top + av + 8.0, r.w - 8.0, 18.0), name[..], t.bg_hover, t.text_primary, 1)
+	if quiet: ui::fill_circle(c, ui::rect(r.x + r.w - 32.0, r.y + 8.0, 24.0, 24.0), mob_look::col_opaque(mob_look::mix(t.bg_hover, t.danger, 0.22))); mob_icons::draw(c, 0xE00A, r.x + r.w - 20.0, r.y + 20.0, 13.0, t.danger)
+	if tapped(r): m.profid = id; open_sheet(m, 5); STAGE.open = false
+call_sub(s core::Srv&) byte[>..]: lang::f("%1$s · %2$d in voice · %3$s", if s.alias.len > 0 { s.alias[..] } else { lang::t("Haven") }, str(max(1, s.vu.len))[..], clock_text(clock() - STAGE.since)[..])
+call_name(s core::Srv&) byte[>..]:
+	k := core::find_chan(s, s.call[0].code[..])
+	if k < 0 { str("") } else if s.chans[k].dm { copy(s.chans[k].name) } else { str("# ", s.chans[k].name) }
+call_screen(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	t := mob_look::theme(); v := seen_video(s); wide := f.w >= 600.0; ui::fill_rect(c, f, 0.0, mob_look::col_opaque(t.bg_primary))
+	if ibtn_clear(c, ui::rect(f.x + 10.0, f.y + 14.0, 44.0, 44.0), 0xE01F, 24.0, t.text_primary): STAGE.open = false
+	label_at(c, m.f_tb, ui::rect(f.x + 58.0, f.y + 15.0, f.w - 123.0, 23.0), call_name(s)[..], t.bg_primary, t.text_primary)
+	label_at(c, m.f_xs, ui::rect(f.x + 58.0, f.y + 39.0, f.w - 123.0, 17.0), call_sub(s)[..], t.bg_primary, t.text_muted)
+	if ibtn(c, ui::rect(f.x + f.w - 54.0, f.y + 14.0, 44.0, 44.0), 0xE052, 21.0, t.bg_hover, t.text_primary, 22.0): STAGE.open = false; code := copy(s.call[0].code); enter_chan(m, code[..])
+	dock := ui::rect(f.x, f.y + f.h - 126.0, f.w, 126.0); body := ui::rect(f.x + 10.0, f.y + 76.0, f.w - 20.0, max(70.0 as f32, dock.y - f.y - 86.0)); foot ~= 0.0 as f32
+	if s.mus.on:
+		foot = 60.0; mr := ui::rect(body.x, body.y + body.h - 52.0, body.w, 52.0)
+		ui::fill_rect(c, mr, 16.0, mob_look::col_opaque(t.bg_hover)); ui::stroke_rect(c, mr, 16.0, 1.0, mob_look::col_opaque(t.border))
+		ui::fill_rect(c, ui::rect(mr.x + 12.0, mr.y + 10.0, 32.0, 32.0), 10.0, mob_look::col_opaque(mob_look::mix(t.bg_hover, t.accent, 0.16))); mob_icons::draw(c, 0xE063, mr.x + 28.0, mr.y + 26.0, 17.0, t.accent)
+		named := s.mus.by.len > 0
+		label_at(c, m.f_sb, ui::rect(mr.x + 54.0, mr.y + (if named { 8.0 } else { 17.0 }), mr.w - 107.0, 19.0), lang::f("Listening together · %1$s", s.mus.title[..])[..], t.bg_hover, t.text_primary)
+		if named: label_at(c, m.f_xs, ui::rect(mr.x + 54.0, mr.y + 28.0, mr.w - 107.0, 17.0), lang::f("added by %1$s", s.mus.by[..])[..], t.bg_hover, t.text_muted)
+		if ibtn_clear(c, ui::rect(mr.x + mr.w - 44.0, mr.y + 7.0, 40.0, 40.0), if s.mus.play { 0xE07B } else { 0xE07A }, 23.0, t.text_primary): core::mus_ctl(s, !s.mus.play)
+	order int[>..] ~= []
+	for i s.vu.len: if s.vu[i].id != s.uid: order.push(i)
+	for i s.vu.len: if s.vu[i].id == s.uid: order.push(i)
+	focus ~= 0; screen ~= false
+	for i s.vst.len: if s.vst[i].scron && s.vst[i].id != s.uid && !screen: focus = s.vst[i].id; screen = true
+	for i s.vst.len: if s.vst[i].camon && s.vst[i].id != s.uid && focus == 0: focus = s.vst[i].id
+	if focus == 0 && v & 4 != 0: focus = s.uid; screen = true
+	if focus == 0 && v & 2 != 0: focus = s.uid
+	if v != 0:
+		st := ui::rect(body.x, body.y, body.w, body.h - foot - 140.0)
+		if !STAGE.full: draw_stage(c, m, s, ui::rect(st.x + 2.0, st.y + 2.0, st.w - 4.0, st.h - 4.0), 0)
+		ui::stroke_rect(c, st, 3.0, 2.0, mob_look::col_opaque(t.accent))
+		if focus > 0:
+			whom := if focus == s.uid { str(lang::t("You")) } else { core::uname(s, focus) }; tag := lang::f(if screen { "%1$s · screen" } else { "%1$s · camera" }, whom[..]); tw := min(st.w - 24.0, ui::text_width(m.f_sm, tag[..]) + 40.0); pr := ui::rect(st.x + 14.0, st.y + st.h - 44.0, tw, 30.0)
+			ui::fill_rect(c, pr, 15.0, ui::rgba(5, 6, 8, 184)); ui::fill_circle(c, ui::rect(pr.x + 12.0, pr.y + 11.0, 8.0, 8.0), mob_look::col_opaque(t.danger)); veil_text(c, m.f_sm, ui::rect(pr.x + 27.0, pr.y + 7.0, tw - 34.0, 18.0), fit_text(m.f_sm, tag[..], tw - 34.0)[..])
+		row := ui::rect(body.x, st.y + st.h + 8.0, body.w, 132.0); each := if order.len <= 3 { (row.w - 16.0) / 3.0 } else { 117.0 }
+		drag_scroll(m, 133, row, m.rsc, max(0, (order.len as f32 * (each + 8.0) - 8.0 - row.w) as int), true); push_clip(c, row)
+		for k order.len: person_tile(c, m, s, order[k], ui::rect(row.x + k as f32 * (each + 8.0) - m.rsc as f32, row.y, each, row.h), focus == s.vu[order[k]].id, 52.0)
+		pop_clip(c, f)
+	else:
+		clear_feeds(m, 0)
+		cols := if wide { 4 } else if order.len <= 4 { 2 } else { 3 }; th := if cols == 2 { 177.0 } else { 137.0 }; rows := (order.len + cols - 1) / cols; area := ui::rect(body.x, body.y, body.w, body.h - foot); need := rows as f32 * (th + 8.0) - 8.0
+		cw := (area.w - (cols - 1) as f32 * 8.0) / cols as f32; y0 := area.y + max(0.0 as f32, (area.h - need) * 0.5)
+		drag_scroll(m, 133, area, m.rsc, max(0, (need - area.h) as int)); push_clip(c, area)
+		for k order.len: person_tile(c, m, s, order[k], ui::rect(area.x + (k % cols) as f32 * (cw + 8.0), y0 + (k / cols) as f32 * (th + 8.0) - m.rsc as f32, cw, th), false, if cols == 2 { 64.0 } else { 52.0 })
+		pop_clip(c, f)
+	ui::fill_rect(c, ui::rect(dock.x, dock.y, dock.w, 47.0), 27.0, mob_look::col_opaque(t.border)); ui::fill_rect(c, ui::rect(dock.x + 1.0, dock.y + 1.0, dock.w - 2.0, 47.0), 27.0, mob_look::col_opaque(t.bg_secondary)); ui::fill_rect(c, ui::rect(dock.x, dock.y + 27.0, dock.w, dock.h - 27.0), 0.0, mob_look::col_opaque(t.bg_secondary))
+	ui::fill_rect(c, ui::rect(dock.x + dock.w * 0.5 - 19.0, dock.y + 10.0, 38.0, 5.0), 2.5, mob_look::col_opaque(t.border_light))
+	bw := (dock.w - 60.0) / 5.0; hit ~= -1
+	for i 5:
+		r := ui::rect(dock.x + 14.0 + i as f32 * (bw + 8.0), dock.y + 25.0, bw, 60.0); on := if i == 0 { s.call[0].mute } else if i == 1 { s.call[0].deaf } else if i == 2 { v & 2 != 0 } else if i == 3 { v & 4 != 0 } else { false }
+		if i == 1 && held(m, r): STAGE.pick = 1; m.ssc = 0
+		if ibtn(c, r, if i == 0 { if on { 0xE00A } else { 0xE009 } } else if i == 1 { 0xE064 } else if i == 2 { 0xE006 } else if i == 3 { 0xE010 } else { 0xE00F }, 24.0, if i == 4 { mob_look::mix(t.bg_secondary, t.danger, 0.28) } else if on { t.accent } else { t.bg_hover }, if i == 4 { t.danger } else if on { mob_look::on_accent(t) } else { t.text_primary }, 20.0): hit = i
+	hint := ui::rect(dock.x, dock.y + 92.0, dock.w, 27.0); label_at(c, m.f_xs, ui::rect(hint.x, hint.y + 4.0, hint.w, 17.0), lang::t("Swipe up for audio and layout"), t.bg_secondary, t.text_muted, 1)
+	if hit == 0: core::call_mute(s)
+	else if hit == 1: silence(m, s, !s.call[0].deaf, !s.call[0].deaf)
+	else if hit == 2: ask_call(m, s, 1)
+	else if hit == 3: ask_call(m, s, 2)
+	else if hit == 4: hangup(m, s)
+	else if tapped(hint) || (TAP_OK && m.p_down && inside(float2{m.p_x0, m.p_y0}, dock) && m.p_y0 - mpos().y > 37.0): STAGE.more = true; DID_DRAG = true; m.p_down = false
+call_more(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	t := mob_look::theme(); v := seen_video(s); ids int[>..] ~= [0, 1]; if v & 2 != 0 { ids.push(2) }; if v != 0 { ids.push(3); if IS_MOB && os_kind() != 1 { ids.push(4) } }
+	w := min(f.w, 552.0); span := (w - 21.0) / 4.0; h := ((ids.len + 3) / 4) as f32 * 82.0 + 38.0; x := f.x + (f.w - w) * 0.5; y := f.y + f.h - h; pick ~= -1; bg u32 := t.bg_tertiary
+	ui::fill_rect(c, f, 0.0, ui::rgba(0, 0, 0, 155))
+	if !inside(mpos(), ui::rect(x, y, w, h)) && tapped(f): STAGE.more = false; return
+	ui::fill_rect(c, ui::rect(x, y, w, h), 29.0, mob_look::col_opaque(bg)); ui::fill_rect(c, ui::rect(x, y + h - 33.0, w, 33.0), 0.0, mob_look::col_opaque(bg)); ui::fill_rect(c, ui::rect(x + w * 0.5 - 19.0, y + 10.0, 38.0, 4.5), 2.3, mob_look::col_opaque(t.border))
+	for i ids.len:
+		id := ids[i]; r := ui::rect(x + 10.5 + (i % 4) as f32 * span + 3.5, y + 27.0 + (i / 4) as f32 * 82.0, span - 7.0, 75.0)
+		ui::fill_rect(c, r, 17.0, mob_look::col_opaque(t.bg_hover)); mob_icons::draw(c, if id == 0 { 0xE00B } else if id == 1 { 0xE0C6 } else if id == 2 { 0xE011 } else if id == 3 { 0xE012 } else { 0xE014 }, r.x + r.w * 0.5, r.y + 25.0, 23.0, t.accent)
+		label_at(c, m.f_sb, ui::rect(r.x, r.y + 46.0, r.w, 21.0), lang::t(if id == 0 { "Output" } else if id == 1 { "Incoming" } else if id == 2 { "Flip camera" } else if id == 3 { "Fullscreen" } else { "Pop out" }), t.bg_hover, t.text_primary, 1)
+		if tapped(r): pick = id
+	if pick < 0: return
+	STAGE.more = false
+	if pick == 0: ask_outputs(m)
+	else if pick == 1: STAGE.pick = 1; m.ssc = 0
+	else if pick == 2: cam::flip(s.call[0].src[0])
+	else: go_full(m); if pick == 4 { write_file_atomic(str(dir(), "/pip-req")[..], "1") }
+call_card(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
+	t := mob_look::theme(); r := ui::rect(x + 10.0, y, w - 20.0, 59.0); ui::fill_rect(c, ui::rect(x, y, w, 67.0), 0.0, mob_look::col_opaque(t.bg_primary))
+	ui::fill_rect(c, r, 18.0, mob_look::col_opaque(t.bg_hover)); ui::stroke_rect(c, r, 18.0, 1.0, mob_look::col_opaque(t.border_light))
+	ui::fill_rect(c, ui::rect(r.x + 10.0, r.y + 9.5, 40.0, 40.0), 12.0, mob_look::col_opaque(mob_look::mix(t.bg_hover, t.success, 0.14))); mob_icons::draw(c, 0xE066, r.x + 30.0, r.y + 29.5, 20.0, t.success)
+	label_at(c, m.f_sb, ui::rect(r.x + 60.0, r.y + 11.0, r.w - 170.0, 19.0), call_name(s)[..], t.bg_hover, t.text_primary); label_at(c, m.f_xs, ui::rect(r.x + 60.0, r.y + 32.0, r.w - 170.0, 17.0), call_sub(s)[..], t.bg_hover, t.text_muted)
+	mute := s.call[0].mute
+	if ibtn(c, ui::rect(r.x + r.w - 100.0, r.y + 7.5, 44.0, 44.0), if mute { 0xE00A } else { 0xE009 }, 21.0, if mute { t.accent } else { t.bg_hover }, if mute { mob_look::on_accent(t) } else { t.text_primary }, 22.0): core::call_mute(s)
+	else if ibtn(c, ui::rect(r.x + r.w - 52.0, r.y + 7.5, 44.0, 44.0), 0xE00F, 21.0, mob_look::mix(t.bg_hover, t.danger, 0.2), t.danger, 22.0): hangup(m, s)
+	else if tapped(ui::rect(r.x, r.y, r.w - 104.0, r.h)): STAGE.open = true
+	67.0
+call_banner(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
+	k := core::find_chan(s, s.cur[..]); here := core::in_call(s) && s.call[0].code[..] == s.cur[..]; n := if k < 0 { 0 } else if here { max(s.vu.len, s.chans[k].vc) } else { s.chans[k].vc }
+	if !here && n == 0: return 0.0
+	t := mob_look::theme(); r := ui::rect(x + 10.0, y + 7.0, w - 20.0, 64.0); bg u32 := mob_look::mix(t.bg_secondary, t.accent, if here { 0.2 } else { 0.12 })
+	ui::fill_rect(c, r, 18.0, mob_look::col_opaque(bg)); ui::stroke_rect(c, r, 18.0, 1.0, mob_look::col_opaque(mob_look::mix(t.bg_secondary, t.accent, 0.45)))
+	faces := if here { min(3, s.vu.len) } else { 0 }; left := if faces > 0 { 32.0 + (faces - 1) as f32 * 21.0 } else { 24.0 }
+	if faces == 0: mob_icons::draw(c, 0xE066, r.x + 26.0, r.y + 32.0, 24.0, t.accent)
+	for i faces: draw_avatar(c, m, r.x + 14.0 + i as f32 * 21.0, r.y + 16.0, 32.0, s.vu[i].id, s.vu[i].name[..], user_avatar(s, s.vu[i].id, ""))
+	head := if here { lang::f("In call · %1$s", clock_text(clock() - STAGE.since)[..]) } else { lang::f("%1$d in voice", str(n)[..]) }; sub ~= if here { str("") } else { copy(s.chans[k].vn) }; told ~= 0
+	for i s.vu.len: if here && s.vu[i].id != s.uid && told < 3: sub.append(if told > 0 { ", " } else { "" }); sub.append(core::uname(s, s.vu[i].id)[..]); told += 1
+	name := lang::t(if here { "Open" } else { "Join" }); bw := ui::text_width(m.f_sb, name) + 34.0; tx := r.x + 26.0 + left; tw := max(27.0 as f32, r.x + r.w - bw - 17.0 - tx)
+	label_at(c, m.f_tb, ui::rect(tx, r.y + (if sub.len > 0 { 12.0 } else { 21.0 }), tw, 22.0), head[..], bg, t.text_primary)
+	if sub.len > 0: label_at(c, m.f_xs, ui::rect(tx, r.y + 36.0, tw, 17.0), sub[..], bg, t.text_secondary)
+	hbtn(c, m, ui::rect(r.x + r.w - bw - 10.0, r.y + 12.0, bw, 40.0), name, t.accent, mob_look::on_accent(t), 20.0, true)
+	if tapped(r):
+		if here: STAGE.open = true
+		else: if core::in_call(s) { hangup(m, s) }; ask_call(m, s, 0)
+	75.0
+toggle_voice(m Mob&, s core::Srv&): if core::in_call(s) { hangup(m, s) } else { ask_call(m, s, 0) }
+draw_voice_bar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, tall f32) f32:
+	t := mob_look::theme(); top := video_strip(c, m, s, x, y, w, tall); by := y + top; v := seen_video(s); quiet := s.nostream || s.call[0].deaf; bg u32 := t.bg_secondary; hit ~= -1
+	ui::fill_rect(c, ui::rect(x, by, w, 44.0), 0.0, mob_look::col_opaque(bg)); ui::fill_circle(c, ui::rect(x + 16.0, by + 18.0, 8.0, 8.0), mob_look::col_opaque(t.success))
+	label_at(c, m.f_sm, ui::rect(x + 32.0, by + 14.0, max(40.0 as f32, w - 256.0), 17.0), call_line(s)[..], bg, t.success)
+	for i 6:
+		r := ui::rect(x + w - 8.0 - (6 - i) as f32 * 36.0, by + 4.0, 36.0, 36.0); on := if i == 0 { v & 4 != 0 } else if i == 1 { v & 2 != 0 } else if i == 4 { quiet } else { true }
+		if i == 4 && held(m, r): silence(m, s, !s.nostream, s.call[0].deaf)
+		if ibtn_clear(c, r, if i == 0 { 0xE010 } else if i == 1 { if on { 0xE006 } else { 0xE007 } } else if i == 2 { 0xE000 } else if i == 3 { if s.call[0].mute { 0xE00A } else { 0xE009 } } else if i == 4 { 0xE00C } else { 0xE022 }, 24.0, if i == 5 || (i == 3 && s.call[0].mute) { t.danger } else if on { t.text_primary } else { mob_look::mix(bg, t.text_primary, 0.5) }): hit = i
+	if hit == 0: ask_call(m, s, 2)
+	else if hit == 1: ask_call(m, s, 1)
+	else if hit == 2: ask_outputs(m)
+	else if hit == 3: core::call_mute(s)
+	else if hit == 4: STAGE.pick = 1; m.ssc = 0
+	else if hit == 5: hangup(m, s)
+	top + 44.0
+live_item(c ui::Context, m Mob&, r ui::Rect, icon int, name const byte[:], sub const byte[:], hot bool, voice bool, wide bool) bool:
 	t := mob_look::theme()
-	ui::fill_rect(c, ui::rect(x, y, w, 44.0), 0.0, mob_look::col_opaque(t.bg_secondary))
-	ui::fill_rect(c, ui::rect(x, y + 43.0, w, 1.0), 0.0, mob_look::col_opaque(t.border))
-	shade := if !s.call[0].e2 || (s.vu.len > 1 && !s.call[0].sen) { mob_look::col_opaque(t.warning) } else { mob_look::col_opaque(t.success) }
-	ui::fill_circle(c, ui::rect(x + 14.0, y + 18.0, 8.0, 8.0), shade)
-	span := max(w - 170.0, 70.0)
-	ui::draw_text(c, ui::rect(x + 28.0, y + 3.0, span, 18.0), fit_text(m.f_sm, core::call_text(s)[..], span)[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary))
-	ui::draw_text(c, ui::rect(x + 28.0, y + 23.0, span, 17.0), fit_text(m.f_xs, core::call_protection(s), span)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), shade)
-	if tapped(ui::rect(x, y, w - 136.0, 44.0)): open_sheet(m, 11)
-	if ibtn(c, ui::rect(x + w - 130.0, y + 4.0, 38.0, 36.0), if s.call[0].mute { 30 } else { 21 }, 18.0, if s.call[0].mute { t.warning } else { t.bg_tertiary }, if s.call[0].mute { mob_look::on_color(t.warning) } else { t.text_primary }, 8.0): core::call_mute(s)
-	if ibtn(c, ui::rect(x + w - 88.0, y + 4.0, 38.0, 36.0), 22, 18.0, if s.call[0].deaf { t.warning } else { t.bg_tertiary }, if s.call[0].deaf { mob_look::on_color(t.warning) } else { t.text_primary }, 8.0): core::call_deafen(s)
-	if ibtn(c, ui::rect(x + w - 46.0, y + 4.0, 38.0, 36.0), 20, 17.0, t.danger, 0xFFFFFFFF as u32, 8.0): hangup(m, s)
-	44.0 + video_strip(c, m, s, x, y + 44.0, w)
+	if wide:
+		ui::fill_rect(c, r, 17.0, mob_look::col_opaque(t.bg_tertiary)); ui::stroke_rect(c, r, 17.0, 1.0, mob_look::col_opaque(if hot { t.accent } else { t.border }))
+		label_at(c, m.f_sb, ui::rect(r.x + 12.0, r.y + 12.0, r.w - 24.0, 18.0), name, t.bg_tertiary, t.text_primary); label_at(c, m.f_xs, ui::rect(r.x + 12.0, r.y + 32.0, r.w - 24.0, 16.0), sub, t.bg_tertiary, if hot { t.accent } else { t.text_muted })
+		return tapped(r)
+	px := r.x + 6.5
+	ui::fill_circle(c, ui::rect(px, r.y, 59.0, 59.0), mob_look::col_opaque(if hot { t.accent } else { t.border_light })); ui::fill_circle(c, ui::rect(px + 3.0, r.y + 3.0, 53.0, 53.0), mob_look::col_opaque(t.bg_primary)); ui::fill_circle(c, ui::rect(px + 5.0, r.y + 5.0, 49.0, 49.0), mob_look::col_opaque(t.bg_tertiary))
+	mob_icons::draw(c, icon, px + 29.5, r.y + 29.5, 22.0, if hot && voice { t.accent } else if hot { t.text_primary } else { t.text_secondary })
+	label_at(c, m.f_xs, ui::rect(r.x, r.y + 66.0, r.w, 17.0), name, t.bg_primary, t.text_primary, 1); label_at(c, m.f_xs, ui::rect(r.x, r.y + 84.0, r.w, 17.0), sub, t.bg_primary, t.text_muted, 1)
+	tapped(r)
+live_row(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool, clip ui::Rect) f32:
+	who int[>..] ~= []; here := core::in_call(s); k := core::find_chan(s, if here { s.call[0].code[..] } else { "" })
+	for i s.chans.len:
+		if s.chans[i].dm || s.chans[i].vc <= 0: continue
+		at ~= 0
+		while at < who.len && s.chans[who[at]].vc >= s.chans[i].vc: at += 1
+		who.push(i); z ~= who.len - 1
+		while z > at: who[z] = who[z - 1]; z -= 1
+		who[at] = i
+	n0 := who.len
+	for i s.vst.len: if here && s.vst[i].scron && s.vst[i].id != s.uid { who.push(i) }
+	n1 := who.len; mk := core::find_chan(s, s.cur[..]); if s.mus.on && mk >= 0 { who.push(mk) }
+	if who.len == 0: return 0.0
+	t := mob_look::theme(); head := if wide { 4.0 } else { 32.0 }; tall := if wide { 59.0 } else { 103.0 }
+	if !wide:
+		tip := lang::t("tap to join"); tw := ui::text_width(m.f_xs, tip) + 4.0; title := upper_ascii(lang::t("Live now"))
+		label_at(c, m.f_sb, ui::rect(x + 18.0, y + 4.0, w - 44.0 - tw, 18.0), title[..], t.bg_primary, t.text_secondary); label_at(c, m.f_xs, ui::rect(x + w - 18.0 - tw, y + 6.0, tw, 16.0), tip, t.bg_primary, t.text_muted, 2)
+	area := ui::rect(x, y + head, w, tall); iw := if wide { max(124.0 as f32, (w - 36.0 - (who.len - 1) as f32 * 10.0) / who.len as f32) } else { 72.0 }; step := iw + (if wide { 10.0 } else { 14.0 }); pick ~= -1
+	drag_scroll(m, 134, area, STAGE.lsc, max(0, (who.len as f32 * step + 26.0 - w) as int), true)
+	for i who.len:
+		r := ui::rect(x + 18.0 + i as f32 * step - STAGE.lsc as f32, area.y, iw, tall); share := i >= n0 && i < n1
+		name := if share { core::uname(s, s.vst[who[i]].id) } else { copy(s.chans[who[i]].name) }
+		sub := if share { str(lang::t("sharing screen")) } else if i >= n1 { str(lang::t("listen together")) } else { lang::f("%1$d in voice", str(s.chans[who[i]].vc)[..]) }
+		if live_item(c, m, r, if share { 0xE010 } else if i >= n1 { 0xE063 } else { 0xE066 }, name[..], sub[..], share || (i < n0 && (who[i] == k || s.chans[who[i]].vc > 1)), i < n0, wide) && inside(mpos(), clip): pick = i
+	if pick >= 0:
+		share := pick >= n0 && pick < n1; code := copy(s.chans[if share { max(k, 0) } else { who[pick] }].code)
+		if !share && !(here && who[pick] == k): join_soon(s, code[..], 0.35)
+		m.pending_chan = code
+	head + tall + 14.0
+call_busy() bool: STAGE.pick > 0 || STAGE.full || STAGE.open || STAGE.more || ring_server() >= 0
+call_layers(c ui::Context, m Mob&, f ui::Rect):
+	ring := ring_server(); STAGE.pop = f.h < 273.0 && core::in_call(SERVERS[m.at]) && seen_video(SERVERS[m.at]) != 0
+	free := m.shkind == 0 && !m.tools && m.sh.def < 0 && !(WARP.on && WARP.t < 0.65); was := TAP_OK; top := if ring >= 0 { 4 } else if STAGE.pick > 0 { 3 } else if STAGE.more { 2 } else if STAGE.full { 1 } else { 0 }
+	if STAGE.open && !STAGE.full && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 0; call_screen(c, m, SERVERS[m.at], f)
+	if (STAGE.full || STAGE.pop) && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 1; call_full(c, m, SERVERS[m.at], f)
+	if STAGE.more && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 2; call_more(c, m, SERVERS[m.at], f)
+	if STAGE.pick > 0 && core::in_call(SERVERS[m.at]): TAP_OK = top == 3; call_picks(c, m, SERVERS[m.at], f)
+	if ring >= 0: TAP_OK = true; ring_box(c, m, ring, f)
+	TAP_OK = was
 TRAY int[2] ~= [0;2]
 draw_tray(c ui::Context, m Mob&, s core::Srv&, panel int, x f32, y f32, w f32, frame ui::Rect):
 	t := mob_look::theme(); count,last := core::staged(s,panel); gone ~= -1; xx ~= x+14.0-TRAY[panel] as f32; area := ui::rect(x,y,w,76.0)
@@ -3646,20 +4031,7 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		push_clip(c, ui::rect(x, top_l, w, lh))
 		mob_fx::draw(c, x, top_l, w, lh, m.t_anim)
 		cy ~= top_l - m.hsc as f32; maxy ~= 0.0
-		vc_i ~= -1
-		for i s.chans.len: if !s.chans[i].dm && s.chans[i].vc > 0 && vc_i < 0: vc_i = i
-		if vc_i >= 0 || s.vu.len > 0:
-			vr := ui::rect(x + 12.0, cy, w - 24.0, 52.0)
-			if cy + 54.0 >= top_l && cy <= top_l + lh:
-				ui::fill_rect(c, vr, mob_look::rad(14.0), mob_look::col_opaque(t.bg_card))
-				ui::stroke_rect(c, vr, mob_look::rad(14.0), 1.0, mob_look::cola(t.success, 140))
-				ui::fill_circle(c, ui::rect(vr.x + 14.0, vr.y + 21.0, 10.0, 10.0), mob_look::col_opaque(t.success))
-				ui::draw_text(c, ui::rect(vr.x + 32.0, vr.y + 8.0, 90.0, 14.0), "LIVE NOW", m.f_xs, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.success))
-				vname := if vc_i >= 0 { str("# ", s.chans[vc_i].name, " · ", s.chans[vc_i].vc, " in voice") } else { str(s.vu.len, " in voice") }
-				ui::draw_text(c, ui::rect(vr.x + 32.0, vr.y + 24.0, vr.w - 60.0, 18.0), fit_text(m.f_sb, vname[..], vr.w - 60.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-				mob_icons::draw(c, 35, vr.x + vr.w - 18.0, vr.y + 26.0, 16.0, t.text_muted)
-				if tapped(vr): open_sheet(m, 11)
-			cy += 60.0; maxy += 60.0
+		lift := live_row(c, m, s, x, cy, w, ww >= 600.0, ui::rect(x, top_l, w, lh)); cy += lift; maxy += lift
 		if m.admin_mode && actions::administrator(s):
 			if menu_row(c,m,ui::rect(x+12.0,cy,w-24.0,44.0),23,lang::t("Server Settings"),"",t.accent,t.text_primary): sheet::open(m.sh,s,"Server settings","")
 			cy += 48.0; maxy += 48.0
@@ -5190,7 +5562,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 21 || kind == 34 || kind == 35 || kind == 44: channel_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 	if kind == 1: message_menu(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 32 || kind == 33: action_modal(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
-	pref_h := if kind == 38 || kind == 39 { 420.0 } else if kind == 10 { 527.0 } else if kind == 2 { 352.0 } else if kind == 5 { 296.0 } else if kind == 8 { 262.0 } else if kind == 11 { 537.0 } else if kind == 13 { 490.0 } else if kind == 14 { 478.0 } else if kind == 15 { 564.0 } else if kind == 16 { 392.0 } else if kind == 18 { 358.0 } else if kind == 21 { 340.0 } else if kind == 23 { 580.0 } else if kind == 24 { 320.0 } else if kind == 25 { 340.0 } else if kind == 26 { 520.0 } else if kind == 27 { 640.0 } else if kind == 28 { 340.0 } else if kind == 12 { 620.0 } else { 620.0 }
+	pref_h := if kind == 38 || kind == 39 { 420.0 } else if kind == 10 { 527.0 } else if kind == 2 { 352.0 } else if kind == 5 { 296.0 } else if kind == 8 { 262.0 } else if kind == 13 { 490.0 } else if kind == 14 { 478.0 } else if kind == 15 { 564.0 } else if kind == 16 { 392.0 } else if kind == 18 { 358.0 } else if kind == 21 { 340.0 } else if kind == 23 { 580.0 } else if kind == 24 { 320.0 } else if kind == 25 { 340.0 } else if kind == 26 { 520.0 } else if kind == 27 { 640.0 } else if kind == 28 { 340.0 } else if kind == 12 { 620.0 } else { 620.0 }
 	sh := min(h * 0.88, pref_h); sy := y + h - sh * ep
 	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, (145.0 * ep) as int))
 	if m.shkind != 0 && tapped(ui::rect(x, y, w, sy - y)): m.shkind = 0; return
@@ -5258,55 +5630,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		for i lgs.len:
 			on := mob_xlat::LANG[..] == lgs[i]
 			if hbtn(c, m, ui::rect(px + (i % 2) as f32 * (lw + 8.0), yy + (i / 2) as f32 * 44.0, lw, 38.0), mob_xlat::lang_name(lgs[i]), if on { t.accent } else { t.bg_card }, if on { on_acc } else { t.text_primary }, 9.0, on): mob_xlat::set_lang(SERVERS[active], lgs[i]); ROWS.rev = -1
-	else if kind == 11:
-		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Voice & Video Call", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
-		if !core::in_call(SERVERS[active]):
-			if hbtn(c, m, ui::rect(px, yy, pw, 46.0), "Join Voice Channel", t.success, mob_look::on_color(t.success), 10.0, true):
-				ask_call(m, SERVERS[active], 0)
-			yy += 56.0
-		else:
-			hw := (pw - 8.0) * 0.5
-			if hbtn(c, m, ui::rect(px, yy, hw, 40.0), if SERVERS[active].call[0].mute { "Unmute Mic" } else { "Mute Mic" }, if SERVERS[active].call[0].mute { t.warning } else { t.bg_card }, if SERVERS[active].call[0].mute { mob_look::on_color(t.warning) } else { t.text_primary }, 9.0, SERVERS[active].call[0].mute): core::call_mute(SERVERS[active])
-			if hbtn(c, m, ui::rect(px + hw + 8.0, yy, hw, 40.0), if SERVERS[active].call[0].deaf { lang::t("Undeafen") } else { lang::t("Deafen") }, if SERVERS[active].call[0].deaf { t.warning } else { t.bg_card }, if SERVERS[active].call[0].deaf { mob_look::on_color(t.warning) } else { t.text_primary }, 9.0, SERVERS[active].call[0].deaf): core::call_deafen(SERVERS[active])
-			yy += 46.0
-			if IS_MOB:
-				if obtn(c, m, ui::rect(px, yy, hw, 38.0), if SERVERS[active].call[0].vid == 1 { lang::t("Stop camera") } else { "Start Camera" }, t.text_primary, t.border, 9.0):
-					ask_call(m, SERVERS[active], 1)
-				if obtn(c, m, ui::rect(px + hw + 8.0, yy, hw, 38.0), if SERVERS[active].call[0].vid == 2 { lang::t("Stop sharing") } else { lang::t("Screen Share") }, t.text_primary, t.border, 9.0):
-					ask_call(m, SERVERS[active], 2)
-				yy += 44.0
-				if obtn(c, m, ui::rect(px, yy, pw, 36.0), "Picture-in-Picture (PiP)", t.accent, t.border, 9.0): write_file_atomic(str(dir(), "/pip-req")[..], "1"); m.shkind = 0
-			else:
-				if obtn(c, m, ui::rect(px, yy, hw, 38.0), "Toggle Camera", t.text_primary, t.border, 9.0): core::call_video(SERVERS[active], 1)
-				if obtn(c, m, ui::rect(px + hw + 8.0, yy, hw, 38.0), lang::t("Screen Share"), t.text_primary, t.border, 9.0): core::call_video(SERVERS[active], 2)
-			yy += 46.0
-			if hbtn(c, m, ui::rect(px, yy, pw, 42.0), "Leave Voice Call", t.danger, 0xFFFFFFFF as u32, 10.0, true):
-				hangup(m, SERVERS[active]); m.shkind = 0
-			yy += 50.0
-			auto := SERVERS[active].call[0].sens > 0
-			if switch_row(c, m, ui::rect(px, yy, pw, 47.0), "Voice Activation", if auto { "Send audio when speaking" } else { "Send continuously while unmuted" }, auto): SERVERS[active].call[0].sens = if auto { 0 } else { 10 }
-			yy += 51.0
-		joined := core::in_call(SERVERS[active])
-		idx := core::find_chan(SERVERS[active], SERVERS[active].cur[..])
-		count := if joined { SERVERS[active].vu.len } else if idx >= 0 { SERVERS[active].chans[idx].vc } else { 0 }
-		ui::draw_text(c, ui::rect(px, yy, pw, 16.0), str("IN VOICE (", count, ")")[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted)); yy += 22.0
-		if !joined || count == 0:
-			line := if count == 0 { str("No one in voice yet.") } else { fit_text(m.f_sm, SERVERS[active].chans[idx].vn[..], pw) }
-			ui::draw_text(c, ui::rect(px, yy, pw, 20.0), line[..], m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-		for i (if joined { min(count, 5) } else { 0 }):
-			let vu .= SERVERS[active].vu[i]; vr := ui::rect(px, yy, pw, 40.0); talk := core::talking(SERVERS[active], i)
-			ui::fill_rect(c, vr, 9.0, mob_look::col_opaque(t.bg_card))
-			if talk: ui::stroke_rect(c, vr, 9.0, 1.5, mob_look::col_opaque(t.success))
-			draw_avatar(c, m, vr.x + 8.0, vr.y + 6.0, 28.0, vu.id, vu.name[..], user_avatar(SERVERS[active], vu.id, ""))
-			ui::draw_text(c, ui::rect(vr.x + 44.0, vr.y + 11.0, pw - 140.0, 18.0), fit_text(m.f_sb, vu.name[..], pw - 140.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-			if vu.id == SERVERS[active].uid:
-				ui::draw_text(c, ui::rect(vr.x + vr.w - 44.0, vr.y + 11.0, 37.0, 18.0), lang::t("You"), m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
-				yy += 46.0; continue
-			vol := core::vol_of(SERVERS[active], vu.id)
-			if hbtn(c, m, ui::rect(vr.x + vr.w - 88.0, vr.y + 6.0, 26.0, 28.0), "-", t.bg_tertiary, t.text_primary, 7.0, true): core::call_vol(SERVERS[active], vu.id, max(0, vol - 20))
-			ui::draw_text(c, ui::rect(vr.x + vr.w - 58.0, vr.y + 12.0, 30.0, 16.0), str(vol, "%")[..], m.f_xs, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
-			if hbtn(c, m, ui::rect(vr.x + vr.w - 30.0, vr.y + 6.0, 26.0, 28.0), "+", t.bg_tertiary, t.text_primary, 7.0, true): core::call_vol(SERVERS[active], vu.id, min(200, vol + 20))
-			yy += 46.0
 	else if kind == 13:
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), lang::t("Create Poll"), m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 30.0
 		top_l := yy; bot_l := sy + sh - 12.0; lh := max(bot_l - top_l, 80.0); maxsc := max(0, (440.0 - lh) as int)
@@ -5573,16 +5896,18 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if settings::OPEN:
 		if m.shkind != 9: settings_page(c,m,SERVERS[active],x,y,w,h)
 	else if amni && !wide && !m.at_chat:
-		draw_amni_home(c, m, SERVERS[active],x,y,w,h-64.0,x,y,w,h)
+		lift := if core::in_call(SERVERS[active]) { 67.0 } else { 0.0 }; draw_amni_home(c, m, SERVERS[active],x,y,w,h-64.0-lift,x,y,w,h)
+		if lift > 0.0: call_card(c, m, SERVERS[active], x, y+h-64.0-lift, w)
 		draw_amni_tabs(c, m, SERVERS[active],x,y+h-64.0,w)
 	else if amni && wide:
 		rw := 84.0; lw := min(300.0,w-rw-273.0)
 		focus_rail(c,m,SERVERS[active],ui::rect(x,y,w,h))
-		draw_amni_home(c,m,SERVERS[active],x+rw,y,lw,h,x,y,w,h)
+		lift := if core::in_call(SERVERS[active]) { 67.0 } else { 0.0 }; draw_amni_home(c,m,SERVERS[active],x+rw,y,lw,h-lift,x,y,w,h)
+		if lift > 0.0: call_card(c,m,SERVERS[active],x+rw,y+h-lift,lw)
 		cx := x + rw + lw; cw := w - rw - lw
 		ui::fill_rect(c, ui::rect(cx, y, 1.0, h), 0.0, mob_look::col_opaque(t.border))
 		top := y + draw_topbar(c, m, SERVERS[active], cx, y, cw, false)
-		if core::in_call(SERVERS[active]): top += draw_voice_bar(c, m, SERVERS[active], cx, top, cw)
+		top += call_banner(c, m, SERVERS[active], cx, top, cw)
 		ch := draw_composer(c, m, SERVERS[active], x, y, cx, y + h, cw)
 		bh := selection_bar(c,m,SERVERS[active],cx,y+h-ch,cw); th := bh+draw_typing_bar(c,m,SERVERS[active],cx,y+h-ch-bh,cw)
 		hits := TAP_OK; if ACSHOW && inside(mpos(),ACBOX): TAP_OK = false
@@ -5590,13 +5915,13 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		TAP_OK = hits; m.ac_h = draw_autocomplete(c,m,cx,top,cw)
 	else:
 		top := y + draw_topbar(c, m, SERVERS[active], x, y, w, amni && !wide)
-		if core::in_call(SERVERS[active]): top += draw_voice_bar(c, m, SERVERS[active], x, top, w)
+		top += if amni { call_banner(c, m, SERVERS[active], x, top, w) } else if core::in_call(SERVERS[active]) { draw_voice_bar(c, m, SERVERS[active], x, top, w, h) } else { 0.0 }
 		ch := draw_composer(c, m, SERVERS[active], x, y, x, y + h, w)
 		bh := selection_bar(c,m,SERVERS[active],x,y+h-ch,w); th := bh+draw_typing_bar(c,m,SERVERS[active],x,y+h-ch-bh,w)
 		hits := TAP_OK; if ACSHOW && inside(mpos(),ACBOX): TAP_OK = false
 		draw_msgs(c, m, SERVERS[active], x, top, w, max(60.0, y + h - ch - th - top), x, y, w, h)
 		TAP_OK = hits; m.ac_h = draw_autocomplete(c,m,x,top,w)
-	if !settings::OPEN && !amni && m.shkind == 0 && !m.tools && m.sh.def < 0 && m.p_down && gfx::mouse_down(1):
+	if !settings::OPEN && !amni && !call_busy() && m.shkind == 0 && !m.tools && m.sh.def < 0 && m.p_down && gfx::mouse_down(1):
 		mp := mpos(); dx := mp.x - m.p_x0; dy := mp.y - m.p_y0
 		if abs(dx) > 68.0 && abs(dx) > abs(dy) * 1.6:
 			if !m.dleft && !m.dright && m.mdrag != 127 && m.p_x0 < x + 52.0 && dx > 68.0: m.dleft = true; DID_DRAG = true; m.p_down = false
@@ -5608,12 +5933,12 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if transfer::P.request >= 0:
 		ack := transfer::poll(SERVERS[active],transfer::P)
 		if ack.len > 0: toast(m,ack[..])
-	if m.pending_chan.len > 0: target := copy(m.pending_chan); m.pending_chan.clear(); enter_chan(m, target[..])
+	if m.pending_chan.len > 0: target := copy(m.pending_chan); m.pending_chan.clear(); enter_chan(m, target[..]); voice_only(m, target[..])
 	if m.sh_p > 0.01: TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !m.tools && m.sh.def < 0; draw_sheet(c, m, x, y, x, y, w, h)
 	if NESTED && m.shkind == 0: thread_back(m)
 	if m.gm.active >= 0: mob_games::draw(c, m.gm, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, m.dt_ms, dir()[..], CUR_SC)
 	else if m.ut.active >= 0: mob_utils::draw(c, m.ut, x, y, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, dir()[..], CUR_SC)
-	warp_draw(c,m,x,y,w,h)
+	call_layers(c,m,ui::rect(x,y,w,h)); warp_draw(c,m,x,y,w,h)
 	tn := toast_now(m)
 	if tn.len > 0:
 		tw := min(w - 32.0, ui::text_width(m.f_sm, tn) + 28.0); tr := ui::rect(x + (w - tw) * 0.5, y + h - 102.0, tw, 30.0)
@@ -5785,7 +6110,7 @@ main():
 					m.err = if find(lo[..], "certificate rejected") >= 0 && sec_vault::pin_hex_for(SERVERS[i].base[..]).len > 0 { str("Server certificate changed! Clear TLS pin in More options.") } else { str(er) }
 					if SERVERS[i].chal.len > 0 || find(lo[..], "2fa") >= 0 || find(lo[..], "totp") >= 0 || find(lo[..], "authenticator") >= 0: m.need_2fa = true
 			if m.mode != 2 && m.at >= 0 && m.at < SERVERS.len && (m.vc_svc || m.sharing || m.request != 0 || core::in_call(SERVERS[m.at])): hangup(m, SERVERS[m.at])
-			sync_list(m)
+			call_tick(m); sync_list(m)
 			if SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2:
 				sync_status(m,SERVERS[m.at]); mob_xlat::step(SERVERS[m.at]); mob_extra::bot_step(m.ex, SERVERS[m.at]); mob_extra::media_pump(m.ex); mob_extra::up_sync(m.ex, SERVERS[m.at], dir()[..]); pump_cust_emojis(m)
 				call_result(m, SERVERS[m.at])
@@ -5812,7 +6137,7 @@ main():
 		pump_health(m); arrived ~= pump_pics(m); pump_os_emoji(m)
 		if letters::pump(LETTERS,dir()[..],IS_MOB && (os_kind() == 1 || file_exists("/system/fonts/Roboto-Regular.ttf")),now): clear_layout(m); arrived = true
 		if IS_MOB:
-			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.shkind != 0 || m.tools || m.sh.def >= 0 || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
+			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.shkind != 0 || m.tools || m.sh.def >= 0 || call_busy() || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
 			if can != m.back_st: m.back_st = can; write_file_atomic(str(dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })
 		ev := gfx::events()
 		for i ev.len:
@@ -5844,7 +6169,7 @@ main():
 		sx := sa.x as f32 / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := max(120.0, sa.w as f32 / sc - kb)
 		bg := mob_look::theme().bg_primary
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
-		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || (WARP.on && WARP.t < 0.65))
+		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || call_busy() || (WARP.on && WARP.t < 0.65))
 		if gfx::mouse_pressed(1): m.ime_hit = false
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
 		input_frame(c)

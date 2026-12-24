@@ -1,9 +1,10 @@
+namespace cam
 use proc
 use ffi
 use os
 use gfx.codec_png
 use gfx.codec_jpeg
-namespace cam
+use os
 extern "libSDL3.so.0" {
 	c_init(flags u32) bool = "SDL_InitSubSystem";
 	c_list(count uint) uint = "SDL_GetCameras";
@@ -15,9 +16,12 @@ extern "libSDL3.so.0" {
 	c_kill(s uint) = "SDL_DestroySurface";
 	c_close(cam uint) = "SDL_CloseCamera";
 	c_free(p uint) = "SDL_free";
+	c_name(id u32) uint = "SDL_GetCameraName";
+	c_forms(id u32, count uint) uint = "SDL_GetCameraSupportedFormats";
+	c_side(id u32) i32 = "SDL_GetCameraPosition";
 }
 MOBILE ~= false
-struct Src { handles uint[>..] = [], yuv byte[>..] = [], kind int = 0, cam uint = 0, w int = 0, h int = 0, px byte[>..] = [], n int = 0, at real = 0.0, dir byte[>..] = [], row byte[>..] = [], bad int = 0 }
+struct Src { handles uint[>..] = [], yuv byte[>..] = [], face int = 0, kind int = 0, cam uint = 0, w int = 0, h int = 0, px byte[>..] = [], n int = 0, at real = 0.0, dir byte[>..] = [], row byte[>..] = [], bad int = 0, name byte[>..] = [], tw int = 640, th int = 480, fps int = 30, fell bool = false, id int = 0, seen real = 0.0, got real = 0.0, tried bool = false }
 g32(b const byte[:], i int) int: (b[i] as int) | ((b[i + 1] as int) << 8) | ((b[i + 2] as int) << 16) | ((b[i + 3] as int) << 24)
 gp(b const byte[:], i int) uint: ((g32(b, i) as uint) & 0xffffffff as uint) | ((g32(b, i + 4) as uint) << 32 as uint)
 extern "libcamera2ndk.so?" {
@@ -82,18 +86,24 @@ release_ndk(p uint[>..]&):
 	if p[1] != 0: drop_ids(p[1])
 	if p[0] != 0: drop_manager(p[0])
 	p.clear()
-start_ndk(p uint[>..]&) bool:
+start_ndk(p uint[>..]&, face int) bool:
 	p.resize(12, 0 as uint); p[0] = manager()
 	at := ffi::ptr(bytes_of(p[..]))
 	if p[0] == 0 || list_ids(p[0], at + 8) != 0: return false
 	ids := ffi::bytes(p[1], 16)
 	if ids.len != 16 || g32(ids[..], 0) < 1: return false
-	first := ffi::bytes(gp(ids[..], 8), 8)
-	if first.len != 8: return false
-	if characteristics(p[0], gp(first[..], 0), at + 80) == 0 && p[10] != 0:
+	n := g32(ids[..], 0); every := ffi::bytes(gp(ids[..], 8), n * 8); pick ~= 0
+	if every.len != n * 8: return false
+	for i n:
+		if characteristics(p[0], gp(every[..], (n - 1 - i) * 8), at + 80) != 0 || p[10] == 0: continue
+		meta := p[10]; p[10] = 0 as uint
+		if metadata_value(meta, 0x80005 as u32, false) == face: pick = n - 1 - i
+		drop_meta(meta)
+	first := every[pick * 8..pick * 8 + 8]
+	if characteristics(p[0], gp(first, 0), at + 80) == 0 && p[10] != 0:
 		meta := p[10]; p[10] = metadata_value(meta, 0xe000e as u32, true) as uint; p[11] = metadata_value(meta, 0x80005 as u32, false) as uint; drop_meta(meta)
 	cb := [0 as uint, c_callback(changed), c_callback(failed)]
-	if device(p[0], gp(first[..], 0), ffi::ptr(bytes_of(cb[..])), at + 16) != 0: return false
+	if device(p[0], gp(first, 0), ffi::ptr(bytes_of(cb[..])), at + 16) != 0: return false
 	if reader(640, 480, 35, 3, at + 24) != 0 || window(p[3], at + 32) != 0: return false
 	if make_pool(at + 40) != 0 || make_output(p[4], at + 48) != 0 || add_output(p[5], p[6]) != 0: return false
 	if make_target(p[4], at + 56) != 0 || make_request(p[2], 3, at + 64) != 0 || add_target(p[8], p[7]) != 0: return false
@@ -123,6 +133,30 @@ planes(image uint, angle int, yuv byte[>..]&, row byte[>..]&) bool:
 fit(s Src&, sw int, sh int, cap int):
 	f := min(1.0, (cap as real) / (max(sw, sh) as real)); s.w = max(2, ((sw as real) * f) as int / 2 * 2); s.h = max(2, ((sh as real) * f) as int / 2 * 2)
 	if s.px.len != s.w * s.h * 4: s.px.clear(); s.px.resize(s.w * s.h * 4, 255)
+ids() int[>..]:
+	o int[>..] ~= []; cnt byte[>..] ~= []; cnt.resize(8, 0); raw byte[>..] ~= []
+	if !c_init(0x10000 as u32): return o
+	p := c_list(ffi::ptr(cnt[..])); n := g32(cnt, 0)
+	if p == 0 || n <= 0: return o
+	ffi::bytes(p, n * 4, raw); c_free(p)
+	for i n { o.push(g32(raw, i * 4)) }
+	o
+title(id int) byte[>..]: p := c_name(id as! u32); if p == 0 { str("") } else { ffi::cstr(p) }
+names() byte[>..]:
+	o byte[>..] ~= []
+	for id ids() { t := title(id); o.append(t[..]); o.push(10) }
+	o
+want(s Src&, name const byte[:], q const byte[:]):
+	p := find(q, "p"); h, ok := parse_int(if p > 0 { q[0..p] } else { q }); s.name = str(name); s.fps = if p > 0 { 60 } else { 30 }; s.th = if ok && (h == 720 || h == 1080) { h } else { 480 }; s.tw = if s.th == 1080 { 1920 } else if s.th == 720 { 1280 } else { 640 }
+off(a real, b real) real: if a == b { 0.0 } else { abs(a - b) / max(a, b) }
+spec(s Src&, id int) byte[>..]:
+	cnt byte[>..] ~= []; cnt.resize(8, 0); list byte[>..] ~= []; one byte[>..] ~= []; o byte[>..] ~= []; low ~= 9.0; p := c_forms(id as! u32, ffi::ptr(cnt[..])); n := g32(cnt, 0)
+	if p == 0: return o
+	ffi::bytes(p, n * 8, list)
+	for i n:
+		one.clear(); ffi::bytes(gp(list, i * 8), 24, one); d := g32(one, 20); d2 := off(g32(one, 8) as real, s.tw as real) + off(g32(one, 12) as real, s.th as real) + off((g32(one, 16) as real) / (max(d, 1) as real), s.fps as real)
+		if d2 < low: low = d2; o = copy(one)
+	c_free(p); o
 bars(s Src&):
 	s.w = 320; s.h = 180; s.px.resize(s.w * s.h * 4, 255)
 	for y s.h:
@@ -138,21 +172,43 @@ shoot(s Src&):
 		return
 	proc::spawn(["sh", "-c", "spectacle -b -n -m -o \"$1\" >/dev/null 2>&1 || grim \"$1\" 2>/dev/null || gnome-screenshot -f \"$1\" 2>/dev/null || import -silent -window root \"$1\" 2>/dev/null; mv -f \"$1\" \"$2\" 2>/dev/null", "_", t[..], p[..]], "")
 open(s Src&, kind int, dir const byte[:]) bool:
-	cnt byte[>..] ~= []; cnt.resize(8, 0); id byte[>..] ~= []; id.resize(4, 0); s.kind = kind; s.n = 0; s.bad = 0; s.cam = 0 as uint; s.dir.clear(); s.dir.append(dir); s.at = 0.0
+	id ~= -1; s.kind = kind; s.n = 0; s.bad = 0; s.cam = 0 as uint; s.dir.clear(); s.dir.append(dir); s.at = 0.0
 	if kind == 3: bars(s); return true
 	if kind == 2: delete_file(str(s.dir, "/shot.jpg")[..]); delete_file(str(s.dir, "/shot.tmp.jpg")[..]); shoot(s); return dir.len > 0
-	if kind == 1 && MOBILE && os_kind() != 1:
-		if start_ndk(s.handles): return true
-		release_ndk(s.handles)
-	if kind != 1 || !c_init(0x10000 as u32): return false
-	ids := c_list(ffi::ptr(cnt[..]))
-	if ids == 0 || g32(cnt, 0) <= 0: return false
-	ffi::read(ids, id[..]); c_free(ids); s.cam = c_open(g32(id, 0) as! u32, 0 as uint); s.cam != 0
+	if kind != 1: return false
+	s.seen = clock() + 4.0; s.got = s.seen; s.tried = false; s.fell = false
+	if ndk():
+		if start_ndk(s.handles, s.face): return true
+		release_ndk(s.handles); return false
+	all := ids()
+	if all.len == 0: return false
+	for k all { t := title(k); if id < 0 && s.name.len > 0 && t[..] == s.name[..] { id = k } }
+	if MOBILE: for k all { if id < 0 && c_side(k as! u32) == s.face + 1 { id = k } }
+	s.fell = s.name.len > 0 && id < 0; id = if id < 0 { all[0] } else { id }; s.id = id; wake(s)
+ndk() bool: MOBILE && os_kind() != 1
+flip(s Src&) bool:
+	if s.kind != 1: return false
+	s.face = 1 - s.face; dir := copy(s.dir); close(s)
+	if open(s, 1, dir[..]): return true
+	s.face = 1 - s.face; open(s, 1, dir[..])
+wake(s Src&) bool: sp := spec(s, s.id); s.cam = c_open(s.id as! u32, if sp.len == 24 { ffi::ptr(sp[..]) } else { 0 as uint }); s.cam != 0
 close(s Src&):
 	release_ndk(s.handles); s.yuv.clear()
 	if s.cam != 0: c_close(s.cam)
 	if s.kind == 2: delete_file(str(s.dir, "/shot.jpg")[..]); delete_file(str(s.dir, "/shot.tmp.jpg")[..])
 	s.cam = 0 as uint; s.kind = 0; s.px.clear()
+flat(px const byte[:]) bool:
+	for i 1000 { q := (i * (px.len / 4) / 1000) * 4; if px[q] != px[0] || px[q + 1] != px[1] || px[q + 2] != px[2] { return false } }
+	true
+gone(s Src&, now real) bool:
+	if s.kind != 1 || now - s.seen < 1.0 || s.tried && now - s.got < 4.0: return false
+	if s.tried: return true
+	s.tried = true; s.got = now
+	if ndk(): release_ndk(s.handles); return !start_ndk(s.handles, s.face)
+	if s.cam != 0: c_close(s.cam)
+	s.cam = 0 as uint
+	for k ids() { if k == s.id { return !wake(s) } }
+	true
 scale(s Src&, src const byte[:], sw int, sh int):
 	for y s.h:
 		so := (y * sh / s.h) * sw * 4; o ~= y * s.w * 4
@@ -163,28 +219,32 @@ grab(s Src&, now real) bool:
 		if now - s.at < 0.066: return false
 		s.at = now; s.n += 1; bars(s); return true
 	if s.kind == 2:
-		if now - s.at < 0.2: return false
+		if now - s.at < (if MOBILE { 0.05 } else { 0.2 }): return false
 		s.at = now
 		if !read_file(str(s.dir, "/shot.jpg")[..], f) || f.len < 100: s.bad += 1; return false
 		w, h, ok := codec_jpeg::decode(f[..], px); delete_file(str(s.dir, "/shot.jpg")[..]); shoot(s)
 		if !ok || w < 2 || h < 2: return false
 		fit(s, w, h, 1280); scale(s, px[..], w, h); s.n += 1; s.bad = 0; return true
 	if s.handles.len > 0:
-		if now - s.at < 0.07 || acquire(s.handles[3], ffi::ptr(ts[..])) != 0: return false
+		if now - s.at < 0.7 / (s.fps as real) || acquire(s.handles[3], ffi::ptr(ts[..])) != 0: return false
 		im := gp(ts[..], 0); rot := rotation(s.handles[..]); ok := planes(im, rot, s.yuv, s.row); drop_image(im)
 		if !ok: return false
 		if rot == 90 || rot == 270: fit(s, 480, 640, 640) else: fit(s, 640, 480, 640)
 		if !convert(s.w as i32, s.h as i32, 0x56555949 as u32, ffi::ptr(s.yuv[..]), s.w as i32, 0x16762004 as u32, ffi::ptr(s.px[..]), (s.w * 4) as i32): return false
-		s.at = now; s.n += 1; return true
-	if s.kind != 1 || s.cam == 0 || now - s.at < 0.06: return false
+		s.at = now; s.got = now; s.seen = now; s.tried = false; s.n += 1; return true
+	if s.kind != 1 || s.cam == 0 || now - s.at < 0.7 / (s.fps as real): return false
 	fr := c_frame(s.cam, ffi::ptr(ts[..]))
 	if fr == 0: return false
 	cv := c_conv(fr, 0x16762004 as u32); c_release(s.cam, fr)
 	if cv == 0: return false
 	ffi::read(cv, hd[..]); sw := g32(hd, 8); sh := g32(hd, 12); pitch := g32(hd, 16); pp := gp(hd, 24)
 	if sw < 2 || sh < 2 || pp == 0: c_kill(cv); return false
-	fit(s, sw, sh, 640); s.row.resize(sw * 4, 0)
-	for y s.h:
-		ffi::read(pp + ((y * sh / s.h) * pitch) as uint, s.row[..]); o ~= y * s.w * 4
-		for x s.w { q := (x * sw / s.w) * 4; s.px[o] = s.row[q]; s.px[o + 1] = s.row[q + 1]; s.px[o + 2] = s.row[q + 2]; o += 4 }
-	c_kill(cv); s.at = now; s.n += 1; true
+	fit(s, sw, sh, s.tw); s.row.resize(sw * 4, 0)
+	if s.w == sw && s.h == sh && pitch == sw * 4: ffi::read(pp, s.px[..])
+	else:
+		for y s.h:
+			ffi::read(pp + ((y * sh / s.h) * pitch) as uint, s.row[..]); o ~= y * s.w * 4
+			for x s.w { q := (x * sw / s.w) * 4; s.px[o] = s.row[q]; s.px[o + 1] = s.row[q + 1]; s.px[o + 2] = s.row[q + 2]; o += 4 }
+	c_kill(cv); s.at = now; s.got = now; s.n += 1
+	if s.px.len >= 4000 && !flat(s.px[..]): s.seen = now; s.tried = false
+	true
