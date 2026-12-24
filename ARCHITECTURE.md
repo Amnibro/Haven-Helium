@@ -131,7 +131,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `mob_entry` | `mob_flow` | Text fields: selection handles, copy and paste bar, Return behavior, emoji inside text |
 | Shell | `mob_look` | `core`, `prefs`, `sec_vault` | Themes, fonts, density, corner radii, layout and appearance settings |
 | Shell | `mob_fx`, `mob_icons` | `mob_look` | Theme effects, icon glyphs |
-| Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req` |
+| Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req`. Desktop builds read system fonts on a background thread |
+| Shell | `say`, `wide` in `mob_main` | `md`, `emo` | The one text painter and its measure. Both split out emoji and draw them from the color atlas `EM`, so labels, menus and messages match |
 | Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
@@ -142,7 +143,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Session | `mob_lock`, `mob_access`, `sec_vault` | `mob_look` | App lock, contrast rules, token vault, certificate pinning |
 | Chat | `vfmt`, `md`, `tstamp`, `mob_links` | `core`, `lang` | Message formatting, wrapped spans, timestamps, link rules |
 | Chat | `mob_compose`, `mob_match`, `mob_share` | `core` | Composer rules, mention and emoji matching, attachments, scheduling |
-| Chat | `mob_actions`, `mob_move`, `mob_search`, `mob_xlat` | `core`, `vfmt` | Message menu, channel tools, moving messages, search, translation |
+| Chat | `mob_actions`, `mob_move`, `mob_search`, `mob_xlat` | `core`, `vfmt` | Message menu, bulk selection, channel tools, moving messages, search, translation |
 | Chat | `mob_threads`, `mob_activity` | `core` | Thread index, activity inbox. A call is listed once it is missed |
 | Chat | `mob_notice` | `mob_activity`, `mob_push`, `core` | Notification wording, icons, links, timed mute, reminders and custom activity list, saved in `notice.txt` |
 | Chat | `mob_push` | `mob_main`, `mob_settings`, `host_main` | Push keys, payload unlock, per-server registration, mute and mention rules for a closed app, inline reply. `libhavenhost.so` runs `push::serve` when `HAVEN_PUSH` is set. State: `push.txt`, `push-room-*`, `push-seen.txt`, `push-facts.txt`, requests in `push-req` |
@@ -152,7 +153,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
-| Channels | `mob_chan` | `core`, `mob_actions`, `tstamp` | Every channel dialog as one list of rows: topic, name, category, sub-channel, slow mode, expiry, media, private, members, merge, types, layout, group invites. Owns the calls and their answers; `chan_dialog` in `mob_main` only draws |
+| Channels | `mob_chan` | `core`, `mob_actions`, `tstamp` | Every channel dialog as one list of rows: topic, name, category, sub-channel, slow mode, expiry, media, private, members, merge, types, layout, group invites, picture tags, readers of official messages. Owns the calls and their answers; `chan_dialog` in `mob_main` only draws |
 | Settings | `mob_board` | `core`, `mob_ask` | Rows, sliders and GIF key field of the Server Settings page |
 | Message text | `md`, `mob_main` | `ui`, `emojis`, `core`, `tstamp` | `md::scan` lists the names, links and media lines a message needs. `md_tags` fills them from members, channels, emoji and saved servers. `md::layout` returns a `Page` of fragments, actions, code bands and tables in final pixels. `draw_md_body` paints it. Pages with lookups refresh when members or channels change |
 | Server links | `mob_links`, `mob_hop`, `mob_main` | `sec_vault`, `core` | `links::target` reads channel, message, invite and root addresses. `hop_to` jumps on the current server, switches to a saved one and holds the target until it is live, or checks `/api/health` and offers to add the server. Answers are kept 30 minutes for Haven servers and 5 minutes for others |

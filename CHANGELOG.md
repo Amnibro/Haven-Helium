@@ -35,7 +35,10 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Message text: headings, nested lists, quotes, highlights, colors, math, spoilers, code with a Copy button and tables that slide sideways. Mentions open the member card. Channel names and links to a saved server open in the app.
 - Links to other Haven servers. A saved server opens at the right channel or message. An unknown one is checked first and offered with Add server. Invite links join. Hold a server link for Open in Haven, Open in browser and Copy link.
 - 112 languages and a mirrored layout for right-to-left ones.
-- Every script and emoji, with skin tones and flags.
+- Picture tags: add them while sending, edit them later, tap one to search.
+- Who reacted: hold a reaction to see the people behind it. Long reaction rows slide sideways.
+- Official messages show who has seen them. Moderators can mark, move, protect or delete up to 200 messages at once.
+- Every script and emoji, with skin tones and flags. Color emoji look the same in every label, menu and message.
 
 ### Protected
 

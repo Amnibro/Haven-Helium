@@ -11,6 +11,7 @@ use vfmt
 struct Target { id int = 0, text byte[>..] = [], lines int[>..] = [] }
 struct Picker { width f32 = 0.0, fonts int = -1, owner byte[>..] = [], ids int[>..] = [], topics Target[>..] = [], mode int = 0, root int = 0, forum bool = false, multi bool = false, query byte[127] = [0;127], len int = 0, closed byte[>..] = [], shown byte[>..] = [], scroll int = 0, stamp int = -1, last byte[>..] = [], request int = -1, expiry real = 0.0, name byte[>..] = [] }
 P ~= Picker{}
+told(n int, one const byte[:], many const byte[:], name const byte[:] = "") byte[>..]: lang::f(if n == 1 { one } else { many },str(n)[..],name)
 rights(s core::Srv&) bool, bool:
 	if s.is_admin: return true,true
 	d json::Doc ~= json::Doc{}; n,e := json::parse(s.info[..],d)
@@ -24,7 +25,7 @@ roots(s core::Srv&, p Picker&):
 		if m.id <= 0 || m.id == p.ids[0] || m.burned || core::blocked_user(s,m.uid): continue
 		d json::Doc ~= json::Doc{}; n,e := json::parse(m.js[..],d)
 		if n >= 0 && (actions::flag(d,n,"system") || actions::flag(d,n,"is_system") || core::gi(d,n,"thread_id") > 0): continue
-		text := if m.sensitive { str("NSFW content hidden") } else { str(m.text[0..entry::prefix(m.text[..],77)]) }
+		text := if m.sensitive { str(lang::t("🔞 NSFW: tap to show")) } else { str(m.text[0..entry::prefix(m.text[..],77)]) }
 		for j text.len: if text[j] == '\n': text[j] = ' '
 		p.topics.push(Target{id:m.id,text:str(m.user,": ",text)})
 allowed(s core::Srv&, p Picker&, k int) bool: k >= 0 && k < s.chans.len && !s.chans[k].dm && s.chans[k].code[..] != s.cur[..] && (!p.forum || s.chans[k].forum)
@@ -82,11 +83,11 @@ submit(s core::Srv&, p Picker&, dest const byte[:], topic int) byte[:]:
 	b.push('}')
 	p.request = net::sio_call(s.ss[0],["move-messages","move-messages-to-thread","move-messages-out-of-thread","delete-messages"][p.mode],b[..])
 	p.expiry = clock()+15.0
-	if p.request < 0 { "Could not send the request" } else { "" }
+	if p.request < 0 { lang::t("No response from the server. Check your connection and try again.") } else { "" }
 poll(s core::Srv&, p Picker&) byte[>..]:
 	if p.request < 0: return str("")
 	if !valid(s,p): p.request = -1; return str("")
-	if s.st != core::S_LIVE || s.ss.len == 0 || clock() >= p.expiry: p.request = -1; return str("No response. Check the channel before retrying.")
+	if s.st != core::S_LIVE || s.ss.len == 0 || clock() >= p.expiry: p.request = -1; return str(lang::t("No response from the server. Check your connection and try again."))
 	b byte[>..] ~= []
 	if !net::sio_ack(s.ss[0],p.request,b): return str("")
 	p.request = -1
@@ -94,10 +95,13 @@ poll(s core::Srv&, p Picker&) byte[>..]:
 	n := if r >= 0 && json::kind(d,r) == json::K_ARR { json::element(d,r,0) } else { r }
 	err := core::gs(d,n,"error")
 	if err.len > 0: return err
-	if !core::gb(d,n,"success"): return str("No confirmation. Check the channel.")
+	if !core::gb(d,n,"success"): return str(lang::t(if p.mode == 2 { "Could not move the replies" } else { "No response from the server. Check your connection and try again." }))
 	if p.multi && actions::selecting(s): actions::SELECT.clear()
-	if p.mode == 3: return str("Deleted ",core::gi(d,n,"deleted"),", skipped ",core::gi(d,n,"skipped"))
-	if p.mode == 1: return str("Moved into thread")
-	if p.multi: return str("Moved ",core::gi(d,n,"moved")," to #",p.name)
+	gone := if json::member(d,n,"deleted") >= 0 { core::gi(d,n,"deleted") } else { p.ids.len }; went := if json::member(d,n,"moved") >= 0 { core::gi(d,n,"moved") } else { p.ids.len }; skip := core::gi(d,n,"skipped")
+	if p.mode == 3 && !p.forum && skip > 0: return lang::f("Deleted %1$d, skipped %2$d you can't delete",str(gone)[..],str(skip)[..])
+	if p.mode == 3: return if p.forum { lang::f("Deleted %1$d",str(gone)[..]) } else { told(gone,"Deleted %1$d message","Deleted %1$d messages") }
+	if p.mode == 1: return str(lang::t("Moved into the thread"))
+	if p.mode == 2: return lang::f("Moved 1 reply back to #%1$s",p.name[..])
+	if p.multi: return if p.forum { lang::f("Moved %1$d to #%2$s",str(went)[..],p.name[..]) } else { told(went,"Moved %1$d message to #%2$s","Moved %1$d messages to #%2$s",p.name[..]) }
 	lang::f("Moved to #%1$s",p.name[..])
 ```

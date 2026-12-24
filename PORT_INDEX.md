@@ -71,7 +71,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ReportBugActivity.kt` | `cbff902fee6c` | Partial | `report_page`, `mob_report` · phone facts need a device check |
 | `ReportClient.kt` | `9c9645d96648` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `ReportEnvelope.kt` | `14e8778da7c2` | Partial | `mob_report`, `t_report` · phone facts need a device check |
-| `SearchActivity.kt` | `bbe4d7592feb` | Partial | `lookup_page`, `core.search_response` · scopes, chips, sorting, paging, retry, jump and private search. Video stills, rich cards and tag links need review |
+| `SearchActivity.kt` | `bbe4d7592feb` | Partial | `lookup_page`, `core.search_response` · scopes, chips, sorting, paging, retry, jump and private search. Video stills and rich cards need review |
 | `SearchCache.kt` | `d53d25143324` | Partial | `core.search` and `lookup_source` · device-local DM filtering, recent authors and channel roster. Opening a new private search reads the currently loaded messages |
 | `ServerLinks.kt` | `0b2c78ea1c4f` | Done | `mob_hop`, `mob_main` `hop_*` |
 | `ServerRegistry.kt` | `29328cf2e033` | Open | — |
@@ -82,7 +82,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `SkipAnims.kt` | `fddfe1746763` | Open | — |
 | `SplashActivity.kt` | `e3ba5b32c87d` | Open | — |
 | `SvgGlideSupport.kt` | `acfa659ba773` | Open | — |
-| `TagSearch.kt` | `6012d9a4bd67` | Partial | `mob_search` · filter tokens, scope and response tracking. Attachment tag editing remains separate |
+| `TagSearch.kt` | `6012d9a4bd67` | Partial | `mob_search` · filter tokens, scope and response tracking. Tag editor, tag chips and tag links in `mob_chan` and `mob_main` |
 | `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · Haven palette compared in chat and picker, icon defaults in t_menus. Other effects need checks. |
 | `ThreadIndex.kt` | `f32533d3baf5` | Partial | `core`, `mob_threads` · per-account seen counts and followed threads, 120-row channel limit, no offline transcript cache |
 | `TimeFormat.kt` | `b326e4980053` | Open | — |
@@ -150,7 +150,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/OutboxController.kt` | `be399221d3e3` | Open | — |
 | `main/PollVotes.kt` | `a6ba3543f5e0` | Open | — |
 | `main/PromptQueue.kt` | `1ab526e41365` | Open | — |
-| `main/ReactorsSheet.kt` | `884600ccb134` | Open | — |
+| `main/ReactorsSheet.kt` | `884600ccb134` | Done | `reactors_sheet`, `reaction_bar` in `mob_main` |
 | `main/ReconnectPolicy.kt` | `fab0642b5596` | Partial | `core.connection_end`, `check_delivery`, `t_delivery` · terminal auth checks and bounded list retries. Transport retry cycles differ |
 | `main/RoleInk.kt` | `925eb9613dc4` | Open | — |
 | `main/SearchMedia.kt` | `fc7cbbd8da2d` | Open | — |
@@ -212,7 +212,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/SheetFit.kt` | `d068d8445334` | Open | — |
 | `ui/StickerSheet.kt` | `63eb025fff23` | Open | — |
 | `ui/TableBlock.kt` | `3ea2827d5ade` | Done | `mob_main` `draw_grid` |
-| `ui/TagUi.kt` | `ae0a24845741` | Partial | `lookup_picker` · filter dialogs, asynchronous suggestions, empty result and retry. Attachment tag editor remains separate |
+| `ui/TagUi.kt` | `ae0a24845741` | Partial | `lookup_picker` · filter dialogs, asynchronous suggestions, empty result and retry. Tag editor in `mob_chan` |
 | `ui/TermsGate.kt` | `629bcf487581` | Done | `gate_draw`, `mob_door` |
 | `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
 | `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Partial | `thread_index` · this channel, all channels, unread, following, read action and navigation |
@@ -314,7 +314,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
 | `rules/ProfileLook.kt` | `51c8981b7671` | Partial | `mob_profile.name_color` · matched all five original name-palette fixtures, including a surrogate pair. `mob_hue` and `mob_tint` cover fades, readable ink, avatar colors and both editors (`t_hue`, `t_mod`) |
 | `rules/PushGate.kt` | `42ee8525e36f` | Open | — |
-| `rules/ReactionUsers.kt` | `eb2a80896093` | Open | — |
+| `rules/ReactionUsers.kt` | `eb2a80896093` | Done | `core.reacts`, `reactors_sheet` |
 | `rules/ReadSync.kt` | `0f07b082e765` | Partial | `delivery.read_clears`, `core.read_update`, `t_delivery` · newer arrivals survive stale reads, matching IDs clear unread and mentions |
 | `rules/RefusedReconnect.kt` | `91ed8213ed75` | Partial | `delivery.refusal`, `delay_ms`, `core.connection_end`, `t_delivery` · transient retries and jitter, additional terminal auth errors from ReconnectPolicy |
 | `rules/ReplyPing.kt` | `b691f61d23e4` | Partial | `core.reply_ping` · preference and notification routing, pending two-user tests. |

@@ -45,5 +45,15 @@ events():
 	chan::pump(s,true); check(chan::KIND == chan::INVITE && chan::INVITES.len == 1 && chan::INVITES[0].name[..] == "milo, zed","an invite shows once with its people")
 	check(chan::said()[..] == lang::f("This channel was merged into #%s","den")[..] && chan::arrive(s).len == 0,"waits for the merged channel"); s.chans.push(core::Chan{code:str("bb")}); check(chan::arrive(s)[..] == "bb","then opens it")
 	chan::later(); check(chan::KIND == 0 && chan::INVITES.len == 0,"later closes the invite")
-main(): types(); members(); layout(); merging(); events()
+tags():
+	s ~= core::Srv{uid:7,cur:str("aa")}; s.is_admin = true; s.info = str("{\"isAdmin\":true}"); s.settings = str("{\"max_tags_per_attachment\":\"2\",\"max_tag_len\":\"9\"}"); seat(s,1,"aa","")
+	check(chan::limit(s,"max_tag_len",50,20) == 9 && chan::limit(s,"none",50,20) == 20 && chan::taggable(s,0),"tag limits come from the server"); check(chan::clean("  red   cat ",9)[..] == "red cat" && chan::clean("a!b",9).len == 0 && chan::clean("abcdefghij",9).len == 0 && chan::clean("caffè",9)[..] == "caffè","tag names are checked")
+	chan::tag_edit(s,5,"","red\nblue"); check(chan::PICKED.len == 2 && chan::other(s)[..] == lang::t("Remove all"),"a message opens with its tags")
+	chan::sought(s,"[{\"tags\":[\"Red\",{\"name\":\"green\"}]}]"); chan::SEEKAT = 0.0; chan::build(s); n := chan::ROWS.len; check(chan::ROWS[n-1].head[..] == "green","picked tags leave the list"); chan::tap(s,n-1); check(chan::PICKED.len == 2,"the limit holds")
+	chan::PICK = 0; chan::tap(s,1); check(chan::PICKED.len == 1 && chan::PICKED[0][..] == "blue","tapping a chip takes it off"); chan::put(true,"Sky"); chan::build(s); chan::tap(s,chan::ROWS.len-1); check(chan::PICKED.len == 2 && chan::PICKED[1][..] == "Sky","a new tag can be made"); chan::close()
+	s.att.push(core::Attachment{path:str("/a/cat.png")}); chan::tag_edit(s,0,"/a/cat.png",""); check(chan::title()[..] == lang::f("Tags for %1$s","cat.png")[..] && chan::other(s).len == 0,"an upload is named"); chan::PICKED.push(str("cat")); chan::PICKED.push(str("sky")); chan::submit(s); check(s.att[0].tags[..] == "cat\nsky" && chan::KIND == 0,"its tags stay with it")
+	check(core::tag_json(s.att[0].tags[..])[..] == "[\"cat\",\"sky\"]","tags are sent as a list"); core::tag_note("/x","cat"); check(core::tag_take("/x")[..] == "cat" && core::tag_take("/x").len == 0,"tags follow their upload once")
+	s.msgs.push(core::Msg{id:5}); core::on_event(s,"message-tags-updated","[{\"channelCode\":\"aa\",\"messageId\":5,\"tags\":[\"cat\",\"dog\"]}]"); check(s.msgs[0].atags[..] == "cat\ndog","tag changes arrive live")
+	chan::settle(s,chan::READERS,true,"[{\"readers\":[{\"id\":3,\"displayName\":\"Milo\",\"readAt\":\"2026-01-02T03:04:05Z\"}],\"more\":true}]"); check(chan::KIND == chan::READERS && chan::title()[..] == str(lang::t("Seen by")," (1+)")[..] && find(chan::PEOPLE[0].name[..],"Milo · ") == 0,"readers are listed with their time"); chan::close()
+main(): types(); members(); layout(); merging(); events(); tags()
 ```

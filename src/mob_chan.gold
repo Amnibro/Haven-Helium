@@ -8,6 +8,7 @@ use lang
 use mob_actions
 use vfmt
 use tstamp
+use mob_profile
 TOPIC := 1
 NAME := 2
 CATEGORY := 3
@@ -37,6 +38,10 @@ DISCARD := 29
 INVITE := 30
 NOTE := 31
 QUIT := 32
+TAGS := 33
+READERS := 34
+MARK := 35
+NSFW := 37
 HEAD := 1
 RADIO := 2
 TICK := 3
@@ -45,6 +50,7 @@ TEXT := 5
 FIELD := 7
 ICONS := 8
 LINKS := 9
+CHIPS := 10
 struct Row { sort int = 0, id int = 0, head byte[>..] = [], tail byte[>..] = [], sub byte[>..] = [], on int = 0, off bool = false, tint u32 = 0, inset int = 0, bold bool = false, dim bool = false, h f32 = 0.0, w f32 = 0.0 }
 struct Kind { id int = 0, name byte[>..] = [], icon byte[>..] = [], on int = 0, used int = 0 }
 struct Person { id int = 0, name byte[>..] = [], user byte[>..] = [], roles int[>..] = [], here bool = false, locked bool = false, on bool = false }
@@ -104,6 +110,19 @@ ANYNEW ~= false
 EXISTING ~= false
 LEFT byte[>..] ~= []
 FRESH ~= false
+BORN ~= false
+MID ~= 0
+SLOT byte[>..] ~= []
+PICKED byte[>..][>..] ~= []
+HAD ~= 0
+FOUND byte[>..][>..] ~= []
+SEEK ~= -1
+SEEKAT real ~= 0.0
+ASKED byte[>..] ~= []
+SNAG ~= 0
+TAGGED ~= -1
+PROBE ~= -1
+PROBED real ~= -99.0
 put(first bool, v const byte[:]):
 	if first:
 		for i A.len: A[i] = 0
@@ -117,7 +136,7 @@ say(v const byte[:]): SAID.push(str(v))
 said() byte[>..]:
 	if SAID.len == 0: return str("")
 	v := copy(SAID[0]); remove_at(SAID,0); v
-begin(kind int): KIND = kind; put(true,""); put(false,""); BAD.clear(); PICK = 0; TICKED = false; SCROLL = 0; DIRTY = true; FRESH = true; SEEN.clear()
+begin(kind int): KIND = kind; BORN = true; put(true,""); put(false,""); BAD.clear(); PICK = 0; TICKED = false; SCROLL = 0; DIRTY = true; FRESH = true; SEEN.clear()
 close(): KIND = 0; ROWS.clear(); BAD.clear(); PEOPLE.clear(); ROLES.clear(); REPOSTS.clear(); LINES.clear(); SEATS.clear(); OP = 0; REQ = -1; READY = false
 live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
 owned(s core::Srv&) bool: BASE[..] == s.base[..] && UID == s.uid
@@ -129,6 +148,69 @@ call(s core::Srv&, op int, ev const byte[:], body const byte[:], limit real = 10
 	OP = op; SENT = clock(); LIMIT = limit; BASE = copy(s.base); UID = s.uid; REQ = if live(s) { net::sio_call(s.ss[0],ev,body) } else { -1 }
 	if REQ < 0: OP = 0; settle(s,op,false,"")
 	REQ >= 0
+limit(s core::Srv&, key const byte[:], top int, fallback int) int:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.settings[..],d); if r < 0 || json::member(d,r,key) < 0: return fallback
+	v,ok := parse_int(trim(core::gs(d,r,key)[..])); n := if ok { v as int } else { core::gi(d,r,key) }
+	if n > 0 { min(n,top) } else { fallback }
+taggable(s core::Srv&, k int) bool:
+	if k < 0 || s.chans[k].dm || s.chans[k].enc: return false
+	find(s.settings[..],"max_tags_per_attachment") >= 0 || find(s.settings[..],"max_tag_len") >= 0
+offers(s core::Srv&) bool: taggable(s,core::find_chan(s,s.cur[..])) && (allowed(s,"manage_tags") || TAGGED > 0)
+clean(raw const byte[:], cap int) byte[>..]:
+	o byte[>..] ~= []; n ~= 0; gap ~= false
+	for ch raw:
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r': gap = o.len > 0; continue
+		if ch < 128 && !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-'): return str("")
+		if ch == 0xE2 || ch == 0xF0: return str("")
+		if gap: o.push(' '); n += 1; gap = false
+		if ch & 0xC0 != 0x80: n += 1
+		o.push(ch)
+	if n > cap { str("") } else { o }
+holds(v byte[>..][>..]&, name const byte[:]) bool:
+	key := vfmt::lower(name)
+	for i v.len: if vfmt::lower(v[i][..])[..] == key[..]: return true
+	false
+tags_of(raw const byte[:], v byte[>..][>..]&): for part split(raw,'\n') { if part.len > 0 && !holds(v,part) { v.push(str(part)) } }
+tag_edit(s core::Srv&, id int, path const byte[:], have const byte[:]):
+	if OP != 0: return
+	close(); BASE = copy(s.base); UID = s.uid; CODE = copy(s.cur); MID = id; SLOT = str(path); PICKED.clear(); tags_of(have,PICKED); HAD = PICKED.len; FOUND.clear(); SEEK = -1; SEEKAT = clock(); SNAG = 0; begin(TAGS); FRESH = false; ASKED.clear()
+readers(s core::Srv&, id int):
+	if OP != 0: return
+	close(); MID = id; call(s,READERS,"get-message-readers",str("{\"messageId\":",id,"}")[..])
+flag_message(s core::Srv&, op int, id int, on bool):
+	if OP != 0: return
+	close(); MID = id; call(s,op,if op == MARK { "set-message-highlight" } else { "set-message-nsfw" },str("{\"messageId\":",id,if op == MARK { str(",\"on\":",on,",\"highlight\":",on) } else { str(",\"nsfw\":",on) },"}")[..])
+sought(s core::Srv&, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := core::gs(d,r,"error"); arr := json::member(d,r,"tags"); SNAG = if err[..] == "rate_limited" { 2 } else if err.len > 0 || arr < 0 { 1 } else { 0 }; DIRTY = true
+	if SNAG > 0: return
+	FOUND.clear(); k ~= core::kids(d,arr)
+	while k >= 0:
+		text,ok := json::as_string(d,k); name := if ok { str(text) } else { core::gs(d,k,"name") }
+		if name.len > 0: FOUND.push(name)
+		k = d.nodes[k].next
+	if ASKED.len == 0: TAGGED = if FOUND.len > 0 { 1 } else { 0 }
+seek(s core::Srv&):
+	if KIND != TAGS: return
+	cap := limit(s,"max_tag_len",50,20)
+	if clip(A[..AL],cap).len < AL: put(true,clip(A[..AL],cap))
+	if SEEN[..] != A[..AL]: SEEN = str(A[..AL]); SEEKAT = clock()+0.25; SNAG = 0; DIRTY = true
+	if SEEKAT > 0.0 && clock() >= SEEKAT:
+		SEEKAT = 0.0; ASKED = str(trim(A[..AL])); SENT = clock(); SEEK = if live(s) { net::sio_call(s.ss[0],"search-upload-tags",str("{\"query\":",core::jq(ASKED[..]),"}")[..]) } else { -1 }
+		if SEEK < 0: SNAG = 1
+	if SEEK < 0: return
+	b byte[>..] ~= []
+	if s.ss.len > 0 && net::sio_ack(s.ss[0],SEEK,b): SEEK = -1; sought(s,b[..])
+	else if s.ss.len == 0 || clock()-SENT > 7.0: SEEK = -1; SNAG = 1; DIRTY = true
+probe(s core::Srv&):
+	if PROBE >= 0:
+		b byte[>..] ~= []
+		if s.ss.len == 0 || clock()-PROBED > 7.0: PROBE = -1; return
+		if !net::sio_ack(s.ss[0],PROBE,b): return
+		PROBE = -1; d json::Doc ~= json::Doc{}; r := core::reply_root(d,b[..]); TAGGED = if core::kids(d,json::member(d,r,"tags")) >= 0 { 1 } else { 0 }; s.rev += 1
+	else if TAGGED < 0 && live(s) && clock()-PROBED > 15.0: PROBED = clock(); PROBE = net::sio_call(s.ss[0],"search-upload-tags","{\"query\":\"\"}")
+enter(s core::Srv&):
+	if KIND != TAGS: submit(s); return
+	for i ROWS.len: if ROWS[i].sort == ACT && ROWS[i].id != -3 { tap(s,i); return }
 load(raw const byte[:]):
 	if RAW[..] == raw: return
 	RAW = str(raw); KINDS.clear(); d json::Doc ~= json::Doc{}; r,e := json::parse(raw,d); k ~= if r < 0 { -1 } else { core::kids(d,json::member(d,r,"types")) }
@@ -302,6 +384,12 @@ start(s core::Srv&, k int, i int) bool:
 	true
 back_to(kind int): PAST = 0; KIND = kind; BAD.clear(); SCROLL = 0; DIRTY = true; put(true,""); put(false,"")
 title() byte[>..]:
+	if KIND == TAGS:
+		if MID > 0: return str(lang::t("Edit tags"))
+		at ~= 0
+		for i SLOT.len: if SLOT[i] == '/': at = i+1
+		return lang::f("Tags for %1$s",SLOT[at..])
+	if KIND == READERS: return str(lang::t("Seen by"),if PEOPLE.len > 0 { str(" (",PEOPLE.len,if READY { "+)" } else { ")" }) } else { str("") })
 	if KIND == TOPIC: return str(lang::t("Set Topic"))
 	if KIND == NAME: return str(lang::t("Rename"))
 	if KIND == CATEGORY: return str(lang::t("Set Category"))
@@ -328,7 +416,8 @@ title() byte[>..]:
 	if KIND == INVITE: return lang::f("%1$s invited you to %2$s",INVITES[0].by[..],INVITES[0].name[..])
 	str("")
 accept() byte[>..]:
-	if KIND == TOPIC || KIND == NAME || KIND == CATEGORY || KIND == EXPIRY || KIND == EDITOR || KIND == LAYOUT: return str(lang::t("Save"))
+	if KIND == TOPIC || KIND == NAME || KIND == CATEGORY || KIND == EXPIRY || KIND == EDITOR || KIND == LAYOUT || KIND == TAGS: return str(lang::t("Save"))
+	if KIND == READERS: return str("OK")
 	if KIND == SUB: return str(lang::t("Create"))
 	if KIND == PRIVATE: return str(lang::t(if TICKED { "Make public" } else { "Make private" }))
 	if KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP: return str(lang::t("Delete"))
@@ -347,8 +436,8 @@ accept() byte[>..]:
 		a := moves(true).len; b := moves(false).len
 		return if a > 0 && b > 0 { lang::f("Add %1$d, remove %2$d",str(a)[..],str(b)[..]) } else if a > 0 { lang::f("Add %1$d",str(a)[..]) } else if b > 0 { lang::f("Remove %1$d",str(b)[..]) } else { str(lang::t("Save")) }
 	str("")
-refuse() byte[>..]: str(if KIND == INVITE { lang::t("Decline") } else if KIND == NOTE { "" } else { lang::t("Cancel") })
-other(s core::Srv&) byte[>..]: str(if KIND == EXPIRY { lang::t("Off") } else if KIND == PREVIEW { lang::t("Back") } else if KIND == PICKER && can_types(s) { lang::t("Manage types…") } else if KIND == INVITE { lang::t("Later") } else { "" })
+refuse() byte[>..]: str(if KIND == INVITE { lang::t("Decline") } else if KIND == NOTE || KIND == READERS { "" } else { lang::t("Cancel") })
+other(s core::Srv&) byte[>..]: str(if KIND == EXPIRY { lang::t("Off") } else if KIND == PREVIEW { lang::t("Back") } else if KIND == PICKER && can_types(s) { lang::t("Manage types…") } else if KIND == INVITE { lang::t("Later") } else if KIND == TAGS && HAD > 0 { lang::t("Remove all") } else { "" })
 alarm() bool: KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP || KIND == LEAVE || KIND == QUIT || KIND == REMOVE || KIND == MERGING || KIND == MEMBERS && moves(true).len == 0 && moves(false).len > 0
 ready() bool: OP == 0 && (KIND != PREVIEW || READY) && (KIND != LAYOUT || count(true) > 0)
 pinned() const byte[:]: if KIND == MEMBERS { lang::t("Search people") } else if KIND == LAYOUT { lang::t("Find a channel or tag") } else { "" }
@@ -368,6 +457,23 @@ heading(v const byte[:]): ROWS.push(Row{sort:HEAD,head:str(v)})
 build(s core::Srv&):
 	ROWS.clear(); DIRTY = false; k := core::find_chan(s,CODE[..])
 	if KIND == TOPIC || KIND == NAME || KIND == CATEGORY || KIND == TAG: ROWS.push(Row{sort:FIELD,head:str(if KIND == TOPIC { lang::t("Topic") } else if KIND == CATEGORY { lang::t("Category (empty to remove)") } else if KIND == TAG { lang::t("Tag") } else { "" })})
+	if KIND == READERS:
+		if PEOPLE.len == 0: text(lang::t("Nobody with receipts on has read this yet."))
+		for i PEOPLE.len: text(PEOPLE[i].name[..])
+		if READY: text(lang::t("and more"))
+	if KIND == TAGS:
+		make := allowed(s,"manage_tags"); cap := limit(s,"max_tag_len",50,20); most := limit(s,"max_tags_per_attachment",20,3); q := str(trim(A[..AL])); norm := clean(A[..AL],cap); shown ~= 0
+		text(lang::f("%1$d of %2$d tags",str(PICKED.len)[..],str(most)[..])[..],true)
+		if PICKED.len > 0: ROWS.push(Row{sort:CHIPS})
+		ROWS.push(Row{sort:FIELD,head:str(lang::t(if make { "Find or create a tag" } else { "Find a tag" }))})
+		if SNAG > 0: act(-3,lang::t(if SNAG == 2 { "Slow down a moment, then tap to retry" } else { "Couldn't load. Tap to retry" }))
+		else if SEEK >= 0 || SEEKAT > 0.0: text(lang::t("Loading tags…"),true)
+		else:
+			for i FOUND.len:
+				if holds(PICKED,FOUND[i][..]): continue
+				act(i,FOUND[i][..]); shown += 1
+			if make && norm.len > 0 && !holds(FOUND,norm[..]) && !holds(PICKED,norm[..]): ROWS.push(Row{sort:ACT,id:-2,head:lang::f("Create “%1$s”",norm[..]),tail:str(lang::t("new tag")),dim:true}); shown += 1
+			if shown == 0: text(lang::t(if q.len == 0 { if make { "No tags yet. Type a name to create one" } else { "This server has no tags yet" } } else if norm.len == 0 { "Letters, numbers, spaces, - and _ only" } else if make { "No matching tags" } else { "No matching tags. Only people with Manage Tags can make new ones" }),true)
 	if KIND == TAG:
 		seen byte[>..][>..] ~= []
 		for i SEATS.len:
@@ -460,6 +566,13 @@ edit_type(id int):
 tap(s core::Srv&, i int, second bool = false):
 	if i < 0 || i >= ROWS.len || ROWS[i].off || OP != 0: return
 	id := ROWS[i].id; DIRTY = true
+	if KIND == TAGS && ROWS[i].sort == CHIPS: if PICK >= 0 && PICK < PICKED.len { remove_at(PICKED,PICK) } PICK = -1; return
+	if KIND == TAGS:
+		if id == -3: SNAG = 0; SEEKAT = clock(); return
+		most := limit(s,"max_tags_per_attachment",20,3); name := if id == -2 { clean(A[..AL],limit(s,"max_tag_len",50,20)) } else { copy(FOUND[id]) }
+		if PICKED.len >= most: say(lang::f("Up to %1$d tags on one attachment",str(most)[..])[..]); return
+		if name.len > 0: PICKED.push(name); put(true,"")
+		return
 	if KIND == SUB: TICKED = !TICKED
 	if KIND == SLOW: send(s,"set-slow-mode",core::arg(CODE[..],str(",\"interval\":",SPEEDS[id])[..])[..]); close(); return
 	if KIND == EXPIRY || KIND == PICKER: PICK = id
@@ -512,9 +625,17 @@ word(ch byte) bool: (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch 
 share(s core::Srv&):
 	body := if MANAGE { str(",\"add\":",list(moves(true)[..]),",\"remove\":",list(moves(false)[..])) } else { str(",\"userIds\":",list(moves(true)[..])) }
 	call(s,MEMBERS+100,if MANAGE { "update-channel-members" } else { "add-channel-members" },core::arg(CODE[..],body[..])[..])
+tags_save(s core::Srv&):
+	raw byte[>..] ~= []
+	for i PICKED.len: raw.append(str(if i > 0 { if MID > 0 { "," } else { "\n" } } else { "" },if MID > 0 { core::jq(PICKED[i][..]) } else { copy(PICKED[i]) })[..])
+	if MID > 0: send(s,"set-message-tags",str("{\"messageId\":",MID,",\"tags\":[",raw,"]}")[..])
+	else: for i s.att.len: if s.att[i].path[..] == SLOT[..] { s.att[i].tags = copy(raw) }
+	close(); s.rev += 1
 submit(s core::Srv&):
 	if !ready(): return
 	v := str(trim(A[..AL])); w := str(trim(B[..BL])); k := KIND
+	if k == READERS: close(); return
+	if k == TAGS: tags_save(s); return
 	if k == TOPIC: send(s,"set-channel-topic",core::arg(CODE[..],str(",\"topic\":",core::jq(v[..]))[..])[..]); close()
 	if k == NAME: send(s,"rename-channel",core::arg(CODE[..],str(",\"name\":",core::jq(v[..]))[..])[..]); close()
 	if k == CATEGORY: send(s,"set-channel-category",core::arg(CODE[..],str(",\"category\":",core::jq(v[..]))[..])[..]); close()
@@ -550,10 +671,14 @@ submit(s core::Srv&):
 	if k == DISCARD || k == NOTE: close()
 	if k == INVITE: WANT = copy(INVITES[0].code); ANYNEW = false; EXISTING = false; send(s,"accept-group-dm",core::arg(INVITES[0].code[..],"")[..]); remove_at(INVITES,0); close()
 extra(s core::Srv&):
+	if KIND == TAGS: PICKED.clear(); tags_save(s); return
 	if KIND == EXPIRY: send(s,"set-channel-expiry",core::arg(CODE[..],",\"hours\":0,\"mode\":\"delete\"")[..]); close()
 	else if KIND == PREVIEW: OP = 0; REQ = -1; back_to(MERGE)
 	else if KIND == PICKER: back_to(TYPES)
 	else if KIND == INVITE: later()
+read_time(at int) byte[>..]:
+	here := tstamp::localsecs(at); now := tstamp::localsecs(time() as int); day := tstamp::civil(here); hour := tstamp::clock(here,false)
+	if tstamp::floordiv(here,86400) == tstamp::floordiv(now,86400) { hour } else { str(tstamp::month(day.m,false)," ",day.d,", ",hour) }
 later():
 	for i SHOWN.len: if SHOWN[i][..] == INVITES[0].code[..] { remove_at(SHOWN,i); break }
 	remove_at(INVITES,0); close()
@@ -578,6 +703,16 @@ settle(s core::Srv&, op int, got bool, raw const byte[:]):
 		roster(s,d,r)
 		if !MANAGE && holders(-1) == 0: say(lang::t("Everyone is already in this channel")); return
 		begin(MEMBERS)
+	if op == MARK && got && r >= 0 && json::member(d,r,"ok") >= 0 && !core::gb(d,r,"ok"): say(lang::t("Could not change the official mark"))
+	if op == NSFW && !core::gb(d,r,"success"): say(if err.len > 0 { err[..] } else { lang::t("No response from the server. Check your connection and try again.") })
+	if op == READERS:
+		arr := json::member(d,r,"readers")
+		if !good || core::gb(d,r,"off") || arr < 0: say(if err.len > 0 { err[..] } else { lang::t("Could not load who saw this.") }); return
+		PEOPLE.clear(); READY = core::gb(d,r,"more"); k ~= core::kids(d,arr)
+		while k >= 0:
+			id := core::gi(d,k,"id"); shown := core::gs(d,k,"displayName"); user := core::gs(d,k,"username"); at := tstamp::parse_iso(core::gs(d,k,"readAt")[..]); name := card::nickname(id,if shown.len > 0 { shown[..] } else { user[..] })
+			PEOPLE.push(Person{id:id,name:str(name,if at > 0 { str(" · ",read_time(at)) } else { str("") })}); k = d.nodes[k].next
+		begin(READERS)
 	if op == ADDALL:
 		n := if good { core::gi(d,r,"added") } else { 0 }; close()
 		line := if !good { if err.len > 0 { err } else { str(lang::t("Could not add everyone")) } } else if n > 0 { lang::f(if n == 1 { "Added %d member" } else { "Added %d members" },str(n)[..]) } else { str(lang::t("Everyone is already in this channel")) }
@@ -620,7 +755,8 @@ invite(d json::Doc&, n int):
 	name := core::gs(d,n,"name"); INVITES.push(Invite{code:code,by:if by.len > 0 { by } else { str("?") },name:if name.len == 0 || name[..] == "Group DM" { copy(people) } else { name },people:people})
 pump(s core::Srv&, free bool):
 	if (KIND != 0 || OP != 0 || INVITES.len > 0 || SHOWN.len > 0) && !owned(s): close(); INVITES.clear(); SHOWN.clear(); WANT.clear(); ANYNEW = false
-	BASE = copy(s.base); UID = s.uid; load(s.types[..])
+	if BASE[..] != s.base[..] || UID != s.uid: TAGGED = -1; PROBE = -1; PROBED = -99.0
+	BASE = copy(s.base); UID = s.uid; load(s.types[..]); seek(s)
 	while s.gates.len > 0: line := copy(s.gates[0]); remove_at(s.gates,0); news(s,line[..])
 	if OP != 0:
 		b byte[>..] ~= []; got := s.ss.len > 0 && REQ >= 0 && net::sio_ack(s.ss[0],REQ,b)
