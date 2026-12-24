@@ -187,7 +187,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Games | `mob_cookie`, `mob_shippy`, `mob_blast`, `mob_snake`, `mob_twenty`, `mob_tetris`, `mob_mines`, `mob_hexes`, `mob_four`, `mob_checkers`, `mob_sudoku`, `mob_chess`, `mob_sol`, `mob_gems`, `mob_idle`, `mob_geo` | `mob_play` | One file per game, each with `open`, `save` and `frame(area)` |
 | Extras | `mob_utils` | `mob_play` | Calculator, stopwatch, timer, notes, scribble pad |
 | Look | `mob_ink` | `emo`, `lang` | Text painter for every label: all scripts, right-to-left, emoji in the line |
-| Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share |
+| Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share. `core::link_sync` marks a person after 17 seconds without a connection and tells their app, `snags` writes the warning and its details, `spare_relay` adds the public relay on mobile data |
 | Calls | `snd` | `rtc` | Notification sounds |
 | Crypto | `e2e`, `grp`, `dsa` | — | X25519 with ML-KEM for DMs, group epochs, ML-DSA signatures |
 | Hosting | `mob_host`, `qr` | `core` | Hosting controls and invite code in the app |

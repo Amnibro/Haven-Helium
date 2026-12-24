@@ -27,6 +27,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.
 - A server that cannot be reached says why, with a Retry button and a note when a VPN is on.
+- Calls warn you when someone's connection fails. The warning names the person, and a tap shows the likely cause and what an admin can change.
+- Calls on mobile data use a public relay when the server has none of its own.
+- A group message that cannot be encrypted says which key needs fixing and where to fix it.
 - GIF search without a key explains itself, and staff can add the key right there.
 - Official messages name the role behind them, and persona messages name the member.
 

@@ -42,7 +42,7 @@ struct Pick { ack int = -1, role int = 0, on bool = false, at real = 0.0 }
 struct Msg { via byte[>..] = [], mail int = 0, mailerr byte[>..] = [], sealer int = 0, pin_date byte[>..] = [], marked bool = false, sensitive bool = false, burned bool = false, js byte[>..] = [], thr byte[>..] = [], ptv int = 0, id int = 0, uid int = 0, user byte[>..] = [], text byte[>..] = [], at int = 0, edited bool = false, h f32 = 0.0, hw f32 = 0.0, th f32 = 0.0, reply int = 0, rname byte[>..] = [], rtext byte[>..] = [], re React[>..] = [], fk int = 0, pinned bool = false, tc int = 0, chan byte[>..] = [], cname byte[>..] = [], raw byte[>..] = [], avatar byte[>..] = [], poll byte[>..] = [], hook bool = false, arch bool = false, lp int = -1, pv byte[>..] = [], topic bool = false, parts byte[>..] = [], shape byte[>..] = [], atags byte[>..] = [], burn int = 0, bat int = 0, boom int = 0, seen bool = false, rm byte[>..] = [], vs int = 0, rfrom int = 0, tell int = 0, about byte[>..] = [], face byte[>..] = [], only bool = false, quiet bool = false }
 struct Typer { name byte[>..] = [], until real = 0.0 }
 struct User { login byte[>..] = [], display byte[>..] = [], js byte[>..] = [], id int = 0, name byte[>..] = [], on bool = false, status byte[>..] = [], avatar byte[>..] = [], text byte[>..] = [], color int = 0, bot bool = false, role byte[>..] = [], act byte[>..] = [], shape byte[>..] = [], live bool = false }
-struct Voice { lost bool = false, id int = 0, name byte[>..] = [], mute bool = false, deaf bool = false, talk bool = false, listen bool = false }
+struct Voice { id int = 0, name byte[>..] = [], mute bool = false, deaf bool = false, talk bool = false, listen bool = false }
 struct SgK { id int = 0, pubs byte[>..][>..] = [], pqs byte[>..][>..] = [], at real = 0.0 }
 struct Rewrap { code byte[>..] = [], uid int = 0, ep int = 0 }
 struct VPend { from int = 0, kid int = 0, w byte[>..] = [], sig byte[>..] = [], pqsig byte[>..] = [] }
@@ -985,7 +985,7 @@ mail_emit(s Srv&, i int):
 	if k < 0: outbox::fail(i,""); return
 	gate := send_gate(s,code[..]); g := if is_grp(s,k) { gfind(s,code[..]) } else { -1 }; blind := is_grp(s,k) && (!s.sg.on || g < 0 || grp::key_at(s.gr[g],s.gr[g].epoch) < 0)
 	if gate == 4: key_fetch(s,s.chans[k].peer)
-	why := if gate == 1 || (gate > 0 && !young) { lang::t(refusal(gate)) } else if blind && !young { lang::t("This group's keys are not ready on this device yet") } else { "" }
+	why := if gate == 1 || (gate > 0 && !young) { lang::t(refusal(gate)) } else if blind && group_why(s).len > 0 { group_why(s) } else if blind && !young { lang::t("This group's keys are not ready on this device yet") } else { "" }
 	if why.len > 0: outbox::fail(i,why); return
 	if gate > 0 || blind: outbox::MAILS[i].due = now+2.0; return
 	body, ok := seal_for(s,code[..],text[..])
@@ -1625,7 +1625,7 @@ up_done(s Srv&):
 		patchs(s, s.upr[12..s.upr.len], u[..])
 		if s.upr[..] != "/api/upload-banner": net::sio_emit(s.ss[0], str("set-", s.upr[12..s.upr.len])[..], str("{\"url\":", jq(u[..]), "}")[..])
 	if ok && (s.upr[..] == "/api/upload-server-icon" || s.upr[..] == "/api/upload-server-banner") && u.len > 0: net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", if s.upr[..] == "/api/upload-server-icon" { "server_icon" } else { "server_banner" }, "\",\"value\":", jq(u[..]), "}")[..])
-	if ok && s.upr.len > 0: note(s, if s.upr[..] == "/api/upload-banner" { lang::t("Banner updated") } else { lang::t("Saved") })
+	if ok && s.upr.len > 0: note(s, if s.upr[..] == "/api/upload-banner" { lang::t("Banner updated") } else if s.upr[..] == "/api/upload-avatar" { lang::t("Avatar updated") } else { lang::t("Saved") })
 	if !ok: note(s, if er.len > 0 { lang::f("Upload failed: %1$s",er[..]) } else { str(lang::t("Upload failed")) },true)
 	s.up.clear(); s.rev += 1
 up_step(s Srv&):
@@ -1692,7 +1692,7 @@ up_run(s Srv&):
 	peer := dm_peer(s); enc := s.upr.len == 0 && (is_grp(s, kf) || (kf >= 0 && s.chans[kf].dm && s.keys.on && peer >= 0 && s.peers[max(peer,0)].pub.len == 65))
 	if enc && f.len > 25*1024*1024: note(s,lang::t("Encrypted images must be under 25 MB."),true); return
 	sl byte[>..] ~= []; fk byte[>..] ~= []; s.upe.clear()
-	if enc && !blob_seal(s, f[..], sl, fk): note(s, lang::t("Encryption is not ready here yet, so nothing was sent")); return
+	if enc && !blob_seal(s, f[..], sl, fk): note(s, if is_grp(s,kf) && group_why(s).len > 0 { group_why(s) } else if !is_grp(s,kf) { lang::t("Encryption key unavailable for this DM.") } else { lang::t("Encryption is not ready here yet, so nothing was sent") }, true); return
 	discardpaste(s,p[..])
 	if enc: ue := str(kind, "\n", f.len, "\n", fk); s.upe = ue
 	b.append("--hvn7b\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n"); b.append(if enc || (kf >= 0 && s.chans[kf].dm && s.upr.len == 0) { "dm" } else { "channel" }); b.append(x[..]); b.append("\r\n--hvn7b\r\nContent-Disposition: form-data; name=\""); b.append(if s.upr[..] == "/api/upload-role-icon" || s.upr[..] == "/api/upload-badge-icon" { "icon" } else if s.upr[..] == "/api/upload-persona-avatar" || s.upr[..] == "/api/upload-webhook-avatar" { "avatar" } else if s.upr.len > 12 { s.upr[12..s.upr.len] } else if pic && !enc { "image" } else { "file" }); b.append("\"; filename=\""); b.append(if !enc { s.upn[..] } else if pic { "e2e-image.enc" } else { "e2e-file.enc" }); b.append("\"\r\nContent-Type: "); b.append(if enc { "application/octet-stream" } else { kind }); b.append("\r\n\r\n"); b.append(if enc { sl[..] } else { f[..] }); b.append("\r\n--hvn7b--\r\n")
@@ -2350,8 +2350,8 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 				if s.pipm[i].id == gi(d, n, "messageId"): s.pipm[i].re = reacts(d, json::member(d, n, "reactions"), s.uid); s.pipm[i].hw = 0.0; s.pipgen += 1; s.rev += 1
 		return
 	if nm == "voice-link-state" && in_call(s) && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
-		lk := vfind(s, gi(d, json::member(d, n, "from"), "id"))
-		if lk >= 0: s.vu[lk].lost = gb(d, n, "down"); s.rev += 1
+		lk := rtc::find_peer(s.call[0], gi(d, json::member(d, n, "from"), "id"))
+		if lk >= 0: link_mark(s, lk, gb(d, n, "down"), true)
 		return
 	if nm == "voice-speaking":
 		k := vfind(s, gi(d, n, "userId"))
@@ -2491,11 +2491,12 @@ ice_settings(c rtc::Call&, body const byte[:]) bool:
 ice_cfg(s Srv&):
 	h := net::http_json("GET", str(s.base, "/api/ice-servers")[..], s.token[..], "", 1500)
 	c ~= rtc::Call{}
-	s.iced = h.status == 200 && ice_settings(c, h.body[..]); s.icet = clock()
+	if h.status != 200: c.sth = str("stun.cloudflare.com"); c.stp = 3478
+	s.iced = h.status != 200 || ice_settings(c, h.body[..]); s.icet = clock()
 	if !s.iced: return
 	s.call[0].ro = c.ro; s.call[0].sth = copy(c.sth); s.call[0].stp = c.stp; s.call[0].tuh = copy(c.tuh); s.call[0].tup = c.tup; s.call[0].tuu = copy(c.tuu); s.call[0].tuw = copy(c.tuw)
 call_route(s Srv&, quiet bool) bool:
-	if !quiet: ice_cfg(s)
+	if !quiet: ice_cfg(s); spare_relay(s)
 	if (quiet || s.iced) && rtc::route(s.call[0], quiet): return true
 	note(s, lang::t("Could not load voice settings or a compatible relay."), true)
 	false
@@ -2930,13 +2931,44 @@ grewrap(s Srv&, g int, uid int, ep int):
 	if pub.len != 65: return
 	w, ok := grp::wrap_key(s.keys, raw[..], pub[..], e2e::unb(gs(d, m, "pqPublicKey")[..])[..])
 	if ok: net::sio_emit(s.ss[0], "rewrap-group-key", arg(code[..], str(",\"recipientId\":", uid, ",\"epoch\":", ep, ",\"wrappedKey\":", jq(w[..]), ",\"recipientPublicKey\":", jq(jw[..]))[..])[..])
+CELL ~= false
+TURNDUE real ~= 0.0
+SPARE := "openrelay.metered.ca"
+link_mark(s Srv&, i int, down bool, far bool):
+	was := s.call[0].peers[i].ldn || s.call[0].peers[i].rdn
+	if far: s.call[0].peers[i].rdn = down
+	else: s.call[0].peers[i].ldn = down
+	if down && !was: note(s, snag(s,i)[..], true); if s.call[0].tuh[..] == SPARE: TURNDUE = clock()+3.5
+	s.rev += 1
+snagged(s Srv&, id int) bool: k := if in_call(s) { rtc::find_peer(s.call[0],id) } else { -1 }; k >= 0 && (s.call[0].peers[k].ldn || s.call[0].peers[k].rdn)
+snag(s Srv&, i int) byte[>..]: lang::f("Can't connect to %1$s. Voice and screen share between you may not work.",uname(s,s.call[0].peers[i].id)[..])
+snags(s Srv&, full bool) byte[>..]:
+	o byte[>..] ~= []
+	for i (if in_call(s) { s.call[0].peers.len } else { 0 }):
+		if !snagged(s,s.call[0].peers[i].id): continue
+		up := s.call[0].peers[i].tx.len > 0; bad := s.call[0].peers[i].bad; who := uname(s,s.call[0].peers[i].id)
+		if o.len > 0: o.append(if full { "\n\n" } else { "\n" })
+		if !full: o.append("⚠️ ")
+		o.append(snag(s,i)[..])
+		if !full: continue
+		o.append("\n"); side := if s.call[0].peers[i].ldn { str(lang::t("Your app could not open a direct link to them.")) } else { lang::f("%1$s reports that they can't connect to you.",who[..]) }; o.append(side[..])
+		o.append("\n"); o.append(lang::f("Connection: %1$s, ICE: %2$s, signaling: %3$s",if bad { "failed" } else if up { "disconnected" } else { "connecting" },if s.call[0].peers[i].sip == 0 { "checking" } else if up { "disconnected" } else { "connected" },if s.call[0].peers[i].neg { "stable" } else { "have-local-offer" })[..])
+		o.append("\n"); o.append(lang::f("Network routes found. Yours: %1$s. Theirs: %2$s.",rtc::routes(s.call[0],i,true)[..],rtc::routes(s.call[0],i,false)[..])[..])
+		o.append("\n"); o.append(lang::t(if rtc::relayed(s.call[0]) && s.call[0].tuh[..] != SPARE { "A relay (TURN) server is set up, but the link still failed. Ask a server admin to test it under Settings → Voice & Connectivity. A strict firewall or VPN on either end can also block it." } else { "This server has no relay (TURN) server set up. Ask a server admin to add one under Settings → Voice & Connectivity." }))
+	o
+spare_relay(s Srv&) bool:
+	if !CELL || s.call.len == 0 || s.call[0].ro || s.call[0].tuh.len > 0: return false
+	s.call[0].tuh = str(SPARE); s.call[0].tup = 80; s.call[0].tuu = str("openrelayproject"); s.call[0].tuw = str("openrelayproject")
+	true
+group_why(s Srv&) const byte[:]: if s.kdiff { lang::t("Not sent: this device's encryption key is out of sync with your account. Open Settings, Encryption Key Status and choose Sync from server.") } else if s.sglock { lang::t("Not sent: this device can't unlock your group signing key. Open Settings, Encryption Key Status to fix it.") } else { "" }
 link_sync(s Srv&):
 	now := clock()
 	for i s.call[0].peers.len:
-		dn := s.call[0].peers[i].heard > 0.0 && now - s.call[0].peers[i].heard > 5.0
+		if s.call[0].peers[i].born == 0.0: s.call[0].peers[i].born = now
+		dn := now - max(s.call[0].peers[i].born,s.call[0].peers[i].heard) > 17.0
 		if dn != s.call[0].peers[i].ldn:
-			s.call[0].peers[i].ldn = dn; k := vfind(s, s.call[0].peers[i].id); net::sio_emit(s.ss[0], "voice-link-state", str("{\"code\":\"", s.call[0].code, "\",\"targetUserId\":", s.call[0].peers[i].id, ",\"down\":", if dn { "true" } else { "false" }, "}")[..])
-			if k >= 0: s.vu[k].lost = dn; s.rev += 1
+			link_mark(s, i, dn, false); net::sio_emit(s.ss[0], "voice-link-state", str("{\"code\":\"", s.call[0].code, "\",\"targetUserId\":", s.call[0].peers[i].id, ",\"down\":", if dn { "true" } else { "false" }, "}")[..])
+	if TURNDUE > 0.0 && now >= TURNDUE: TURNDUE = 0.0; note(s, lang::t("Haven Server hoster must enable TURN (Settings → Voice). Free public TURN full/unavailable."), true)
 trimmed(t const byte[:]) byte[>..]:
 	a ~= 0; b ~= t.len; o byte[>..] ~= []
 	while a < b && (t[a] == ' ' || t[a] == '\t'): a += 1

@@ -3,6 +3,7 @@ lang he
 use std, json, net.sio
 ```he
 use core
+use rtc
 use mob_extra
 use mob_look
 use mob_settings
@@ -17,6 +18,15 @@ main():
 	b := core::msg_of(d2,r2,1); check(b.via.len == 0,"an ordinary message has no via")
 	s core::Srv ~= core::Srv{}; s.chans.push(core::Chan{}); s.chans[0].code = str("abcd1234"); s.chans[0].name = str("nova")
 	check(core::chan_name(s,"abcd1234")[..] == "nova" && core::chan_name(s,"zz").len == 0,"a conversation is found by its code")
+	s.call.push(rtc::Call{}); s.call[0].on = true; s.call[0].peers.push(rtc::Peer{id:4}); s.vu.push(core::Voice{id:4,name:str("milo")})
+	check(core::snags(s,false).len == 0 && !core::snagged(s,4),"a fresh call has no warning")
+	core::link_mark(s,0,true,true); check(core::snagged(s,4) && find(core::snags(s,false)[..],"Can't connect to") > 0,"the other side's report raises the warning")
+	check(find(core::snags(s,true)[..],"reports that they can't connect to you") > 0 && find(core::snags(s,true)[..],"no relay (TURN)") > 0,"the details name the side and the missing relay")
+	core::link_mark(s,0,true,false); core::link_mark(s,0,false,true); check(core::snagged(s,4) && find(core::snags(s,true)[..],"Your app could not") > 0,"the warning stays while one side still fails")
+	core::link_mark(s,0,false,false); check(core::snags(s,false).len == 0,"the warning goes once both sides connect")
+	core::CELL = false; check(!core::spare_relay(s),"no public relay off mobile data"); core::CELL = true; check(core::spare_relay(s) && rtc::relayed(s.call[0]) && !core::spare_relay(s),"mobile data without a relay borrows the public one once")
+	s.call[0].tuh = str("mine"); check(!core::spare_relay(s) && s.call[0].tuh[..] == "mine","the server's own relay is kept"); core::CELL = false
+	check(core::group_why(s).len == 0,"a healthy group has no reason"); s.sglock = true; check(find(core::group_why(s)[..],"unlock your group") > 0,"a locked signing key says so"); s.kdiff = true; check(find(core::group_why(s)[..],"out of sync") > 0,"an old key asks for a sync")
 	mob_look::LOOK.theme = str("win95"); mob_look::AUTO_ICONS = true; mob_look::HAS_ACTIVE = false
 	check(find(settings::icon_note()[..],"Following the ") == 0,"the icon row says it follows the theme")
 	mob_look::AUTO_ICONS = false; mob_look::LOOK.icon_pack = str("line")

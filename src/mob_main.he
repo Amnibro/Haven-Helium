@@ -258,7 +258,7 @@ call_result(m Mob&, s core::Srv&):
 	delete_file(path[..]); req := m.request; m.request = 0
 	if req == 1 && result[..] == "mic":
 		if ANDROID: gfx::hint("SDL_AUDIO_DEVICE_STREAM_ROLE", "Communications")
-		core::call_join(s, 0.0, false)
+		core::call_join(s, 0.0, false); if FACTFOR == 0 { facts_ask(8) }
 		if core::in_call(s): s.call[0].sens = 10
 	else if req == 2 && result[..] == "cam": core::call_video(s, 1)
 	else if req == 3 && result[..] == "1": m.sharing = true; core::call_share(s)
@@ -1898,7 +1898,7 @@ thread_chip(c ui::Context, m Mob&, x f32, y f32, w f32, label const byte[:], act
 	label_at(c,m.f_sb,ui::rect(x+(w-wide(m.f_sb,txt[..]))*0.5,y+9.0,w-5.0,20.0),txt[..],bg,if active { mob_look::on_accent(t) } else { t.text_secondary })
 	tapped(r)
 thread_open(m Mob&, s core::Srv&, i int, context bool):
-	if !live_io(s): toast(m,"Waiting for connection"); return
+	if !live_io(s): toast(m,lang::t("Connecting…")); return
 	cd := copy(s.feed.rows[i].code); id := s.feed.rows[i].id; who := copy(s.feed.rows[i].name)
 	if !core::feed_valid(s,core::find_chan(s,cd[..])): toast(m,"This channel is unavailable"); return
 	if cd[..] != s.cur[..]: visit_chan(m,s,cd[..])
@@ -2038,6 +2038,7 @@ back_action(m Mob&) bool:
 	if FRONT.tour != 0: return true
 	if gate_up(m): return false
 	if m.shkind >= REPORT && m.shkind <= CHECKUP: pages_back(m); return true
+	if STAGE.snag > 0: STAGE.snag = 0; return true
 	if STAGE.pick > 0: STAGE.pick = 0; return true
 	if STAGE.more: STAGE.more = false; return true
 	if STAGE.full: end_full(m); return true
@@ -4422,7 +4423,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		rr := ui::rect(x, y + bh + extra, w, 28.0); off := !hosting::ON && s.base == hosting::base()
 		ui::fill_rect(c, rr, 0.0, mob_look::cola(t.warning, 42))
 		say(c, ui::rect(x + 16.0, rr.y + 6.0, w - 32.0, 16.0), if off { "Your server is off · Tap to turn it on" } else { "Reconnecting to server… · Tap to retry" }, m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.warning))
-		if tapped(rr) && off: host_open(m)else if tapped(rr): core::resume(s); toast(m, "Reconnecting…")
+		if tapped(rr) && off: host_open(m)else if tapped(rr): core::resume(s); toast(m, lang::t("Connecting…"))
 		extra += 28.0
 	if !focus && ck >= 0 && s.chans[ck].topic.len > 0:
 		ty := y + bh + extra
@@ -4440,7 +4441,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		if ibtn(c, ui::rect(x + w - 40.0, my + 4.0, 32.0, 26.0), 20, 14.0, t.bg_tertiary, t.danger, 7.0): core::mus_stop(s)
 		extra += 34.0
 	bh + extra
-struct Stage { on bool = false, since real = 0.0, full bool = false, open bool = false, more bool = false, show real = 0.0, focus int = 0, pick int = 0, outs byte[>..][>..] = [], out byte[>..] = [], asked real = 0.0, base byte[>..] = [], code byte[>..] = [], due real = 0.0, ringing bool = false, pop bool = false, pop_ok bool = false, lsc int = 0 }
+struct Stage { on bool = false, since real = 0.0, full bool = false, open bool = false, more bool = false, show real = 0.0, focus int = 0, pick int = 0, outs byte[>..][>..] = [], out byte[>..] = [], asked real = 0.0, base byte[>..] = [], code byte[>..] = [], due real = 0.0, ringing bool = false, pop bool = false, pop_ok bool = false, lsc int = 0, snag int = 0 }
 STAGE Stage ~= Stage{}
 seen_video(s core::Srv&) int:
 	if !core::in_call(s): return 0
@@ -4658,7 +4659,7 @@ call_picks(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	if got >= 0 && STAGE.pick == 3: at := find(STAGE.outs[got][..], "\t"); STAGE.out = str(STAGE.outs[got][..max(at, 0)]); write_file_atomic(str(dir(), "/audio-req")[..], str("set\n", STAGE.out)[..])
 	STAGE.pick = 0
 person_tile(c ui::Context, m Mob&, s core::Srv&, i int, r ui::Rect, ring bool, av f32):
-	t := mob_look::theme(); id := s.vu[i].id; me := id == s.uid; name := if me { str(lang::t("You")) } else { core::uname(s, id) }
+	t := mob_look::theme(); id := s.vu[i].id; me := id == s.uid; name := if me { str(lang::t("You")) } else { str(if core::snagged(s,id) { "⚠️ " } else { "" },core::uname(s, id)) }
 	quiet := if me { s.call[0].mute || s.call[0].deaf } else { s.vu[i].mute || s.vu[i].deaf }
 	ui::fill_rect(c, r, 18.0, mob_look::col_opaque(t.bg_hover)); ui::stroke_rect(c, r, 18.0, 2.0, mob_look::col_opaque(if ring { t.accent } else if core::talking(s, i) { t.success } else { t.border }))
 	top := r.y + (r.h - av - 26.0) * 0.5
@@ -4676,7 +4677,7 @@ call_screen(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	label_at(c, m.f_tb, ui::rect(f.x + 58.0, f.y + 15.0, f.w - 123.0, 23.0), call_name(s)[..], t.bg_primary, t.text_primary)
 	label_at(c, m.f_xs, ui::rect(f.x + 58.0, f.y + 39.0, f.w - 123.0, 17.0), call_sub(s)[..], t.bg_primary, t.text_muted)
 	if ibtn(c, ui::rect(f.x + f.w - 54.0, f.y + 14.0, 44.0, 44.0), 0xE052, 21.0, t.bg_hover, t.text_primary, 22.0): STAGE.open = false; code := copy(s.call[0].code); enter_chan(m, code[..])
-	dock := ui::rect(f.x, f.y + f.h - 126.0, f.w, 126.0); body := ui::rect(f.x + 10.0, f.y + 76.0, f.w - 20.0, max(70.0 as f32, dock.y - f.y - 86.0)); foot ~= 0.0 as f32
+	dock := ui::rect(f.x, f.y + f.h - 126.0, f.w, 126.0); sn := snag_note(c,m,s,f.x,f.y+70.0,f.w); body := ui::rect(f.x + 10.0, f.y + 76.0 + sn, f.w - 20.0, max(70.0 as f32, dock.y - f.y - 86.0 - sn)); foot ~= 0.0 as f32
 	if s.mus.on:
 		foot = 60.0; mr := ui::rect(body.x, body.y + body.h - 52.0, body.w, 52.0)
 		ui::fill_rect(c, mr, 16.0, mob_look::col_opaque(t.bg_hover)); ui::stroke_rect(c, mr, 16.0, 1.0, mob_look::col_opaque(t.border))
@@ -4752,6 +4753,12 @@ call_card(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
 	else if ibtn(c, ui::rect(r.x + r.w - 52.0, r.y + 7.5, 44.0, 44.0), 0xE00F, 21.0, mob_look::mix(t.bg_hover, t.danger, 0.2), t.danger, 22.0): hangup(m, s)
 	else if tapped(ui::rect(r.x, r.y, r.w - 104.0, r.h)): STAGE.open = true
 	67.0
+snag_note(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
+	told := core::snags(s,false); if told.len == 0: return 0.0
+	t := mob_look::theme(); lh := 17.0*FS; h := draw_wrap(c,m.f_sm,told[..],0.0,0.0,w-32.0,lh,0,0,false)+14.0; r := ui::rect(x,y,w,h)
+	ui::fill_rect(c,r,0.0,mob_look::col_opaque(t.bg_secondary)); draw_wrap(c,m.f_sm,told[..],x+16.0,y+7.0,w-32.0,lh,t.bg_secondary,t.warning)
+	if tapped(r): STAGE.snag = 1
+	h
 call_banner(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32) f32:
 	k := core::find_chan(s, s.cur[..]); here := core::in_call(s) && s.call[0].code[..] == s.cur[..]; n := if k < 0 { 0 } else if here { max(s.vu.len, s.chans[k].vc) } else { s.chans[k].vc }
 	if !here && n == 0: return 0.0
@@ -4826,7 +4833,7 @@ live_row(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool, cl
 		if !share && !(here && who[pick] == k): join_soon(s, code[..], 0.35)
 		m.pending_chan = code
 	head + tall + 14.0
-call_busy() bool: STAGE.pick > 0 || STAGE.full || STAGE.open || STAGE.more || ring_server() >= 0
+call_busy() bool: STAGE.snag > 0 || STAGE.pick > 0 || STAGE.full || STAGE.open || STAGE.more || ring_server() >= 0
 call_layers(c ui::Context, m Mob&, f ui::Rect):
 	ring := ring_server(); STAGE.pop = f.h < 273.0 && core::in_call(SERVERS[m.at]) && seen_video(SERVERS[m.at]) != 0
 	free := m.shkind == 0 && !(WARP.on && WARP.t < 0.65); was := TAP_OK; top := if ring >= 0 { 4 } else if STAGE.pick > 0 { 3 } else if STAGE.more { 2 } else if STAGE.full { 1 } else { 0 }
@@ -4834,6 +4841,10 @@ call_layers(c ui::Context, m Mob&, f ui::Rect):
 	if (STAGE.full || STAGE.pop) && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 1; call_full(c, m, SERVERS[m.at], f)
 	if STAGE.more && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 2; call_more(c, m, SERVERS[m.at], f)
 	if STAGE.pick > 0 && core::in_call(SERVERS[m.at]): TAP_OK = top == 3; call_picks(c, m, SERVERS[m.at], f)
+	if STAGE.snag == 1: STAGE.snag = 2
+	else if STAGE.snag == 2:
+		told := core::snags(SERVERS[m.at],true); TAP_OK = true
+		if told.len == 0 || ask_box(c,m,f,"",told[..],[lang::t("OK")],false) != 0: STAGE.snag = 0
 	if ring >= 0: TAP_OK = true; ring_box(c, m, ring, f)
 	TAP_OK = was
 TRAY int[2] ~= [0;2]
@@ -5714,7 +5725,7 @@ activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	ui::fill_rect(c,button,20.0,mob_look::col_opaque(t.bg_tertiary))
 	mob_icons::draw(c,27,button.x+21.0,y+39.0,17.0,t.text_primary)
 	label_at(c,m.f_sb,ui::rect(button.x+34.0,y+30.0,91.0,21.0),lang::t("Mark all read"),t.bg_tertiary,t.text_primary)
-	if tapped(button): toast(m,if activity::read_all(s) { lang::t("All channels marked read") } else { "Waiting for connection" })
+	if tapped(button): toast(m,if activity::read_all(s) { lang::t("All channels marked read") } else { lang::t("Connecting…") })
 	activity_filters(c,m,s.inbox_data,ui::rect(x,y+72.0,w,37.0))
 	activity::rebuild(s)
 	r := ui::rect(x,y+116.0,w,max(1.0,h-116.0))
@@ -7083,6 +7094,11 @@ fact_lines(key const byte[:]) byte[>..]:
 facts_ask(who int):
 	FACTFOR = who; FACTDUE = clock()+(if IS_MOB { 4.0 } else { 0.0 }); delete_file(str(dir(),"/info-res")[..])
 	if IS_MOB: write_file_atomic(str(dir(),"/info-req")[..],"1")
+call_net(m Mob&, raw const byte[:]):
+	core::CELL = probe::facts(raw).cell
+	if !core::CELL || m.at >= SERVERS.len || !core::in_call(SERVERS[m.at]): return
+	if core::spare_relay(SERVERS[m.at]): rtc::route(SERVERS[m.at].call[0],SERVERS[m.at].call[0].quiet)
+	toast(m,lang::t(if SERVERS[m.at].call[0].tuh[..] == core::SPARE { "Mobile data: enabling public TURN fallback (admin can set a private TURN for best quality)" } else if rtc::relayed(SERVERS[m.at].call[0]) { "Mobile data: using TURN relay for voice" } else { "" }))
 facts_pump(m Mob&):
 	if FACTFOR == 0: return
 	raw byte[>..] ~= []; path := str(dir(),"/info-res")
@@ -7093,6 +7109,7 @@ facts_pump(m Mob&):
 	if who == 1: report_gather(m)
 	else if who == 2: probe::known(raw[..])
 	else if who == 3 && !probe::again(raw[..]): toast(m,"Still on Wi-Fi. Turn Wi-Fi off and make sure mobile data is on.")
+	else if who == 8: call_net(m,raw[..])
 	else if who > 3: trust_known(m,who == 4)
 props(list byte[>..]&, key const byte[:]) byte[>..]:
 	k := str("[",key,"]: ["); at := find(list[..],k[..])
@@ -7508,7 +7525,7 @@ group_picker(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	if creating && m.shkind != 0: field_box(c,m,frame.x,frame.y,x+17.0,y+53.0,w-34.0,42.0,group::NAME[..],group::SIZE,lang::t("Group name (optional)"),0,false,8.0); group::SIZE = group::name_length(group::NAME[0..group::SIZE])
 	top := y+(if creating { 107.0 } else { 57.0 }); area := ui::rect(x+17.0,top,w-34.0,max(1.0,y+h-71.0-top))
 	drag_scroll(m,97,area,m.ssc,max(0,group::PEOPLE.len*48-area.h as int)); push_clip(c,area)
-	if group::PEOPLE.len == 0: label_at(c,m.f_r,area,if group::REQUEST >= 0 { lang::t("Loading...") } else { "No people to add" },t.bg_tertiary,t.text_secondary)
+	if group::PEOPLE.len == 0: label_at(c,m.f_r,area,if group::REQUEST >= 0 { lang::t("Loading...") } else { lang::t("Nobody to add yet") },t.bg_tertiary,t.text_secondary)
 	for j group::PEOPLE.len:
 		ry := top+(j*48-m.ssc) as f32
 		if ry+48.0 < top: continue
@@ -8703,7 +8720,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		cx := x + rw + lw; cw := w - rw - lw
 		ui::fill_rect(c, ui::rect(cx, y, 1.0, h), 0.0, mob_look::col_opaque(t.border))
 		top := y + draw_topbar(c, m, SERVERS[active], cx, y, cw, false)
-		top += call_banner(c, m, SERVERS[active], cx, top, cw)
+		top += call_banner(c, m, SERVERS[active], cx, top, cw); top += snag_note(c,m,SERVERS[active],cx,top,cw)
 		ch := draw_composer(c, m, SERVERS[active], x, y, cx, y + h, cw)
 		bh := foot_strips(c,m,SERVERS[active],cx,y+h-ch,cw); th := bh+draw_typing_bar(c,m,SERVERS[active],cx,y+h-ch-bh,cw)
 		hits := TAP_OK; if ACSHOW && inside(mpos(),ACBOX): TAP_OK = false
@@ -8711,7 +8728,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		TAP_OK = hits; m.ac_h = draw_autocomplete(c,m,cx,top,cw)
 	else:
 		top := y + draw_topbar(c, m, SERVERS[active], x, y, w, amni && !wide)
-		top += if amni { call_banner(c, m, SERVERS[active], x, top, w) } else if core::in_call(SERVERS[active]) { draw_voice_bar(c, m, SERVERS[active], x, top, w, h) } else { 0.0 }
+		top += if amni { call_banner(c, m, SERVERS[active], x, top, w) } else if core::in_call(SERVERS[active]) { draw_voice_bar(c, m, SERVERS[active], x, top, w, h) } else { 0.0 }; top += snag_note(c,m,SERVERS[active],x,top,w)
 		ch := draw_composer(c, m, SERVERS[active], x, y, x, y + h, w)
 		bh := foot_strips(c,m,SERVERS[active],x,y+h-ch,w); th := bh+draw_typing_bar(c,m,SERVERS[active],x,y+h-ch-bh,w)
 		hits := TAP_OK; if ACSHOW && inside(mpos(),ACBOX): TAP_OK = false
