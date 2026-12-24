@@ -159,6 +159,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
 | Channels | `mob_chan` | `core`, `mob_actions`, `tstamp` | Every channel dialog as one list of rows: topic, name, category, sub-channel, slow mode, expiry, media, private, members, merge, types, layout, group invites, picture tags, readers of official messages. Owns the calls and their answers; `chan_dialog` in `mob_main` only draws |
+| Encryption | `core` (`key_*`, `keys_in`) | `e2e`, `grp`, `dsa` | Key status per server: unchecked, locked, out of sync, different, signing locked, no backup, healthy. Unlock, sync and reset. The public key is published on every connection. After a password change the open connection stores the new backup and waits for the server to close it. `key_dialog` in `mob_main` draws |
 | Settings | `mob_board` | `core`, `mob_ask` | Rows, sliders and GIF key field of the Server Settings page |
 | Message text | `md`, `mob_main` | `ui`, `emojis`, `core`, `tstamp` | `md::scan` lists the names, links and media lines a message needs. `md_tags` fills them from members, channels, emoji and saved servers. `md::layout` returns a `Page` of fragments, actions, code bands and tables in final pixels. `draw_md_body` paints it. Pages with lookups refresh when members or channels change |
 | Server links | `mob_links`, `mob_hop`, `mob_main` | `sec_vault`, `core` | `links::target` reads channel, message, invite and root addresses. `hop_to` jumps on the current server, switches to a saved one and holds the target until it is live, or checks `/api/health` and offers to add the server. Answers are kept 30 minutes for Haven servers and 5 minutes for others |
@@ -203,6 +204,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `trusted_hosts.json` | JSON Array | LinkGuard trusted external domains |
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
 | `game_scores.json` | JSON Array | High scores for all `13` offline mini-games |
+| `servers.json` `keys` | Sealed text | Key backup unlock key per server, written only when the vault key exists. Bound to `<url>#keys` |
 | `prefs-<hash>` | Key-Value | All `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |

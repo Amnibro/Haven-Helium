@@ -342,9 +342,10 @@ srv_state_sig(m Mob&) byte[>..]:
 	o byte[>..] ~= []; o.push(if sec_vault::has_key() { '1' } else { '0' }); o.append(str(m.at)[..])
 	for i SERVERS.len:
 		if SERVERS[i].base.len == 0 && SERVERS[i].token.len == 0 || demo::mine(SERVERS[i].base[..]): continue
-		o.push('|'); o.append(SERVERS[i].base[..]); o.push(1); o.append(SERVERS[i].alias[..]); o.push(1); o.append(m.s_icon[i][..]); o.push(1); o.append(core::saved_token(SERVERS[i])); o.push(1)
+		o.push('|'); o.append(SERVERS[i].base[..]); o.push(1); o.append(SERVERS[i].alias[..]); o.push(1); o.append(m.s_icon[i][..]); o.push(1); o.append(core::saved_token(SERVERS[i])); o.push(1); o.append(saved_wrap(SERVERS[i])); o.push(1)
 		for j SERVERS[i].vols.len: o.append(str(SERVERS[i].vols[j], ",")[..])
 	o
+saved_wrap(s core::Srv&) const byte[:]: if s.remember && s.wrap.len == 64 && sec_vault::has_key() { s.wrap[..] } else { "" }
 save_srv(m Mob&):
 	if envs("HN_DEMO")[..] == "1": return
 	sync_smeta(m); sig := srv_state_sig(m)
@@ -354,7 +355,9 @@ save_srv(m Mob&):
 		if SERVERS[i].base.len == 0 && SERVERS[i].token.len == 0 || demo::mine(SERVERS[i].base[..]): continue
 		if o.len > 1: o.push(',')
 		st := sec_vault::seal_token(core::saved_token(SERVERS[i]), SERVERS[i].base[..])
-		o.append("{\"url\":"); json::format_string(o, SERVERS[i].base[..]); o.append(",\"name\":"); json::format_string(o, SERVERS[i].alias[..]); o.append(",\"icon\":"); json::format_string(o, m.s_icon[i][..]); o.append(",\"token\":"); json::format_string(o, st[..]); o.append(",\"vols\":[")
+		o.append("{\"url\":"); json::format_string(o, SERVERS[i].base[..]); o.append(",\"name\":"); json::format_string(o, SERVERS[i].alias[..]); o.append(",\"icon\":"); json::format_string(o, m.s_icon[i][..]); o.append(",\"token\":"); json::format_string(o, st[..]); held := sec_vault::seal_token(saved_wrap(SERVERS[i]),str(SERVERS[i].base,"#keys")[..])
+		if held.len > 0: o.append(",\"keys\":"); json::format_string(o,held[..])
+		o.append(",\"vols\":[")
 		for j SERVERS[i].vols.len: o.append(str(if j > 0 { "," } else { "" }, SERVERS[i].vols[j])[..])
 		o.append(if i == m.at && st.len > 0 { "],\"active\":true}" } else { "]}" })
 	o.push(']'); if write_file_atomic(str(dir(), "/servers.json")[..], o[..]): m.srv_sig = sig
@@ -370,6 +373,8 @@ load_srv(m Mob&):
 		if tk0.len > 0 && core::gb(d, c, "active"): m.at = SERVERS.len
 		SERVERS.push(core::Srv{alias: core::gs(d, c, "name"), base: u0, token: tk0, kdir: dir()})
 		m.s_icon.push(core::gs(d, c, "icon")); m.s_htry.push(0)
+		kept, plain := sec_vault::open_token(core::gs(d,c,"keys")[..],str(u0,"#keys")[..])
+		if kept.len == 64 && !plain: SERVERS[SERVERS.len-1].wrap = kept
 		v ~= core::kids(d, json::member(d, c, "vols"))
 		while v >= 0:
 			nv, ok := parse_int(json::text_of(d, v))
@@ -933,6 +938,9 @@ ask_tick(m Mob&):
 		if told.len > 0: toast(m,told[..])
 		if watch.len > 0: toast(m,watch[..])
 		chan::pump(SERVERS[m.at],m.shkind == 0 && !settings::OPEN && !m.ex.locked && !WARP.on && !front_up(m) && ask::KIND == 0 && !news::OPEN && !trust_up() && !call_busy())
+		if SERVERS[m.at].kres != 0: key_news(m,SERVERS[m.at])
+		seen := core::key_view(SERVERS[m.at])
+		if !SERVERS[m.at].kseen && (seen == 2 || seen == 3 || (seen == 1 && (SERVERS[m.at].e2ep || SERVERS[m.at].klag))) && m.shkind == 0 && !settings::OPEN && !m.ex.locked && !WARP.on && !front_up(m) && ask::KIND == 0 && chan::KIND == 0 && !news::OPEN && !trust_up() && !call_busy(): SERVERS[m.at].kseen = true; open_sheet(m,76)
 		to := chan::arrive(SERVERS[m.at]); if to.len > 0: m.pending_chan = to
 	word := chan::said(); if word.len > 0: toast(m,word[..])
 	line := ask::said(); if line.len > 0: toast(m,line[..])
@@ -1484,6 +1492,7 @@ open_sheet(m Mob&, k int):
 	if k == 6: EMSEL = emojis::Picker{reaction:m.msgid > 0}
 	if k == 51 || k == 53: PICKNEW = true
 	if k == 13: forum::survey()
+	if k == 76: KEYSTEP = 0; KEYSC = 0; m.pcul = 0
 	if k == board::PAGE: board::reset(); if m.at < SERVERS.len && ask::live(SERVERS[m.at]) { net::sio_emit(SERVERS[m.at].ss[0],"get-server-settings","") }
 	actions::SLOT = -1
 	GLIDE = flow::Motion{}
@@ -1956,11 +1965,11 @@ host_enter(m Mob&, base const byte[:], name const byte[:], pass const byte[:], t
 	blank_out(); k := ensure_srv(m, base); SERVERS[k].remember = true; m.err.clear(); m.busy = 1
 	core::auth(SERVERS[k], base, if ticket.len > 0 { 1 } else { 0 }, name, pass, ticket); m.mode = 2
 rehome(m Mob&, k int):
-	old := copy(SERVERS[k].base); next := copy(hosting::JOIN); token := copy(SERVERS[k].token); vols := copy(SERVERS[k].vols); alias := copy(hosting::PARTY)
+	old := copy(SERVERS[k].base); next := copy(hosting::JOIN); token := copy(SERVERS[k].token); vols := copy(SERVERS[k].vols); wrap := copy(SERVERS[k].wrap); alias := copy(hosting::PARTY)
 	if m.at == k: hangup(m, SERVERS[k])
 	if (SERVERS[k].st == core::S_LINK || SERVERS[k].st == core::S_LIVE) && SERVERS[k].ss.len > 0: net::sio_close(SERVERS[k].ss[0])
 	m.at = -1; hosting::moved(old[..], next[..]); hosting::leave()
-	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
+	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols, wrap: wrap}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
 host_tick(m Mob&, now real) bool:
 	woke ~= hosting::step(now)
 	if hosting::FRESH: hosting::FRESH = false; toast(m, "Friends can join from anywhere now"); woke = true
@@ -5720,6 +5729,64 @@ playing_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, 
 	if hit > 0: m.shkind = 0; return
 	if pick == n-1: setbuf(m.act_buf,m.act_l,""); PICKNEW = true; open_sheet(m,61)
 	else if pick >= 0: m.shkind = 0; chosen := if pick == 0 { str("") } else { copy(notice::APPS[pick-1]) }; playing_say(m,s,chosen[..])
+KEYSTEP ~= 0
+KEYSC ~= 0
+KEYNEW ~= false
+key_badge(s core::Srv&) const byte[:]: v := core::key_view(s); if v == 2 || s.klag { lang::t("Needs attention") } else if v == 3 || v == 4 { lang::t("Out of sync") } else if !s.keys.on { lang::t("Not set up") } else if v == 6 { lang::t("Healthy") } else { lang::t("Local only") }
+key_news(m Mob&, s core::Srv&):
+	r := s.kres; s.kres = 0
+	if r > 0: save_srv(m)
+	if r != 0: toast(m,lang::t(if r == 1 { "Encrypted DMs unlocked" } else if r == -1 { "That passphrase didn't unlock your keys" } else if r == 2 { "Synced from server" } else if r == -2 { "Sync failed. Check your connection." } else if r == 3 { "Keys reset" } else if r == 4 { "Group signing key reset" } else { "Reset failed" }))
+key_btn(c ui::Context, m Mob&, x f32, y f32, w f32, label const byte[:], tone u32, lead bool) bool:
+	t := mob_look::theme(); r := ui::rect(x,y,w,44.0); bg u32 := if lead { mob_look::mix(t.bg_secondary,tone,0.2) } else { t.bg_tertiary }; fh := ui::font_height(m.f_sb)
+	ui::fill_rect(c,r,mob_look::rad(8.0),mob_look::col_opaque(bg)); ui::stroke_rect(c,r,mob_look::rad(8.0),1.0,mob_look::col_opaque(tone)); label_at(c,m.f_sb,ui::rect(r.x+8.0,r.y+(44.0-fh)*0.5,r.w-16.0,fh+3.0),label,bg,tone,1)
+	tapped(r)
+key_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
+	if KEYSTEP == 1: key_unlock(c,m,s,f,wx,wy); return
+	if KEYSTEP > 1:
+		got := if KEYSTEP == 2 { sure_box(c,m,f,lang::t("Reset encryption keys?"),lang::t("This replaces the server backup with a new key. Old encrypted DMs will stop decrypting. Proceed?"),lang::t("Reset")) } else { sure_box(c,m,f,lang::t("Reset group signing key?"),lang::t("Makes a new key for signing your group messages. Your encryption key, your messages and group history are not changed. Group members will be asked to trust your new key before they see your new messages."),lang::t("Reset")) }
+		if got == 2 && !core::key_ask(s,if KEYSTEP == 2 { 3 } else { 4 },""): toast(m,lang::t("Reset failed"))
+		if got > 0: m.shkind = 0
+		return
+	t := mob_look::theme(); bg u32 := t.bg_secondary; v := core::key_view(s); bad := v == 2 || v == 3 || v == 4; w := min(497.0,f.w-28.0); iw := w-40.0
+	title := lang::t(if v == 1 { "Encryption locked" } else if v == 2 { "Keys out of sync" } else if v == 3 { "Keys differ from server" } else if v == 4 { "Group signing key locked" } else if v == 5 { "No backup on server" } else if v == 0 { "Keys not checked yet" } else if s.keys.pq { "🛡️ Post-Quantum keys healthy" } else { "Keys healthy" })
+	body := lang::t(if v == 1 { "Encrypted DMs stay locked on this device until you enter your encryption passphrase. If you never set one, sign out and back in with your password." } else if v == 2 { "Haven couldn't unlock your encryption key backup. If you set an encryption passphrase on another device, enter it below. Otherwise try Sync from server, or Reset keys if you know your backup is lost." } else if v == 3 { "Your device holds a different encryption key than the one backed up on the server. If you recently used Haven elsewhere, choose Sync from server to adopt the server key. If you lost access on every other device, Reset keys will start fresh (old encrypted messages will stay unreadable)." } else if v == 4 { "This device's encryption key matches your account, but it can't unlock the key that signs your group messages, so group messages aren't sent from here. This happens when a device with an outdated key replaced it. Reset group signing key makes a new one: your messages and history stay readable, and group members are asked to trust your new key." } else if v == 5 { "Your key is only on this device. If you sign in elsewhere, you'll need to reset keys there. Haven will try to back up automatically next time it has network." } else if v == 0 { "Haven compares your key with the server backup as soon as it connects." } else if s.keys.pq { "This device's hybrid P-256 + ML-KEM-1024 / ML-DSA-87 encryption keys match the server backup. No action needed." } else { "This device's encryption key matches the server backup. No action needed." })
+	ask := v > 0 && v < 4; sync := s.wrap.len > 0 && s.kback == 1; wipe := s.wrap.len > 0; n := (if ask { 1 } else { 0 })+(if sync { 1 } else { 0 })+(if wipe { 1 } else { 0 })+(if v == 4 { 1 } else { 0 })+1
+	th := draw_wrap(c,m.f_hd,title,0.0,0.0,iw,25.0*FS,0,0,false); bh := draw_wrap(c,m.f_r,body,0.0,0.0,iw,21.0*FS,0,0,false); tall := th+bh+54.0+n as f32*52.0; h := min(tall,f.h-28.0); r := ui::rect(f.x+(f.w-w)*0.5,f.y+(f.h-h)*0.5,w,h)
+	ui::fill_rect(c,f,0.0,mob_look::cola(0,151)); ui::fill_rect(c,r,mob_look::rad(12.0),mob_look::col_opaque(bg))
+	drag_scroll(m,175,r,KEYSC,max(0,ceil(tall-h) as int)); push_clip(c,r); x := r.x+20.0; y ~= r.y+20.0-KEYSC as f32
+	draw_wrap(c,m.f_hd,title,x,y,iw,25.0*FS,bg,if bad { t.danger } else { t.text_primary }); y += th+10.0
+	draw_wrap(c,m.f_r,body,x,y,iw,21.0*FS,bg,t.text_secondary); y += bh+16.0
+	pick ~= if tapped(f) && !inside(mpos(),r) { 9 } else { 0 }
+	if ask:
+		if key_btn(c,m,x,y,iw,lang::t("Enter encryption passphrase"),t.accent,true): pick = 1
+		y += 52.0
+	if sync:
+		if key_btn(c,m,x,y,iw,lang::t("Sync from server"),t.accent,true): pick = 5
+		y += 52.0
+	if wipe:
+		if key_btn(c,m,x,y,iw,lang::t("Reset keys (start fresh)"),t.danger,false): pick = 2
+		y += 52.0
+	if v == 4:
+		if key_btn(c,m,x,y,iw,lang::t("Reset group signing key"),t.danger,false): pick = 3
+		y += 52.0
+	if key_btn(c,m,x,y,iw,lang::t("Close"),t.text_secondary,false): pick = 9
+	pop_clip(c,f)
+	if pick == 5 && !core::key_ask(s,2,""): toast(m,lang::t("Sync failed. Check your connection."))
+	if pick == 1: KEYNEW = true
+	if pick > 0 && pick < 4: KEYSTEP = pick
+	if pick >= 5: m.shkind = 0
+key_unlock(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); w := min(497.0,f.w-28.0)-40.0; fh := ui::font_height(m.f_r)+27.0; body := lang::t("The passphrase you chose for encryption on another device. It never leaves this phone."); bh := draw_wrap(c,m.f_r,body,0.0,0.0,w,21.0*FS,0,0,false); r := dialog_box(c,m,f,lang::t("Unlock encrypted DMs"),54.0+bh+14.0+fh+77.0)
+	draw_wrap(c,m.f_r,body,r.x+20.0,r.y+54.0,w,21.0*FS,t.bg_tertiary,t.text_secondary); LINED = true
+	if KEYNEW: KEYNEW = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,4,false)
+	ev := field_box(c,m,wx,wy,r.x+20.0,r.y+68.0+bh,w,fh,m.pcur[..],m.pcul,lang::t("Encryption passphrase"),4,false,0.0); LINED = false
+	got := if ev & ui::EDIT_COMMITTED != 0 { 2 } else if tapped(f) && !inside(mpos(),r) { 1 } else { dialog_done(c,m,r,lang::t("Unlock")) }
+	if got == 0: return
+	if got == 2 && forum::clip(m.pcur[..m.pcul],7).len == m.pcul: toast(m,lang::t("Passphrases are at least 8 characters"))
+	else if got == 2: toast(m,if core::key_ask(s,1,m.pcur[..m.pcul]) { lang::t("Unlocking…") } else { lang::t("Wait until you are connected") })
+	for i m.pcur.len: m.pcur[i] = 0
+	m.pcul = 0; m.shkind = 0
 line_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, secret bool):
 	fh := ui::font_height(m.f_r)+27.0; step := fh+7.0; r := dialog_box(c,m,f,lang::t(if secret { "Change password" } else { "Set status" }),54.0+step*(if secret { 2.0 } else { 1.0 })+70.0)
 	LINED = true
@@ -5799,7 +5866,7 @@ settings_do(c ui::Context, m Mob&, i int):
 	if i == 5: fx_open()
 	if settings::count(i) > 0: settings::choose(i); return
 	if i == 10: open_sheet(m,31); return
-	if i == 57: toast(m, if SERVERS[m.at].keys.on { "Encryption keys unlocked" } else { "Sign in with a password to unlock keys" }); return
+	if i == 57: open_sheet(m,76); return
 	kind := if i == 56 { if ask::TWO < 0 { 0 } else if ask::TWO == 1 { ask::TWO_OFF } else { ask::TWO_ON } } else if i == 62 { ask::LEAVE } else if i == 65 { ask::EXPORT } else if i == 78 { ask::CODES } else { 0 }
 	if i == 56 && kind == 0: ask::KNOWN.clear(); ask::look(SERVERS[m.at]); toast(m,lang::t("Loading...")); return
 	if kind > 0: ASKSC = 0; ask::open(SERVERS[m.at],kind); return
@@ -6195,11 +6262,11 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 			link := lang::t("System ›"); sw2 := wide(m.f_sm,link)+4.0; label_at(c,m.f_sm,ui::rect(x+w-57.0-sw2,ty,sw2,20.0*FS),link,bg,t.accent,2); lw -= sw2+14.0
 			if tapped(ui::rect(x+w-64.0-sw2,y,sw2+14.0,h)): SYSROW = i
 	else if !multi && !settings::notice(i) && i != 34 && i != 81 && i != 82:
-		v := if i == 44 || i == 46 || i == 51 { identity::summary(i) } else if i == 45 { str(identity::status_label(m.mystat[..])) } else if i >= 48 && i <= 50 { tint::summary(i) } else { settings::summary(i) }
+		v := if i == 44 || i == 46 || i == 51 { identity::summary(i) } else if i == 45 { str(identity::status_label(m.mystat[..])) } else if i >= 48 && i <= 50 { tint::summary(i) } else if i == 57 { str(key_badge(SERVERS[m.at])) } else { settings::summary(i) }
 		dot := i == 4 || i == 6 || i == 49; rw := min(w * 0.48,wide(m.f_sm,v[..]) + 4.0)
 		if i == 50 && tint::TOP >= 0: hue::tune(tint::TOP,tint::LOW); chip := ui::rect(x+w-34.0,ty,34.0,20.0); fade_box(c,chip,hue::CARD[..],bg,1.0); round_off(c,chip,mob_look::rad(8.0),bg)
 		if dot: ui::fill_circle(c,ui::rect(x+w-rw-24.0,ty+1.0,18.0,18.0),mob_look::col_opaque(if i == 49 { hue::solid(tint::shown(tint::PICKED)) } else { t.accent }))
-		label_at(c,m.f_sm,ui::rect(x+w-rw,ty,w-(w-rw),20.0*FS),v[..],bg,if i == 4 || i == 16 || i == 11 { t.text_secondary } else { t.accent },2)
+		label_at(c,m.f_sm,ui::rect(x+w-rw,ty,w-(w-rw),20.0*FS),v[..],bg,if i == 4 || i == 16 || i == 11 { t.text_secondary } else if i == 57 { if v[..] == lang::t("Needs attention") || v[..] == lang::t("Out of sync") { t.danger } else { t.text_muted } } else { t.accent },2)
 		lw -= rw + (if dot { 34.0 } else { 8.0 })
 	if i == 34:
 		bits byte[>..][>..] ~= []; v := copy(settings::ROWS[i].title); on := news::parts(mob_look::LOOK.whats_new[..]); xx ~= x
@@ -8175,6 +8242,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 77: pick_dialog(c,m,SERVERS[active],frame); return
 	if kind == 79: form_dialog(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 14: status_dialog(c,m,SERVERS[active],frame); return
+	if kind == 76: key_dialog(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 57 || kind == 59: line_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 59); return
 	if kind >= 60 && kind <= 62: playing_dialog(c,m,SERVERS[active],frame,wx,wy,kind); return
 	if kind >= 63 && kind <= 65: push_dialog(c,m,frame,kind); return

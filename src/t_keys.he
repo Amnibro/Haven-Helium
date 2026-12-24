@@ -1,0 +1,29 @@
+use core
+use e2e
+use json
+use net.sio
+verify(ok bool, what const byte[:]): if !ok { print("FAIL ",what,"\n"); exit(1) }
+device(sec const byte[:]) core::Srv:
+	s ~= core::Srv{base: str("http://keys.test"), wrap: str(sec)}; s.ss.push(net::sio_local()); s.st = core::S_LIVE; s
+said(s core::Srv&, what const byte[:]) bool:
+	hit := find(s.ss[0].outq[..], what) >= 0; s.ss[0].outq.clear(); hit
+feed(s core::Srv&, text const byte[:]):
+	d json::Doc ~= json::Doc{}; n, e := json::parse(text, d); core::keys_in(s, d, n)
+backup(s core::Srv&, k const byte[:], ks const byte[:]) byte[>..]: str("{\"state\":\"present\",\"hasPublicKey\":true,\"encryptedKey\":\"", k, "\",\"salt\":\"", ks, "\",\"publicKey\":", e2e::jwk(s.keys, false), "}")
+main():
+	sec := e2e::secret("first pass phrase"); other := e2e::secret("second pass phrase")
+	a ~= device(sec[..]); verify(core::key_view(a) == 0, "unchecked")
+	feed(a, "{\"state\":\"empty\",\"hasPublicKey\":false}"); verify(a.knew == 1 && a.keys.on && !said(a, "\"force\":true"), "new account makes keys without force")
+	kept := copy(a.pwk); salt := copy(a.pwks); saved := backup(a, kept[..], salt[..])
+	b ~= device(sec[..]); feed(b, saved[..]); verify(b.keys.on && b.keys.pub[..] == a.keys.pub[..] && core::key_view(b) == 6 && said(b, "publish-public-key"), "second device opens the backup and proves its key")
+	c ~= device(other[..]); feed(c, saved[..]); verify(!c.keys.on && core::key_view(c) == 2, "wrong unlock key is out of sync")
+	d ~= device(""); feed(d, saved[..]); verify(!d.keys.on && core::key_view(d) == 1 && !core::key_ask(d, 2, "") && !core::key_ask(d, 3, ""), "no unlock key needs a passphrase")
+	verify(core::key_ask(d, 1, "not this one") && said(d, "get-encrypted-key"), "unlock asks the server"); feed(d, saved[..]); verify(d.kres == -1 && !d.keys.on && d.wrap.len == 0, "wrong passphrase changes nothing")
+	verify(core::key_ask(d, 1, "first pass phrase"), "retry"); feed(d, saved[..]); verify(d.kres == 1 && d.wrap[..] == sec[..] && core::key_view(d) == 6 && !said(d, "\"force\":true"), "right passphrase unlocks")
+	verify(core::key_ask(b, 3, "") && b.kact == 3 && b.keys.pub[..] != a.keys.pub[..] && said(b, "\"force\":true"), "reset replaces the key")
+	fresh := backup(b, b.pwk[..], b.pwks[..]); feed(a, fresh[..]); verify(a.keys.on, "busy device waits")
+	a.knew = 3; a.pwk.clear(); a.pwks.clear(); feed(a, fresh[..]); verify(a.keys.pub[..] == b.keys.pub[..] && core::key_view(a) == 6, "device with the unlock key follows a reset")
+	d.wrap.clear(); feed(d, fresh[..]); verify(!d.keys.on && core::key_view(d) == 3, "device without it reports a different key")
+	verify(core::key_ask(a, 2, ""), "sync"); feed(a, "{\"state\":\"error\"}"); verify(a.kres == -2 && a.keys.on, "failed sync keeps the key")
+	e ~= device(""); lagging ~= str(fresh); lagging.pop(); lagging.append(",\"pqPublicKey\":\"AAAA\"}"); e2e::set_priv(e.keys, b.keys.priv[..]); feed(e, lagging[..]); verify(e.keys.on && e.klag && core::key_view(e) == 1, "missing post-quantum half asks for the passphrase")
+	print("keys PASS\n")

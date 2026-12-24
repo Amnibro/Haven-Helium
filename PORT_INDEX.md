@@ -15,7 +15,7 @@ A scan of direct Kotlin socket calls found 224 distinct literal event names. 11 
 | `SocketEventRouter.kt` | `connect_error`, `untrusted-server` |
 | `BirchView.kt` | `set-game-activity` |
 | `ArcadeView.kt` | `set-game-activity` |
-| `SocketManager.kt` | `e2e-key-sync`, `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
+| `SocketManager.kt` | `set-custom-activity`, `clear-custom-activity`, `delete-sub-channel`, `set-avatar`, `push-subscribe`, `push-unsubscribe`, `submit-high-score` |
 
 ## Android Kotlin
 
@@ -39,7 +39,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Partial | `record_page`, `mob_log`, `t_log` · phone facts need a device check |
 | `DebugReport.kt` | `5f62b2cba95b` | Partial | `mob_report`, `mob_log` · phone facts need a device check |
 | `DmPinList.kt` | `081be0e52b08` | Partial | `mob_actions` reads account sort, pins and manual order. Local categories and folded state are scoped by server and user. |
-| `E2EKeyStatusDialog.kt` | `70b122e7db9c` | Open | — |
+| `E2EKeyStatusDialog.kt` | `70b122e7db9c` | Done | `core` `key_*`, `key_dialog`, `t_keys` · every state, unlock, sync, reset and password change against a test server |
 | `EasyBot.kt` | `fd236562269e` | Open | — |
 | `EasyBotActivity.kt` | `714ba01fa75e` | Open | — |
 | `EdgePreview.kt` | `770af982323c` | Open | — |

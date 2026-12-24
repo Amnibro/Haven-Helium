@@ -17,6 +17,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Forums, polls, threads, GIF, sticker, status and support sheets.
 - Calendar channels with a month grid, agenda, colored events, answers and live updates.
 - Document, bracket and overview channels with their own pages. Brackets seed, shuffle and score round by round.
+- Encryption Key Status with unlock by passphrase, sync and reset for encryption and group signing keys. A device that is missing part of its key asks for the passphrase.
 - Moderation tools with their own pages: banned users and appeals, IP bans, invite links, audit log, blocked domains, AutoMod log and blocked names.
 - Dates, weekdays and the first day of the week follow the chosen language.
 - Channel tools with their own screens: members by role, merging with a preview, channel types with icons, a layout editor, slow mode, self-destruct timer and private channels. Group invites open as a prompt.
@@ -43,6 +44,10 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Who reacted: hold a reaction to see the people behind it. Long reaction rows slide sideways.
 - Official messages show who has seen them. Moderators can mark, move, protect or delete up to 200 messages at once.
 - Every script and emoji, with skin tones and flags. Color emoji look the same in every label, menu and message.
+
+### Fixed
+
+- Changing your password keeps you signed in on that phone.
 
 ### Protected
 
