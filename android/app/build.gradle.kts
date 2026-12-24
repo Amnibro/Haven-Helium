@@ -1,9 +1,11 @@
 import groovy.json.JsonSlurper
+import java.util.Properties
 plugins { id("com.android.application") }
 val sdlJava = System.getenv("SDL_JAVA") ?: "${System.getProperty("user.home")}/.goose/pkg/github.com/aardappel/goose_gfx/v1/third_party/SDL/android-project/app/src/main/java"
 val appId = "com.havenapp.mobile"
 val google = System.getenv("HV_GOOGLE")?.let { file(it) }?.takeIf { it.isFile }?.let { JsonSlurper().parse(it) as Map<*, *> }
 val googleClient = (google?.get("client") as? List<*>)?.map { it as Map<*, *> }?.firstOrNull { ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>)["package_name"] == appId }
+val keys = System.getenv("HV_KEYS")?.let { file(it) }?.takeIf { it.isFile }?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
 android {
     namespace = "com.havenapp.helium"
     compileSdk = 36
@@ -24,7 +26,8 @@ android {
     }
     buildFeatures { resValues = true }
     sourceSets { getByName("main") { java.srcDir(sdlJava) } }
-    buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }
+    keys?.let { k -> signingConfigs { create("haven") { storeFile = file(k.getProperty("storeFile")); storePassword = k.getProperty("storePassword"); keyAlias = k.getProperty("keyAlias"); keyPassword = k.getProperty("keyPassword") } } }
+    buildTypes { release { signingConfig = signingConfigs.getByName(if (keys != null) "haven" else "debug"); isMinifyEnabled = false } }
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
