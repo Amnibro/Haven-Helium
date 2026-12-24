@@ -115,6 +115,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `incoming-link.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links | `openURLContexts` |
 | `incoming-share.txt` | OS → Core | `ACTION_SEND` and `ACTION_SEND_MULTIPLE` through `ShareReader`: `share`, skipped count, file count, private copies, then text. 10 files, 100 MB each | `text` or `file` from `SDL_EVENT_DROP_FILE` |
 | `seen-req` | Core → OS | Clears the notifications of a channel that was read | Not available yet |
+| `update-req` | Core → OS | `check`, `start`, `restart` or `store`, handled by `Updates` with the Play in-app update library | Not available yet |
+| `update-state` | OS → Core | Version code, priority and `available`, `downloaded`, `failed`, `blocked` or `none` | Not available yet |
 | `notice-words.txt` | Core → OS | Translated channel names and button labels for `Notices` | Not available yet |
 | `notice-denied` | OS → Core | Notification permission was refused | Not used |
 
