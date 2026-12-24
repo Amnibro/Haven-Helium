@@ -64,9 +64,10 @@ mkdir -p "$D/app/src/main/assets/fonts" "$D/app/src/main/assets/certs"
 cp -f "$ROOT/app/fonts/"* "$D/app/src/main/assets/fonts/"
 cp -f "$ROOT/app/certs/"* "$D/app/src/main/assets/certs/"
 echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > "$D/local.properties"
-rm -f "$D/app/build/outputs/apk/debug/app-debug.apk"
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis=arm64-v8a -Phv.code=90405 -Phv.ver=9.4.5 assembleDebug)
-APK="$D/app/build/outputs/apk/debug/app-debug.apk"
+KIND="$([ -f "${HV_KEYS:-}" ] && echo release || echo debug)"
+APK="$D/app/build/outputs/apk/$KIND/app-$KIND.apk"
+rm -f "$APK"
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis=arm64-v8a -Phv.code=90405 -Phv.ver=9.4.5 "assemble${KIND^}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"
