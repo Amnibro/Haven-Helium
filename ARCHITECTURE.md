@@ -154,6 +154,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
 | Channels | `mob_cal` | `core`, `tstamp`, `lang` | Calendar channels: month grid, day bars, agenda, event sheet and form, answers, live changes. `cal_page` in `mob_main` draws |
 | Channels | `mob_guild` | `core`, `tstamp`, `lang` | Overview, document and bracket channels as pages over the current channel: loading, editing with a newer-version check, seeding, results. `guild_page` in `mob_main` draws |
+| Moderation | `mob_patrol` | `core`, `tstamp`, `lang` | Server tools behind Moderation tools: banned users and appeals, IP bans, invite links, audit log, link policy, AutoMod log, blocked names. One queue of requests with timeouts. `patrol_page` in `mob_main` draws |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |

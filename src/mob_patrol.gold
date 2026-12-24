@@ -1,0 +1,197 @@
+into mob_patrol.he
+lang he
+namespace patrol
+use std, json, net.sio
+```he
+use core
+use lang
+use mob_guild
+use mob_move
+use mob_report
+PAGE := 83
+BANS := 1
+IPS := 2
+INVITES := 3
+AUDIT := 4
+SITES := 5
+LOG := 6
+NAMES := 7
+LOAD := 1
+SAVED := 2
+SCRUBBED := 3
+struct Item { id int = 0, title byte[>..] = [], sub byte[>..] = [], note byte[>..] = [], tail byte[>..] = [], kind int = 0 }
+struct Ask { ack int = -1, op int = 0, kind int = 0, at real = 0.0 }
+ON ~= false
+MENU ~= false
+KIND ~= 0
+BASE byte[>..] ~= []
+STATE ~= 0
+WHY byte[>..] ~= []
+SENT real ~= 0.0
+ITEMS Item[>..] ~= []
+MATCHES byte[>..] ~= []
+TOP ~= false
+FORM ~= false
+SCRUB ~= 0
+WHO byte[>..] ~= []
+BUSY ~= false
+ONE byte[407] ~= [0;407]
+AL ~= 0
+TWO byte[407] ~= [0;407]
+BL ~= 0
+THREE byte[47] ~= [0;47]
+CL ~= 0
+FOUR byte[47] ~= [0;47]
+DL ~= 0
+WORDS byte[80007] ~= [0;80007]
+WL ~= 0
+ASKS Ask[>..] ~= []
+SAID byte[>..][>..] ~= []
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+say(v const byte[:]): if v.len > 0 { SAID.push(str(v)) }
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+title(kind int) byte[>..]: str(lang::t(if kind == BANS { "Banned users" } else if kind == IPS { "IP bans" } else if kind == INVITES { "Invite links" } else if kind == AUDIT { "Audit log" } else if kind == SITES { "Link policy" } else if kind == LOG { "AutoMod log" } else if kind == NAMES { "Blocked names" } else { "Moderation tools" }))
+label(kind int) byte[>..]: if kind == SITES { str(lang::t("Blocked domains")) } else { title(kind) }
+icon(kind int) int: if kind == IPS { 0xE097 } else if kind == INVITES { 0xE036 } else if kind == AUDIT { 0xE05B } else if kind == SITES { 0xE056 } else if kind == LOG { 0xE045 } else { 0xE02B }
+kinds(s core::Srv&) int[>..]:
+	o int[>..] ~= []; d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
+	if r < 0: return o
+	runs := s.is_admin || core::grants(d,r,"manage_server")
+	if s.is_admin || core::grants(d,r,"ban_user"): o.push(BANS); o.push(IPS)
+	else if runs: o.push(IPS)
+	if runs || core::grants(d,r,"invite_users"): o.push(INVITES)
+	if runs || core::grants(d,r,"view_audit_log"): o.push(AUDIT)
+	if runs: o.push(SITES); o.push(LOG)
+	if s.is_admin: o.push(NAMES)
+	o
+event(kind int) const byte[:]: if kind == BANS { "ban-list" } else if kind == IPS { "ip-ban-list" } else if kind == INVITES { "invite-codes-list" } else if kind == SITES { "automod-domain-list" } else if kind == LOG { "automod-log" } else { "" }
+send(s core::Srv&, ev const byte[:], body const byte[:]) bool:
+	if live(s) && net::sio_emit(s.ss[0],ev,body): return true
+	say(lang::t("No response from the server. Check your connection and try again.")); false
+ask(s core::Srv&, op int, ev const byte[:], body const byte[:]):
+	ack := if live(s) { net::sio_call(s.ss[0],ev,body) } else { -1 }
+	ASKS.push(Ask{ack:ack,op:op,kind:KIND,at:if ack < 0 { -99.0 } else { clock() }})
+load(s core::Srv&):
+	SENT = clock()
+	if KIND == AUDIT: ask(s,LOAD,"get-audit-log","{\"limit\":60}"); return
+	if KIND == NAMES: ask(s,LOAD,"get-blocked-names",""); return
+	if !live(s): return
+	net::sio_emit(s.ss[0],if KIND == BANS { "get-bans" } else if KIND == IPS { "get-ip-bans" } else if KIND == INVITES { "get-invite-codes" } else if KIND == SITES { "get-automod-domains" } else { "get-automod-log" },if KIND == LOG { "{\"limit\":100}" } else { "" })
+show(s core::Srv&, kind int):
+	ON = true; MENU = false; KIND = kind; BASE = copy(s.base); STATE = 0; WHY.clear(); ITEMS.clear(); MATCHES.clear(); TOP = true; FORM = false; SCRUB = 0; BUSY = false; WL = 0; ASKS.clear(); load(s)
+leave(): ON = false; FORM = false; SCRUB = 0; BUSY = false; ASKS.clear()
+back() bool:
+	if FORM: FORM = false; return true
+	if SCRUB > 0: SCRUB = 0; return true
+	leave(); false
+start(): FORM = true; AL = 0; BL = 0; CL = 0; DL = 0
+number(v const byte[:]) int:
+	n ~= 0
+	for b v: if b >= '0' && b <= '9' && n < 10000000 { n = n*10+(b-'0') as int }
+	n
+invite_body() byte[>..]:
+	hours := number(THREE[..CL]); code := trim(FOUR[..DL])
+	str("{\"label\":",core::jq(trim(ONE[..AL])),",\"maxUses\":",number(TWO[..BL]),if hours > 0 { str(",\"expiresInHours\":",hours) } else { str("") },if code.len > 0 { str(",\"code\":",core::jq(code)) } else { str("") },"}")
+submit(s core::Srv&, allow bool):
+	first := trim(ONE[..AL])
+	if KIND != INVITES && first.len == 0: return
+	ok := if KIND == IPS { send(s,"ban-ip",str("{\"ip\":",core::jq(first),",\"reason\":",core::jq(trim(TWO[..BL])),"}")[..]) } else if KIND == INVITES { body := invite_body(); send(s,"create-invite-code",body[..]) } else { site(s,first,allow) }
+	if ok: FORM = false
+	if ok && KIND == IPS: load(s)
+site(s core::Srv&, host const byte[:], allow bool) bool: send(s,"add-automod-domain",str("{\"domain\":",core::jq(host),",\"mode\":\"",if allow { "allow" } else { "deny" },"\",\"includeSubdomains\":true}")[..])
+drop(s core::Srv&, i int):
+	if i < 0 || i >= ITEMS.len: return
+	v := copy(ITEMS[i])
+	if KIND == BANS: send(s,"unban-user",str("{\"userId\":",v.id,"}")[..])
+	else if KIND == IPS: send(s,"unban-ip",str("{\"ip\":",core::jq(v.title[..]),"}")[..])
+	else if KIND == INVITES: send(s,"delete-invite-code",str("{\"id\":",v.id,"}")[..])
+	else if KIND == SITES: send(s,"remove-automod-domain",str("{\"domain\":",core::jq(v.title[..]),"}")[..])
+permit(s core::Srv&, i int):
+	if i < 0 || i >= ITEMS.len || !site(s,ITEMS[i].note[..],true): return
+	told := lang::f("%1$s is allowed now",ITEMS[i].note[..]); say(told[..]); remove_at(ITEMS,i)
+dismiss(s core::Srv&, i int): if i >= 0 && i < ITEMS.len && send(s,"dismiss-ban-appeal",str("{\"userId\":",ITEMS[i].id,"}")[..]) { say(lang::t("Appeal dismissed")) }
+scrub(s core::Srv&):
+	if SCRUB <= 0 || BUSY: return
+	BUSY = true; ask(s,SCRUBBED,"scrub-user-messages",str("{\"userId\":",SCRUB,"}")[..]); SCRUB = 0
+save(s core::Srv&):
+	if BUSY || STATE != 1: return
+	BUSY = true; ask(s,SAVED,"set-blocked-names",str("{\"words\":",core::jq(WORDS[..WL]),"}")[..])
+plain(v const byte[:]) byte[>..]:
+	o := str(v)
+	for i o.len: if o[i] == '_' { o[i] = ' ' }
+	o
+uses(d json::Doc&, k int) byte[>..]:
+	most := core::gi(d,k,"max_uses")
+	str(core::gi(d,k,"use_count")," used",if most > 0 { str(" / ",most) } else { str("") },if core::flagged(d,k,"is_expired") { " · expired" } else { "" },if json::member(d,k,"enabled") >= 0 && !core::flagged(d,k,"enabled") { " · disabled" } else { "" })
+row(d json::Doc&, k int, kind int) Item:
+	if kind == BANS:
+		id := core::gi(d,k,"user_id"); name := core::gs(d,k,"username"); plea := core::gs(d,k,"appeal"); past := core::gs(d,k,"appeal_at"); at := guild::when(past[..],false); open := trim(plea[..]).len > 0
+		return Item{id:id,title:if name.len > 0 { copy(name) } else { lang::f("user #%1$d",str(id)[..]) },sub:str(trim(core::gs(d,k,"reason")[..])),note:if open { lang::f("Appeal: %1$s",trim(plea[..])) } else { str("") },tail:if open && at.len > 0 { lang::f("Appeal sent %1$s",at[..]) } else { str("") }}
+	if kind == IPS:
+		by := core::gs(d,k,"banned_by_name")
+		return Item{title:core::gs(d,k,"ip"),sub:core::gs(d,k,"reason"),tail:if by.len > 0 { str("by ",by) } else { str("") }}
+	if kind == INVITES: return Item{id:core::gi(d,k,"id"),title:core::gs(d,k,"code"),sub:core::gs(d,k,"label"),tail:uses(d,k)}
+	if kind == AUDIT:
+		what := core::gs(d,k,"action"); actor := core::gs(d,k,"actor_username"); whom := core::gs(d,k,"target_name"); at := core::gs(d,k,"created_at"); who := if actor.len > 0 { copy(actor) } else { str("system") }
+		return Item{title:if what.len > 0 { plain(what[..]) } else { str("?") },sub:if whom.len > 0 { str(who," → ",whom) } else { who },tail:guild::when(at[..],false)}
+	name := core::gs(d,k,"domain"); v, bare := json::as_string(d,k); allow := core::gs(d,k,"mode")[..] == "allow"
+	Item{title:if name.len > 0 { copy(name) } else if bare { str(v) } else { str("") },sub:str(if allow { "allowed" } else { "blocked" }),kind:if allow { 1 } else { 0 }}
+rows(d json::Doc&, list int, kind int):
+	ITEMS.clear(); k ~= core::kids(d,list)
+	while k >= 0:
+		v := row(d,k,kind)
+		if v.title.len > 0: ITEMS.push(v)
+		k = d.nodes[k].next
+log(d json::Doc&, r int):
+	ITEMS.clear(); k ~= core::kids(d,json::member(d,r,"hostCounts"))
+	while k >= 0:
+		host := core::gs(d,k,"host")
+		if trim(host[..]).len > 0: ITEMS.push(Item{title:str(host," · ",core::gi(d,k,"hits")),note:str(trim(host[..])),kind:1})
+		k = d.nodes[k].next
+	k = core::kids(d,json::member(d,r,"entries"))
+	while k >= 0:
+		who := core::gs(d,k,"username"); rule := core::gs(d,k,"rule"); place := core::gs(d,k,"channel_name"); at := core::gs(d,k,"created_at"); head byte[>..][>..] ~= []; parts byte[>..][>..] ~= []
+		head.push(if who.len > 0 { copy(who) } else { str("?") }); head.push(copy(rule)); parts.push(if place.len > 0 { lang::f("in #%1$s",place[..]) } else { str("") }); parts.push(core::gs(d,k,"host")); parts.push(guild::when(at[..],false))
+		ITEMS.push(Item{title:guild::dots(head),sub:guild::dots(parts)}); k = d.nodes[k].next
+lines(d json::Doc&, r int):
+	names byte[>..][>..] ~= []; k ~= core::kids(d,json::member(d,r,"words"))
+	while k >= 0: v, ok := json::as_string(d,k); names.push(str(if ok { v } else { "" })); k = d.nodes[k].next
+	whole := guild::lines(names); guild::fill(WORDS[..],WL,whole[..]); MATCHES.clear(); n ~= 0; k = core::kids(d,json::member(d,r,"matches"))
+	while k >= 0:
+		tag := core::gs(d,k,"username"); name := core::gs(d,k,"displayName"); n += 1
+		if n > 1: MATCHES.append(", ")
+		if name.len == 0 || name[..] == tag[..] { MATCHES.append(tag[..]) } else { MATCHES.append(str(name," (@",tag,")")[..]) }
+		k = d.nodes[k].next
+	if n > 0: MATCHES = str("Members whose names already have a blocked word (",n,"). The list stops new names; rename or remove these yourself:\n",MATCHES)
+news(s core::Srv&, name const byte[:], body const byte[:]):
+	if !ON || BASE[..] != s.base[..] || event(KIND).len == 0 || name != event(KIND): return
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,body)
+	if KIND == LOG { log(d,r) } else { rows(d,r,KIND) }
+	STATE = 1
+settle(s core::Srv&, a Ask, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := core::gs(d,r,"error"); why := if err.len > 0 { copy(err) } else { str(lang::t("No response from the server. Check your connection and try again.")) }; ok := r >= 0 && err.len == 0
+	if a.op == LOAD:
+		if a.kind != KIND: return
+		STATE = if ok { 1 } else { 2 }; WHY = if r < 0 && KIND == NAMES && live(s) { str("This server needs an update for blocked names") } else { copy(why) }
+		if ok && KIND == AUDIT: rows(d,json::member(d,r,"rows"),AUDIT)
+		if ok && KIND == NAMES: lines(d,r)
+		return
+	BUSY = false
+	if !ok: say(why[..]); return
+	if a.op == SAVED: lines(d,r); say("Blocked names saved"); return
+	n := core::gi(d,r,"deleted")
+	if n > 0: told := transfer::told(n,"Removed %d message","Removed %d messages"); say(told[..])
+	else: say(lang::t("They have no messages left to remove"))
+pump(s core::Srv&):
+	if !ON: return
+	if BASE[..] != s.base[..]: leave(); return
+	if STATE == 0 && ASKS.len == 0 && clock()-SENT > 8.0: STATE = 2; WHY = str(lang::t(if KIND == BANS { "Couldn't load bans" } else { "Request timed out" }))
+	i ~= 0
+	while i < ASKS.len:
+		b byte[>..] ~= []; got := ASKS[i].ack >= 0 && s.ss.len > 0 && net::sio_ack(s.ss[0],ASKS[i].ack,b)
+		if got || clock()-ASKS[i].at > (if ASKS[i].op == SCRUBBED { 70.0 } else { 8.0 }) || !live(s): a := copy(ASKS[i]); remove_at(ASKS,i); settle(s,a,if got { b[..] } else { "" })
+		else: i += 1
+note() byte[>..]: if STATE == 0 { str(lang::t("Loading…")) } else if STATE == 2 { copy(WHY) } else if KIND == NAMES || ITEMS.len > 0 { str("") } else { str(lang::t(if KIND == BANS { "No banned users" } else if KIND == IPS { "No IP bans." } else if KIND == INVITES { "No invite links yet." } else if KIND == AUDIT { "Audit log is empty" } else if KIND == SITES { "No blocked domains." } else { "Nothing blocked yet" })) }
+```

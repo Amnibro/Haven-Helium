@@ -1,0 +1,26 @@
+into t_patrol.he
+lang he
+use std, json
+```he
+use mob_patrol
+use core
+verify(ok bool, what const byte[:]): if !ok { print("FAIL ",what,"\n"); exit(1) }
+main():
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,"[[{\"user_id\":7,\"username\":\"Bo\",\"reason\":\"spam\",\"appeal\":\" sorry \",\"appeal_at\":\"2026-12-20T10:00:00Z\"},{\"user_id\":9,\"username\":\"\",\"reason\":\"\"}]]")
+	patrol::rows(d,r,patrol::BANS); verify(patrol::ITEMS.len == 2 && patrol::ITEMS[0].id == 7 && patrol::ITEMS[0].note[..] == "Appeal: sorry" && patrol::ITEMS[0].tail.len > 12 && patrol::ITEMS[1].title[..] == "user #9" && patrol::ITEMS[1].note.len == 0,"ban rows")
+	e json::Doc ~= json::Doc{}; q := core::reply_root(e,"[[{\"id\":3,\"code\":\"abc\",\"label\":\"Pals\",\"use_count\":2,\"max_uses\":7,\"is_expired\":true,\"enabled\":false},{\"id\":4,\"code\":\"xyz\",\"label\":\"\",\"use_count\":0,\"max_uses\":0,\"is_expired\":false,\"enabled\":true}]]")
+	patrol::rows(e,q,patrol::INVITES); verify(patrol::ITEMS[0].tail[..] == "2 used / 7 · expired · disabled" && patrol::ITEMS[1].tail[..] == "0 used","invite rows")
+	g json::Doc ~= json::Doc{}; h := core::reply_root(g,"[[{\"domain\":\"bad.example\",\"mode\":\"deny\"},{\"domain\":\"ok.example\",\"mode\":\"allow\"},\"old.example\"]]")
+	patrol::rows(g,h,patrol::SITES); verify(patrol::ITEMS.len == 3 && patrol::ITEMS[0].sub[..] == "blocked" && patrol::ITEMS[1].sub[..] == "allowed" && patrol::ITEMS[2].title[..] == "old.example","site rows")
+	a json::Doc ~= json::Doc{}; b := core::reply_root(a,"{\"rows\":[{\"action\":\"ip_ban\",\"actor_username\":\"\",\"target_name\":\"1.2.3.4\",\"created_at\":\"2026-12-20T10:00:00Z\"}]}")
+	patrol::rows(a,json::member(a,b,"rows"),patrol::AUDIT); verify(patrol::ITEMS[0].title[..] == "ip ban" && patrol::ITEMS[0].sub[..] == "system → 1.2.3.4","audit rows")
+	l json::Doc ~= json::Doc{}; m := core::reply_root(l,"[{\"entries\":[{\"rule\":\"link\",\"host\":\"bad.example\",\"username\":\"Cy\",\"channel_name\":\"general\",\"created_at\":\"\"}],\"hostCounts\":[{\"host\":\"bad.example\",\"hits\":4}]}]")
+	patrol::log(l,m); verify(patrol::ITEMS.len == 2 && patrol::ITEMS[0].title[..] == "bad.example · 4" && patrol::ITEMS[0].kind == 1 && patrol::ITEMS[1].title[..] == "Cy · link" && patrol::ITEMS[1].sub[..] == "in #general · bad.example","automod rows")
+	w json::Doc ~= json::Doc{}; x := core::reply_root(w,"{\"words\":[\"foo\",\"bar\"],\"matches\":[{\"username\":\"foofan\",\"displayName\":\"Foo Fan\"},{\"username\":\"bar1\",\"displayName\":\"bar1\"}]}")
+	patrol::lines(w,x); verify(patrol::WORDS[..patrol::WL] == "foo\nbar" && patrol::MATCHES[patrol::MATCHES.len-29..] == "yourself:\nFoo Fan (@foofan), bar1"[4..],"blocked names")
+	patrol::start(); setup(); body := patrol::invite_body(); verify(body[..] == "{\"label\":\"Pals\",\"maxUses\":0,\"expiresInHours\":24}","new invite always sends a use limit")
+	print("PASS patrol\n")
+setup():
+	for i 4: patrol::ONE[i] = "Pals"[i]
+	patrol::AL = 4; patrol::THREE[0] = '2'; patrol::THREE[1] = '4'; patrol::CL = 2
+```

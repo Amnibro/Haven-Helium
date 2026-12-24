@@ -178,6 +178,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 | `item_message.xml` | `draw_msgs` (4 avatar shapes, custom wallpaper, gutter, role/staff highlight, pin, NSFW reveal, Markdown/spoilers/quotes/code/mentions, inline media/video cards, polls, bot parts, `Translated from` pill, reactions, threads, read/channel receipts, swipe reply/quote) | Mapped |
 | `ForumAdapter.kt` / Forum View | `draw_msgs` Forum List/Gallery Card View + `kind=28` New Forum Post sheet | Mapped |
 | `GuildPageActivity.kt` | Overview, document and bracket channels open `guild_page` (`mob_guild`) | Mapped |
+| `ui/AdminTools.kt` | Moderation tools open `patrol_page` (`mob_patrol`) | Mapped |
 | `item_channel.xml` / `item_category_header.xml` | `draw_chan_row` / `draw_chan_tree` (Full-bleed active + `3dp` accent bar, `#`/`🔒`, mute speakers, unread pills, voice count, collapsible categories, DMs sort) | Mapped |
 | `item_member.xml` / `item_friend.xml` / `activity_friends.xml` | `draw_right_drawer` (member search, scrollable Friends list, online/offline groups, server preference, profile add/remove) | Shared preference logic tested offline |
 | `activity_settings.xml` / `AccessibilityActivity.kt` | `mob_settings`, `settings_page`, gallery, pickers and linked forms | Partial |

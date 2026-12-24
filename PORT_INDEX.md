@@ -190,7 +190,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `push/UnifiedPushReceiver.kt` | `3b91afe11c73` | Open | — |
 | `push/UpSetupGuide.kt` | `5cfe99c8c6ab` | Open | — |
 | `push/WebPushCrypto.kt` | `db4ea57dee16` | Open | — |
-| `ui/AdminTools.kt` | `3a4aa6488e7b` | Open | — |
+| `ui/AdminTools.kt` | `3a4aa6488e7b` | Done | `mob_patrol`, `patrol_page` in `mob_main`, `t_patrol` |
 | `ui/AvatarLink.kt` | `f8f9245503a9` | Open | — |
 | `ui/ChannelSheet.kt` | `e736a129cdcb` | Partial | `channel_form`, `core.channel_submit` · name, invitation code, encryption check and both actions. Payload and key availability tested with in-memory transport |
 | `ui/ChatEditText.kt` | `485117ee5aa4` | Partial | The Helium input connection advertises image content in chat. The emulator keyboard committed a PNG alongside typed text. The destination serial blocks delayed results after navigation. Check alternate keyboards and multiline expansion. |
