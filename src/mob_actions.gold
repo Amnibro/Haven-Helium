@@ -151,7 +151,6 @@ refresh(s core::Srv&, ms core::Msg&, inside bool, xl bool):
 CHANNELS int[>..] ~= []
 CODE byte[>..] ~= []
 CREV ~= -1
-PENDING ~= -1
 DMORDER int[>..] ~= []
 struct Section { name byte[>..] = [], rows int[>..] = [], all int[>..] = [] }
 SECTIONS Section[>..] ~= []
@@ -257,17 +256,13 @@ people(s core::Srv&, query const byte[:]):
 		else: OFFLINE.push(i)
 DMREV ~= -1
 ch_label(i int, short bool = false) const byte[:]:
-	labels := [lang::t("Mark as Read"),lang::t("Notification Settings"),lang::t("Copy Channel Code"),lang::t("Copy Channel Link"),"Manage members","Merge into…",lang::t("Set Topic"),lang::t("Leave Channel"),lang::t("Rename Channel"),lang::t("Delete Channel"),lang::t("Create Sub-Channel"),lang::t("Set Category"),lang::t("Set Slow Mode"),lang::t("Self-destruct timer"),lang::t("Toggle Media"),"Private channel",lang::t("Move Up"),lang::t("Move Down"),lang::t("Add people"),lang::t("Leave group"),lang::t("Delete DM"),lang::t("Channel Type"),"Move to category…","Pin to top",lang::t("Unpin"),"Manage channels"]
-	tiles := [lang::t("Read"),lang::t("Notify"),lang::t("Code"),lang::t("Link"),"Manage members","Merge",lang::t("Topic"),lang::t("Leave"),lang::t("Rename"),lang::t("Delete"),lang::t("Subchannel"),lang::t("Category"),lang::t("Slow mode"),lang::t("Expiry"),lang::t("Media"),lang::t("Private"),lang::t("Move up"),lang::t("Move down"),lang::t("Invite"),lang::t("Leave"),lang::t("Delete"),lang::t("Type"),lang::t("Category"),lang::t("Pin"),lang::t("Unpin"),lang::t("Manage")]
+	labels := [lang::t("Mark as Read"),lang::t("Notification Settings"),lang::t("Copy Channel Code"),lang::t("Copy Channel Link"),lang::t("Manage members"),lang::t("Merge into…"),lang::t("Set Topic"),lang::t("Leave Channel"),lang::t("Rename Channel"),lang::t("Delete Channel"),lang::t("Create Sub-Channel"),lang::t("Set Category"),lang::t("Set Slow Mode"),lang::t("Self-destruct timer"),lang::t("Toggle Media"),lang::t("Private channel"),lang::t("Move Up"),lang::t("Move Down"),lang::t("Add people"),lang::t("Leave group"),lang::t("Delete DM"),lang::t("Channel Type"),lang::t("Move to category…"),lang::t("Pin to top"),lang::t("Unpin"),lang::t("Manage channels")]
+	tiles := [lang::t("Read"),lang::t("Notify"),lang::t("Code"),lang::t("Link"),lang::t("Manage members"),lang::t("Merge"),lang::t("Topic"),lang::t("Leave"),lang::t("Rename"),lang::t("Delete"),lang::t("Subchannel"),lang::t("Category"),lang::t("Slow mode"),lang::t("Expiry"),lang::t("Media"),lang::t("Private"),lang::t("Move up"),lang::t("Move down"),lang::t("Invite"),lang::t("Leave"),lang::t("Delete"),lang::t("Type"),lang::t("Category"),lang::t("Pin"),lang::t("Unpin"),lang::t("Manage")]
 	if short { tiles[i] } else { labels[i] }
 ch_icon(i int) int:
 	v := [0xE025,0xE050,0xE034,0xE036,0xE040,0xE075,0xE04D,0xE057,0xE032,0xE033,0xE058,0xE059,0xE0BB,0xE076,0xE004,0xE046,0xE03B,0xE03A,0xE0B8,0xE057,0xE033,0xE04F,0xE058,0xE002,0xE002,0xE058]
 	v[i]
-ch_field(i int) const byte[:]:
-	labels := [lang::t("Mark read"),"My notifications","","","Add members","Merge preview",lang::t("Topic"),lang::t("Leave"),lang::t("Rename"),lang::t("Delete"),lang::t("Create Sub-Channel"),lang::t("Category"),lang::t("Slow mode"),lang::t("Expiry"),"Toggle permission","Toggle permission",lang::t("Move up"),lang::t("Move down"),"Add people to group",lang::t("Leave group"),lang::t("Delete DM"),"Channel type","","","",""]
-	labels[i]
 danger(i int) bool: i == 7 || i == 9 || i == 19 || i == 20
-dialog(i int) bool: danger(i) || i == 15
 struct DmTag { code byte[>..], name byte[>..] }
 struct DmRank { k int, pinned int, priority int, name byte[>..], code byte[>..] }
 struct DmRow { k int = -1, name byte[>..] = [], unread int = 0, closed bool = false }
@@ -428,6 +423,24 @@ toggle_pin(s core::Srv&, code const byte[:]) bool:
 	if !was && next.len >= 50: return false
 	if !was: next.push(str(code))
 	PINS = next; save_dm(s,"pinned_dms",encoded(PINS[..])[..]); true
+hidden(s core::Srv&, k int) bool: js json::Doc ~= json::Doc{}; r,e := json::parse(s.chans[k].js[..],js); s.chans[k].priv || (r >= 0 && core::gs(js,r,"code_visibility")[..] == "private")
+arranges(s core::Srv&, d json::Doc&, r int) bool:
+	if r >= 0 && (core::gb(d,r,"isAdmin") || core::grants(d,r,"create_channel")): return true
+	for i s.chans.len:
+		if s.chans[i].dm || find(s.chans[i].js[..],"canManageSubs") < 0: continue
+		js json::Doc ~= json::Doc{}; q,e := json::parse(s.chans[i].js[..],js); if q >= 0 && flag(js,q,"canManageSubs"): return true
+	false
+targets(s core::Srv&, k int) int[>..]:
+	o int[>..] ~= []
+	for i s.chans.len: if i != k && !s.chans[i].dm && s.chans[k].mode != 2 && s.chans[i].mode != 2 && s.chans[i].forum == s.chans[k].forum && s.chans[i].blog == s.chans[k].blog && s.chans[i].text_ok: o.push(i)
+	sort(o[..]) { a,b => before(s.chans[a].name[..],s.chans[b].name[..]) }
+	o
+merges(s core::Srv&, k int) bool:
+	for i s.chans.len: if s.chans[k].id > 0 && s.chans[i].parent == s.chans[k].id: return false
+	targets(s,k).len > 0
+path(s core::Srv&, k int) byte[>..]:
+	if s.chans[k].parent > 0: for i s.chans.len: if s.chans[i].id == s.chans[k].parent: return str(s.chans[i].name," › ",s.chans[k].name)
+	copy(s.chans[k].name)
 channel(s core::Srv&, k int):
 	if CREV == s.rev && CODE[..] == s.chans[k].code[..]: return
 	CREV = s.rev; CODE = copy(s.chans[k].code); CHANNELS.clear()
@@ -446,16 +459,18 @@ channel(s core::Srv&, k int):
 		else: CHANNELS.push(20)
 		return
 	manage := admin || (root >= 0 && flag(js,root,"canManageSettings"))
-	private := s.chans[k].priv || (root >= 0 && core::gs(js,root,"code_visibility")[..] == "hidden")
+	private := hidden(s,k)
 	add := admin || (if private { root >= 0 && flag(js,root,"canInvitePrivate") } else { r >= 0 && (core::grants(d,r,"invite_users") || core::grants(d,r,"manage_server") || core::grants(d,r,"kick_user")) })
 	CHANNELS.push(2); CHANNELS.push(3)
 	if add: CHANNELS.push(4)
 	CHANNELS.push(6); CHANNELS.push(7)
 	if admin:
 		CHANNELS.push(8)
-		if s.chans.len > 1: CHANNELS.push(5)
+		if merges(s,k): CHANNELS.push(5)
 		CHANNELS.push(9)
-	if manage: CHANNELS.push(21); CHANNELS.push(15); CHANNELS.push(25)
+	if manage && s.types.len > 0: CHANNELS.push(21)
+	if manage: CHANNELS.push(15)
+	if arranges(s,d,r): CHANNELS.push(25)
 	if admin && prefs::get(s,"mob.admin","0")[..] == "1":
 		for i [10,11,12,13,14,16,17]: CHANNELS.push(i)
 set_level(s core::Srv&, code const byte[:], j int) bool:

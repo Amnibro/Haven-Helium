@@ -1,0 +1,631 @@
+namespace chan
+use core
+use lang
+use mob_actions
+use vfmt
+use tstamp
+use json
+use net.sio
+TOPIC := 1
+NAME := 2
+CATEGORY := 3
+SUB := 4
+SLOW := 5
+EXPIRY := 7
+MEDIA := 8
+PRIVATE := 9
+DELETE := 10
+DROPDM := 11
+LEAVE := 12
+ADDALL := 13
+MEMBERS := 14
+REMOVE := 15
+MERGE := 17
+PREVIEW := 18
+MERGING := 19
+TYPES := 20
+TYPE := 21
+EDITOR := 22
+TYPEDROP := 23
+PICKER := 24
+LAYOUT := 25
+MOVETO := 27
+TAG := 28
+DISCARD := 29
+INVITE := 30
+NOTE := 31
+QUIT := 32
+HEAD := 1
+RADIO := 2
+TICK := 3
+ACT := 4
+TEXT := 5
+FIELD := 7
+ICONS := 8
+LINKS := 9
+struct Row { sort int = 0, id int = 0, head byte[>..] = [], tail byte[>..] = [], sub byte[>..] = [], on int = 0, off bool = false, tint u32 = 0, inset int = 0, bold bool = false, dim bool = false, h f32 = 0.0, w f32 = 0.0 }
+struct Kind { id int = 0, name byte[>..] = [], icon byte[>..] = [], on int = 0, used int = 0 }
+struct Person { id int = 0, name byte[>..] = [], user byte[>..] = [], roles int[>..] = [], here bool = false, locked bool = false, on bool = false }
+struct Role { id int = 0, name byte[>..] = [], tint u32 = 0, count int = 0 }
+struct Repost { drop int = 0, text byte[>..] = [], from byte[>..] = [], keep byte[>..] = [], on bool = true }
+struct Seat { code byte[>..] = [], name byte[>..] = [], edit bool = false, takes bool = false, up int = -1, tag byte[>..] = [], pos int = 0, up0 int = -1, tag0 byte[>..] = [], pos0 int = 0, on bool = false }
+struct Invite { code byte[>..] = [], by byte[>..] = [], name byte[>..] = [], people byte[>..] = [] }
+FUNCTIONS := ["text","media","reactions","read_only","voice","streams","music","soundboard"]
+FACES := ["💬","🖼️","😀","🔒","🎙️","🖥️","🎵","🔊"]
+QUICK := ["🔊","💬","📢","🎧","🎮","🎵","🎨","🛠️","⭐","🔒"]
+SPEEDS := [0,5,10,30,60]
+KIND ~= 0
+PAST ~= 0
+CODE byte[>..] ~= []
+CID ~= 0
+CNAME byte[>..] ~= []
+INTO byte[>..] ~= []
+INTONAME byte[>..] ~= []
+A byte[511] ~= [0;511]
+AL ~= 0
+B byte[127] ~= [0;127]
+BL ~= 0
+TICKED ~= false
+PICK ~= 0
+ROWS Row[>..] ~= []
+SCROLL ~= 0
+DIRTY ~= true
+SEEN byte[>..] ~= []
+BAD byte[>..] ~= []
+SAID byte[>..][>..] ~= []
+WORDS byte[>..] ~= []
+OP ~= 0
+REQ ~= -1
+SENT real ~= 0.0
+LIMIT real ~= 0.0
+BASE byte[>..] ~= []
+UID ~= 0
+KINDS Kind[>..] ~= []
+RAW byte[>..] ~= []
+MASK ~= 0
+TID ~= 0
+PEOPLE Person[>..] ~= []
+ROLES Role[>..] ~= []
+CANADD ~= true
+MANAGE ~= false
+REPOSTS Repost[>..] ~= []
+LINES byte[>..][>..] ~= []
+TOTAL ~= 0
+READY ~= false
+SEATS Seat[>..] ~= []
+CANTOP ~= false
+SKIPPED ~= 0
+INVITES Invite[>..] ~= []
+SHOWN byte[>..][>..] ~= []
+WANT byte[>..] ~= []
+ANYNEW ~= false
+EXISTING ~= false
+LEFT byte[>..] ~= []
+FRESH ~= false
+put(first bool, v const byte[:]):
+	if first:
+		for i A.len: A[i] = 0
+		AL = min(v.len,A.len-1)
+		for i AL: A[i] = v[i]
+	else:
+		for i B.len: B[i] = 0
+		BL = min(v.len,B.len-1)
+		for i BL: B[i] = v[i]
+say(v const byte[:]): SAID.push(str(v))
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+begin(kind int): KIND = kind; put(true,""); put(false,""); BAD.clear(); PICK = 0; TICKED = false; SCROLL = 0; DIRTY = true; FRESH = true; SEEN.clear()
+close(): KIND = 0; ROWS.clear(); BAD.clear(); PEOPLE.clear(); ROLES.clear(); REPOSTS.clear(); LINES.clear(); SEATS.clear(); OP = 0; REQ = -1; READY = false
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+owned(s core::Srv&) bool: BASE[..] == s.base[..] && UID == s.uid
+send(s core::Srv&, ev const byte[:], body const byte[:]) bool:
+	if live(s) && net::sio_emit(s.ss[0],ev,body): return true
+	say(lang::t("The server didn't answer. Try again.")); false
+call(s core::Srv&, op int, ev const byte[:], body const byte[:], limit real = 10.0) bool:
+	if OP != 0: return false
+	OP = op; SENT = clock(); LIMIT = limit; BASE = copy(s.base); UID = s.uid; REQ = if live(s) { net::sio_call(s.ss[0],ev,body) } else { -1 }
+	if REQ < 0: OP = 0; settle(s,op,false,"")
+	REQ >= 0
+load(raw const byte[:]):
+	if RAW[..] == raw: return
+	RAW = str(raw); KINDS.clear(); d json::Doc ~= json::Doc{}; r,e := json::parse(raw,d); k ~= if r < 0 { -1 } else { core::kids(d,json::member(d,r,"types")) }
+	while k >= 0:
+		id := core::gi(d,k,"id"); f := json::member(d,k,"functions"); mask ~= 0
+		for i FUNCTIONS.len: if core::flagged(d,f,FUNCTIONS[i]) { mask |= 1 << i }
+		if id > 0: KINDS.push(Kind{id:id,name:core::gs(d,k,"name"),icon:core::gs(d,k,"icon"),on:normal(mask),used:core::gi(d,k,"channelCount")})
+		k = d.nodes[k].next
+type_at(id int) int:
+	if id > 0: for i KINDS.len: if KINDS[i].id == id: return i
+	-1
+normal(mask int) int: if mask & 16 == 0 { mask & 15 } else { mask & 255 }
+blocked(mask int, i int) bool: i > 4 && mask & 16 == 0
+label(i int, sub bool = false) const byte[:]:
+	names := [lang::t("Text chat"),lang::t("Pictures and files"),lang::t("Reactions"),lang::t("Read only"),lang::t("Voice chat"),lang::t("Screen share and camera"),lang::t("Music"),lang::t("Soundboard")]
+	hints := [lang::t("Send messages"),lang::t("Upload images, videos and files"),lang::t("React to messages with emoji"),lang::t("Only admins and people allowed can post"),lang::t("Talk in the channel"),lang::t("Share a screen or turn on a camera"),lang::t("Listen Together"),lang::t("Play sounds in voice")]
+	if sub { hints[i] } else { names[i] }
+summary(raw int) byte[>..]:
+	on := normal(raw); o byte[>..] ~= []
+	for i FUNCTIONS.len:
+		if on & (1 << i) == 0 || i == 2 && on & 1 == 0: continue
+		if o.len > 0: o.append(" · ")
+		o.append(FACES[i]); o.push(' '); o.append(label(i))
+	if o.len == 0 { str(lang::t("Nothing switched on")) } else { o }
+flags(raw int) byte[>..]:
+	on := normal(raw); o ~= str("{")
+	for i FUNCTIONS.len: o.append(str(if i > 0 { "," } else { "" },"\"",FUNCTIONS[i],"\":",if on & (1 << i) != 0 { 1 } else { 0 })[..])
+	o.push('}'); o
+used(k Kind&) byte[>..]: if k.used == 0 { str(lang::t("Not used yet")) } else if k.used == 1 { str(lang::t("Used by 1 channel")) } else { lang::f("Used by %1$d channels",str(k.used)[..]) }
+mark(s core::Srv&, id int) byte[>..]: k := type_at(id); if k < 0 { str("") } else { copy(KINDS[k].icon) }
+can_types(s core::Srv&) bool: s.types.len > 0 && (s.is_admin || s.can_manage)
+hours(raw const byte[:]) int: v,ok := parse_int(trim(raw)); if ok { clamp(v as int,0,720) } else { 0 }
+roster(s core::Srv&, d json::Doc&, r int):
+	PEOPLE.clear(); ROLES.clear(); MANAGE = json::member(d,r,"canAdd") >= 0; CANADD = !MANAGE || core::gb(d,r,"canAdd"); shown := core::gs(d,json::member(d,r,"channel"),"name")
+	if shown.len > 0: CNAME = shown
+	k ~= core::kids(d,json::member(d,r,"users"))
+	while k >= 0:
+		user := core::gs(d,k,"username"); here := core::gb(d,k,"inChannel"); one Person ~= Person{id:core::gi(d,k,"id"),name:core::first(core::gs(d,k,"displayName"),copy(user),str("")),user:user,here:here,on:here,locked:if here { !core::gb(d,k,"removable") } else { !CANADD }}
+		q ~= core::kids(d,json::member(d,k,"roles"))
+		while q >= 0: v,ok := json::as_i64(d,q); one.roles.push(v); q = d.nodes[q].next
+		PEOPLE.push(one); k = d.nodes[k].next
+	k = core::kids(d,json::member(d,r,"roles"))
+	while k >= 0:
+		id := core::gi(d,k,"id"); n := holders(id)
+		if n > 0: ROLES.push(Role{id:id,name:core::gs(d,k,"name"),tint:tint(core::gs(d,k,"color")[..]),count:n})
+		k = d.nodes[k].next
+tint(raw const byte[:]) u32:
+	if raw.len != 7 || raw[0] != '#': return 0
+	v ~= 0 as u32
+	for i 1..7:
+		ch := raw[i]; n := if ch >= '0' && ch <= '9' { ch as int-48 } else if ch >= 'a' && ch <= 'f' { ch as int-87 } else if ch >= 'A' && ch <= 'F' { ch as int-55 } else { 0 }
+		v = v*16+n as u32
+	v | 0xFF000000 as u32
+has(p Person&, role int) bool:
+	if role < 0: return true
+	for r p.roles: if r == role: return true
+	false
+holders(role int, on bool = false) int:
+	n ~= 0
+	for i PEOPLE.len: if !PEOPLE[i].locked && (!on || PEOPLE[i].on) && has(PEOPLE[i],role): n += 1
+	n
+state(role int) int: on := holders(role,true); if on == 0 { 0 } else if on == holders(role) { 2 } else { 1 }
+moves(add bool) int[>..]:
+	o int[>..] ~= []
+	for i PEOPLE.len: if !PEOPLE[i].locked && PEOPLE[i].here != add && PEOPLE[i].on == add: o.push(PEOPLE[i].id)
+	o
+list(v const int[:]) byte[>..]:
+	o ~= str("[")
+	for i v.len: o.append(str(if i > 0 { "," } else { "" },v[i])[..])
+	o.push(']'); o
+side(d json::Doc&, n int, from bool) byte[>..]:
+	o ~= str(lang::t(if from { "Remove" } else { "Keeps" }),": "); at := tstamp::parse_iso(core::gs(d,n,"at")[..]); src := core::gb(d,n,"inSource"); parts := [core::gs(d,n,"author"),str(if at > 0 { tstamp::text(at,'f')[..] } else { "" }),str("#",if src { CNAME[..] } else { INTONAME[..] })]; n0 ~= 0
+	for p parts:
+		if p.len == 0: continue
+		if n0 > 0: o.append(" · ")
+		o.append(p[..]); n0 += 1
+	o
+preview(d json::Doc&, r int):
+	c := json::member(d,r,"counts"); n := core::gi(d,c,"messages"); twice := core::gi(d,c,"duplicates"); hooks := core::gi(d,c,"webhooks"); later := core::gi(d,c,"scheduled"); menus := core::gi(d,c,"roleMenus"); ferry := core::gi(d,c,"ferryLinks"); LINES.clear(); REPOSTS.clear(); READY = true; TOTAL = core::gi(d,r,"repostCount")
+	LINES.push(lang::f(if n == 1 { "%1$d message moves from #%2$s into #%3$s." } else { "%1$d messages move from #%2$s into #%3$s." },str(n)[..],CNAME[..],INTONAME[..]))
+	LINES.push(if twice > 0 { lang::f(if twice == 1 { "%d message is in both channels (the same Discord message) and is kept once." } else { "%d messages are in both channels (the same Discord message) and are kept once." },str(twice)[..]) } else { str("") })
+	LINES.push(if hooks+later+menus+ferry > 0 { lang::f("Also moving: %1$d webhooks, %2$d scheduled messages, %3$d role menus, %4$d Ferry links.",str(hooks)[..],str(later)[..],str(menus)[..],str(ferry)[..]) } else { str("") })
+	k ~= if TOTAL > 0 { core::kids(d,json::member(d,r,"reposts")) } else { -1 }
+	while k >= 0:
+		a := json::member(d,k,"drop"); b := json::member(d,k,"keep")
+		REPOSTS.push(Repost{drop:core::gi(d,a,"id"),text:core::gs(d,a,"content"),from:side(d,a,true),keep:side(d,b,false)}); k = d.nodes[k].next
+seats(s core::Srv&, focus const byte[:]):
+	SEATS.clear(); ids int[>..] ~= []; ups int[>..] ~= []; CANTOP = s.is_admin || allowed(s,"create_channel"); SKIPPED = 0
+	for i s.chans.len:
+		if s.chans[i].dm: continue
+		raw := trim(s.chans[i].cat[..]); tag := if raw == "null" || raw == "NULL" || raw == "Null" { str("") } else { str(raw) }; d json::Doc ~= json::Doc{}; r,e := json::parse(s.chans[i].js[..],d)
+		ids.push(s.chans[i].id); ups.push(s.chans[i].parent)
+		SEATS.push(Seat{code:copy(s.chans[i].code),name:copy(s.chans[i].name),takes:s.is_admin || (r >= 0 && core::gb(d,r,"canManageSubs")),tag:copy(tag),pos:s.chans[i].pos,tag0:tag,pos0:s.chans[i].pos})
+	for i SEATS.len:
+		if ups[i] > 0: for j ids.len: if ids[j] == ups[i] { SEATS[i].up = j; SEATS[i].up0 = j }
+		SEATS[i].edit = CANTOP || (SEATS[i].up >= 0 && SEATS[SEATS[i].up].takes)
+		SEATS[i].on = SEATS[i].edit && SEATS[i].code[..] == focus
+allowed(s core::Srv&, key const byte[:]) bool: d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d); r >= 0 && core::grants(d,r,key)
+under(up int) int[>..]:
+	o int[>..] ~= []
+	for i SEATS.len: if SEATS[i].up == up: o.push(i)
+	sort(o[..]) { a,b => SEATS[a].pos < SEATS[b].pos || (SEATS[a].pos == SEATS[b].pos && actions::before(SEATS[a].name[..],SEATS[b].name[..])) }
+	o
+ordered(query const byte[:] = "") int[>..]:
+	o int[>..] ~= []; q := vfmt::lower(trim(query)); tops := under(-1)
+	for a tops:
+		if fits(a,q[..]): o.push(a)
+		subs := under(a)
+		for b subs: if fits(b,q[..]): o.push(b)
+	o
+fits(i int, q const byte[:]) bool: q.len == 0 || find(vfmt::lower(SEATS[i].name[..])[..],q) >= 0 || find(vfmt::lower(SEATS[i].tag[..])[..],q) >= 0
+moved(i int) bool: SEATS[i].up != SEATS[i].up0 || SEATS[i].tag[..] != SEATS[i].tag0[..] || SEATS[i].pos != SEATS[i].pos0
+count(changed bool) int:
+	n ~= 0
+	for i SEATS.len: if (if changed { moved(i) } else { SEATS[i].on }): n += 1
+	n
+move_to(up int):
+	SKIPPED = 0; order := ordered()
+	for i order:
+		if !SEATS[i].on || SEATS[i].up == up: continue
+		if up >= 0 && (i == up || under(i).len > 0): SKIPPED += 1; continue
+		top ~= 0
+		for j SEATS.len: if SEATS[j].up == up && j != i { top = max(top,SEATS[j].pos+1) }
+		SEATS[i].pos = top; SEATS[i].up = up
+retag(raw const byte[:]):
+	v ~= str(clip(trim(raw),30))
+	if v.len > 0: for i SEATS.len: if vfmt::lower(SEATS[i].tag[..])[..] == vfmt::lower(v[..])[..] { v = copy(SEATS[i].tag); break }
+	for i SEATS.len: if SEATS[i].on: SEATS[i].tag = copy(v)
+clip(raw const byte[:], cap int) const byte[:]:
+	at ~= 0; n ~= 0
+	while at < raw.len && n < cap: at += if raw[at] < 128 { 1 } else if raw[at] < 224 { 2 } else if raw[at] < 240 { 3 } else { 4 }; n += 1
+	raw[0..min(at,raw.len)]
+shift(dir int):
+	done int[>..] ~= []; order := ordered()
+	for i order:
+		if !SEATS[i].on: continue
+		up := SEATS[i].up; seen ~= false
+		for v done: if v == up { seen = true }
+		if seen: continue
+		done.push(up); g ~= under(up)
+		for n g.len:
+			a := if dir > 0 { g.len-1-n } else { n }; b := a+dir
+			if !SEATS[g[a]].on || b < 0 || b >= g.len || SEATS[g[b]].on: continue
+			keep := g[a]; g[a] = g[b]; g[b] = keep
+		for n g.len: SEATS[g[n]].pos = n
+layout() byte[>..]:
+	o ~= str("{\"changes\":["); n ~= 0
+	for i SEATS.len:
+		if !moved(i): continue
+		far := SEATS[i].up != SEATS[i].up0
+		o.append(str(if n > 0 { "," } else { "" },"{\"code\":",core::jq(SEATS[i].code[..]))[..]); n += 1
+		if far: o.append(str(",\"parentCode\":",if SEATS[i].up < 0 { str("null") } else { core::jq(SEATS[SEATS[i].up].code[..]) })[..])
+		if far || SEATS[i].tag[..] != SEATS[i].tag0[..]: o.append(str(",\"category\":",if SEATS[i].tag.len == 0 { str("null") } else { core::jq(SEATS[i].tag[..]) })[..])
+		if far || SEATS[i].pos != SEATS[i].pos0: o.append(str(",\"position\":",SEATS[i].pos)[..])
+		o.push('}')
+	o.append("]}"); o
+parents() int[>..]:
+	o int[>..] ~= []; tops := under(-1)
+	for i tops: if SEATS[i].takes: o.push(i)
+	o
+start(s core::Srv&, k int, i int) bool:
+	kind := if i == 4 { MEMBERS } else if i == 5 { MERGE } else if i == 6 { TOPIC } else if i == 7 { QUIT } else if i == 8 { NAME } else if i == 9 { DELETE } else if i == 10 { SUB } else if i == 11 { CATEGORY } else if i == 12 { SLOW } else if i == 13 { EXPIRY } else if i == 14 { MEDIA } else if i == 15 { PRIVATE } else if i == 19 { LEAVE } else if i == 20 { DROPDM } else if i == 21 { PICKER } else if i == 25 { LAYOUT } else { 0 }
+	if kind == 0 || OP != 0: return kind != 0
+	close(); BASE = copy(s.base); UID = s.uid; CODE = copy(s.chans[k].code); CID = s.chans[k].id; CNAME = copy(s.chans[k].name); load(s.types[..])
+	if kind == MEMBERS: call(s,MEMBERS,"get-channel-add-members",core::arg(CODE[..],"")[..],5.0); return true
+	begin(kind)
+	if kind == NAME: put(true,CNAME[..])
+	if kind == CATEGORY: put(true,s.chans[k].cat[..])
+	if kind == PICKER: PICK = type_at(s.chans[k].tid); PICK = if PICK < 0 { KINDS.len } else { PICK }
+	if kind == LAYOUT: seats(s,CODE[..])
+	true
+back_to(kind int): PAST = 0; KIND = kind; BAD.clear(); SCROLL = 0; DIRTY = true; put(true,""); put(false,"")
+title() byte[>..]:
+	if KIND == TOPIC: return str(lang::t("Set Topic"))
+	if KIND == NAME: return str(lang::t("Rename"))
+	if KIND == CATEGORY: return str(lang::t("Set Category"))
+	if KIND == SUB: return lang::f("Create Sub-Channel in #%1$s",CNAME[..])
+	if KIND == SLOW: return str(lang::t("Slow Mode"))
+	if KIND == EXPIRY: return str(lang::t("Self-destruct timer"))
+	if KIND == MEDIA: return str(lang::t("Toggle Media Permissions"))
+	if KIND == PRIVATE: return lang::f(if TICKED { "Make %1$s public?" } else { "Make %1$s private?" },CNAME[..])
+	if KIND == DELETE: return lang::f("Delete %1$s?",CNAME[..])
+	if KIND == LEAVE: return str(lang::t("Leave group"))
+	if KIND == QUIT: return str(lang::t("Leave Channel"))
+	if KIND == ADDALL: return str(lang::t("Add all members"))
+	if KIND == MEMBERS: return lang::f("Members of #%1$s",CNAME[..])
+	if KIND == MERGE: return lang::f("Merge #%1$s into…",CNAME[..])
+	if KIND == PREVIEW: return lang::f("Merge #%1$s into #%2$s",CNAME[..],INTONAME[..])
+	if KIND == MERGING: return str("⚠️ ",lang::t("Merge Channel"))
+	if KIND == TYPES: return str(lang::t("Channel Types"))
+	if KIND == TYPE || KIND == TYPEDROP: k := type_at(TID); return if k < 0 { str("") } else if KIND == TYPE { str(KINDS[k].icon," ",KINDS[k].name) } else { lang::f("Delete \"%1$s\"?",KINDS[k].name[..]) }
+	if KIND == EDITOR: return str(lang::t(if TID > 0 { "Edit channel type" } else { "New channel type" }))
+	if KIND == PICKER: return lang::f("Channel type for #%1$s",CNAME[..])
+	if KIND == LAYOUT: return str("🗂️ ",lang::t("Manage channels"))
+	if KIND == MOVETO: return str(lang::t("Move to…"))
+	if KIND == TAG: return str(lang::t("🏷️ Tag"))
+	if KIND == INVITE: return lang::f("%1$s invited you to %2$s",INVITES[0].by[..],INVITES[0].name[..])
+	str("")
+accept() byte[>..]:
+	if KIND == TOPIC || KIND == NAME || KIND == CATEGORY || KIND == EXPIRY || KIND == EDITOR || KIND == LAYOUT: return str(lang::t("Save"))
+	if KIND == SUB: return str(lang::t("Create"))
+	if KIND == PRIVATE: return str(lang::t(if TICKED { "Make public" } else { "Make private" }))
+	if KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP: return str(lang::t("Delete"))
+	if KIND == LEAVE: return str(lang::t("Leave group"))
+	if KIND == QUIT: return str(lang::t("Leave"))
+	if KIND == ADDALL: return str(lang::t("Add"))
+	if KIND == PREVIEW || KIND == MERGING: return str(lang::t("Merge"))
+	if KIND == TYPES: return str(lang::t("New channel type"))
+	if KIND == PICKER: return str(lang::t("Apply"))
+	if KIND == TAG: return str(lang::t("🏷️ Tag"))
+	if KIND == DISCARD: return str(lang::t("Close"))
+	if KIND == INVITE: return str(lang::t("Join"))
+	if KIND == NOTE: return str(lang::t("Close"))
+	if KIND == REMOVE: return lang::f("Remove %1$d",str(moves(false).len)[..])
+	if KIND == MEMBERS:
+		a := moves(true).len; b := moves(false).len
+		return if a > 0 && b > 0 { lang::f("Add %1$d, remove %2$d",str(a)[..],str(b)[..]) } else if a > 0 { lang::f("Add %1$d",str(a)[..]) } else if b > 0 { lang::f("Remove %1$d",str(b)[..]) } else { str(lang::t("Save")) }
+	str("")
+refuse() byte[>..]: str(if KIND == INVITE { lang::t("Decline") } else if KIND == NOTE { "" } else { lang::t("Cancel") })
+other(s core::Srv&) byte[>..]: str(if KIND == EXPIRY { lang::t("Off") } else if KIND == PREVIEW { lang::t("Back") } else if KIND == PICKER && can_types(s) { lang::t("Manage types…") } else if KIND == INVITE { lang::t("Later") } else { "" })
+alarm() bool: KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP || KIND == LEAVE || KIND == QUIT || KIND == REMOVE || KIND == MERGING || KIND == MEMBERS && moves(true).len == 0 && moves(false).len > 0
+ready() bool: OP == 0 && (KIND != PREVIEW || READY) && (KIND != LAYOUT || count(true) > 0)
+pinned() const byte[:]: if KIND == MEMBERS { lang::t("Search people") } else if KIND == LAYOUT { lang::t("Find a channel or tag") } else { "" }
+notes() byte[>..]: str(if KIND == MEMBERS { lang::t("Tick people to add them, untick to remove them. Nothing changes until you tap the button.") } else if KIND == LAYOUT { lang::t("Tick channels, then move, tag or reorder them. Nobody sees a change until you press Save.") } else { "" })
+tools() bool: KIND == LAYOUT
+foot() byte[>..]:
+	if KIND != LAYOUT: return str("")
+	n := count(false); if n > 0 { lang::f("%1$d ticked",str(n)[..]) } else { str(lang::t("Tick channels to move, tag or reorder them.")) }
+status() byte[>..]:
+	if BAD.len > 0 || KIND != LAYOUT: return copy(BAD)
+	n := count(true); a := if SKIPPED > 0 { lang::f("%1$d skipped: a channel with sub-channels, or the parent itself, cannot go under a parent.",str(SKIPPED)[..]) } else { str("") }; b := if n > 0 { lang::f("%1$d not saved yet",str(n)[..]) } else { str("") }
+	if a.len > 0 && b.len > 0 { str(a,"\n",b) } else if a.len > 0 { a } else { b }
+text(v const byte[:], dim bool = false, bold bool = false): ROWS.push(Row{sort:TEXT,head:str(v),dim:dim,bold:bold})
+option(id int, v const byte[:], sub const byte[:] = "", on bool = false): ROWS.push(Row{sort:RADIO,id:id,head:str(v),sub:str(sub),on:if on { 2 } else { 0 }})
+act(id int, v const byte[:], sub const byte[:] = "", bold bool = false): ROWS.push(Row{sort:ACT,id:id,head:str(v),sub:str(sub),bold:bold})
+heading(v const byte[:]): ROWS.push(Row{sort:HEAD,head:str(v)})
+build(s core::Srv&):
+	ROWS.clear(); DIRTY = false; k := core::find_chan(s,CODE[..])
+	if KIND == TOPIC || KIND == NAME || KIND == CATEGORY || KIND == TAG: ROWS.push(Row{sort:FIELD,head:str(if KIND == TOPIC { lang::t("Topic") } else if KIND == CATEGORY { lang::t("Category (empty to remove)") } else if KIND == TAG { lang::t("Tag") } else { "" })})
+	if KIND == TAG:
+		seen byte[>..][>..] ~= []
+		for i SEATS.len:
+			dup ~= SEATS[i].tag.len == 0
+			for v seen: if vfmt::lower(v[..])[..] == vfmt::lower(SEATS[i].tag[..])[..] { dup = true }
+			if !dup: seen.push(copy(SEATS[i].tag))
+		sort(seen[..]) { a,b => actions::before(a[..],b[..]) }
+		for i seen.len: act(i,seen[i][..])
+	if KIND == SUB: ROWS.push(Row{sort:FIELD,head:str(lang::t("Sub-channel name"))}); ROWS.push(Row{sort:FIELD,id:1,head:str(lang::t("Tag (optional)"))}); ROWS.push(Row{sort:TICK,head:str(lang::t("Private")),on:if TICKED { 2 } else { 0 }})
+	if KIND == SLOW:
+		now := if k < 0 { 0 } else { slow(s,k) }
+		for i SPEEDS.len:
+			word := if i == 0 { str(lang::t("Off")) } else { lang::f("%1$d seconds",str(SPEEDS[i])[..]) }
+			option(i,word[..],"",now == i)
+	if KIND == EXPIRY: ROWS.push(Row{sort:FIELD,id:2,head:str(lang::t("1–720 hours (0 = off)"))}); option(0,lang::t("Delete channel"),"",PICK == 0); option(1,lang::t("Clear messages"),"",PICK == 1)
+	if KIND == MEDIA:
+		d json::Doc ~= json::Doc{}; r,e := json::parse(if k < 0 { "{}" } else { s.chans[k].js[..] },d); t := if k < 0 { -1 } else { type_at(s.chans[k].tid) }
+		if t >= 0: text(lang::f("This channel is %1$s %2$s. Changing a function here takes it out of that type.",KINDS[t].icon[..],KINDS[t].name[..])[..],true)
+		act(0,lang::f("Streams: %1$s",lang::t(if core::flagged(d,r,"streams_enabled",true) { "ON" } else { "OFF" }))[..]); act(1,lang::f("Music: %1$s",lang::t(if core::flagged(d,r,"music_enabled",true) { "ON" } else { "OFF" }))[..]); act(2,lang::f("Calendar: %1$s",lang::t(if core::flagged(d,r,"is_calendar") { "ON" } else { "OFF" }))[..])
+	if KIND == PRIVATE: text(lang::t(if TICKED { "This opens the channel to the whole server, history included." } else { "Only members can see this channel. Turning it on keeps everyone who is already in." }))
+	if KIND == DELETE: text(lang::t("This cannot be undone."))
+	if KIND == QUIT: text(str("# ",CNAME)[..])
+	if KIND == DROPDM: text(str("⚠️ ",lang::t("Delete this DM?\nAll messages will be permanently deleted for both users."))[..])
+	if KIND == LEAVE: text(lang::f("Leave %1$s? You won't see new messages unless someone adds you again.",CNAME[..])[..])
+	if KIND == ADDALL: text(lang::f("Add everyone on the server to #%1$s? They will see it in their channel list.",CNAME[..])[..])
+	if KIND == REMOVE: text(lang::f("Remove %1$d from #%2$s? They lose the channel and any role they hold in it.",str(moves(false).len)[..],CNAME[..])[..])
+	if KIND == MERGING: text(lang::f("Merge #%1$s into #%2$s? #%1$s is deleted and this cannot be undone.",CNAME[..],INTONAME[..])[..])
+	if KIND == TYPEDROP: text(lang::t("Its channels keep their functions."))
+	if KIND == DISCARD: text(lang::t("Close without saving your changes?"))
+	if KIND == NOTE: text(WORDS[..])
+	if KIND == INVITE: text(str(INVITES[0].people,"\n\n",lang::t("Group DMs are end-to-end encrypted. Everyone needs a Haven app that supports them, and each person is invited and joins when they accept."))[..])
+	if KIND == MERGE && k >= 0:
+		for j actions::targets(s,k): act(j,str("# ",actions::path(s,j))[..])
+	if KIND == TYPE: act(0,lang::t("Edit")); act(1,lang::t("Delete"))
+	if KIND == TYPES:
+		text(lang::t("A channel type is a set of Channel Functions with its own icon. Long-press a channel and pick Channel Type: it gets those functions, and the channel list shows the type's icon. Editing a type updates every channel that has it."),true)
+		if KINDS.len == 0: text(lang::t("No channel types yet. Make one to give channels a set of functions and a single icon in the channel list."))
+		for i KINDS.len: act(KINDS[i].id,str(KINDS[i].icon," ",KINDS[i].name)[..],str(used(KINDS[i])," · ",summary(KINDS[i].on))[..],true)
+	if KIND == PICKER:
+		for i KINDS.len: option(i,str(KINDS[i].icon," ",KINDS[i].name)[..],summary(KINDS[i].on)[..],PICK == i)
+		option(KINDS.len,str("⚙️ ",lang::t("None"))[..],lang::t("Set its functions one by one instead"),PICK == KINDS.len)
+	if KIND == EDITOR:
+		text(lang::t("Name"),true); ROWS.push(Row{sort:FIELD,head:str(lang::t("e.g. Hangout"))}); text(lang::t("Icon in the channel list"),true); ROWS.push(Row{sort:FIELD,id:1}); ROWS.push(Row{sort:ICONS}); text(lang::t("Pick one, or type any emoji or a short word."),true); text(lang::t("What can people do in these channels?"),false,true)
+		for i FUNCTIONS.len:
+			if i == 0: heading(lang::t("Chat"))
+			if i == 4: heading(lang::t("Voice"))
+			off := blocked(MASK,i)
+			ROWS.push(Row{sort:TICK,id:i,head:str(FACES[i]," ",label(i)),sub:str(if off { lang::t("Needs voice chat") } else { label(i,true) }),on:if !off && MASK & (1 << i) != 0 { 2 } else { 0 },off:off})
+		t := type_at(TID); n := if t < 0 { 0 } else { KINDS[t].used }
+		note := if n == 1 { str(lang::t("Saving also updates the 1 channel of this type.")) } else { lang::f("Saving also updates the %1$d channels of this type.",str(n)[..]) }
+		if n > 0: text(note[..],true)
+	if KIND == MEMBERS:
+		q := vfmt::lower(trim(A[..AL])); open := holders(-1)
+		if q.len == 0:
+			if open > 0: ROWS.push(Row{sort:TICK,id:-1,head:str(lang::t("All users")),tail:str(open),on:state(-1)})
+			if ROLES.len > 0: heading(lang::t("Roles"))
+			for i ROLES.len: ROWS.push(Row{sort:TICK,id:-2-i,head:copy(ROLES[i].name),tail:str(ROLES[i].count),on:state(ROLES[i].id),tint:ROLES[i].tint,bold:true})
+		heading(lang::t("People"))
+		for i PEOPLE.len:
+			if q.len > 0 && find(vfmt::lower(str(PEOPLE[i].name," ",PEOPLE[i].user)[..])[..],q[..]) < 0: continue
+			more ~= if PEOPLE[i].name[..] != PEOPLE[i].user[..] { str("@",PEOPLE[i].user) } else { str("") }
+			if PEOPLE[i].here: more.append(if more.len > 0 { " " } else { "" }); more.append(if PEOPLE[i].id == s.uid { lang::t("you") } else { lang::t("member") })
+			ROWS.push(Row{sort:TICK,id:i,head:copy(PEOPLE[i].name),tail:more,on:if PEOPLE[i].on { 2 } else { 0 },off:PEOPLE[i].locked})
+	if KIND == PREVIEW:
+		text(lang::f("That channel keeps its name, settings, permissions and members; every message of #%1$s moves into it and #%1$s is deleted.",CNAME[..])[..],true)
+		if OP == PREVIEW: text(lang::t("Working out the merge…"))
+		for i LINES.len: if LINES[i].len > 0: text(LINES[i][..],i == 2,i == 0)
+		if TOTAL > 0 && REPOSTS.len > 0:
+			text(lang::f("Probably re-posted by hand (%d)",str(TOTAL)[..])[..],false,true); text(lang::t("These Haven messages have the same text as an older Discord message in the other channel. Ticked ones are removed and the Discord copy, with its real author and time, stays."),true); ROWS.push(Row{sort:LINKS,head:str(lang::t("Tick all")),sub:str(lang::t("Untick all"))})
+			for i REPOSTS.len: ROWS.push(Row{sort:TICK,id:i,head:copy(REPOSTS[i].text),sub:str(REPOSTS[i].from,"\n",REPOSTS[i].keep),on:if REPOSTS[i].on { 2 } else { 0 }})
+			if TOTAL > REPOSTS.len: text(lang::f("Only the first %1$d of %2$d are listed; the rest are kept.",str(REPOSTS.len)[..],str(TOTAL)[..])[..],true)
+	if KIND == MOVETO:
+		if CANTOP: act(-1,lang::t("Top level (no parent)"))
+		for i parents(): act(i,lang::f("Under #%1$s",SEATS[i].name[..])[..])
+	if KIND == LAYOUT:
+		ROWS.push(Row{sort:LINKS,head:str(lang::t("Tick all shown")),sub:str(lang::t("Untick all"))}); order := ordered(A[..AL])
+		for i order: ROWS.push(Row{sort:TICK,id:i,head:str("# ",SEATS[i].name,if moved(i) { " •" } else { "" }),tail:copy(SEATS[i].tag),on:if SEATS[i].on { 2 } else { 0 },off:!SEATS[i].edit,inset:if SEATS[i].up >= 0 { 28 } else { 0 },dim:moved(i)})
+		if order.len == 0: text(lang::t("No channels match."),true)
+slow(s core::Srv&, k int) int:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.chans[k].js[..],d); v := core::gi(d,r,"slow_mode_interval")
+	for i SPEEDS.len: if SPEEDS[i] == v: return i
+	0
+refresh(s core::Srv&):
+	if s.types[..] != RAW[..]: load(s.types[..]); DIRTY = true
+	if pinned().len > 0 && SEEN[..] != A[..AL]: SEEN = str(A[..AL]); SCROLL = 0; DIRTY = true
+	if DIRTY: build(s)
+edit_type(id int):
+	begin(EDITOR); TID = id; k := type_at(id); MASK = if k < 0 { 247 } else { KINDS[k].on }
+	if k >= 0: put(true,KINDS[k].name[..]); put(false,KINDS[k].icon[..])
+tap(s core::Srv&, i int, second bool = false):
+	if i < 0 || i >= ROWS.len || ROWS[i].off || OP != 0: return
+	id := ROWS[i].id; DIRTY = true
+	if KIND == SUB: TICKED = !TICKED
+	if KIND == SLOW: send(s,"set-slow-mode",core::arg(CODE[..],str(",\"interval\":",SPEEDS[id])[..])[..]); close(); return
+	if KIND == EXPIRY || KIND == PICKER: PICK = id
+	if KIND == MEDIA: send(s,"toggle-channel-permission",core::arg(CODE[..],str(",\"permission\":\"",["streams","music","calendar"][id],"\"")[..])[..]); close(); return
+	if KIND == TAG: put(true,ROWS[i].head[..])
+	if KIND == EDITOR: MASK = MASK ^ (1 << id)
+	if KIND == TYPES: TID = id; back_to(TYPE); return
+	if KIND == TYPE: if id == 0 { edit_type(TID) } else { back_to(TYPEDROP) } return
+	if KIND == MOVETO: move_to(id); back_to(LAYOUT); return
+	if KIND == MERGE: INTO = copy(s.chans[id].code); INTONAME = copy(s.chans[id].name); begin(PREVIEW); LINES.clear(); REPOSTS.clear(); TOTAL = 0; READY = false; call(s,PREVIEW,"merge-channels-preview",str("{\"fromCode\":",core::jq(CODE[..]),",\"toCode\":",core::jq(INTO[..]),"}")[..],30.0); return
+	if KIND == PREVIEW:
+		if ROWS[i].sort == LINKS: tick_all(!second); return
+		REPOSTS[id].on = !REPOSTS[id].on
+	if KIND == LAYOUT:
+		if ROWS[i].sort == LINKS: tick_all(!second); return
+		SEATS[id].on = !SEATS[id].on
+	if KIND == MEMBERS:
+		if id >= 0: PEOPLE[id].on = !PEOPLE[id].on; return
+		role := if id == -1 { -1 } else { ROLES[-2-id].id }; on := state(role) != 2
+		for j PEOPLE.len: if !PEOPLE[j].locked && has(PEOPLE[j],role): PEOPLE[j].on = on
+tick_all(on bool):
+	if KIND == PREVIEW: for j REPOSTS.len: REPOSTS[j].on = on
+	if KIND != LAYOUT: return
+	seen := ordered(A[..AL])
+	if on: for j seen: if SEATS[j].edit { SEATS[j].on = true }
+	if !on: for j SEATS.len: SEATS[j].on = false
+tool(i int):
+	if KIND != LAYOUT || count(false) == 0 || OP != 0: return
+	BAD.clear(); SKIPPED = 0; DIRTY = true
+	if i == 0: PAST = SCROLL; KIND = MOVETO; SCROLL = 0
+	if i == 1: KIND = TAG; SCROLL = 0; put(true,""); FRESH = true
+	if i == 2: retag("")
+	if i == 3: shift(-1)
+	if i == 4: shift(1)
+uploads(s core::Srv&) byte[>..]:
+	o ~= str("["); n ~= 0; d json::Doc ~= json::Doc{}; k := core::find_chan(s,CODE[..])
+	if k < 0 || s.cur[..] != CODE[..]: return str("[]")
+	r,e := json::parse(s.chans[k].js[..],d); j ~= core::kids(d,if json::member(d,r,"group_members") >= 0 { json::member(d,r,"group_members") } else { json::member(d,r,"members") })
+	while j >= 0: if core::gi(d,j,"id") != s.uid { return str("[]") } j = d.nodes[j].next
+	for i s.msgs.len:
+		at ~= 0
+		while at < s.msgs[i].text.len:
+			p := find(s.msgs[i].text[at..],"/uploads/"); if p < 0: break
+			a := at+p; z ~= a+9
+			while z < s.msgs[i].text.len && word(s.msgs[i].text[z]): z += 1
+			link := core::jq(s.msgs[i].text[a..z]); at = z
+			if z > a+9 && find(o[..],link[..]) < 0: o.append(if n > 0 { "," } else { "" }); o.append(link[..]); n += 1
+	o.push(']'); o
+word(ch byte) bool: (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.'
+share(s core::Srv&):
+	body := if MANAGE { str(",\"add\":",list(moves(true)[..]),",\"remove\":",list(moves(false)[..])) } else { str(",\"userIds\":",list(moves(true)[..])) }
+	call(s,MEMBERS+100,if MANAGE { "update-channel-members" } else { "add-channel-members" },core::arg(CODE[..],body[..])[..])
+submit(s core::Srv&):
+	if !ready(): return
+	v := str(trim(A[..AL])); w := str(trim(B[..BL])); k := KIND
+	if k == TOPIC: send(s,"set-channel-topic",core::arg(CODE[..],str(",\"topic\":",core::jq(v[..]))[..])[..]); close()
+	if k == NAME: send(s,"rename-channel",core::arg(CODE[..],str(",\"name\":",core::jq(v[..]))[..])[..]); close()
+	if k == CATEGORY: send(s,"set-channel-category",core::arg(CODE[..],str(",\"category\":",core::jq(v[..]))[..])[..]); close()
+	if k == SUB:
+		if v.len > 0: send(s,"create-sub-channel",str("{\"parentCode\":",core::jq(CODE[..]),",\"name\":",core::jq(v[..]),",\"isPrivate\":",TICKED,if w.len > 0 { str(",\"category\":",core::jq(clip(w[..],30))) } else { str("") },"}")[..])
+		close()
+	if k == EXPIRY: send(s,"set-channel-expiry",core::arg(CODE[..],str(",\"hours\":",hours(v[..]),",\"mode\":\"",if PICK == 1 { "clear" } else { "delete" },"\"")[..])[..]); close()
+	if k == PRIVATE: send(s,"toggle-channel-permission",core::arg(CODE[..],",\"permission\":\"private\"")[..]); close()
+	if k == DELETE: send(s,"delete-channel",core::arg(CODE[..],"")[..]); close()
+	if k == QUIT: send(s,"leave-channel",core::arg(CODE[..],"")[..]); close()
+	if k == LEAVE: LEFT = copy(CODE); send(s,"leave-group-dm",core::arg(CODE[..],str(",\"attachments\":",uploads(s))[..])[..]); close()
+	if k == DROPDM: call(s,DROPDM,"delete-dm",core::arg(CODE[..],",\"confirmed\":true")[..])
+	if k == ADDALL: call(s,ADDALL,"add-all-members",core::arg(CODE[..],"")[..])
+	if k == MEMBERS:
+		if moves(true).len+moves(false).len == 0: say(lang::t("Nothing to change")); return
+		if moves(false).len > 0: PAST = SCROLL; KIND = REMOVE; SCROLL = 0; DIRTY = true; return
+		share(s)
+	if k == REMOVE: KIND = MEMBERS; SCROLL = PAST; DIRTY = true; share(s)
+	if k == PREVIEW: PAST = SCROLL; KIND = MERGING; SCROLL = 0; DIRTY = true
+	if k == MERGING:
+		ids int[>..] ~= []
+		for i REPOSTS.len: if REPOSTS[i].on: ids.push(REPOSTS[i].drop)
+		KIND = PREVIEW; SCROLL = PAST; DIRTY = true; call(s,MERGING,"merge-channels",str("{\"fromCode\":",core::jq(CODE[..]),",\"toCode\":",core::jq(INTO[..]),",\"dropReposts\":",list(ids[..]),"}")[..],70.0)
+	if k == TYPES: edit_type(0)
+	if k == TYPEDROP: call(s,TYPEDROP,"delete-channel-type",str("{\"id\":",TID,"}")[..])
+	if k == EDITOR: call(s,EDITOR,"save-channel-type",str("{\"name\":",core::jq(clip(v[..],32)),",\"icon\":",core::jq(clip(w[..],24)),",\"functions\":",flags(MASK),if TID > 0 { str(",\"id\":",TID) } else { str("") },"}")[..])
+	if k == PICKER:
+		id := if PICK >= KINDS.len { 0 } else { KINDS[PICK].id }; at := core::find_chan(s,CODE[..]); TID = id
+		if at < 0 || s.chans[at].tid == id: close(); return
+		call(s,PICKER,"set-channel-type",core::arg(CODE[..],str(",\"typeId\":",if id > 0 { str(id) } else { str("null") })[..])[..])
+	if k == LAYOUT: BAD.clear(); call(s,LAYOUT,"apply-channel-layout",layout()[..],15.0)
+	if k == TAG: retag(v[..]); back_to(LAYOUT)
+	if k == DISCARD || k == NOTE: close()
+	if k == INVITE: WANT = copy(INVITES[0].code); ANYNEW = false; EXISTING = false; send(s,"accept-group-dm",core::arg(INVITES[0].code[..],"")[..]); remove_at(INVITES,0); close()
+extra(s core::Srv&):
+	if KIND == EXPIRY: send(s,"set-channel-expiry",core::arg(CODE[..],",\"hours\":0,\"mode\":\"delete\"")[..]); close()
+	else if KIND == PREVIEW: OP = 0; REQ = -1; back_to(MERGE)
+	else if KIND == PICKER: back_to(TYPES)
+	else if KIND == INVITE: later()
+later():
+	for i SHOWN.len: if SHOWN[i][..] == INVITES[0].code[..] { remove_at(SHOWN,i); break }
+	remove_at(INVITES,0); close()
+cancel(s core::Srv&, outside bool = false):
+	if KIND == INVITE:
+		if outside: later(); return
+		send(s,"decline-group-dm",core::arg(INVITES[0].code[..],"")[..]); remove_at(INVITES,0); close(); return
+	if KIND == LAYOUT && outside && count(true) == 0: return
+	if KIND == LAYOUT && count(true) > 0: PAST = SCROLL; KIND = DISCARD; SCROLL = 0; DIRTY = true; return
+	if KIND == DISCARD: KIND = LAYOUT; SCROLL = PAST; DIRTY = true; return
+	if KIND == MOVETO || KIND == TAG: back_to(LAYOUT); return
+	if KIND == REMOVE: KIND = MEMBERS; SCROLL = PAST; DIRTY = true; return
+	if KIND == MERGING: KIND = PREVIEW; SCROLL = PAST; DIRTY = true; return
+	if KIND == TYPE || KIND == TYPEDROP || KIND == EDITOR: back_to(TYPES); return
+	close()
+settle(s core::Srv&, op int, got bool, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r := if got { core::reply_root(d,raw) } else { -1 }; err := if r >= 0 { core::gs(d,r,"error") } else { str("") }; good := got && err.len == 0; why := if err.len > 0 { copy(err) } else { str(lang::t("The server didn't answer. Try again.")) }; DIRTY = true
+	if op == MEMBERS:
+		k := core::find_chan(s,CODE[..]); if k < 0: return
+		if err.len > 0: say(err[..]); return
+		if !got: if actions::hidden(s,k) { say(lang::t("Could not update members")) } else { begin(ADDALL) } return
+		roster(s,d,r)
+		if !MANAGE && holders(-1) == 0: say(lang::t("Everyone is already in this channel")); return
+		begin(MEMBERS)
+	if op == ADDALL:
+		n := if good { core::gi(d,r,"added") } else { 0 }; close()
+		line := if !good { if err.len > 0 { err } else { str(lang::t("Could not add everyone")) } } else if n > 0 { lang::f(if n == 1 { "Added %d member" } else { "Added %d members" },str(n)[..]) } else { str(lang::t("Everyone is already in this channel")) }
+		say(line[..])
+	if op == MEMBERS+100:
+		if !good: say(if err.len > 0 { err[..] } else { lang::t("Could not update members") }); return
+		a := core::gi(d,r,"added"); b := core::gi(d,r,"removed")
+		line := if a > 0 && b > 0 { lang::f("Added %1$d and removed %2$d in #%3$s",str(a)[..],str(b)[..],CNAME[..]) } else if b > 0 { lang::f("Removed %1$d from #%2$s",str(b)[..],CNAME[..]) } else { lang::f("Added %1$d to #%2$s",str(a)[..],CNAME[..]) }
+		say(line[..]); close()
+	if op == PREVIEW: if good { preview(d,r) } else { BAD = if err.len > 0 { err } else { str(lang::t("Could not merge the channels")) } }
+	if op == MERGING:
+		if !good: say(if err.len > 0 { err[..] } else { lang::t("Could not merge the channels") }); return
+		say(lang::f("Merged into #%1$s. Messages moved: %2$d. Duplicates removed: %3$d.",INTONAME[..],str(core::gi(d,r,"moved"))[..],str(core::gi(d,r,"duplicates")+core::gi(d,r,"reposts"))[..])[..])
+		if s.cur[..] == CODE[..]: WANT = copy(INTO); EXISTING = false; ANYNEW = false
+		close()
+	if op == TYPEDROP: if !good { say(why[..]) } back_to(TYPES)
+	if op == EDITOR: if good { say(lang::t("Channel type saved")); back_to(TYPES) } else { BAD = why; SCROLL = 7000 }
+	if op == PICKER:
+		k := type_at(TID); line := if !good { why } else if k >= 0 { lang::f("#%1$s is now %2$s",CNAME[..],KINDS[k].name[..]) } else { lang::f("#%1$s no longer has a type",CNAME[..]) }; say(line[..]); close()
+	if op == LAYOUT:
+		if good: n := if json::member(d,r,"changed") >= 0 { core::gi(d,r,"changed") } else { count(true) }; say(lang::f("Saved %1$d channel changes",str(n)[..])[..]); close()
+		else: BAD = if err.len > 0 { err } else { str(lang::t("The server did not answer. Nothing was saved, try again.")) }
+	if op == DROPDM: if err.len > 0 { begin(NOTE); WORDS = err } else { close(); if good && live(s) { net::sio_emit(s.ss[0],"get-channels","") } }
+news(s core::Srv&, line const byte[:]):
+	at := find(line,"|"); if at < 0: return
+	ev := line[0..at]; d json::Doc ~= json::Doc{}; r,e := json::parse(line[at+1..],d); if r < 0: return
+	code := core::gs(d,r,"code")
+	if ev == "group-dm-invite": invite(d,r)
+	if ev == "group-dm-invites": k ~= core::kids(d,json::member(d,r,"invites")); while k >= 0: invite(d,k); k = d.nodes[k].next
+	if ev == "group-dm-opened" && (ANYNEW || WANT[..] == code[..]): WANT = code; ANYNEW = false; EXISTING = core::gb(d,r,"existing")
+	if ev == "group-dm-left" && LEFT.len > 0 && LEFT[..] == code[..]: LEFT.clear(); say(lang::t("You left the group"))
+	if ev == "channel-merged" && s.cur[..] == code[..]: WANT = core::gs(d,r,"into"); EXISTING = false; say(lang::f("This channel was merged into #%s",core::gs(d,r,"name")[..])[..])
+invite(d json::Doc&, n int):
+	code := core::gs(d,n,"code"); if code.len == 0: return
+	for v SHOWN: if v[..] == code[..]: return
+	SHOWN.push(copy(code)); by := core::gs(d,json::member(d,n,"invitedBy"),"username"); people byte[>..] ~= []; k ~= core::kids(d,json::member(d,n,"members"))
+	while k >= 0:
+		if people.len > 0: people.append(", ")
+		people.append(core::gs(d,k,"username")[..]); k = d.nodes[k].next
+	name := core::gs(d,n,"name"); INVITES.push(Invite{code:code,by:if by.len > 0 { by } else { str("?") },name:if name.len == 0 || name[..] == "Group DM" { copy(people) } else { name },people:people})
+pump(s core::Srv&, free bool):
+	if (KIND != 0 || OP != 0 || INVITES.len > 0 || SHOWN.len > 0) && !owned(s): close(); INVITES.clear(); SHOWN.clear(); WANT.clear(); ANYNEW = false
+	BASE = copy(s.base); UID = s.uid; load(s.types[..])
+	while s.gates.len > 0: line := copy(s.gates[0]); remove_at(s.gates,0); news(s,line[..])
+	if OP != 0:
+		b byte[>..] ~= []; got := s.ss.len > 0 && REQ >= 0 && net::sio_ack(s.ss[0],REQ,b)
+		if got || s.ss.len == 0 || clock()-SENT > LIMIT: op := OP; OP = 0; REQ = -1; settle(s,op,got,b[..])
+	if free && KIND == 0 && OP == 0 && INVITES.len > 0: begin(INVITE)
+arrive(s core::Srv&) byte[>..]:
+	if WANT.len == 0: return str("")
+	k := core::find_chan(s,WANT[..]); if k < 0: return str("")
+	if EXISTING: say(lang::f("You already have a group with these people: %1$s",s.chans[k].name[..])[..])
+	EXISTING = false; v := copy(WANT); WANT.clear(); v

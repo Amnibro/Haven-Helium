@@ -15,6 +15,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 - Select and copy text in messages and message boxes, with multi-line editing everywhere.
 - Forums, polls, threads, GIF, sticker, status and support sheets.
+- Channel tools with their own screens: members by role, merging with a preview, channel types with icons, a layout editor, slow mode, self-destruct timer and private channels. Group invites open as a prompt.
 - Bot cards with every part: buttons, menus, choices, sliders, switches, tables, progress bars, countdowns, pictures and forms. Clicks and answers in encrypted chats are sealed for the bot.
 - Calls: video stage, fullscreen, ringing, silence choices, audio output and picture in picture.
 - Member cards with banners, profile themes and role colors. Moderators get reasons, durations, history, notes, roles and devices.

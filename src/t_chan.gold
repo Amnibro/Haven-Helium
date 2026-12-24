@@ -1,0 +1,49 @@
+into t_chan.he
+lang he
+use std, json, net.sio
+```he
+use core
+use lang
+use mob_chan
+use mob_actions
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+seat(s core::Srv&, id int, name const byte[:], tag const byte[:], parent int = 0, pos int = 0): s.chans.push(core::Chan{js:str("{\"canManageSubs\":false}"),id:id,name:str(name),code:str(name),cat:str(tag),parent:parent,pos:pos})
+names(v const int[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i v: o.append(chan::SEATS[i].name[..]); o.push(' ')
+	o
+types():
+	raw := "{\"types\":[{\"id\":4,\"name\":\"Hangout\",\"icon\":\"🎧\",\"channelCount\":2,\"functions\":{\"text\":true,\"media\":1,\"voice\":0,\"streams\":true}},{\"id\":9,\"name\":\"News\",\"icon\":\"📢\",\"functions\":{\"text\":true,\"read_only\":true}}]}"
+	chan::load(raw); check(chan::KINDS.len == 2 && chan::type_at(9) == 1 && chan::type_at(0) == -1,"types are read")
+	check(chan::KINDS[0].on == 3,"streams need voice")
+	check(chan::normal(255) == 255 && chan::normal(255-16) == 15,"voice off switches its extras off")
+	check(chan::flags(3)[..] == "{\"text\":1,\"media\":1,\"reactions\":0,\"read_only\":0,\"voice\":0,\"streams\":0,\"music\":0,\"soundboard\":0}","function payload")
+	check(chan::summary(4)[..] == lang::t("Nothing switched on"),"reactions alone say nothing")
+members():
+	s ~= core::Srv{uid:7}; d json::Doc ~= json::Doc{}
+	r,e := json::parse("{\"canAdd\":true,\"channel\":{\"name\":\"den\"},\"roles\":[{\"id\":2,\"name\":\"Crew\",\"color\":\"#ff8000\"},{\"id\":3,\"name\":\"Empty\"}],\"users\":[{\"id\":1,\"username\":\"amber\",\"inChannel\":true,\"removable\":true,\"roles\":[2]},{\"id\":7,\"username\":\"me\",\"inChannel\":true,\"removable\":false},{\"id\":8,\"username\":\"milo\",\"displayName\":\"Milo M\",\"roles\":[2]},{\"id\":9,\"username\":\"zed\"}]}",d)
+	chan::roster(s,d,r); check(chan::PEOPLE.len == 4 && chan::ROLES.len == 1 && chan::ROLES[0].count == 2 && chan::ROLES[0].tint == 0xFFFF8000 as u32,"roles with nobody are hidden")
+	check(chan::state(2) == 1 && chan::state(-1) == 1 && chan::PEOPLE[1].locked,"mixed roles show a dash and locked people stay")
+	chan::KIND = chan::MEMBERS; chan::build(s); chan::tap(s,2); check(chan::state(2) == 2 && chan::moves(true).len == 1 && chan::moves(true)[0] == 8,"ticking a role ticks its people")
+	chan::PEOPLE[0].on = false; check(chan::moves(false).len == 1 && chan::accept()[..] == lang::f("Add %1$d, remove %2$d","1","1")[..],"the button counts both ways")
+	chan::submit(s); check(chan::KIND == chan::REMOVE,"removing people asks first"); chan::cancel(s); check(chan::KIND == chan::MEMBERS,"cancel goes back to the list"); chan::close()
+layout():
+	s ~= core::Srv{uid:7,is_admin:true}; seat(s,1,"games",""); seat(s,2,"alpha","",1,0); seat(s,3,"beta","",1,1); seat(s,4,"news","INFO",0,1); seat(s,5,"help","INFO",0,2)
+	chan::seats(s,"help"); check(names(chan::ordered()[..])[..] == "games alpha beta news help ","channels in list order")
+	check(names(chan::ordered("info")[..])[..] == "news help " && chan::count(false) == 1,"search finds tags")
+	chan::shift(-1); check(names(chan::under(-1)[..])[..] == "games help news " && chan::layout()[..] == "{\"changes\":[{\"code\":\"news\",\"position\":2},{\"code\":\"help\",\"position\":1}]}","moving up")
+	chan::seats(s,"help"); chan::move_to(0); check(names(chan::under(0)[..])[..] == "alpha beta help " && chan::layout()[..] == "{\"changes\":[{\"code\":\"help\",\"parentCode\":\"games\",\"category\":\"INFO\",\"position\":2}]}","moving under a parent")
+	chan::seats(s,"games"); chan::move_to(3); check(chan::SKIPPED == 1 && chan::count(true) == 0,"a parent with sub-channels stays")
+	chan::seats(s,"games"); chan::retag(" info "); check(chan::SEATS[0].tag[..] == "INFO","an existing tag keeps its spelling"); chan::retag(""); check(chan::count(true) == 0,"taking the tag off again leaves no change")
+merging():
+	s ~= core::Srv{uid:7,is_admin:true}; seat(s,1,"games",""); seat(s,2,"alpha","",1); seat(s,3,"news",""); s.chans.push(core::Chan{id:4,name:str("dm"),dm:true}); s.chans.push(core::Chan{id:5,name:str("topics"),forum:true}); s.chans.push(core::Chan{id:9,name:str("dates"),mode:2})
+	check(!actions::merges(s,0) && actions::merges(s,1) && actions::targets(s,2).len == 2 && !actions::merges(s,4),"merge targets match the kind of channel"); check(actions::path(s,1)[..] == "games › alpha","sub-channels show their parent")
+events():
+	s ~= core::Srv{uid:7,cur:str("aa")}; s.gates.push(str("group-dm-invite|{\"code\":\"g1\",\"name\":\"\",\"invitedBy\":{\"username\":\"milo\"},\"members\":[{\"username\":\"milo\"},{\"username\":\"zed\"}]}")); s.gates.push(copy(s.gates[0])); s.gates.push(str("channel-merged|{\"code\":\"aa\",\"into\":\"bb\",\"name\":\"den\"}"))
+	chan::pump(s,true); check(chan::KIND == chan::INVITE && chan::INVITES.len == 1 && chan::INVITES[0].name[..] == "milo, zed","an invite shows once with its people")
+	check(chan::said()[..] == lang::f("This channel was merged into #%s","den")[..] && chan::arrive(s).len == 0,"waits for the merged channel"); s.chans.push(core::Chan{code:str("bb")}); check(chan::arrive(s)[..] == "bb","then opens it")
+	chan::later(); check(chan::KIND == 0 && chan::INVITES.len == 0,"later closes the invite")
+main(): types(); members(); layout(); merging(); events()
+```

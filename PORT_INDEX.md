@@ -125,10 +125,10 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/AppUpdateController.kt` | `a8a1c4b16646` | Open | — |
 | `main/CalendarController.kt` | `8b1f674c373e` | Open | — |
 | `main/CallRingController.kt` | `d4fb495c08bd` | Open | — |
-| `main/ChannelActions.kt` | `3f0886081f6b` | Partial | `mob_actions`, `mob_group` and `mob_main` · channel and DM commands, group candidates, separate personal and member notification pickers. Compare admin actions by permission. |
-| `main/ChannelManager.kt` | `9bf5cd49bde3` | Open | — |
+| `main/ChannelActions.kt` | `3f0886081f6b` | Done | `mob_actions`, `mob_chan`, `mob_group`, `channel_menu` and `chan_dialog` · menu order and permissions, every dialog, notification pickers, merge, members, group invites. |
+| `main/ChannelManager.kt` | `9bf5cd49bde3` | Done | `mob_chan` layout rows · tested in `t_chan` |
 | `main/ChannelPick.kt` | `8b4840b8cc03` | Partial | `mob_actions` and `mob_main` · long press, multi-row selection, highlighted rows, ticks and dismissal. Verify TalkBack separately. |
-| `main/ChannelTypeUi.kt` | `e1681e397676` | Open | — |
+| `main/ChannelTypeUi.kt` | `e1681e397676` | Done | `mob_chan` types, editor and picker; icon in `draw_chan_row` |
 | `main/ChatHost.kt` | `47fd3b863011` | Open | — |
 | `main/ComposerTransforms.kt` | `ac5c7c836dee` | Partial | `mob_actions` · quote with existing draft, t_menus. Check rich text and attachment combinations |
 | `main/DmReceipts.kt` | `b9e06f3fe979` | Partial | `core`, `mob_look` · separate channel receipt opt-in and DM receipt settings. Server receipt refresh still needs peer verification |
@@ -272,8 +272,8 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `model/HavenParse.kt` | `d41897c28a44` | Open | — |
 | `model/Models.kt` | `fb7c2c84e00f` | Open | — |
 | `outbox/Outbox.kt` | `c6bb29cbbff2` | Open | — |
-| `rules/AddAllMembers.kt` | `51419da3b876` | Open | — |
-| `rules/AddMembers.kt` | `fe808ff347df` | Open | — |
+| `rules/AddAllMembers.kt` | `51419da3b876` | Done | `mob_chan` |
+| `rules/AddMembers.kt` | `fe808ff347df` | Done | `mob_chan::roster`, `moves` |
 | `rules/AnimatedImage.kt` | `871e1b62e51d` | Open | — |
 | `rules/BannerDefaults.kt` | `e560ede684c0` | Open | — |
 | `rules/BlockedNames.kt` | `7da6e171b5be` | Open | — |
@@ -284,9 +284,9 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/Captcha.kt` | `96f1e844090e` | Partial | `front_dialog` · human check needs a device check |
 | `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `t_menus` · received channel defaults, preference precedence, explicit personal override and admin-only payload for regular channels. |
 | `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Partial | `delivery.Watch`, `core.check_delivery`, `t_delivery` · channel, visibility, traffic, retry and call guards |
-| `rules/ChannelLayout.kt` | `e63489a6b935` | Open | — |
-| `rules/ChannelMerge.kt` | `48332d4a7334` | Open | — |
-| `rules/ChannelTypes.kt` | `91ea8dff2475` | Open | — |
+| `rules/ChannelLayout.kt` | `e63489a6b935` | Done | `mob_chan` |
+| `rules/ChannelMerge.kt` | `48332d4a7334` | Done | `actions::targets`, `mob_chan::preview` |
+| `rules/ChannelTypes.kt` | `91ea8dff2475` | Done | `mob_chan` |
 | `rules/ColorText.kt` | `29e8341d3613` | Partial | `vfmt.tinted`, `t_compose` · hex and decimal markup in previews. |
 | `rules/DmPins.kt` | `f0b31b580395` | Partial | `mob_actions` normalizes pin order, skips stale entries on toggle, appends pins up to 50. `t_menus` covers stale and duplicate pins. |
 | `rules/DmSort.kt` | `35bb592a3a86` | Partial | `mob_actions` and `t_menus` cover Latest message, Alphabetical, Manual order, movement, groups and reload. Non-ASCII collation needs a comparison. |
