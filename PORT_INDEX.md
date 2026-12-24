@@ -28,7 +28,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_lock` · credential-gated enrollment and removal, app-wide timeout, picker grace and private Recent Apps. Checked API 35 including direct overview. Older Android needs checks. |
 | `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |
 | `AvatarShaper.kt` | `3848e0f7325a` | Partial | `mob_images`, `mob_main`, `t_images` · per-person shapes, photo crop, alpha edges and fallback geometry |
-| `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
+| `BotScriptEngine.kt` | `ab6c1f04b555` | Done | `src/mob_easybot.gold`, `android/bridge/android.gold` |
 | `BugReport.kt` | `f87efac8bbf6` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core`, `mob_actions` and `t_menus` cover channel defaults, timed mute, personal levels and server mute with DM exemption. Background push needs comparison. |
 | `ChannelPrefsSync.kt` | `8aa500bdf67b` | Partial | `core` · explicit member choices from all and muted arrays, union on reconnect and updates per channel. Test changes on another signed-in client separately. |
@@ -40,8 +40,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `DebugReport.kt` | `5f62b2cba95b` | Partial | `mob_report`, `mob_log` · phone facts need a device check |
 | `DmPinList.kt` | `081be0e52b08` | Partial | `mob_actions` reads account sort, pins and manual order. Local categories and folded state are scoped by server and user. |
 | `E2EKeyStatusDialog.kt` | `70b122e7db9c` | Done | `core` `key_*`, `key_dialog`, `t_keys` · every state, unlock, sync, reset and password change against a test server |
-| `EasyBot.kt` | `fd236562269e` | Open | — |
-| `EasyBotActivity.kt` | `714ba01fa75e` | Open | — |
+| `EasyBot.kt` | `fd236562269e` | Done | `src/mob_easybot.gold` |
+| `EasyBotActivity.kt` | `714ba01fa75e` | Done | `src/mob_easybot.gold`, `src/mob_main.gold` |
 | `EdgePreview.kt` | `770af982323c` | Open | — |
 | `EmojiData.kt` | `d66f0aec00ec` | Partial | `mob_emojidata`, `mob_emojis` · categories and shortcode lookup. |
 | `EmojiFavorites.kt` | `0b28a033b1f3` | Partial | `core.star`, `t_compose` · remote adoption, clear, offline refusal and ARM64 long press. |

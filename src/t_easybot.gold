@@ -1,0 +1,47 @@
+into t_easybot.he
+lang he
+use std, os, json, net.sio
+```he
+use core
+use mob_easybot
+BAD ~= 0
+check(ok bool, what const byte[:]): if !ok { BAD += 1; print("FAIL ",what,"\n") }
+bot(trig easybot::Part, act easybot::Part) easybot::Bot: easybot::made("T","🤖",trig,act)
+only(b const easybot::Bot&): easybot::BOTS.clear(); easybot::BOTS.push(easybot::clone(b)); easybot::FIRED.clear(); easybot::SENT.clear()
+sent(s core::Srv&) int:
+	n ~= 0; o := s.ss[0].outq[..]
+	for w ["\"send-message\"","\"add-reaction\""]: i ~= 0; while i+w.len <= o.len { if o[i..i+w.len] == w { n += 1 }; i += 1 }
+	n
+say(s core::Srv&, text const byte[:], who const byte[:] = "nova", code const byte[:] = "c1", id int = 7, uid int = 2) int:
+	s.ss[0].outq.clear()
+	for i easybot::BOTS.len: easybot::BOTS[i].last = -99.0
+	core::EARS.push(core::Ear{base:copy(s.base),code:str(code),who:str(who),text:str(text),id:id,uid:uid,dm:code == "d1",at:clock(),..}); easybot::pump(s); sent(s)
+last(s core::Srv&, w const byte[:]) bool: find(s.ss[0].outq[..],w) >= 0
+main():
+	s ~= core::Srv{}; s.ss.push(net::sio_local()); s.st = core::S_LIVE; s.base = str("http://x"); s.uid = 1; s.me = str("amber")
+	s.chans.push(core::Chan{id:1,name:str("general"),code:str("c1"),..}); s.chans.push(core::Chan{id:2,name:str("Lounge"),code:str("c2"),..}); s.chans.push(core::Chan{id:3,name:str("nova"),code:str("d1"),dm:true,peer:2,..})
+	home := str("/tmp/claude-1000/s/071138347995/scratchpad/eb"); easybot::load(home[..]); easybot::BOTS.clear()
+	raw := "[{\"id\":\"a\",\"name\":\"Dice\",\"emoji\":\"🎲\",\"enabled\":false,\"trigger\":{\"type\":\"command\",\"value\":\"roll\"},\"conditions\":[{\"type\":\"channel\",\"value\":\"general\"},{\"type\":\"not_bot\"}],\"actions\":[{\"type\":\"script\",\"lang\":\"py\",\"code\":\"x\\ny\"},{\"type\":\"send\",\"channel\":\"c2\",\"text\":\"hi \\\"you\\\"\"},{\"type\":\"react\",\"emoji\":\"👍\"},{\"type\":\"fetch\",\"url\":\"https://a.b\"},{\"type\":\"reply\",\"text\":\"ok\"}]}]"
+	easybot::parse(raw,easybot::BOTS); check(easybot::dump()[..] == raw,"original format survives byte for byte"); check(easybot::summary(easybot::BOTS[0])[..] == "WHEN someone types !roll · IF in #general & sender isn't a bot · THEN run Python code, send to #c2: “hi \"you\"”, react 👍, fetch https://a.b, reply “ok”","summary")
+	easybot::BOTS.clear(); easybot::parse("[{\"trigger\":\"!hey\",\"reply\":\"yo\",\"on\":true,\"cd\":5}]",easybot::BOTS); check(easybot::BOTS.len == 1 && easybot::BOTS[0].on && easybot::BOTS[0].trig.one[..] == "!hey" && easybot::BOTS[0].acts[0].one[..] == "yo","old rule converts")
+	easybot::BOTS.clear(); easybot::parse("nonsense",easybot::BOTS); easybot::parse("[{\"name\":\"\"},7]",easybot::BOTS); check(easybot::BOTS.len == 1 && easybot::BOTS[0].name[..] == "Bot" && easybot::BOTS[0].trig.kind[..] == "any" && easybot::BOTS[0].on,"defaults")
+	only(bot(easybot::part("keyword","HELLO"),easybot::part("reply","Hi {user} in {channel}: {message}{args}"))); check(say(s,"well hello {args}") == 1 && last(s,"Hi nova in general: well hello {args}\""),"keyword fills once"); check(say(s,"goodbye") == 0,"keyword miss"); check(say(s,"hello","nova","d1") == 0,"keyword stays out of private messages")
+	check(say(s,"Hi nova in general: well hello {args}","amber","c1",8,1) == 0,"own echo ignored")
+	only(bot(easybot::part("command","ping"),easybot::part("send","#lounge","{args}!"))); check(say(s,"!PING a b") == 1 && last(s,"\"code\":\"c2\"") && last(s,"a b!"),"command to a channel by name"); check(say(s,"ping") == 0,"command needs the mark")
+	only(bot(easybot::part("send"),easybot::part("send","nova","x"))); check(say(s,"y") == 0,"never sends to a private chat")
+	only(bot(easybot::part("mention"),easybot::part("react",""))); check(say(s,"yo @Amber") == 1 && last(s,"add-reaction") && last(s,"👍"),"mention reacts"); check(say(s,"yo amber") == 0,"no mention")
+	b ~= bot(easybot::part("any"),easybot::part("reply","z")); b.ifs.push(easybot::part("from","Nova")); b.ifs.push(easybot::part("channel","GENERAL")); only(b); check(say(s,"1") == 1 && say(s,"2","milo") == 0 && say(s,"3","nova","c2") == 0,"conditions")
+	only(bot(easybot::part("dm"),easybot::part("reply","z"))); check(say(s,"plain","nova","d1") == 0,"private reply never goes out unencrypted"); check(say(s,"plain") == 0,"private trigger stays private")
+	only(bot(easybot::part("any"),easybot::part("reply","z"))); easybot::BOTS[0].last = clock(); core::EARS.push(core::Ear{base:str("http://x"),code:str("c1"),who:str("n"),text:str("q"),id:9,uid:2,at:clock(),..}); s.ss[0].outq.clear(); easybot::pump(s); check(sent(s) == 0,"two second rest")
+	n ~= 0; for i 14 { n += say(s,str("m",i)[..]) }; check(n == 10,"ten a minute"); core::EARS.push(core::Ear{base:str("http://y"),code:str("c1"),text:str("q"),..}); easybot::FIRED.clear(); s.ss[0].outq.clear(); easybot::pump(s); check(sent(s) == 0 && core::EARS.len == 0,"other server ignored")
+	only(easybot::template(7)); say(s,"!roll 20"); req byte[>..] ~= []; read_file(str(home,"/script-req")[..],req); check(starts_with(req[..],"keep\n__js(") && find(req[..],"\"args\":\"20\"") > 0 && split(req[..],'\n').len == 3,"script request"); id := easybot::JOBS[0].id
+	write_file(str(home,"/script-res")[..],str("{\"id\":",id+9,",\"acts\":[[\"reply\",\"no\"]],\"bad\":\"\"}")[..]); s.ss[0].outq.clear(); easybot::pump(s); check(sent(s) == 0 && easybot::JOBS.len == 1,"stale answer ignored")
+	write_file(str(home,"/script-res")[..],str("{\"id\":",id,",\"acts\":[[\"reply\",\"4 <b>\"],[\"react\",\"🎲\"],[\"send\",\"lounge\",\"x\"],[\"send\",\"nowhere\",\"x\"]],\"bad\":\"JS error: boom\"}")[..]); easybot::pump(s); check(sent(s) == 3 && easybot::JOBS.len == 0 && easybot::said()[..] == "🎲 Dice: JS error: boom","script answers")
+	say(s,"!roll </script>"); req.clear(); read_file(str(home,"/script-req")[..],req); line := split(req[..],'\n')[1]; check(find(line,"<") < 0 && find(line,"\\u003c/script>") > 0,"message cannot break out of the page"); easybot::JOBS[0].at = clock()-9.0; easybot::pump(s); check(easybot::JOBS.len == 0 && easybot::STALE && easybot::said().len > 0,"slow script stopped"); say(s,"!roll"); req.clear(); read_file(str(home,"/script-req")[..],req); check(starts_with(req[..],"fresh\n"),"fresh page after a hang"); easybot::JOBS.clear()
+	only(bot(easybot::part("any"),easybot::part("script","py","print(1)"))); say(s,"x"); check(easybot::JOBS.len == 0,"python waits for consent")
+	check(easybot::squash("<p>Hi\n\n <b>you</b></p><SCRIPT>bad()</script>  a < b")[..] == "Hi you a < b","page to text"); check(easybot::hop("https://a.b/c?d","/e")[..] == "https://a.b/e" && easybot::hop("https://a.b","https://c.d/")[..] == "https://c.d/","redirect"); check(easybot::fill("u={args}&{user}","a b","","","x&y",true)[..] == "u=x%26y&a%20b","address encoding")
+	easybot::BOTS.clear(); easybot::add(easybot::novel()); easybot::pick_when(2); easybot::set_text("!go"); easybot::answer(); easybot::pick_then(2); easybot::set_text("nobar"); easybot::answer(); check(easybot::BOX == easybot::WORDS && easybot::said().len > 0,"asks again"); easybot::set_text("#general | hey"); easybot::answer(); easybot::pick_if(1); easybot::set_text("@milo"); easybot::answer(); easybot::pick_if(2); easybot::move(1,0)
+	check(easybot::BOTS[0].acts.len == 1,"draft only"); easybot::finish(); check(easybot::summary(easybot::BOTS[0])[..] == "WHEN someone types !go · IF from @milo & sender isn't a bot · THEN send to #general: “hey”, reply “Hi {user}!”" && easybot::EDIT < 0,"editor"); easybot::load(home[..]); check(easybot::BOTS.len == 1 && easybot::BOTS[0].acts.len == 2,"saved")
+	easybot::edit(0); easybot::pick_then(4); easybot::SNAKE = true; easybot::set_text("print(1)"); easybot::save_code(); check(easybot::BOX == easybot::PYTHON,"asks for Python"); easybot::agree(); check(easybot::DRAFT.acts.len == 3 && easybot::JOBS.len == 1 && easybot::JOBS[0].warm,"python agreed"); check(easybot::back() && !easybot::back() && easybot::BOTS[0].acts.len == 2,"back throws the draft away"); easybot::drop(0); check(easybot::BOTS.len == 0,"delete")
+	delete_file(str(home,"/easybots-python")[..]); delete_file(str(home,"/easybots.json")[..]); print(if BAD == 0 { "PASS\n" } else { "FAILED\n" }); exit(if BAD == 0 { 0 } else { 1 })
+```

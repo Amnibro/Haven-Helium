@@ -12,7 +12,7 @@ flowchart TD
         MI["mob_icons.he\n68 Vector TTF Glyphs + Hex-H"]
         MF["mob_fx.he\nTheme Ambient & Particle FX"]
         MX["mob_xlat.he\nAuto-Translate Queue & Toggle"]
-        ME["mob_extra.he\nLinkGuard, EmoteWords, EasyBot, GIF/Stickers, App Lock, UnifiedPush"]
+        ME["mob_extra.he\nLinkGuard, EmoteWords, GIF/Stickers, App Lock, UnifiedPush"]
         SV["sec_vault.he\nAES-256-GCM Token Vault, PBKDF2 PIN, Strict HTTPS, SPKI TOFU Pinning"]
         MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
         MG["mob_games.he\n13 Playable Offline Mini-Games + High Scores"]
@@ -82,6 +82,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 |---|---|---|---|
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
 | `glyph-req` | Core → OS | Draws letters the app fonts lack with the system text engine | CoreText |
+| `script-req` | Core → OS | Runs EasyBot code in a hidden web page. Three lines: `fresh` or `keep`, the call and the page. The page answers through `prompt('haven-bot', …)` into `script-res` | WKWebView |
 | `perm-res` / `screen-res` / `image-res` | OS → Core | Results for permission, screen share and picture saving | Results for picture saving |
 | `ring-req` | Core → OS | Ringtone and vibration for incoming calls | Ringtone while the app is open |
 | `audio-req` / `audio-res` | Bidirectional | Lists and selects the call audio output | `AVAudioSession` routes |
@@ -155,6 +156,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Channels | `mob_cal` | `core`, `tstamp`, `lang` | Calendar channels: month grid, day bars, agenda, event sheet and form, answers, live changes. `cal_page` in `mob_main` draws |
 | Channels | `mob_guild` | `core`, `tstamp`, `lang` | Overview, document and bracket channels as pages over the current channel: loading, editing with a newer-version check, seeding, results. `guild_page` in `mob_main` draws |
 | Moderation | `mob_patrol` | `core`, `tstamp`, `lang` | Server tools behind Moderation tools: banned users and appeals, IP bans, invite links, audit log, link policy, AutoMod log, blocked names. One queue of requests with timeouts. `patrol_page` in `mob_main` draws |
+| Bots | `mob_easybot` | `core`, `md` | EasyBot Studio: bots built from WHEN, IF and THEN blocks, templates, page fetches and JavaScript or Python actions with timeouts. `core` hands each new message over through `EARS`. `bot_page` in `mob_main` draws |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
@@ -171,7 +173,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |
 | Media | `emo`, `gif`, `mob_emojis`, `mob_emojidata` | — | Emoji atlas, animation, picker data |
 | Media | `mob_location` | `vfmt` | Removes location data, reads photo rotation |
-| Extras | `mob_extra`, `mob_games`, `mob_utils` | `mob_look` | Link guard, EasyBot, GIFs, stickers, UnifiedPush, games, calculator, notes, scribble pad, timers |
+| Extras | `mob_extra`, `mob_games`, `mob_utils` | `mob_look` | Link guard, GIFs, stickers, UnifiedPush, games, calculator, notes, scribble pad, timers |
 | Admin | `sheet`, `defs` | `core`, `mob_entry` | Server, role and moderation panels from one table |
 | Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share |
 | Calls | `snd` | `rtc` | Notification sounds |
@@ -200,7 +202,8 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `vault.key` | Binary (`0600`, Android) | `AndroidKeyStore` AES-256-GCM wrapped 32-byte vault master key (iOS stores the master key directly in hardware Keychain) |
 | `cert_pins.json` | JSON Object | Per-host SPKI SHA-256 TLS certificate pins (`TOFU`, enforced before any HTTP/Socket.IO data) |
 | `friends.json` | Legacy JSON array | Retained locally. The client now reads the account's `friends` preference for each server and combines the IDs with live member status. |
-| `easybots.json` | JSON Array | Local EasyBot rules (`trigger`, `reply`, `on`, `cd`) |
+| `easybots.json` | JSON Array | EasyBot Studio bots (`id`, `name`, `emoji`, `enabled`, `trigger`, `conditions`, `actions`), same format as Haven mobile 9.4.3. Older rules convert on load |
+| `easybots-python` | Flag | Consent to download the Python runtime |
 | `trusted_hosts.json` | JSON Array | LinkGuard trusted external domains |
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
 | `game_scores.json` | JSON Array | High scores for all `13` offline mini-games |

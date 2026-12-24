@@ -45,6 +45,7 @@ use mob_icons
 use mob_fx
 use mob_xlat
 use mob_extra
+use mob_easybot
 use mob_forum
 use mob_utils
 use mob_games
@@ -871,7 +872,7 @@ scope_media(m Mob&):
 	if viewer::active(ALBUM): ALBUM = viewer::Album{}; m.shkind = 0; m.sh_vis = 0
 	if m.ch_req.len > 0: net::tls_close(m.ch_req[0].c); m.ch_req.clear()
 	SHAREINIT = false; m.media_owner = owner; images::cancel(SAVING.ticket); SAVING = Keep{}; m.cfor = -1; m.cn.clear(); m.cu.clear(); md::names.clear(); m.nsfw_ok.clear(); BARED.clear()
-	clear_layout(m, true); m.ex.b_seen = 0
+	clear_layout(m, true)
 	for i m.pics.len:
 		if m.pics[i].tex.id != 0: gfx::release(m.pics[i].tex)
 		images::cancel(m.pics[i].ticket)
@@ -1124,17 +1125,22 @@ wide(f ui::Font, s const byte[:]) f32:
 	total
 say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui::Color):
 	if !rich(s): ui::draw_text(c,r,s,f,bg,fg); return
-	fh := ui::font_height(f); em := fh*0.95; x ~= r.x; i ~= 0; st ~= 0
-	while i < s.len:
-		g := md::emoji(s,i,s.len)
+	fh := ui::font_height(f); em := fh*0.95; x ~= r.x; i ~= 0; st ~= 0; inner := flow::FLIP > 0.0 && !md::rtl(s); far ~= if inner { x+wide(f,s) } else { 0.0 as f32 }
+	while i <= s.len:
+		g := if i < s.len { md::emoji(s,i,s.len) } else { 0 }; edge := i == s.len || g > 0
+		if edge && i > st:
+			w := ui::text_width(f,s[st..i])
+			ui::draw_text(c,ui::rect(if inner { far-w } else { x },r.y,if inner { w+1.0 } else { max(1.0,r.x+r.w-x) },r.h),s[st..i],f,bg,fg)
+			if inner: far -= w else: x += w
+			st = i
+		if i == s.len: break
 		if g > 0:
-			if i > st: ui::draw_text(c,ui::rect(x,r.y,max(1.0,r.x+r.w-x),r.h),s[st..i],f,bg,fg); x += ui::text_width(f,s[st..i])
-			sl := glyph_of(s[i..i+g])
-			if sl >= 0: ui::draw_image(c,ui::rect(x+1.0,r.y+fh*0.07,em,em),emo::image(EM,sl),ui::rgb(255,255,255))
-			else if !IS_MOB: ui::draw_text(c,ui::rect(x,r.y,em+7.0,r.h),s[i..i+g],f,bg,fg)
-			x += em+2.0; i += g; st = i
+			sl := glyph_of(s[i..i+g]); ex := if inner { far-em-2.0 } else { x }
+			if sl >= 0: ui::draw_image(c,ui::rect(ex+1.0,r.y+fh*0.07,em,em),emo::image(EM,sl),ui::rgb(255,255,255))
+			else if !IS_MOB: ui::draw_text(c,ui::rect(ex,r.y,em+7.0,r.h),s[i..i+g],f,bg,fg)
+			if inner: far = ex else: x += em+2.0
+			i += g; st = i
 		else: i += md::clen(s[i])
-	if s.len > st: ui::draw_text(c,ui::rect(x,r.y,max(1.0,r.x+r.w-x),r.h),s[st..s.len],f,bg,fg)
 unmiss_cp(cp int):
 	for i EM.miss.len:
 		if EM.miss[i] == cp: remove_at(EM.miss, i); return
@@ -1292,6 +1298,8 @@ menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub c
 	if sub.len > 0: say(c, ui::rect(r.x + 42.0, r.y + 25.0, r.w - 72.0, 16.0), fit_text(m.f_sm, sub, r.w - 74.0)[..], m.f_sm, mob_look::col_opaque(bg), mob_look::col_opaque(t.text_muted))
 	mob_icons::draw(c, 35, r.x + r.w - 18.0, r.y + r.h * 0.5, 16.0, t.text_muted)
 	tapped(r)
+ATEND ~= false
+focus_field(c ui::Context): ui::edit_focus(c,ui::EDIT_FIELD); ATEND = true
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32, tall bool = false, fixed bool = false) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
 	lined := LINED; flat := m.mode == 1 || (ime_k == 0 || ime_k == 3 || ime_k == 6) && (m.shkind == 6 || m.shkind == 38 || (enter && m.shkind != 4 && m.shkind != 43))
@@ -1307,6 +1315,9 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	pushed := (body || MONO) && ui::style_push_font(c,ft)
 	if entry::TOUCH && held(m,rr): entry::HOLD = 1
 	entry::TINT = mob_look::col_opaque(t.accent)
+	if ATEND:
+		ATEND = false; k := ui::ctx_get(c,"field")
+		if k >= 0 && ui::CT[k].current >= 0: let d .= ui::CT[k].ws[ui::CT[k].current].ed; d.cursor = ui::ed_ulen(buf,0,bl) as i32; d.sel_start = d.cursor; d.sel_end = d.cursor; d.sx = 0; d.sy = 0
 	ev := entry::edit(c,fl,buf,bl,ui::FILTER_DEFAULT as int,ime_k == 4,tall)
 	entry::TINT = ui::Color{0,0,0,0}
 	if entry::PULL: m.p_down = false
@@ -1601,7 +1612,7 @@ expiry_panel(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 	label_at(c,m.f_hd,ui::rect(x+20.0,y+15.0,w-40.0,29.0),lang::t("Self-destructing message"),t.bg_tertiary,t.text_primary)
 	draw_wrap(c,m.f_sm,lang::t("This message and all its attachments will automatically delete at the time listed below. Like any deleted message, its attachments stay recoverable by an admin for a short while."),x+20.0,y+52.0,w-40.0,17.0,t.bg_tertiary,t.text_muted)
 	iy := y+h-143.0
-	if p.focus: p.focus = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,false)
+	if p.focus: p.focus = false; focus_field(c); start_ime(m,0,false)
 	field_box(c,m,wx,wy,x+20.0,iy,w-143.0,44.0,p.amount[..],p.n,lang::t("Amount"),0,false,5.0)
 	if hbtn(c,m,ui::rect(x+w-112.0,iy,97.0,44.0),if p.hours { lang::t("Hours") } else { lang::t("Minutes") },t.bg_tertiary,t.accent,7.0,false): p.hours = !p.hours
 	secs := share::lifetime(p.amount[..p.n],p.hours)
@@ -1896,6 +1907,7 @@ back_action(m Mob&) bool:
 	if m.shkind == 15 && access::ABOUT: access::ABOUT = false; GLIDE = flow::Motion{}; return true
 	if m.shkind == cal::DETAIL && cal::KILL > 0: cal::KILL = 0; return true
 	if m.shkind == patrol::PAGE && !patrol::MENU && patrol::ON && patrol::back(): return true
+	if m.shkind == easybot::PAGE && easybot::back(): return true
 	if m.shkind == guild::PAGE && guild::ON && m.at >= 0 && m.at < SERVERS.len && guild::back(SERVERS[m.at]): return true
 	if m.shkind == 7 && LOOKUP.filter >= 0: LOOKUP.filter = -1; return true
 	if (m.shkind == 5 || m.shkind == 50) && card::EDIT != 0:
@@ -3522,16 +3534,16 @@ cal_sheet(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, ep f32):
 		if out == 2 { cal::kill(s) } else if out == 1 { cal::KILL = 0 }
 CALTALL f32 ~= 0.0
 CALSC ~= 0
-sure_box(c ui::Context, m Mob&, f ui::Rect, title const byte[:], body const byte[:], yes const byte[:]) int:
+sure_box(c ui::Context, m Mob&, f ui::Rect, title const byte[:], body const byte[:], yes const byte[:], alarm bool = true) int:
 	t := mob_look::theme(); w := min(497.0,f.w-28.0)-40.0; th := draw_wrap(c,m.f_hd,title,0.0,0.0,w,27.0*FS,0,0,false); bh := draw_wrap(c,m.f_r,body,0.0,0.0,w,21.0*FS,0,0,false); r := dialog_box(c,m,f,"",th+bh+95.0)
 	draw_wrap(c,m.f_hd,title,r.x+20.0,r.y+17.0,w,27.0*FS,t.bg_tertiary,t.text_primary); draw_wrap(c,m.f_r,body,r.x+20.0,r.y+27.0+th,w,21.0*FS,t.bg_tertiary,t.text_secondary)
-	if tapped(f) && !inside(mpos(),r) { 1 } else { dialog_done(c,m,r,yes,true) }
+	if tapped(f) && !inside(mpos(),r) { 1 } else { dialog_done(c,m,r,yes,alarm) }
 cal_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	let v .= cal::FORM
 	if !v.on: m.shkind = 0; return
 	t := mob_look::theme(); bg u32 := t.bg_tertiary; room := clamp(v.tall,120.0,max(120.0,f.h-143.0)); r := dialog_box(c,m,f,lang::t(if v.id > 0 { "Edit event" } else { "New event" }),room+115.0); area := ui::rect(r.x,r.y+54.0,r.w,room); fh := ui::font_height(m.f_r); w := r.w-40.0
 	drag_scroll(m,172,area,v.sc,max(0,ceil(v.tall-room) as int)); push_clip(c,area); kit_at(r.x+20.0,area.y+4.0-v.sc as f32,w,bg); from := KY; pick ~= 0
-	if v.fresh: v.fresh = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,false)
+	if v.fresh: v.fresh = false; focus_field(c); start_ime(m,0,false)
 	field_box(c,m,wx,wy,KX,KY,KW,fh+24.0,v.title[..],v.tl,lang::t("Title"),0,false,0.0); v.tl = forum::clip(v.title[..v.tl],100).len; KY += fh+31.0
 	if tick(c,m,ui::rect(KX,KY,KW,40.0),lang::t("All day"),v.whole,bg): v.whole = !v.whole
 	KY += 40.0
@@ -3857,7 +3869,7 @@ topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 	th := fh+24.0+entry::spread(m.f_r,v.title[..v.tl],w-8.0,2); room := frame.h-th-(if tagged { 199.0 } else { 137.0 })
 	bh := if fresh { clamp(max(fh*3.0,fh+entry::spread(m.f_r,v.body[..v.bl],w-8.0,8))+24.0,fh+24.0,max(room,fh+24.0)) } else { 0.0 }; r := dialog_box(c,m,frame,if fresh { lang::t("New topic") } else { lang::t("Edit topic") },th+bh+(if fresh { 7.0 } else { 0.0 })+(if tagged { 61.0 } else { 0.0 })+123.0)
 	out ~= if tapped(frame) && !inside(mpos(),r) { 1 } else { 0 }; y ~= r.y+53.0
-	if v.focus: v.focus = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,true)
+	if v.focus: v.focus = false; focus_field(c); start_ime(m,0,true)
 	field_box(c,m,wx,wy,r.x+20.0,y,w,th,v.title[..],v.tl,lang::t("Title"),0,false,0.0,true)
 	for i v.tl: if v.title[i] == '\n' { v.title[i] = ' ' }
 	v.tl = forum::clip(v.title[..v.tl],120).len; y += th+7.0
@@ -3884,7 +3896,7 @@ poll_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	let v .= forum::POLL; t := mob_look::theme(); w := min(497.0,frame.w-28.0)-40.0; fh := ui::font_height(m.f_r)
 	qh := fh+24.0+entry::spread(m.f_r,v.q[..v.ql],w-8.0,2); oh := clamp(max(fh*4.0,fh+entry::spread(m.f_r,v.o[..v.ol],w-8.0,10))+24.0,fh+24.0,max(fh+24.0,frame.h-qh-221.0)); r := dialog_box(c,m,frame,lang::t("Create Poll"),qh+oh+214.0)
 	if tapped(frame) && !inside(mpos(),r): m.shkind = 0; return
-	if v.focus: v.focus = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,true)
+	if v.focus: v.focus = false; focus_field(c); start_ime(m,0,true)
 	y ~= r.y+53.0; field_box(c,m,wx,wy,r.x+20.0,y,w,qh,v.q[..],v.ql,lang::t("Question"),0,false,0.0,true); y += qh+8.0
 	field_box(c,m,wx,wy,r.x+20.0,y,w,oh,v.o[..],v.ol,lang::t("Options (one per line, max 20)"),0,false,0.0,true); y += oh+7.0
 	if tick(c,m,ui::rect(r.x+20.0,y,w,40.0),lang::t("Allow multiple votes"),v.many,t.bg_tertiary): v.many = !v.many
@@ -5528,7 +5540,7 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 	pop_clip(c, ui::rect(wx, wy, ww, wh))
 amni_tool(m Mob&, i int):
 	if i == 4 || i == 5: m.gtab = i-4; open_sheet(m,23)
-	if i == 6: open_sheet(m,26)
+	if i == 6: easybot::begin(); open_sheet(m,easybot::PAGE)
 	if i == 7: friends_open(m)
 	if i == 8: check_open(m)
 flip_admin(m Mob&, s core::Srv&):
@@ -5697,7 +5709,7 @@ playing_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, 
 	t := mob_look::theme(); bg u32 := t.bg_tertiary; fh := ui::font_height(m.f_r)
 	if kind == 61:
 		r := dialog_box(c,m,f,lang::t("Add custom app"),54.0+fh+34.0+70.0); LINED = true
-		if PICKNEW: PICKNEW = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,false)
+		if PICKNEW: PICKNEW = false; focus_field(c); start_ime(m,0,false)
 		ev := field_box(c,m,wx,wy,r.x+20.0,r.y+54.0,r.w-40.0,fh+27.0,m.act_buf[..],m.act_l,lang::t("e.g. VS Code"),0,true,0.0); LINED = false; hit := dialog_done(c,m,r,lang::t("Add")); go := hit == 2 || ev & ui::EDIT_COMMITTED != 0
 		if go && trim(bstr(m.act_buf[..],m.act_l)).len > 0: playing_say(m,s,bstr(m.act_buf[..],m.act_l))
 		if go || hit == 1: m.shkind = 0
@@ -5779,7 +5791,7 @@ key_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 key_unlock(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); w := min(497.0,f.w-28.0)-40.0; fh := ui::font_height(m.f_r)+27.0; body := lang::t("The passphrase you chose for encryption on another device. It never leaves this phone."); bh := draw_wrap(c,m.f_r,body,0.0,0.0,w,21.0*FS,0,0,false); r := dialog_box(c,m,f,lang::t("Unlock encrypted DMs"),54.0+bh+14.0+fh+77.0)
 	draw_wrap(c,m.f_r,body,r.x+20.0,r.y+54.0,w,21.0*FS,t.bg_tertiary,t.text_secondary); LINED = true
-	if KEYNEW: KEYNEW = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,4,false)
+	if KEYNEW: KEYNEW = false; focus_field(c); start_ime(m,4,false)
 	ev := field_box(c,m,wx,wy,r.x+20.0,r.y+68.0+bh,w,fh,m.pcur[..],m.pcul,lang::t("Encryption passphrase"),4,false,0.0); LINED = false
 	got := if ev & ui::EDIT_COMMITTED != 0 { 2 } else if tapped(f) && !inside(mpos(),r) { 1 } else { dialog_done(c,m,r,lang::t("Unlock")) }
 	if got == 0: return
@@ -5790,7 +5802,7 @@ key_unlock(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 line_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, secret bool):
 	fh := ui::font_height(m.f_r)+27.0; step := fh+7.0; r := dialog_box(c,m,f,lang::t(if secret { "Change password" } else { "Set status" }),54.0+step*(if secret { 2.0 } else { 1.0 })+70.0)
 	LINED = true
-	if PICKNEW: PICKNEW = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,if secret { 4 } else { 0 },false)
+	if PICKNEW: PICKNEW = false; focus_field(c); start_ime(m,if secret { 4 } else { 0 },false)
 	ev := if secret { field_box(c,m,wx,wy,r.x+20.0,r.y+54.0,r.w-40.0,fh,m.pcur[..],m.pcul,lang::t("Current password"),4,false,0.0) } else { field_box(c,m,wx,wy,r.x+20.0,r.y+54.0,r.w-40.0,fh,m.pstat[..],m.psl,lang::t("Custom status…"),0,true,0.0) }
 	if secret: field_box(c,m,wx,wy,r.x+20.0,r.y+54.0+step,r.w-40.0,fh,m.pnew[..],m.pnwl,lang::t("New password"),4,false,0.0)
 	LINED = false; pressed := dialog_done(c,m,r,lang::t(if secret { "Change" } else { "Save" })); done := pressed == 2 || (!secret && ev & ui::EDIT_COMMITTED != 0)
@@ -6011,7 +6023,7 @@ edit_profile(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,i int):
 		top := if many { yy+(n/2) as f32*step+(n%2) as f32*(ht+5.0) } else { yy }
 		lead := many && n%2 == 0; url := many && !lead
 		gap := min(43.0 as f32,pw/5.0); width := if lead { pw-3.0*gap-5.0 } else { pw }
-		if identity::FOCUS == n: ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,if url { 7 } else { 0 },false); identity::FOCUS = -1
+		if identity::FOCUS == n: focus_field(c); start_ime(m,if url { 7 } else { 0 },false); identity::FOCUS = -1
 		let field .= identity::FIELDS[n]
 		event := field_box(c,m,f.x,f.y,px,top,width,ht,field.buf[..],field.n,if url { "https://" } else if lead { "Label" } else { "" },if url { 7 } else { 0 },!many,9.0)
 		lim := if many { if url { 300 } else { 32 } } else if i == 46 { 190 } else { 64 }
@@ -6515,16 +6527,110 @@ tools_open(m Mob&, s core::Srv&):
 	kinds := patrol::kinds(s)
 	if kinds.len == 0: toast(m,lang::t("You do not have permission for that")); return
 	patrol::MENU = true; open_sheet(m,patrol::PAGE)
-patrol_menu(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
-	t := mob_look::theme(); kinds := patrol::kinds(s); rh := max(mob_look::tap(48.0),20.0*FS+16.0); stop := lang::t("Cancel"); room := min(rh*kinds.len as f32,max(rh,f.h-150.0)); r := dialog_box(c,m,f,lang::t("Moderation tools"),room+115.0); area := ui::rect(r.x,r.y+54.0,r.w,room); hits := TAP_OK; pick ~= 0
-	drag_scroll(m,patrol::PAGE,area,m.ssc,max(0,(rh*kinds.len as f32-room) as int)); push_clip(c,area); y ~= area.y-m.ssc as f32; TAP_OK = hits && inside(mpos(),area)
-	for k kinds:
-		row := ui::rect(r.x,y,r.w,rh); fill u32 := if TAP_OK && inside(mpos(),row) && gfx::mouse_down(1) && !m.tdrag { mob_look::mix(t.bg_tertiary,t.text_primary,0.07) } else { t.bg_tertiary }; name := patrol::label(k)
-		ui::fill_rect(c,row,0.0,mob_look::col_opaque(fill)); mob_icons::draw(c,patrol::icon(k),r.x+31.0,y+rh*0.5,20.0,t.text_secondary); label_at(c,m.f_r,ui::rect(r.x+55.0,y+(rh-ui::font_height(m.f_r))*0.5,r.w-75.0,21.0*FS),name[..],fill,t.text_primary); y += rh
-		if tapped(row): pick = k
+LISTSC ~= 0
+list_box(c ui::Context, m Mob&, f ui::Rect, title const byte[:], rows byte[>..][>..]&, marks int[>..]&) int:
+	t := mob_look::theme(); rh := max(mob_look::tap(48.0),20.0*FS+16.0); stop := lang::t("Cancel"); room := min(rh*rows.len as f32,max(rh,f.h-150.0)); r := dialog_box(c,m,f,title,room+115.0); area := ui::rect(r.x,r.y+54.0,r.w,room); hits := TAP_OK; pick ~= -1; left := if marks.len > 0 { 55.0 } else { 20.0 }
+	drag_scroll(m,719,area,LISTSC,max(0,(rh*rows.len as f32-room) as int)); push_clip(c,area); y ~= area.y-LISTSC as f32; TAP_OK = hits && inside(mpos(),area)
+	for i rows.len:
+		row := ui::rect(r.x,y,r.w,rh); fill u32 := if TAP_OK && inside(mpos(),row) && gfx::mouse_down(1) && !m.tdrag { mob_look::mix(t.bg_tertiary,t.text_primary,0.07) } else { t.bg_tertiary }
+		ui::fill_rect(c,row,0.0,mob_look::col_opaque(fill)); if marks.len > i { mob_icons::draw(c,marks[i],r.x+31.0,y+rh*0.5,20.0,t.text_secondary) }; label_at(c,m.f_r,ui::rect(r.x+left,y+(rh-ui::font_height(m.f_r))*0.5,r.w-left-20.0,21.0*FS),rows[i][..],fill,t.text_primary); y += rh
+		if tapped(row): pick = i
 	pop_clip(c,f); TAP_OK = hits; q := wide(m.f_sb,stop)+35.0
-	if pick > 0: patrol::show(s,pick); m.ssc = 0; return
-	if hbtn(c,m,ui::rect(r.x+r.w-q-14.0,r.y+r.h-56.0,q,44.0),stop,t.bg_tertiary,t.accent,7.0,true) || tapped(f) && !inside(mpos(),r): patrol::MENU = false; m.shkind = 0
+	if pick < 0 && (hbtn(c,m,ui::rect(r.x+r.w-q-14.0,r.y+r.h-56.0,q,44.0),stop,t.bg_tertiary,t.accent,7.0,true) || tapped(f) && !inside(mpos(),r)): pick = -2
+	if pick != -1: LISTSC = 0
+	pick
+patrol_menu(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	kinds := patrol::kinds(s); rows byte[>..][>..] ~= []; marks int[>..] ~= []
+	for k kinds: rows.push(str(patrol::label(k))); marks.push(patrol::icon(k))
+	pick := list_box(c,m,f,lang::t("Moderation tools"),rows,marks)
+	if pick >= 0: patrol::show(s,kinds[pick]); m.ssc = 0
+	else if pick == -2: patrol::MENU = false; m.shkind = 0
+BOTGRIP ~= -1
+BOTGY f32 ~= 0.0
+bot_line(c ui::Context, m Mob&, f ui::Font, s const byte[:], ink u32, top f32, low f32): KY += top; kit_text(c,f,s,ink,20.0); KY += low
+bot_block(c ui::Context, m Mob&, label const byte[:], edge u32, x f32, y f32, w f32, grip bool, cross bool, paint bool) f32, int:
+	t := mob_look::theme(); base u32 := t.bg_card; left := if grip { 40.0 } else { 14.0 }; right := if cross { 44.0 } else { 14.0 }; tw := w-left-right; lt := draw_wrap(c,m.f_r,label,0.0,0.0,tw,20.0*FS,0,0,false); h := max(lt+22.0,mob_look::tap(44.0))
+	if !paint: return h,0
+	r := ui::rect(x,y,w,h); fill u32 := if TAP_OK && inside(mpos(),r) && gfx::mouse_down(1) && !m.tdrag { mob_look::mix(base,t.text_primary,0.07) } else { base }
+	ui::fill_rect(c,r,mob_look::rad(12.0),mob_look::col_opaque(fill)); ui::stroke_rect(c,r,mob_look::rad(12.0),1.0,mob_look::col_opaque(mob_look::mix(base,edge,0.45)))
+	if grip: ink := mob_look::col_opaque(t.text_muted); for k 6 { ui::fill_circle(c,ui::rect(x+14.0+(k%2) as f32*7.0,y+h*0.5-9.0+(k/2) as f32*7.0,3.0,3.0),ink) }
+	draw_wrap(c,m.f_r,label,x+left,y+(h-lt)*0.5,tw,20.0*FS,fill,t.text_primary); zone := ui::rect(x+w-44.0,y,44.0,h)
+	if cross: mob_icons::draw(c,20,x+w-22.0,y+h*0.5,18.0,t.danger); if tapped(zone) { return h,2 }
+	if grip && TAP_OK && gfx::mouse_pressed(1) && inside(mpos(),ui::rect(x,y,37.0,h)): return h,3
+	if grip && held(m,r): return h,3
+	return h,if tapped(r) { 1 } else { 0 }
+bot_add(c ui::Context, m Mob&, label const byte[:], strong bool) bool:
+	t := mob_look::theme(); f := if strong { m.f_sb } else { m.f_r }; h := mob_look::tap(44.0); r := ui::rect(KX,KY,if strong { KW } else { min(KW,wide(f,label)+14.0) },h); fill u32 := if strong { t.bg_card } else { KBG }
+	if strong: ui::fill_rect(c,r,mob_look::rad(12.0),mob_look::col_opaque(fill)); ui::stroke_rect(c,r,mob_look::rad(12.0),1.0,mob_look::col_opaque(t.border))
+	label_at(c,f,ui::rect(if strong { r.x+(r.w-wide(f,label))*0.5 } else { r.x+7.0 },r.y+(h-ui::font_height(f))*0.5,r.w,21.0*FS),label,fill,mob_look::legible(t.accent,fill,4.5)); KY += h; tapped(r)
+bot_list(c ui::Context, m Mob&, f ui::Rect):
+	t := mob_look::theme(); hits := TAP_OK; asked := easybot::BOX != 0; if asked { TAP_OK = false }; edit ~= -1; flip ~= -1; kill ~= -1
+	gone := kit_page(c,m,f,"🤖 EasyBot Studio","+ New Bot"); fresh := KACT; bot_line(c,m,m.f_sm,"Build bots from blocks — no code needed. Bots run on this device while you're connected.",mob_look::legible(t.text_muted,KBG,4.5),0.0,10.0)
+	start := bot_add(c,m,"📋 Start from a template",true); KY += 12.0
+	if easybot::BOTS.len == 0: kit_card(c,t.bg_card,t.border); bot_line(c,m,m.f_r,"No bots yet — tap “+ New Bot” to build your first one!\n\nExamples:\n• WHEN someone types !ping → reply “pong 🏓”\n• WHEN message contains “welcome” → react 👋\n• WHEN I'm @mentioned → reply “{user}, I'll be right back!”",t.text_secondary,14.0,14.0); kit_shut()
+	for i easybot::BOTS.len:
+		w := KW-24.0; name := str(easybot::BOTS[i].emoji," ",easybot::BOTS[i].name); line := easybot::summary(easybot::BOTS[i]); nh := draw_wrap(c,m.f_sb,name[..],0.0,0.0,w-57.0,21.0*FS,0,0,false); lh := draw_wrap(c,m.f_sm,line[..],0.0,0.0,w,18.0*FS,0,0,false); top := max(nh,mob_look::tap(40.0)); r := ui::rect(KX,KY,KW,top+lh+17.0); sw := ui::rect(KX+KW-64.0,KY,64.0,top+7.0)
+		fill u32 := if TAP_OK && inside(mpos(),r) && !inside(mpos(),sw) && gfx::mouse_down(1) && !m.tdrag { mob_look::mix(t.bg_card,t.text_primary,0.07) } else { t.bg_card }
+		ui::fill_rect(c,r,mob_look::rad(12.0),mob_look::col_opaque(fill)); ui::stroke_rect(c,r,mob_look::rad(12.0),1.0,mob_look::col_opaque(t.border)); draw_wrap(c,m.f_sb,name[..],r.x+12.0,r.y+4.0+(top-nh)*0.5,w-57.0,21.0*FS,fill,t.text_primary); toggle_mark(c,r.x+KW-49.0,r.y+4.0+top*0.5,easybot::BOTS[i].on); draw_wrap(c,m.f_sm,line[..],r.x+12.0,r.y+top+5.0,w,18.0*FS,fill,mob_look::legible(t.text_muted,fill,4.5)); KY += r.h+8.0
+		if tapped(sw) { flip = i } else if tapped(r) { edit = i } else if held(m,r) { kill = i }
+	kit_end(c,f); TAP_OK = hits
+	if asked && easybot::BOX == easybot::TEMPLATES:
+		rows byte[>..][>..] ~= []; marks int[>..] ~= []; for n easybot::template_names() { rows.push(str(n)) }; k := list_box(c,m,f,"Start from a template",rows,marks)
+		if k >= 0: b := easybot::template(k); easybot::add(b); easybot::tell(str("Loaded “",b.name,"” — tweak it and tap Save")[..])
+		else if k == -2: easybot::BOX = 0
+	else if asked && easybot::BOX == easybot::DROP:
+		k := easybot::SLOT; out := if k < 0 || k >= easybot::BOTS.len { 1 } else { sure_box(c,m,f,str("Delete “",easybot::BOTS[k].name,"”?")[..],"",lang::t("Delete")) }; if out == 2 { easybot::drop(k) } else if out == 1 { easybot::BOX = 0 }
+	else if gone: m.shkind = 0
+	else if fresh: easybot::add(easybot::novel())
+	else if start: easybot::BOX = easybot::TEMPLATES
+	else if flip >= 0: easybot::BOTS[flip].on = !easybot::BOTS[flip].on; easybot::save()
+	else if edit >= 0: easybot::edit(edit)
+	else if kill >= 0: easybot::SLOT = kill; easybot::BOX = easybot::DROP
+bot_words(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
+	w := min(497.0,f.w-28.0)-40.0; h := ui::font_height(m.f_r)+24.0+entry::spread(m.f_r,easybot::TEXT[..easybot::TL],w-8.0,4); r := dialog_box(c,m,f,easybot::TITLE[..],h+123.0)
+	if easybot::FRESH: easybot::FRESH = false; focus_field(c); start_ime(m,0,true)
+	LINED = true; field_box(c,m,wx,wy,r.x+20.0,r.y+53.0,w,h,easybot::TEXT[..],easybot::TL,easybot::HINT[..],0,false,0.0,true); LINED = false; out := dialog_done(c,m,r,lang::t("OK"))
+	if out == 2 { easybot::answer() } else if out == 1 || tapped(f) && !inside(mpos(),r) { easybot::BOX = 0 }
+bot_code(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); w := min(497.0,f.w-28.0)-40.0; note := "Vars: msg, user, channel, args. API: haven.reply(t) · haven.react(emoji) · haven.send(channel,t) · haven.log(s). Python downloads a runtime on first run."; nh := draw_wrap(c,m.f_sm,note,0.0,0.0,w,18.0*FS,0,0,false); room := clamp(f.h-nh-207.0,77.0,217.0*FS); r := dialog_box(c,m,f,"Code action",nh+room+187.0); y ~= r.y+53.0
+	if hbtn(c,m,ui::rect(r.x+20.0,y,w,44.0),str("Language: ",if easybot::SNAKE { "🐍 Python" } else { "🟨 JavaScript" }," (tap to switch)")[..],t.bg_card,mob_look::legible(t.accent,t.bg_card,4.5),12.0,true): easybot::SNAKE = !easybot::SNAKE
+	y += 54.0; if easybot::FRESH { easybot::FRESH = false; focus_field(c); start_ime(m,0,true) }
+	MONO = true; field_box(c,m,wx,wy,r.x+20.0,y,w,room,easybot::TEXT[..],easybot::TL,"haven.reply('hello ' + user)",0,false,9.0,true,true); MONO = false; ui::stroke_rect(c,ui::rect(r.x+20.0,y,w,room),mob_look::rad(9.0),1.0,mob_look::col_opaque(t.border_light)); y += room+10.0; draw_wrap(c,m.f_sm,note,r.x+20.0,y,w,18.0*FS,t.bg_tertiary,mob_look::legible(t.text_muted,t.bg_tertiary,4.5)); out := dialog_done(c,m,r,lang::t("Save"))
+	if out == 2 { easybot::save_code() } else if out == 1 { easybot::BOX = 0 }
+bot_editor(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); hits := TAP_OK; box := easybot::BOX; if box != 0 { TAP_OK = false }; act ~= 0; at ~= -1; gone := kit_page(c,m,f,"Edit Bot",lang::t("Save")); if KACT { act = 1 }
+	face := ui::rect(KX,KY,57.0,21.0*FS+24.0); ui::fill_rect(c,face,mob_look::rad(12.0),mob_look::col_opaque(t.bg_card)); ui::stroke_rect(c,face,mob_look::rad(12.0),1.0,mob_look::col_opaque(t.border)); fw := wide(m.f_lg,easybot::DRAFT.emoji[..]); label_at(c,m.f_lg,ui::rect(face.x+(face.w-fw)*0.5,face.y+(face.h-ui::font_height(m.f_lg))*0.5,face.w,face.h),easybot::DRAFT.emoji[..],t.bg_card,t.text_primary); if tapped(face) { act = 2 }
+	KX += 67.0; KW -= 67.0; kit_field(c,m,wx,wy,easybot::NAME[..],easybot::NL,"Bot name",1,207,false); KX -= 67.0; KW += 67.0; tint u32 := mob_look::legible(t.accent,KBG,4.5)
+	bot_line(c,m,m.f_sb,"⚡ WHEN — the trigger",tint,14.0,7.0); h, k := bot_block(c,m,str("⚡ ",easybot::trig_label(easybot::DRAFT.trig))[..],t.warning,KX,KY,KW,false,false,true); KY += h+7.0; if k == 1 { act = 3 }
+	bot_line(c,m,m.f_sb,"🔍 IF — only when (optional)",tint,14.0,7.0)
+	for i easybot::DRAFT.ifs.len: ih, ik := bot_block(c,m,str("🔍 ",easybot::rule_label(easybot::DRAFT.ifs[i]))[..],t.success,KX,KY,KW,false,true,true); KY += ih+7.0; if ik > 0 { act = 3+ik; at = i }
+	if bot_add(c,m,"+ Add condition",false): act = 7
+	bot_line(c,m,m.f_sb,"🎬 THEN — do these (hold to drag-reorder)",tint,14.0,7.0); tops f32[>..] ~= []; talls f32[>..] ~= []; n := easybot::DRAFT.acts.len; if !gfx::mouse_down(1) || BOTGRIP >= n || box != 0 { BOTGRIP = -1 }
+	for i n:
+		line := str("🎬 ",easybot::deed_label(easybot::DRAFT.acts[i])); ah, ak := bot_block(c,m,line[..],t.accent,KX,KY,KW,true,true,i != BOTGRIP); tops.push(KY); talls.push(ah); KY += ah+7.0
+		if ak == 3 { BOTGRIP = i; BOTGY = mpos().y-tops[i]; m.mdrag = 718; DID_DRAG = true } else if ak > 0 { act = 7+ak; at = i }
+	if BOTGRIP >= 0 && BOTGRIP < n:
+		g := BOTGRIP; y := mpos().y-BOTGY; DID_DRAG = true; line := str("🎬 ",easybot::deed_label(easybot::DRAFT.acts[g])); lift := TAP_OK; TAP_OK = false; ui::fill_rect(c,ui::rect(KX,y+4.0,KW,talls[g]),mob_look::rad(12.0),mob_look::cola(0,77)); bot_block(c,m,line[..],t.accent,KX,y,KW,true,true,true); TAP_OK = lift
+		if g > 0 && y < tops[g-1]+talls[g-1]*0.5 && easybot::move(g,g-1): BOTGRIP = g-1; haptic()
+		else if g < n-1 && y+talls[g] > tops[g+1]+talls[g+1]*0.5 && easybot::move(g,g+1): BOTGRIP = g+1; haptic()
+	if bot_add(c,m,"+ Add action block",true): act = 10
+	bot_line(c,m,m.f_sm,"Template variables: {user} {message} {channel} {args}",mob_look::legible(t.text_muted,KBG,4.5),10.0,14.0); if kit_row(c,m,"🗑 Delete this bot",t.danger) { act = 11 }
+	kit_end(c,f); TAP_OK = hits
+	if box == easybot::WORDS: bot_words(c,m,f,wx,wy); return
+	if box == easybot::CODE: bot_code(c,m,f,wx,wy); return
+	if box == easybot::PYTHON:
+		out := sure_box(c,m,f,"Enable Python for bots?","Python bots download a one-time runtime (~10 MB, Pyodide) from a public CDN the first time a Python bot runs, then run entirely on your device. JavaScript needs no download and runs instantly.\n\nDownload the Python runtime and enable Python bots?","Download & enable",false); if out == 2 { easybot::agree() } else if out == 1 { easybot::BOX = easybot::CODE }
+		return
+	if box != 0:
+		rows byte[>..][>..] ~= []; marks int[>..] ~= []
+		for v (if box == easybot::WHEN { ["✨ Any message arrives","🔑 Message contains a keyword…","❗ Someone types a !command…","📣 When I'm @mentioned","💌 When a DM arrives"] } else if box == easybot::IFS { ["# Only in a specific channel…","@ Only from a specific user…","🤖 Ignore other bots/webhooks","",""] } else { ["💬 Reply in the same channel…","😀 React with an emoji…","📨 Send a message to a channel…","🌐 Fetch a URL and post the result…","⌨️ Run code (JavaScript / Python)…"] }): if v.len > 0 { rows.push(str(v)) }
+		k2 := list_box(c,m,f,if box == easybot::WHEN { "WHEN should it fire?" } else if box == easybot::IFS { "IF — add a condition" } else { "THEN — add an action block" },rows,marks)
+		if k2 == -2 { easybot::BOX = 0 } else if k2 >= 0 && box == easybot::WHEN { easybot::pick_when(k2) } else if k2 >= 0 && box == easybot::IFS { easybot::pick_if(k2) } else if k2 >= 0 { easybot::pick_then(k2) }
+		return
+	if gone { easybot::back() } else if act == 1 { easybot::finish() } else if act == 2 { easybot::ask(easybot::FACE,"",0,"Bot emoji",easybot::DRAFT.emoji[..]) } else if act == 3 { easybot::BOX = easybot::WHEN } else if act == 4 { easybot::edit_if(at) } else if act == 5 { remove_at(easybot::DRAFT.ifs,at) } else if act == 7 { easybot::BOX = easybot::IFS } else if act == 8 { easybot::edit_then(at) } else if act == 9 { remove_at(easybot::DRAFT.acts,at) } else if act == 10 { easybot::BOX = easybot::THEN } else if act == 11 { easybot::drop(easybot::EDIT) }
+bot_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
+	if easybot::TOP: easybot::TOP = false; m.ssc = 0; ui::edit_unfocus(c)
+	if easybot::EDIT >= 0 { bot_editor(c,m,f,wx,wy) } else { bot_list(c,m,f) }
 patrol_card(c ui::Context, m Mob&, v patrol::Item&, names byte[>..][>..]&, red int) int:
 	t := mob_look::theme(); w := KW-28.0; bh := mob_look::tap(40.0); base u32 := t.bg_secondary; parts := [v.sub[..],v.note[..],v.tail[..]]; inks := [t.text_secondary,t.warning,t.text_muted]; hit ~= -1; x ~= 0.0 as f32; rows ~= if names.len > 0 { 1 } else { 0 }
 	for n names:
@@ -7175,7 +7281,7 @@ chan_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	area := ui::rect(r.x,y,r.w,room); drag_scroll(m,135,area,chan::SCROLL,max(0,ceil(full-room) as int)); push_clip(c,area); hits := TAP_OK; TAP_OK = hits && inside(mpos(),area); ry ~= y+2.0-chan::SCROLL as f32; hit ~= -1; second ~= false
 	if chan::FRESH:
 		chan::FRESH = false
-		for i chan::ROWS.len: if chan::ROWS[i].sort == chan::FIELD { ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,if chan::ROWS[i].id == 2 { 6 } else { 0 }); break }
+		for i chan::ROWS.len: if chan::ROWS[i].sort == chan::FIELD { focus_field(c); start_ime(m,if chan::ROWS[i].id == 2 { 6 } else { 0 }); break }
 	for i chan::ROWS.len:
 		let v .= chan::ROWS[i]; top := ry; ry += v.h; tone u32 := if v.off { t.text_muted } else if v.dim { t.accent } else if v.tint != 0 { v.tint } else { t.text_primary }
 		if v.sort == chan::FIELD:
@@ -7607,7 +7713,7 @@ warden_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 				label_at(c,m.f_r,ui::rect(r.x+55.0,ry+(48.0-lh)*0.5,w-35.0,lh+1.0),word[..],bg,if on { t.accent } else { t.text_primary })
 				if tapped(row): warden::PICK = i
 			pop_clip(c,f); y += room
-		if PICKNEW: PICKNEW = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,!one)
+		if PICKNEW: PICKNEW = false; focus_field(c); start_ime(m,0,!one)
 		field_box(c,m,wx,wy,r.x+20.0,y,w,fh,warden::INPUT[..],warden::LEN,warden::hint(),0,false,8.0,!one); y += fh+4.0
 		if scrub:
 			if tick(c,m,ui::rect(r.x+20.0,y,w,40.0),lang::t("Also delete their messages"),warden::SCRUB,bg): warden::SCRUB = !warden::SCRUB
@@ -7665,7 +7771,7 @@ card_prompt(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	msg := if nick { str("") } else { lang::f("Block %1$s? You won't see their messages or get DMs from them. They aren't told.",card::INFO.name[..]) }
 	r := dialog_box(c,m,f,if nick { lang::t("Nickname") } else { lang::t("Block") },138.0+(if nick { fh } else { draw_wrap(c,m.f_r,msg[..],0.0,0.0,w,lh,t.bg_tertiary,t.text_primary,false) }))
 	if nick:
-		if PICKNEW: PICKNEW = false; ui::edit_focus(c,ui::EDIT_FIELD); start_ime(m,0,false)
+		if PICKNEW: PICKNEW = false; focus_field(c); start_ime(m,0,false)
 		field_box(c,m,wx,wy,r.x+20.0,r.y+54.0,w,fh,card::INPUT[..],card::LEN,card::INFO.name[..],0,false,8.0)
 		if hbtn(c,m,ui::rect(r.x+7.0,r.y+r.h-56.0,wide(m.f_sb,lang::t("Clear"))+35.0,44.0),lang::t("Clear"),t.bg_tertiary,t.accent,7.0,true): card::rename(s,m.profid,""); card_close(m); return
 	else: draw_wrap(c,m.f_r,msg[..],r.x+20.0,r.y+54.0,w,lh,t.bg_tertiary,t.text_primary)
@@ -8226,6 +8332,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 35: reactors_sheet(c,m,SERVERS[active],frame,ep); return
 	if kind == guild::PAGE: guild_page(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == patrol::PAGE: patrol_page(c,m,SERVERS[active],frame,wx,wy); return
+	if kind == easybot::PAGE: bot_page(c,m,frame,wx,wy); return
 	if kind == cal::DETAIL: cal_sheet(c,m,SERVERS[active],frame,ep); return
 	if kind == 50: friends_page(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 5: member_card(c,m,SERVERS[active],frame,wx,wy); return
@@ -8268,7 +8375,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 21 || kind == 34 || kind == 44: channel_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 	if kind == 1: message_menu(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 32 || kind == 33: action_modal(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
-	pref_h := if kind == 10 { 527.0 } else if kind == 18 { 358.0 } else if kind == 21 { 340.0 } else if kind == 23 { 580.0 } else if kind == 24 { 320.0 } else if kind == 25 { 340.0 } else if kind == 26 { 520.0 } else if kind == 27 { 640.0 } else if kind == 12 { 620.0 } else { 620.0 }
+	pref_h := if kind == 10 { 527.0 } else if kind == 18 { 358.0 } else if kind == 21 { 340.0 } else if kind == 23 { 580.0 } else if kind == 24 { 320.0 } else if kind == 25 { 340.0 } else if kind == 27 { 640.0 } else if kind == 12 { 620.0 } else { 620.0 }
 	sh := min(h * 0.88, pref_h); sy := y + h - sh * ep
 	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, (145.0 * ep) as int))
 	if m.shkind != 0 && tapped(ui::rect(x, y, w, sy - y)): m.shkind = 0; return
@@ -8319,7 +8426,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		else:
 			if menu_row(c, m, ui::rect(px, yy, pw, 48.0), 66, "High Scores", "Server leaderboards", t.accent, t.text_primary): m.shkind = 0; sheet::open(m.sh, SERVERS[active], "High scores", "")
 			yy += 54.0
-			if menu_row(c, m, ui::rect(px, yy, pw, 48.0), 60, "EasyBot Local Scripts", str(m.ex.bots.len, " rules configured")[..], t.accent, t.text_primary): open_sheet(m, 26)
+			if menu_row(c, m, ui::rect(px, yy, pw, 48.0), 60, "EasyBot Studio", "", t.accent, t.text_primary): amni_tool(m,6)
 			yy += 54.0
 			if menu_row(c, m, ui::rect(px, yy, pw, 48.0), 28, "Open Web Games in Browser", "Launch server arcade in browser", t.warning, t.text_primary): m.shkind = 0; open_url_now(m, SERVERS[active].base[..])
 	else if kind == 25:
@@ -8335,21 +8442,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		if hbtn(c, m, ui::rect(px + hw + 8.0, yy, hw, 42.0), if m.ex.tut_step < 3 { lang::t("Next") } else { "Finish" }, t.accent, on_acc, 10.0, true):
 			if m.ex.tut_step < 3: m.ex.tut_step += 1
 			else: mob_look::LOOK.tutorial_done = true; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }; m.shkind = 0
-	else if kind == 26:
-		say(c, ui::rect(px, yy, pw, 22.0), "EasyBot Local Scripts", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 28.0
-		field_box(c, m, wx, wy, px, yy, pw, 38.0, m.ex.b_tr[..], m.ex.b_tl, "Trigger word (e.g. !hello)", 0, false, 9.0); yy += 44.0
-		field_box(c, m, wx, wy, px, yy, pw, 38.0, m.ex.b_rp[..], m.ex.b_rl, "Reply ({user}, {channel}, {rand})", 0, false, 9.0); yy += 44.0
-		if hbtn(c, m, ui::rect(px, yy, pw, 38.0), "+ Add Bot Rule", t.accent, on_acc, 9.0, true) && m.ex.b_tl > 0 && m.ex.b_rl > 0:
-			m.ex.bots.push(mob_extra::BotRule{trig: str(bstr(m.ex.b_tr[..], m.ex.b_tl)), rep: str(bstr(m.ex.b_rp[..], m.ex.b_rl)), on: true, cd: 5})
-			m.ex.b_tl = 0; m.ex.b_rl = 0; mob_extra::save_bots(m.ex, dir()[..]); toast(m, "EasyBot rule saved")
-		yy += 48.0
-		for bi min(m.ex.bots.len, 7):
-			br := ui::rect(px, yy, pw, 48.0); ui::fill_rect(c, br, 9.0, mob_look::col_opaque(t.bg_card)); ui::stroke_rect(c, br, 9.0, 1.0, mob_look::col_opaque(t.border))
-			say(c, ui::rect(px + 12.0, yy + 6.0, pw - 128.0, 17.0), fit_text(m.f_sb, m.ex.bots[bi].trig[..], pw - 128.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.accent))
-			say(c, ui::rect(px + 12.0, yy + 24.0, pw - 128.0, 16.0), fit_text(m.f_xs, m.ex.bots[bi].rep[..], pw - 128.0)[..], m.f_xs, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
-			if hbtn(c, m, ui::rect(px + pw - 112.0, yy + 8.0, 50.0, 32.0), if m.ex.bots[bi].on { lang::t("On") } else { lang::t("Off") }, if m.ex.bots[bi].on { t.success } else { t.bg_tertiary }, 0xFFFFFFFF as u32, 7.0, true): m.ex.bots[bi].on = !m.ex.bots[bi].on; mob_extra::save_bots(m.ex, dir()[..])
-			if hbtn(c, m, ui::rect(px + pw - 56.0, yy + 8.0, 48.0, 32.0), "Del", t.bg_tertiary, t.danger, 7.0, false): remove_at(m.ex.bots, bi); mob_extra::save_bots(m.ex, dir()[..]); break
-			yy += 54.0
 	else if kind == 27:
 		say(c, ui::rect(px, yy, pw, 22.0), "Chat, Privacy & OS Controls", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 28.0
 		top_l := yy; bot_l := sy + sh - 12.0; lh := max(bot_l - top_l, 80.0); maxsc := max(0, (1420.0 - lh) as int)
@@ -8557,7 +8649,7 @@ main():
 	m.url.resize(256, 0); m.user.resize(64, 0); m.pass.resize(128, 0); m.mask.resize(128, 0); m.regtok.resize(128, 0); m.totp.resize(16, 0)
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0)
 	m.pname.resize(64, 0); m.pstat.resize(128, 0); m.pcur.resize(128, 0); m.pcur_m.resize(128, 0); m.pnew.resize(128, 0); m.pnew_m.resize(128, 0); m.act_buf.resize(96, 0); m.pin_buf.resize(16, 0)
-	mob_extra::init(m.ex, dir()[..]); mob_utils::init(m.ut, dir()[..]); mob_games::load_best(m.gm, dir()[..])
+	easybot::load(dir()[..]); mob_extra::init(m.ex, dir()[..]); mob_utils::init(m.ut, dir()[..]); mob_games::load_best(m.gm, dir()[..])
 	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m)
@@ -8643,7 +8735,7 @@ main():
 			if m.mode != 2 && m.at >= 0 && m.at < SERVERS.len && (m.vc_svc || m.sharing || m.request != 0 || core::in_call(SERVERS[m.at])): hangup(m, SERVERS[m.at])
 			call_tick(m); sync_list(m)
 			if SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2:
-				sync_status(m,SERVERS[m.at]); mob_xlat::step(SERVERS[m.at]); mob_extra::bot_step(m.ex, SERVERS[m.at]); mob_extra::media_pump(m.ex); pump_cust_emojis(m); faces_check(m)
+				sync_status(m,SERVERS[m.at]); mob_xlat::step(SERVERS[m.at]); easybot::pump(SERVERS[m.at]); bot_word := easybot::said(); if bot_word.len > 0 { toast(m,bot_word[..]) }; mob_extra::media_pump(m.ex); pump_cust_emojis(m); faces_check(m)
 				call_result(m, SERVERS[m.at])
 				if !SHAREINIT && live_io(SERVERS[m.at]) && SERVERS[m.at].token.len > 0: SHAREINIT = true; mob_extra::sticker_fetch(m.ex,SERVERS[m.at])
 				ic := core::in_call(SERVERS[m.at])

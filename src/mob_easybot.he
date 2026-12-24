@@ -1,0 +1,349 @@
+namespace easybot
+use core
+use lang
+use e2e
+use mob_bots
+use mob_forum
+use mob_links
+use sec_vault
+use json
+use net.sio
+use net.http
+use net.http_client
+PAGE := 84
+TEMPLATES := 1
+WHEN := 2
+IFS := 3
+THEN := 4
+WORDS := 5
+CODE := 7
+PYTHON := 8
+DROP := 9
+FACE := 1
+TRIGGER := 2
+RULE := 3
+DEED := 4
+struct Part { kind byte[>..] = [], one byte[>..] = [], two byte[>..] = [] }
+struct Bot { id byte[>..] = [], name byte[>..] = [], emoji byte[>..] = [], on bool = true, trig Part = Part{}, ifs Part[>..] = [], acts Part[>..] = [], last real = -99.0 }
+struct Said { at real = 0.0, key byte[>..] = [] }
+struct Trip { bot int = 0, base byte[>..] = [], code byte[>..] = [], mid int = 0, name byte[>..] = [] }
+struct Fetch { to Trip = Trip{}, web net::Http[>..] = [], url byte[>..] = [], hops int = 0, at real = 0.0 }
+struct Job { to Trip = Trip{}, id int = 0, py bool = false, warm bool = false, code byte[>..] = [], vars byte[>..] = [], at real = 0.0, sent bool = false }
+HOME byte[>..] ~= []
+BOTS Bot[>..] ~= []
+DRAFT Bot ~= Bot{}
+EDIT ~= -1
+BOX ~= 0
+WHAT ~= 0
+KIND byte[>..] ~= []
+SLOT ~= -1
+TITLE byte[>..] ~= []
+HINT byte[>..] ~= []
+FRESH ~= false
+TOP ~= false
+NAME byte[207] ~= [0;207]
+NL ~= 0
+TEXT byte[40007] ~= [0;40007]
+TL ~= 0
+SNAKE ~= false
+AGREED ~= false
+STALE ~= false
+SEQ ~= 0
+FIRED real[>..] ~= []
+SENT Said[>..] ~= []
+WEB Fetch[>..] ~= []
+JOBS Job[>..] ~= []
+HELD core::Ear[>..] ~= []
+SAID byte[>..][>..] ~= []
+tell(v const byte[:]): if v.len > 0 { SAID.push(str(v)) }
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+part(kind const byte[:], one const byte[:] = "", two const byte[:] = "") Part: Part{kind:str(kind),one:str(one),two:str(two)}
+twin(p const Part&) Part: part(p.kind[..],p.one[..],p.two[..])
+clone(b const Bot&) Bot:
+	o ~= Bot{id:copy(b.id),name:copy(b.name),emoji:copy(b.emoji),on:b.on,trig:twin(b.trig),last:b.last,..}
+	for i b.ifs.len: o.ifs.push(twin(b.ifs[i]))
+	for i b.acts.len: o.acts.push(twin(b.acts[i]))
+	o
+write_over(to Part&, p const Part&): to.kind = copy(p.kind); to.one = copy(p.one); to.two = copy(p.two)
+place(to Bot&, b const Bot&):
+	n := clone(b)
+	to.id = copy(n.id); to.name = copy(n.name); to.emoji = copy(n.emoji); to.on = n.on; write_over(to.trig,n.trig); to.ifs.clear(); to.acts.clear()
+	for i n.ifs.len: to.ifs.push(twin(n.ifs[i]))
+	for i n.acts.len: to.acts.push(twin(n.acts[i]))
+fresh_id() byte[>..]: SEQ += 1; str("b",(time()*1000.0) as! int,"-",SEQ)
+novel() Bot:
+	b ~= Bot{id:fresh_id(),name:str("My Bot"),emoji:str("🤖"),trig:part("keyword","hello"),..}
+	b.acts.push(part("reply","Hi {user}!")); b
+read_part(d json::Doc&, n int, first const byte[:], second const byte[:]) Part: part(core::gs(d,n,"type")[..],core::gs(d,n,first)[..],if second.len > 0 { core::gs(d,n,second)[..] } else { "" })
+read_act(d json::Doc&, n int) Part:
+	k := core::gs(d,n,"type")
+	if k[..] == "react" { read_part(d,n,"emoji","") } else if k[..] == "send" { read_part(d,n,"channel","text") } else if k[..] == "fetch" { read_part(d,n,"url","") } else if k[..] == "script" { read_part(d,n,"lang","code") } else { read_part(d,n,"text","") }
+parse(raw const byte[:], out Bot[>..]&):
+	d json::Doc ~= json::Doc{}; r,e := json::parse(raw,d); c ~= if r >= 0 && json::kind(d,r) == json::K_ARR { d.nodes[r].first } else { -1 }
+	while c >= 0:
+		b ~= Bot{id:core::gs(d,c,"id"),name:core::gs(d,c,"name"),emoji:core::gs(d,c,"emoji"),..}; t := json::member(d,c,"trigger")
+		if t >= 0 && json::kind(d,t) == json::K_STR:
+			b.name = core::gs(d,c,"trigger"); b.trig = part("keyword",core::gs(d,c,"trigger")[..]); b.acts.push(part("reply",core::gs(d,c,"reply")[..])); b.on = core::gb(d,c,"on")
+		else:
+			b.trig = if core::obj(d,t) { read_part(d,t,"value","") } else { part("any") }; b.on = json::member(d,c,"enabled") < 0 || core::gb(d,c,"enabled")
+			k ~= core::kids(d,json::member(d,c,"conditions"))
+			while k >= 0:
+				if core::obj(d,k): b.ifs.push(read_part(d,k,"value",""))
+				k = d.nodes[k].next
+			k = core::kids(d,json::member(d,c,"actions"))
+			while k >= 0:
+				if core::obj(d,k): b.acts.push(read_act(d,k))
+				k = d.nodes[k].next
+		if b.id.len == 0: b.id = fresh_id()
+		if b.name.len == 0: b.name = str("Bot")
+		if b.emoji.len == 0: b.emoji = str("🤖")
+		if core::obj(d,c): out.push(b)
+		c = d.nodes[c].next
+pair(o byte[>..]&, k const byte[:], v const byte[:]): o.append(str(",\"",k,"\":",core::jq(v))[..])
+write_part(o byte[>..]&, p const Part&, plain bool):
+	k := p.kind[..]; o.append(str("{\"type\":",core::jq(k))[..])
+	if plain { if k == "keyword" || k == "command" || k == "channel" || k == "from" { pair(o,"value",p.one[..]) } } else if k == "react" { pair(o,"emoji",p.one[..]) } else if k == "send" { pair(o,"channel",p.one[..]); pair(o,"text",p.two[..]) } else if k == "fetch" { pair(o,"url",p.one[..]) } else if k == "script" { pair(o,"lang",p.one[..]); pair(o,"code",p.two[..]) } else { pair(o,"text",p.one[..]) }
+	o.push('}')
+dump() byte[>..]:
+	o byte[>..] ~= []; o.push('[')
+	for i BOTS.len:
+		let b .= BOTS[i]
+		o.append(str(if i > 0 { "," } else { "" },"{\"id\":",core::jq(b.id[..]),",\"name\":",core::jq(b.name[..]),",\"emoji\":",core::jq(b.emoji[..]),",\"enabled\":",if b.on { "true" } else { "false" },",\"trigger\":")[..]); write_part(o,b.trig,true); o.append(",\"conditions\":[")
+		for k b.ifs.len: if k > 0 { o.push(',') }; write_part(o,b.ifs[k],true)
+		o.append("],\"actions\":[")
+		for k b.acts.len: if k > 0 { o.push(',') }; write_part(o,b.acts[k],false)
+		o.append("]}")
+	o.push(']'); o
+load(dir const byte[:]):
+	HOME = str(dir); BOTS.clear(); raw byte[>..] ~= []; AGREED = file_exists(str(dir,"/easybots-python")[..])
+	for left ["/script-req","/script-res"]: p := str(dir,left); if file_exists(p[..]) { delete_file(p[..]) }
+	if read_file(str(dir,"/easybots.json")[..],raw): parse(raw[..],BOTS)
+save(): write_file_atomic(str(HOME,"/easybots.json")[..],dump()[..])
+short(v const byte[:], n int) byte[>..]: c := forum::clip(v,n); str(c,if c.len < v.len { "…" } else { "" })
+trig_label(p const Part&) byte[>..]:
+	k := p.kind[..]
+	if k == "keyword" { str("message contains “",p.one,"”") } else if k == "command" { str("someone types !",p.one) } else if k == "mention" { str("I'm @mentioned") } else if k == "dm" { str("a DM arrives") } else { str("any message arrives") }
+rule_label(p const Part&) byte[>..]:
+	k := p.kind[..]
+	if k == "channel" { str("in #",p.one) } else if k == "from" { str("from @",p.one) } else { str("sender isn't a bot") }
+deed_label(p const Part&) byte[>..]:
+	k := p.kind[..]
+	if k == "react" { str("react ",p.one) } else if k == "send" { str("send to #",p.one,": “",short(p.two[..],20),"”") } else if k == "fetch" { str("fetch ",short(p.one[..],28)) } else if k == "script" { str("run ",if p.one[..] == "py" { "Python" } else { "JavaScript" }," code") } else { str("reply “",short(p.one[..],28),"”") }
+summary(b const Bot&) byte[>..]:
+	o := str("WHEN ",trig_label(b.trig))
+	r ~= copy(o)
+	for i b.ifs.len: r.append(str(if i == 0 { " · IF " } else { " & " },rule_label(b.ifs[i]))[..])
+	r.append(" · THEN ")
+	for i b.acts.len: r.append(str(if i > 0 { ", " } else { "" },deed_label(b.acts[i]))[..])
+	if b.acts.len == 0: r.append("(nothing yet)")
+	r
+template_names() const byte[:][8]: ["🗣️ Keyword auto-reply","🏓 Slash-command responder","👋 Welcome reactor","📣 Mention responder","📜 Canned info (rules / FAQ)","🌐 URL fetcher (random quote)","📨 Cross-post announcer","🎲 Dice roller (JavaScript)"]
+made(name const byte[:], emoji const byte[:], trig Part, act Part) Bot:
+	b ~= Bot{id:fresh_id(),name:str(name),emoji:str(emoji),trig:trig,..}
+	b.acts.push(act); b
+template(i int) Bot:
+	if i == 0: return made("Auto-reply","🗣️",part("keyword","hello"),part("reply","Hi {user}! 👋"))
+	if i == 1: return made("Ping","🏓",part("command","ping"),part("reply","🏓 pong"))
+	if i == 2: return made("Welcomer","👋",part("keyword","welcome"),part("react","👋"))
+	if i == 3: return made("Assistant","📣",part("mention"),part("reply","{user}, I'll be right with you!"))
+	if i == 4: return made("Rules","📜",part("command","rules"),part("reply","**Server rules**\n1. Be kind\n2. No spam\n3. Have fun!"))
+	if i == 5: return made("Quote","🌐",part("command","quote"),part("fetch","https://zenquotes.io/api/random"))
+	if i == 6: return made("Announcer","📨",part("keyword","announce"),part("send","general","📢 {user}: {message}"))
+	made("Dice","🎲",part("command","roll"),part("script","js","var n = parseInt(args) || 6;\nhaven.reply('🎲 You rolled ' + (1 + Math.floor(Math.random()*n)) + ' (d' + n + ')');"))
+fill_name():
+	NL = min(DRAFT.name.len,NAME.len)
+	for i NL: NAME[i] = DRAFT.name[i]
+edit(i int):
+	EDIT = i; BOX = 0; TOP = true
+	if i >= 0 && i < BOTS.len: place(DRAFT,BOTS[i]); fill_name()
+add(b const Bot&): BOTS.push(clone(b)); save(); edit(BOTS.len-1)
+begin(): EDIT = -1; BOX = 0; TOP = true
+finish():
+	n := trim(NAME[..NL]); DRAFT.name = if n.len > 0 { str(n) } else { str("My Bot") }
+	if EDIT >= 0 && EDIT < BOTS.len: on := BOTS[EDIT].on; place(BOTS[EDIT],DRAFT); BOTS[EDIT].on = on; save(); tell(str(DRAFT.emoji," ",DRAFT.name," saved!")[..])
+	begin()
+drop(i int):
+	if i >= 0 && i < BOTS.len: remove_at(BOTS,i); save()
+	begin()
+back() bool:
+	if BOX != 0: BOX = 0; return true
+	if EDIT >= 0: begin(); return true
+	false
+set_text(v const byte[:]):
+	TL = min(v.len,TEXT.len)
+	for i TL: TEXT[i] = v[i]
+ask(what int, kind const byte[:], slot int, title const byte[:], preset const byte[:], hint const byte[:] = ""): WHAT = what; KIND = str(kind); SLOT = slot; TITLE = str(title); HINT = str(hint); set_text(preset); BOX = WORDS; FRESH = true
+ask_code(slot int): SLOT = slot; SNAKE = slot >= 0 && DRAFT.acts[slot].one[..] == "py"; set_text(if slot >= 0 { DRAFT.acts[slot].two[..] } else { "" }); BOX = CODE; FRESH = true
+pick_when(i int):
+	old := if DRAFT.trig.kind[..] == "keyword" || DRAFT.trig.kind[..] == "command" { copy(DRAFT.trig.one) } else { str("") }; BOX = 0
+	if i == 1: ask(TRIGGER,"keyword",0,"Keyword",old[..],"e.g. good morning")
+	else if i == 2: ask(TRIGGER,"command",0,"Command name (without !)",old[..],"e.g. ping")
+	else: DRAFT.trig = part(if i == 3 { "mention" } else if i == 4 { "dm" } else { "any" })
+pick_if(i int):
+	BOX = 0
+	if i == 0: ask(RULE,"channel",-1,"Channel name or code","","e.g. general")
+	else if i == 1: ask(RULE,"from",-1,"Username","","e.g. anthony")
+	else: DRAFT.ifs.push(part("not_bot"))
+pick_then(i int):
+	BOX = 0
+	if i == 0: ask(DEED,"reply",-1,"Reply text","","Hi {user}! 👋")
+	else if i == 1: ask(DEED,"react",-1,"Emoji","👍")
+	else if i == 2: ask(DEED,"send",-1,"Channel | message","","general | {user} said: {message}")
+	else if i == 3: ask(DEED,"fetch",-1,"URL to fetch","","https://api.example.com/quote")
+	else: ask_code(-1)
+edit_if(i int):
+	if i < 0 || i >= DRAFT.ifs.len: return
+	k := copy(DRAFT.ifs[i].kind); v := copy(DRAFT.ifs[i].one)
+	if k[..] == "channel" { ask(RULE,"channel",i,"Channel name or code",v[..]) } else if k[..] == "from" { ask(RULE,"from",i,"Username",v[..]) }
+edit_then(i int):
+	if i < 0 || i >= DRAFT.acts.len: return
+	k := copy(DRAFT.acts[i].kind); a := copy(DRAFT.acts[i].one); b := copy(DRAFT.acts[i].two)
+	if k[..] == "react" { ask(DEED,"react",i,"Emoji",a[..]) } else if k[..] == "send" { ask(DEED,"send",i,"Channel | message",str(a," | ",b)[..]) } else if k[..] == "fetch" { ask(DEED,"fetch",i,"URL to fetch",a[..]) } else if k[..] == "script" { ask_code(i) } else { ask(DEED,"reply",i,"Reply text",a[..]) }
+bald(v const byte[:], c byte) const byte[:]: if v.len > 0 && v[0] == c { trim(v[1..]) } else { v }
+put_part(list Part[>..]&, p const Part&): if SLOT >= 0 && SLOT < list.len { write_over(list[SLOT],p) } else { list.push(twin(p)) }
+answer():
+	v := trim(TEXT[..TL]); k := copy(KIND); BOX = 0
+	if WHAT == FACE: DRAFT.emoji = if v.len > 0 { str(forum::clip(v,7)) } else { str("🤖") }
+	else if WHAT == TRIGGER: DRAFT.trig = part(k[..],if k[..] == "command" { bald(v,'!') } else { v })
+	else if WHAT == RULE:
+		if v.len > 0: put_part(DRAFT.ifs,part(k[..],bald(v,if k[..] == "from" { '@' as byte } else { '#' as byte })))
+	else if k[..] == "react": put_part(DRAFT.acts,part("react",if v.len > 0 { v } else { "👍" }))
+	else if k[..] == "send":
+		bar := find(v,"|"); room := if bar > 0 { bald(trim(v[..bar]),'#') } else { "" }
+		if room.len == 0: BOX = WORDS; tell("Use: channel | message"); return
+		put_part(DRAFT.acts,part("send",room,trim(v[bar+1..])))
+	else if k[..] == "fetch":
+		if v.len > 0 && !starts_with(v,"http://") && !starts_with(v,"https://"): BOX = WORDS; tell("The address needs to start with https://"); return
+		if v.len > 0: put_part(DRAFT.acts,part("fetch",v))
+	else if v.len > 0: put_part(DRAFT.acts,part("reply",v))
+keep_code():
+	if SLOT >= 0 || trim(TEXT[..TL]).len > 0: put_part(DRAFT.acts,part("script",if SNAKE { "py" } else { "js" },TEXT[..TL]))
+	BOX = 0
+save_code(): if SNAKE && !AGREED { BOX = PYTHON } else { keep_code() }
+agree():
+	AGREED = true; write_file_atomic(str(HOME,"/easybots-python")[..],"1"); tell("Loading Python runtime (first run)…")
+	SEQ += 1; JOBS.push(Job{to:Trip{name:str("Python"),..},id:SEQ,py:true,warm:true,vars:str("{\"message\":\"\",\"user\":\"\",\"channel\":\"\",\"args\":\"\"}"),..}); keep_code()
+move(from int, to int) bool:
+	if from < 0 || to < 0 || from >= DRAFT.acts.len || to >= DRAFT.acts.len || from == to: return false
+	p := twin(DRAFT.acts[from]); remove_at(DRAFT.acts,from); insert_at(DRAFT.acts,to,p); true
+has(v const byte[:], w const byte[:]) bool: w.len > 0 && find(lower(v)[..],lower(w)[..]) >= 0
+same(a const byte[:], b const byte[:]) bool: lower(a)[..] == lower(b)[..]
+room(s core::Srv&, v const byte[:]) int:
+	w := bald(trim(v),'#')
+	for i s.chans.len: if s.chans[i].code[..] == w { return i }
+	for i s.chans.len: if !s.chans[i].dm && w.len > 0 && same(s.chans[i].name[..],w) { return i }
+	-1
+fill(v const byte[:], who const byte[:], msg const byte[:], chan const byte[:], args const byte[:], web bool = false) byte[>..]:
+	o byte[>..] ~= []; i ~= 0; keys := ["{user}","{message}","{channel}","{args}"]; vals := [who,msg,chan,args]
+	while i < v.len:
+		n ~= 0
+		for k 4: if n == 0 && starts_with(v[i..],keys[k]) { n = keys[k].len; if web { o.append(net::url_encode(vals[k])[..]) } else { o.append(vals[k]) } }
+		if n == 0: o.push(v[i]); n = 1
+		i += n
+	o
+hit(s core::Srv&, b const Bot&, e const core::Ear&) bool:
+	k := b.trig.kind[..]; v := trim(b.trig.one[..]); t := trim(e.text[..]); u := core::find_user(s,s.uid); shown := if u >= 0 { copy(s.users[u].name) } else { str("") }
+	if e.dm && k != "dm": return false
+	on := if k == "keyword" { has(t,v) } else if k == "command" { v.len > 0 && starts_with(lower(t)[..],str("!",lower(v))[..]) } else if k == "mention" { (s.me.len > 0 && has(t,str("@",s.me)[..])) || (shown.len > 0 && has(t,str("@",shown)[..])) } else if k == "dm" { e.dm && e.uid != s.uid } else { true }
+	if !on: return false
+	for i b.ifs.len:
+		c := b.ifs[i].kind[..]; w := b.ifs[i].one[..]
+		if c == "channel" && room(s,w) != core::find_chan(s,e.code[..]): return false
+		if c == "from" && !same(e.who[..],bald(w,'@')): return false
+		if c == "not_bot" && e.hook: return false
+	true
+post(s core::Srv&, code const byte[:], text const byte[:]) bool:
+	if text.len == 0 || !core::post(s,code,text): return false
+	SENT.push(Said{at:clock(),key:str(code,"\n",text)}); true
+react(s core::Srv&, t const Trip&, emoji const byte[:]): if t.mid > 0 { core::fire(s,"add-reaction",str("{\"messageId\":",t.mid,",\"channelCode\":",core::jq(t.code[..]),",\"emoji\":",core::jq(if emoji.len > 0 { emoji } else { "👍" }),"}")[..]) }
+send(s core::Srv&, to const byte[:], text const byte[:]):
+	k := room(s,to)
+	if k >= 0 && !s.chans[k].dm: code := copy(s.chans[k].code); post(s,code[..],text)
+hear(s core::Srv&, e const core::Ear&):
+	now := clock(); text := trim(e.text[..]); key := str(e.code,"\n",e.text)
+	if text.len == 0: return
+	while SENT.len > 0 && now-SENT[0].at > 15.0: remove_at(SENT,0)
+	for i SENT.len: if SENT[i].key[..] == key[..] { return }
+	k := core::find_chan(s,e.code[..]); chan := if k >= 0 && !e.dm { copy(s.chans[k].name) } else { copy(e.code) }
+	for i BOTS.len:
+		if !BOTS[i].on || BOTS[i].acts.len == 0 || now-BOTS[i].last < 2.0 || !hit(s,BOTS[i],e): continue
+		while FIRED.len > 0 && now-FIRED[0] > 60.0: remove_at(FIRED,0)
+		if FIRED.len >= 10: return
+		FIRED.push(now); BOTS[i].last = now; b := clone(BOTS[i]); gap := find(text,' '); args := if b.trig.kind[..] == "command" && gap > 0 { trim(text[gap..]) } else { "" }
+		for a b.acts.len:
+			act := b.acts[a].kind[..]; one := b.acts[a].one[..]; two := b.acts[a].two[..]; to := Trip{bot:i,base:copy(s.base),code:copy(e.code),mid:e.id,name:str(b.emoji," ",b.name)}
+			if act == "react": react(s,to,one)
+			else if act == "send": send(s,one,fill(two,e.who[..],text,chan[..],args)[..])
+			else if act == "fetch": url := fill(one,e.who[..],text,e.code[..],args,true); WEB.push(Fetch{to:to,url:url,at:now,..})
+			else if act == "script":
+				if trim(two).len > 0 && (one != "py" || AGREED) && JOBS.len < 20: SEQ += 1; JOBS.push(Job{to:to,id:SEQ,py:one == "py",code:str(two),vars:str("{\"message\":",core::jq(e.text[..]),",\"user\":",core::jq(e.who[..]),",\"channel\":",core::jq(e.code[..]),",\"args\":",core::jq(args),"}"),..})
+			else: post(s,e.code[..],fill(one,e.who[..],text,chan[..],args)[..])
+squash(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0; low := lower(v)
+	while i < v.len:
+		if starts_with(low[i..],"<script"):
+			e := find(low[i..],"</script>"); i = if e < 0 { v.len } else { i+e+9 }
+			if o.len > 0 && o[o.len-1] != ' ': o.push(' ')
+		else if v[i] == '<' && find(v[i..],">") > 1:
+			i += find(v[i..],">")+1
+			if o.len > 0 && o[o.len-1] != ' ': o.push(' ')
+		else if v[i] <= 32:
+			i += 1
+			if o.len > 0 && o[o.len-1] != ' ': o.push(' ')
+		else: o.push(v[i]); i += 1
+	str(forum::clip(trim(o[..]),280))
+hop(from const byte[:], to const byte[:]) byte[>..]:
+	if starts_with(to,"https://") || starts_with(to,"http://"): return str(to)
+	a := find(from,"://"); if a < 0 || to.len == 0 || to[0] != '/' { return str("") }
+	b := find(from[a+3..],"/"); str(if b < 0 { from } else { from[..a+3+b] },to)
+surf(s core::Srv&):
+	i ~= 0
+	while i < WEB.len:
+		if WEB[i].web.len == 0: ask := sec_vault::http_open("GET",WEB[i].url[..],"User-Agent: HavenEasyBot/1.0\r\nAccept: */*\r\n",""); WEB[i].web.push(ask)
+		st := net::http_pump(WEB[i].web[0]); heavy := WEB[i].web[0].body.len+WEB[i].web[0].raw.len > 2000007; late := clock()-WEB[i].at > 20.0
+		if st == net::HTTP_PENDING && !heavy && !late: i += 1; continue
+		code := WEB[i].web[0].status
+		if st == net::HTTP_DONE && code >= 300 && code < 400 && WEB[i].hops < 5:
+			next := hop(WEB[i].url[..],net::http_header(WEB[i].web[0].head[..],"location")[..]); WEB[i].web.clear(); WEB[i].hops += 1; WEB[i].url = copy(next)
+			if next.len > 0: i += 1; continue
+		else if st == net::HTTP_DONE:
+			out := squash(WEB[i].web[0].body[..]); face := WEB[i].to.name[..max(0,find(WEB[i].to.name[..]," "))]
+			if out.len > 0 && s.base[..] == WEB[i].to.base[..]: line := str(face," ",out); to := copy(WEB[i].to.code); post(s,to[..],line[..])
+		else: tell(str(WEB[i].to.name,": couldn't fetch that address")[..])
+		remove_at(WEB,i)
+HARNESS := "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><script>function __kit(a,l){return{reply:function(t){a.push(['reply',String(t)]);},react:function(e){a.push(['react',String(e)]);},send:function(c,t){a.push(['send',String(c),String(t)]);},log:function(s){l.push(String(s));}};}function __done(id,a,bad){prompt('haven-bot',JSON.stringify({id:id,acts:a,bad:bad||''}));}async function __js(id,code,x){var a=[],l=[],bad='';try{await(new Function('msg','user','channel','args','haven',code))(x.message,x.user,x.channel,x.args,__kit(a,l));}catch(e){bad='JS error: '+e;}__done(id,a,bad);}async function __py(id,code,x){var a=[],bad='';try{if(!window.__run){await new Promise(function(ok,no){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js';s.onload=ok;s.onerror=function(){s.remove();no('runtime download failed');};document.head.appendChild(s);});window.__run=await loadPyodide();}var p=window.__run;p.globals.set('__push',function(j){a.push(JSON.parse(j));});p.globals.set('__ctx_json',JSON.stringify(x));await p.runPythonAsync('import json as _json\\n_ctx=_json.loads(__ctx_json)\\nmsg=_ctx[\"message\"]\\nuser=_ctx[\"user\"]\\nchannel=_ctx[\"channel\"]\\nargs=_ctx[\"args\"]\\nclass _H:\\n def reply(self,t): __push(_json.dumps([\"reply\",str(t)]))\\n def react(self,e): __push(_json.dumps([\"react\",str(e)]))\\n def send(self,c,t): __push(_json.dumps([\"send\",str(c),str(t)]))\\n def log(self,s): pass\\nhaven=_H()\\n'+code);}catch(e){var w=String(e).trim().split('\\n');bad='Python error: '+w[w.length-1];}__done(id,a,bad);}</script>"
+request(j const Job&) byte[>..]:
+	raw := str(if j.py { "__py(" } else { "__js(" },j.id,",",core::jq(j.code[..]),",",j.vars,");"); call byte[>..] ~= []
+	for i raw.len: if raw[i] == '<' { call.append("\\u003c") } else { call.push(raw[i]) }
+	str(if STALE { "fresh" } else { "keep" },"\n",call,"\n",HARNESS,"<script>",call,"</script></body></html>")
+settle(s core::Srv&, raw const byte[:]) bool:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(raw,d)
+	if JOBS.len == 0 || r < 0 || core::gi(d,r,"id") != JOBS[0].id: return false
+	bad := core::gs(d,r,"bad"); t := Trip{bot:JOBS[0].to.bot,base:copy(JOBS[0].to.base),code:copy(JOBS[0].to.code),mid:JOBS[0].to.mid,name:copy(JOBS[0].to.name)}; warm := JOBS[0].warm; remove_at(JOBS,0)
+	if bad.len > 0: tell(str(t.name,": ",short(bad[..],180))[..])
+	if warm && bad.len == 0: tell("Python is ready")
+	if warm || s.base[..] != t.base[..]: return true
+	n ~= 0; a ~= core::kids(d,json::member(d,r,"acts"))
+	while a >= 0 && n < 20:
+		k, ka := json::as_string(d,json::element(d,a,0)); one, kb := json::as_string(d,json::element(d,a,1)); two, kc := json::as_string(d,json::element(d,a,2)); n += 1; a = d.nodes[a].next
+		if k == "reply" { post(s,t.code[..],one) } else if k == "react" { react(s,t,one) } else if k == "send" { send(s,one,two) }
+	true
+labor(s core::Srv&):
+	if JOBS.len == 0: return
+	p := str(HOME,"/script-res"); raw byte[>..] ~= []; now := clock()
+	if !JOBS[0].sent:
+		if file_exists(p[..]): delete_file(p[..])
+		write_file_atomic(str(HOME,"/script-req")[..],request(JOBS[0])[..]); JOBS[0].sent = true; JOBS[0].at = now; STALE = false; return
+	if file_exists(p[..]) && read_file(p[..],raw) && raw.len > 0: delete_file(p[..]); if settle(s,raw[..]) { return }
+	if now-JOBS[0].at > (if JOBS[0].warm { 207.0 } else if JOBS[0].py { 45.0 } else { 8.0 }): STALE = true; tell(str(JOBS[0].to.name,": the code took too long and was stopped")[..]); remove_at(JOBS,0)
+pump(s core::Srv&):
+	for e core::EARS: if e.base[..] == s.base[..] && BOTS.len > 0 { HELD.push(core::ear(e)) }
+	core::EARS.clear(); i ~= 0
+	while i < HELD.len:
+		st := if HELD[i].base[..] == s.base[..] { core::open_ear(s,HELD[i]) } else { -1 }
+		if st == 0 && clock()-HELD[i].at < 7.0: i += 1; continue
+		if st > 0: e := core::ear(HELD[i]); hear(s,e)
+		remove_at(HELD,i)
+	surf(s); labor(s)

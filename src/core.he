@@ -759,6 +759,25 @@ say_to(s Srv&, raw const byte[:], reply int, silent bool, secs int, extra const 
 		if secs > 0 && s.destruct: b.append(str(",\"destructSeconds\":",secs)[..])
 		if s.highlight && s.official: b.append(",\"highlight\":true")
 	b.append(extra); net::sio_emit(s.ss[0], "send-message", arg(s.cur[..], b[..])[..])
+post(s Srv&, code const byte[:], text const byte[:]) bool:
+	k := find_chan(s,code); p := peer_of(s,code)
+	if s.st != S_LIVE || s.ss.len == 0 || text.len == 0 || k < 0 || is_grp(s,k) || (s.chans[k].dm && (p < 0 || !s.keys.on || s.peers[p].pub.len == 0)): return false
+	none byte[>..] ~= []; body, ok := if s.chans[k].dm { e2e::seal(s.keys,text,s.peers[p].pub[..],s.peers[p].ek[..]) } else { e2e::seal(s.keys,text,none[..],none[..]) }
+	if s.chans[k].dm && !ok: return false
+	net::sio_emit(s.ss[0],"send-message",arg(code,str(",\"content\":",jq(if s.chans[k].dm { body[..] } else { text }))[..])[..])
+struct Ear { base byte[>..] = [], code byte[>..] = [], who byte[>..] = [], text byte[>..] = [], id int = 0, uid int = 0, dm bool = false, hook bool = false, asked bool = false, at real = 0.0 }
+EARS Ear[>..] ~= []
+ear(e const Ear&) Ear: Ear{base:copy(e.base),code:copy(e.code),who:copy(e.who),text:copy(e.text),id:e.id,uid:e.uid,dm:e.dm,hook:e.hook,asked:e.asked,at:e.at}
+open_ear(s Srv&, e Ear&) int:
+	if !e2e::is_enc(e.text[..]): return 1
+	k := find_chan(s,e.code[..]); p := peer_of(s,e.code[..])
+	if k < 0 || !s.chans[k].dm || !s.keys.on: return -1
+	if p < 0 && !e.asked: e.asked = true; fire(s,"get-public-key",str("{\"userId\":",s.chans[k].peer,"}")[..])
+	if p < 0: return 0
+	t, ok := e2e::open(s.keys,e.text[..],s.peers[p].pub[..]); u := bots::unwrap(t[..])
+	if !ok: return -1
+	e.text = if u.on { copy(u.text) } else { t }
+	1
 fire(s Srv&, ev const byte[:], body const byte[:]):
 	if s.st == S_LIVE: net::sio_emit(s.ss[0], ev, body)
 act(s Srv&, ev const byte[:], id int, key const byte[:], val const byte[:]) bool:
@@ -1719,6 +1738,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		personal := k >= 0 && !s.chans[k].dm && !blocked_user(s,nw.uid) && nw.uid != s.uid && (reply_self || mentions(s,nw.text[..]))
 		if !blocked_user(s,nw.uid) && !flagged(d,m,"is_system") && !flagged(d,m,"system"):
 			activity::message(s,k,nw,mention,reply_self,max(gi(d,m,"thread_id"),gi(d,m,"threadId")))
+			if EARS.len < 70 && !is_grp(s,k): EARS.push(Ear{base:copy(s.base),code:copy(code),who:copy(nw.user),text:copy(nw.text),id:nw.id,uid:nw.uid,dm:k >= 0 && s.chans[k].dm,hook:nw.hook,at:clock(),..})
 			alert(s,k,nw,mention || personal && !reply_self,reply_self,max(gi(d,m,"thread_id"),gi(d,m,"threadId")))
 		if s.pip.len > 0 && code[..] == s.pip[..]:
 			if s.ss.len > 0: net::sio_emit(s.ss[0],"mark-read",arg(code[..],str(",\"messageId\":",nw.id)[..])[..])

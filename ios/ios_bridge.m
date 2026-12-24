@@ -109,6 +109,33 @@ static UIColor *hv_color(NSString *s) {
 	[[NSScanner scannerWithString:[s stringByReplacingOccurrencesOfString:@"#" withString:@""]] scanHexInt:&v];
 	return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1.0];
 }
+@interface HvScript : NSObject <WKUIDelegate, WKNavigationDelegate>
+@end
+static HvScript *g_gate;
+static WKWebView *g_bot;
+@implementation HvScript
+- (void)webView:(WKWebView *)w runJavaScriptTextInputPanelWithPrompt:(NSString *)p defaultText:(NSString *)t initiatedByFrame:(WKFrameInfo *)f completionHandler:(void (^)(NSString *))done {
+	if ([p isEqualToString:@"haven-bot"] && t.length > 0) hv_write_str(@"script-res", t);
+	done(nil);
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)w {
+	[w removeFromSuperview];
+	g_bot = w == g_bot ? nil : g_bot;
+}
+@end
+static void hv_script(NSArray<NSString *> *ask) {
+	if (g_bot && [ask[0] isEqualToString:@"keep"]) { [g_bot evaluateJavaScript:ask[1] completionHandler:nil]; return; }
+	g_gate = g_gate ?: [[HvScript alloc] init];
+	[g_bot removeFromSuperview];
+	g_bot = [[WKWebView alloc] initWithFrame:CGRectMake(0, 0, 1, 1) configuration:[[WKWebViewConfiguration alloc] init]];
+	g_bot.UIDelegate = g_gate;
+	g_bot.navigationDelegate = g_gate;
+	g_bot.alpha = 0;
+	g_bot.userInteractionEnabled = NO;
+	g_bot.accessibilityElementsHidden = YES;
+	[hv_top_vc().view.window addSubview:g_bot];
+	[g_bot loadHTMLString:ask[2] baseURL:[NSURL URLWithString:@"https://havenbot.local/"]];
+}
 @interface HvHuman : UIViewController <WKUIDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, copy) NSArray<NSString *> *asked;
 @property (nonatomic, assign) BOOL answered;
@@ -647,6 +674,8 @@ void ios_bridge_poll(void) {
 		nav.presentationController.delegate = h;
 		[vc presentViewController:nav animated:YES completion:nil];
 	});
+	NSArray<NSString *> *script = [hv_take(@"script-req") componentsSeparatedByString:@"\n"];
+	if (script.count == 3) hv_ui(^{ hv_script(script); });
 	if (hv_take(@"clip-img-req")) hv_ui(^{
 		NSData *png = UIPasteboard.generalPasteboard.hasImages ? UIImagePNGRepresentation(UIPasteboard.generalPasteboard.image) : nil;
 		NSString *dst = [g_bdir stringByAppendingPathComponent:@"clip-paste.png"];

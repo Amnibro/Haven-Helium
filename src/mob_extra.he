@@ -13,11 +13,10 @@ use ui
 use gfx
 use math
 use net.http
-struct BotRule { trig byte[>..] = [], rep byte[>..] = [], on bool = true, cd int = 5, last real = 0.0 }
-struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, g_seen byte[>..] = [], g_due real = 0.0, s_pk byte[>..][>..] = [], s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0 }
+struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, g_seen byte[>..] = [], g_due real = 0.0, s_pk byte[>..][>..] = [], s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0 }
 init(e Extra&, dir const byte[:]):
-	e.b_tr.resize(96, 0); e.b_rp.resize(256, 0); e.g_q.resize(96, 0);
-	load_trust(e, dir); load_bots(e, dir)
+	e.g_q.resize(96, 0);
+	load_trust(e, dir)
 	appguard::init(dir); e.locked = appguard::ENABLED || (mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4)
 low_s(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -65,44 +64,6 @@ apply_emote_words(msg const byte[:], names const byte[>..][:]) byte[>..]:
 		else: o.append(tok)
 		i = j
 	o
-load_bots(e Extra&, dir const byte[:]):
-	b byte[>..] ~= []; d json::Doc ~= json::Doc{}
-	if !read_file(str(dir, "/easybots.json")[..], b): return
-	r, er := json::parse(b[..], d); c ~= if r < 0 { -1 } else { d.nodes[r].first }
-	while c >= 0:
-		tr := core::gs(d, c, "trigger"); rp := core::gs(d, c, "reply")
-		if tr.len > 0 && rp.len > 0: e.bots.push(BotRule{trig: tr, rep: rp, on: core::gb(d, c, "on"), cd: max(2, core::gi(d, c, "cd"))})
-		c = d.nodes[c].next
-save_bots(e Extra&, dir const byte[:]):
-	o byte[>..] ~= []; o.push('[')
-	for i e.bots.len:
-		if i > 0: o.push(',')
-		o.append("{\"trigger\":"); json::format_string(o, e.bots[i].trig[..]); o.append(",\"reply\":"); json::format_string(o, e.bots[i].rep[..])
-		o.append(str(",\"on\":", if e.bots[i].on { "true" } else { "false" }, ",\"cd\":", e.bots[i].cd, "}")[..])
-	o.push(']'); write_file_atomic(str(dir, "/easybots.json")[..], o[..])
-rep_var(src const byte[:], pat const byte[:], val const byte[:]) byte[>..]:
-	o byte[>..] ~= []; i ~= 0
-	while i < src.len:
-		if i + pat.len <= src.len && src[i..i + pat.len] == pat: o.append(val); i += pat.len
-		else: o.push(src[i]); i += 1
-	o
-bot_step(e Extra&, s core::Srv&):
-	if e.bots.len == 0 || s.msgs.len == 0 || s.st != core::S_LIVE: return
-	let ms .= s.msgs[s.msgs.len - 1]
-	if ms.id <= e.b_seen: return
-	if e.b_seen == 0: e.b_seen = ms.id; return
-	e.b_seen = ms.id
-	if ms.uid == s.uid || ms.hook || ms.burned: return
-	lt := low_s(ms.text[..]); now := clock()
-	for i e.bots.len:
-		if !e.bots[i].on || now - e.bots[i].last < (e.bots[i].cd as real): continue
-		tr := low_s(e.bots[i].trig[..])
-		if tr.len > 0 && find(lt[..], tr[..]) >= 0:
-			e.bots[i].last = now; ck := core::find_chan(s, s.cur[..]); cn := if ck >= 0 { s.chans[ck].name[..] } else { "chat" }
-			r0 := rep_var(e.bots[i].rep[..], "{user}", ms.user[..])
-			r1 := rep_var(r0[..], "{channel}", cn)
-			r2 := rep_var(r1[..], "{rand}", str(((time() as int * 1103515245 + ms.id * 12345) & 0x7FFFFFFF) % 100 + 1)[..])
-			core::say(s, r2[..], ms.id); break
 gif_fetch(e Extra&, s core::Srv&, q const byte[:]):
 	if s.base.len == 0 || s.token.len == 0: return
 	p := if q.len > 0 { str(s.base, "/api/gif/search?q=", url_enc(q), "&limit=20") } else { str(s.base, "/api/gif/trending?limit=20") }

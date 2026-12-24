@@ -155,7 +155,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 | `57` | `0xE02A` (`info`) | Walkthrough & info disclosure rows | Mapped |
 | `58` | `0xE02C` (`nsfw`) | NSFW filter badges & controls | Mapped |
 | `59` | `0xE039` (`download`) | Lightbox image Save to Gallery / Photos | Mapped |
-| `60` | `0xE045` (`bot`) | EasyBot local script engine rows | Mapped |
+| `60` | `0xE045` (`bot`) | EasyBot Studio | Mapped |
 | `61` | `0xE047` (`unlock`) | App Lock PIN & Biometric gate | Mapped |
 | `62` | `0xE04F` (`tag`) | Forum post topic tags | Mapped |
 | `63` | `0xE076` (`timer`) | Stopwatch & Countdown Timer utility | Mapped |
@@ -188,7 +188,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 | `activity_image_viewer.xml` | `kind=19` Lightbox with `1.0×–3.5×` Zoom, Drag-Pan, Save to Gallery/Photos, and Copy URL | Mapped |
 | `activity_video_viewer.xml` | Native Android `VideoViewerActivity` (with PiP) & iOS `AVPlayerViewController` (with PiP) | Mapped |
 | `activity_games.xml` (`games/*.kt`, `utilities/*.kt`) | `kind=23` 3-tab Hub (`Games (13)` · `Utilities (4)` · `Server Hub`) + full native `mob_games.he` & `mob_utils.he` | Mapped |
-| `EasyBot.kt` / `BotScriptEngine.kt` | `kind=26` EasyBot Builder + `mob_extra.he` live engine (`easybots.json`, `{user}/{channel}/{rand}`, cooldown) | Mapped |
+| `EasyBot.kt` / `BotScriptEngine.kt` | Sheet 84 EasyBot Studio + `mob_easybot.he` engine (`easybots.json`, blocks, templates, fetch, scripts through `script-req`) | Mapped |
 | `LinkGuard` / `Tutorial` / `AppLock` | `kind=24` LinkGuard (`trusted_hosts.json`), `kind=25` 4-Step Walkthrough, `mob_extra::draw_lock` PIN + OS Biometrics | Mapped |
 | `dialog_ad_consent.xml` / Firebase FCM | Intentionally removed (zero ads, zero Google SDKs) — replaced with zero-Google `UnifiedPushReceiver` | Mapped |
 
