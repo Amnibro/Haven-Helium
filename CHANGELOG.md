@@ -27,6 +27,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.
 - A server that cannot be reached says why, with a Retry button and a note when a VPN is on.
+- Links show a preview card with the title, text and picture, for X, Bluesky, YouTube, web pages and images. YouTube plays inside the message. Pick small, medium or large from the card, or fold it away.
+- Links in encrypted messages are never sent to your server to build a preview.
+- Theme effects slow down in battery saver and when the phone runs hot.
 - Calls warn you when someone's connection fails. The warning names the person, and a tap shows the likely cause and what an admin can change.
 - Calls on mobile data use a public relay when the server has none of its own.
 - A group message that cannot be encrypted says which key needs fixing and where to fix it.

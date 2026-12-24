@@ -1,0 +1,34 @@
+into t_embed.he
+lang he
+use std
+```he
+use mob_embed
+check(ok bool, what const byte[:]):
+  if !ok: print("FAIL ",what); exit(1)
+  print("PASS ",what)
+main():
+  check(embeds::first_url("see (https://a.test/x?q=1). ok")[..] == "https://a.test/x?q=1","trailing punctuation is trimmed")
+  check(embeds::first_url("`https://a.test` and ```\nhttps://b.test\n``` then https://c.test/!")[..] == "https://c.test/","links inside code are skipped")
+  check(embeds::first_url("https://media.giphy.com/x.gif").len == 0 && embeds::first_url("https://h.test/uploads/a.png").len == 0 && embeds::first_url("http:// none").len == 0,"GIF, upload and empty links get no card")
+  who,num := embeds::tweet_of("https://x.com/amni_bro/status/12345?s=20"); a,b := embeds::tweet_of("https://vxtwitter.com/q/statuses/9"); e,f := embeds::tweet_of("https://x.com/home")
+  check(who[..] == "amni_bro" && num[..] == "12345" && a[..] == "q" && b[..] == "9" && f.len == 0,"X links")
+  p,k := embeds::sky_of("https://bsky.app/profile/me.bsky.social/post/3kabc?x"); check(p[..] == "me.bsky.social" && k[..] == "3kabc","Bluesky links")
+  for u ["https://youtu.be/dQw4w9WgXcQ?t=3","https://www.youtube.com/watch?a=1&v=dQw4w9WgXcQ&t=2","https://youtube.com/shorts/dQw4w9WgXcQ","https://www.youtube.com/live/dQw4w9WgXcQ","https://m.youtube.com/embed/dQw4w9WgXcQ"]: check(embeds::tube_of(u)[..] == "dQw4w9WgXcQ",u)
+  check(embeds::tube_of("https://www.youtube.com/@amni").len == 0,"a channel page is not a video")
+  check(embeds::is_shot("https://a.test/p.JPG?w=2") && !embeds::is_shot("https://a.test/p.png/x"),"direct pictures")
+  check(embeds::plain("A &amp; B &#39;x&#x27; &mdash; &bogus; &lt;b&gt;")[..] == "A & B 'x' — &bogus; <b>","entities")
+  check(embeds::count(999)[..] == "999" && embeds::count(1250)[..] == "1.3K" && embeds::count(2500000)[..] == "2.5M","short counts")
+  t := embeds::from_tweet("u","{\"tweet\":{\"text\":\"hi\",\"replies\":1,\"retweets\":2,\"likes\":3000,\"author\":{\"name\":\"N\",\"screen_name\":\"n\",\"avatar_url\":\"av\"},\"media\":{\"photos\":[{\"url\":\"ph\"}],\"videos\":[{\"url\":\"v.mp4\",\"thumbnail_url\":\"th\"}]}}}")
+  check(t.kind == embeds::TWEET && t.who[..] == "N" && t.handle[..] == "@n" && t.pic[..] == "th" && t.clip[..] == "v.mp4" && t.likes == 3000 && t.views == -1,"X post")
+  s := embeds::from_sky("u","{\"posts\":[{\"author\":{\"handle\":\"h.t\",\"avatar\":\"av\"},\"record\":{\"text\":\"yo\"},\"likeCount\":0,\"embed\":{\"$type\":\"app.bsky.embed.recordWithMedia#view\",\"media\":{\"$type\":\"app.bsky.embed.images#view\",\"images\":[{\"fullsize\":\"full\"}]}}}]}")
+  check(s.kind == embeds::SKY && s.who[..] == "h.t" && s.pic[..] == "full" && s.likes == 0 && s.replies == -1 && s.clip.len == 0,"Bluesky post with a quoted post and picture")
+  g := embeds::from_page("https://site.test/a","https://srv.test","{\"title\":\"T &amp; U\",\"description\":\"d\",\"image\":\"/i.png\"}")
+  check(g.kind == embeds::PAGE && g.who[..] == "T & U" && g.site[..] == "site.test" && g.pic[..] == "https://srv.test/i.png","web page")
+  check(embeds::from_page("u","b","{\"title\":\"\"}").kind == embeds::NONE && embeds::from_page("u","b","").kind == embeds::NONE && embeds::from_tweet("u","{}").kind == embeds::NONE,"nothing useful means no card")
+  y := embeds::from_tube("u","abc123","{\"title\":\"V\",\"author_name\":\"C\"}"); z := embeds::from_tube("u","abc123","")
+  check(y.text[..] == "V" && y.who[..] == "C" && z.text[..] == "YouTube video" && find(y.pic[..],"/vi/abc123/") > 0,"YouTube video")
+  i := embeds::want("https://pics.test/a.png","","",false,false); j := embeds::want("https://pics.test/a.png","","",false,false); n := embeds::want("https://secret.test/page","https://srv.test","tok",false,false); t0 := clock()
+  while (embeds::CACHE[i].kind == 0 || embeds::CACHE[n].kind == 0) && clock()-t0 < 7.0: embeds::pump(); sleep(0.01)
+  check(i == j && embeds::CACHE[i].kind == embeds::SHOT && embeds::CACHE[n].kind == embeds::NONE,"one lookup per link and no server request for private links")
+  embeds::stop()
+```

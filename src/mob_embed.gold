@@ -1,0 +1,210 @@
+into mob_embed.he
+lang he
+namespace embeds
+use std, json, net.http, net.tls
+```he
+use core
+use mob_extra
+use mob_trust
+NONE := 1
+TWEET := 2
+SKY := 3
+TUBE := 4
+SHOT := 5
+PAGE := 6
+AGENT := "User-Agent: Mozilla/5.0 (Linux; Android 14) HavenMobile\r\n"
+struct Embed { kind int = 0, url byte[>..] = [], site byte[>..] = [], tint u32 = 0, who byte[>..] = [], handle byte[>..] = [], face byte[>..] = [], text byte[>..] = [], pic byte[>..] = [], clip byte[>..] = [], replies int = -1, reposts int = -1, likes int = -1, views int = -1, used int = 0, pw int = 0, ph int = 0 }
+struct Ask { url byte[>..] = [], base byte[>..] = [], token byte[>..] = [], keys byte[>..] = [], server bool = false, shared bool = false, quit bool = false }
+CACHE Embed[>..] ~= []
+CREW int[>..] ~= []
+CLOCK ~= 0
+SIZING ~= 0
+FOLDED int[>..] ~= []
+OPENED int[>..] ~= []
+struct Film { mid int = 0, name byte[>..] = [], x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, seen int = -1 }
+FILM Film ~= Film{}
+known(list const int[:], id int) bool:
+	for v list: if v == id { return true }
+	false
+drop(list int[>..]&, id int):
+	i ~= list.len
+	while i > 0: i -= 1; if list[i] == id { remove_at(list,i) }
+folded(id int, hide bool, start bool, media bool) bool: known(FOLDED[..],id) || (hide && media || start) && !known(OPENED[..],id)
+flip(id int, was bool):
+	if was: drop(FOLDED,id); OPENED.push(id)
+	else: drop(OPENED,id); FOLDED.push(id)
+	REV += 1
+measured(k int, w int, h int):
+	if w > 0 && h > 0 && (CACHE[k].pw != w || CACHE[k].ph != h): CACHE[k].pw = w; CACHE[k].ph = h; REV += 1
+broken(k int):
+	small := if CACHE[k].kind == TUBE { find(CACHE[k].pic[..],"maxresdefault") } else { -1 }
+	CACHE[k].pic = if small > 0 { str(CACHE[k].pic[..small],"hqdefault.jpg") } else { str("") }; REV += 1
+REV ~= 0
+ends_url(c byte) bool: c <= 32 || c == '<' || c == '>' || c == '"' || c == '\'' || c == '`'
+without_code(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		if s[i] == '`':
+			wall := starts_with(s[i..],"```"); from := i+(if wall { 3 } else { 1 }); k := if from < s.len { find(s[from..],if wall { "```" } else { "`" }) } else { -1 }
+			line := if from < s.len { find(s[from..],"\n") } else { -1 }
+			if k >= 0 && (wall || k > 0 && (line < 0 || line > k)): o.push(' '); i = from+k+(if wall { 3 } else { 1 }); continue
+		o.push(s[i]); i += 1
+	o
+first_url(text const byte[:]) byte[>..]:
+	s := without_code(text); i ~= 0
+	while i < s.len:
+		head := if starts_with(s[i..],"https://") { 8 } else if starts_with(s[i..],"http://") { 7 } else { 0 }
+		if head == 0 || i+head >= s.len || ends_url(s[i+head]): i += 1; continue
+		e ~= i+head
+		while e < s.len && !ends_url(s[e]): e += 1
+		while e > i && find(".,!?;:)]>'",s[e-1..e]) >= 0: e -= 1
+		low := lower(s[i..e])
+		return if find(low[..],"giphy.com") >= 0 || find(low[..],"/uploads/") >= 0 { str("") } else { str(s[i..e]) }
+	str("")
+wordy(c byte, extra const byte[:]) bool: c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || find(extra,[c]) >= 0
+run_of(s const byte[:], extra const byte[:], most int) byte[>..]:
+	n ~= 0
+	while n < s.len && n < most && wordy(s[n],extra): n += 1
+	str(s[..n])
+tweet_of(u const byte[:]) byte[>..], byte[>..]:
+	for host ["twitter.com/","x.com/","fixupx.com/","fixvx.com/"]:
+		k := find(u,host); if k < 0 { continue }
+		rest := u[k+host.len..]; who := run_of(rest,"_",20); tail := rest[who.len..]
+		skip := if starts_with(tail,"/status/") { 8 } else if starts_with(tail,"/statuses/") { 10 } else { 0 }
+		if who.len == 0 || skip == 0: continue
+		n ~= 0; num := tail[skip..]
+		while n < num.len && num[n] >= '0' && num[n] <= '9': n += 1
+		if n > 0: return who, str(num[..n])
+	return str(""), str("")
+sky_of(u const byte[:]) byte[>..], byte[>..]:
+	k := find(u,"bsky.app/profile/")
+	if k < 0: return str(""), str("")
+	rest := u[k+17..]; n ~= 0
+	while n < rest.len && rest[n] != '/' && rest[n] != '?' && rest[n] > 32: n += 1
+	if n == 0 || !starts_with(rest[n..],"/post/"): return str(""), str("")
+	key := run_of(rest[n+6..],"",99)
+	return if key.len == 0 { str("") } else { str(rest[..n]) }, key
+tube_of(u const byte[:]) byte[>..]:
+	k := find(u,"youtube.com/"); short := find(u,"youtu.be/"); at ~= -1
+	if k >= 0:
+		rest := u[k+12..]
+		for lead ["shorts/","live/","embed/"]: if at < 0 && starts_with(rest,lead) { at = k+12+lead.len }
+		v := find(rest,"v=")
+		if at < 0 && starts_with(rest,"watch?") && v >= 0: at = k+14+v
+	if at < 0 && short >= 0: at = short+9
+	if at < 0: return str("")
+	id := run_of(u[at..],"_-",16); if id.len >= 6 { id } else { str("") }
+is_shot(u const byte[:]) bool:
+	q := find(u,"?"); p := lower(if q >= 0 { u[..q] } else { u }); hit ~= false
+	for x [".png",".jpg",".jpeg",".gif",".webp"]: if p.len > x.len && p[p.len-x.len..] == x { hit = true }
+	hit
+put_cp(o byte[>..]&, cp int):
+	if cp < 128: o.push(cp as byte)
+	else if cp < 2048: o.push((192|(cp>>6)) as byte); o.push((128|(cp&63)) as byte)
+	else if cp < 65536: o.push((224|(cp>>12)) as byte); o.push((128|((cp>>6)&63)) as byte); o.push((128|(cp&63)) as byte)
+	else: o.push((240|(cp>>18)) as byte); o.push((128|((cp>>12)&63)) as byte); o.push((128|((cp>>6)&63)) as byte); o.push((128|(cp&63)) as byte)
+plain(s const byte[:]) byte[>..]:
+	if find(s,"&") < 0: return str(s)
+	names := ["amp","lt","gt","quot","apos","nbsp","mdash","ndash","hellip","rsquo","lsquo","ldquo","rdquo","middot","bull","copy","reg","trade"]; codes := [38,60,62,34,39,160,8212,8211,8230,8217,8216,8220,8221,183,8226,169,174,8482]
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		e := if s[i] == '&' { find(s[i..min(s.len,i+12)],";") } else { -1 }; cp ~= -1
+		if e > 1:
+			w := s[i+1..i+e]
+			if w[0] == '#' && w.len > 1:
+				hex := w[1] == 'x' || w[1] == 'X'; n,ok := parse_int(if hex { w[2..] } else { w[1..] },if hex { 16 } else { 10 })
+				if ok && n > 0 && n < 1114112 && (n < 55296 || n > 57343): cp = n
+			else: for q names.len: if w == names[q] { cp = codes[q] }
+		if cp >= 0: put_cp(o,cp); i += e+1
+		else: o.push(s[i]); i += 1
+	str(trim(o[..]))
+count(n int) byte[>..]:
+	if n < 1000: return str(n)
+	unit := if n >= 1000000 { 1000000 } else { 1000 }; tenths := (n*10+unit/2)/unit
+	str(tenths/10,".",tenths%10,if unit == 1000 { "K" } else { "M" })
+tally(d json::Doc&, n int, key const byte[:]) int: if json::member(d,n,key) >= 0 { core::gi(d,n,key) } else { -1 }
+host_of(u const byte[:]) byte[>..]: r,ok := net::url_parse(u); if ok { copy(r.host) } else { str("") }
+from_tweet(url const byte[:], body const byte[:]) Embed:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(body,d); t := if r >= 0 { json::member(d,r,"tweet") } else { -1 }
+	if !core::obj(d,t): return Embed{kind:NONE,url:str(url)}
+	a := json::member(d,t,"author"); m := json::member(d,t,"media"); shot := core::kids(d,json::member(d,m,"photos")); film := core::kids(d,json::member(d,m,"videos"))
+	tag := core::gs(d,a,"screen_name"); still := if film >= 0 { core::gs(d,film,"thumbnail_url") } else { str("") }
+	o ~= Embed{kind:TWEET,url:str(url),site:str("X / Twitter"),tint:0xFF1D9BF0 as u32,who:core::gs(d,a,"name"),handle:if tag.len > 0 { str("@",tag) } else { str("") },face:core::gs(d,a,"avatar_url"),text:core::gs(d,t,"text")}
+	o.pic = if still.len > 0 { copy(still) } else if shot >= 0 { core::gs(d,shot,"url") } else { str("") }
+	o.clip = if film >= 0 { core::gs(d,film,"url") } else { str("") }
+	o.replies = tally(d,t,"replies"); o.reposts = tally(d,t,"retweets"); o.likes = tally(d,t,"likes"); seen := tally(d,t,"views"); o.views = if seen > 0 { seen } else { -1 }; o
+from_sky(url const byte[:], body const byte[:]) Embed:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(body,d); p := if r >= 0 { core::kids(d,json::member(d,r,"posts")) } else { -1 }
+	if !core::obj(d,p): return Embed{kind:NONE,url:str(url)}
+	a := json::member(d,p,"author"); outer := json::member(d,p,"embed"); both := starts_with(core::gs(d,outer,"$type")[..],"app.bsky.embed.recordWithMedia"); m := if both { json::member(d,outer,"media") } else { outer }
+	sort := core::gs(d,m,"$type"); tag := core::gs(d,a,"handle"); name := core::gs(d,a,"displayName"); film := starts_with(sort[..],"app.bsky.embed.video"); shot := core::kids(d,json::member(d,m,"images"))
+	o ~= Embed{kind:SKY,url:str(url),site:str("Bluesky"),tint:0xFF0085FF as u32,who:if name.len > 0 { copy(name) } else { copy(tag) },handle:if tag.len > 0 { str("@",tag) } else { str("") },face:core::gs(d,a,"avatar"),text:core::gs(d,json::member(d,p,"record"),"text")}
+	o.pic = if starts_with(sort[..],"app.bsky.embed.images") && shot >= 0 { core::gs(d,shot,"fullsize") } else if film { core::gs(d,m,"thumbnail") } else if starts_with(sort[..],"app.bsky.embed.external") { core::gs(d,json::member(d,m,"external"),"thumb") } else { str("") }
+	o.clip = if film { str(url) } else { str("") }
+	o.replies = tally(d,p,"replyCount"); o.reposts = tally(d,p,"repostCount"); o.likes = tally(d,p,"likeCount"); o
+from_tube(url const byte[:], id const byte[:], body const byte[:]) Embed:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(if body.len > 0 { body } else { "{}" },d); title := core::gs(d,r,"title")
+	Embed{kind:TUBE,url:str(url),site:str("YouTube"),tint:0xFFFF0000 as u32,who:core::gs(d,r,"author_name"),text:if title.len > 0 { copy(title) } else { str("YouTube video") },pic:str("https://i.ytimg.com/vi/",id,"/maxresdefault.jpg"),clip:str(url)}
+from_page(url const byte[:], base const byte[:], body const byte[:]) Embed:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(body,d); title := if r >= 0 { core::gs(d,r,"title") } else { str("") }
+	if trim(title[..]).len == 0: return Embed{kind:NONE,url:str(url)}
+	a := core::gs(d,r,"siteName"); b := core::gs(d,r,"site_name"); site := if a.len > 0 { plain(a[..]) } else if b.len > 0 { plain(b[..]) } else { host_of(url) }; pic := core::gs(d,r,"image")
+	Embed{kind:PAGE,url:str(url),site:copy(site),who:plain(title[..]),text:plain(core::gs(d,r,"description")[..]),pic:if pic.len == 0 || starts_with(pic[..],"http") { copy(pic) } else { str(base,pic) }}
+pull(url const byte[:], token const byte[:], keys const byte[:]) byte[>..]:
+	at ~= str(url); home := host_of(url)
+	for hop 5:
+		own := host_of(at[..])[..] == home[..] && starts_with(at[..],"https://") == starts_with(url,"https://")
+		h ~= net::http_start("GET",at[..],str(AGENT,"Accept: application/json\r\n",if token.len > 0 && own { str("Authorization: Bearer ",token,"\r\n") } else { str("") })[..],"")
+		if own && !h.c.plain: h.c.trust = str(keys)
+		if net::http_wait(h,14000) != net::HTTP_DONE: return str("")
+		if h.status >= 200 && h.status < 300: return copy(h.body)
+		next := net::http_header(h.head[..],"location")
+		if h.status < 300 || h.status > 399 || next.len == 0: return str("")
+		to := if next[0] == '/' { p := find(at[..],"://")+3; q := find(at[p..],"/"); str(if q < 0 { at[..] } else { at[..p+q] },next) } else { copy(next) }
+		if starts_with(at[..],"https://") && !starts_with(to[..],"https://"): return str("")
+		at = copy(to)
+	str("")
+answer(j const Ask&) Embed:
+	who,num := tweet_of(j.url[..]); actor,key := sky_of(j.url[..]); id := tube_of(j.url[..])
+	if num.len > 0: return from_tweet(j.url[..],pull(str("https://api.fxtwitter.com/",who,"/status/",num)[..],"","")[..])
+	if key.len > 0:
+		did ~= copy(actor)
+		if !starts_with(actor[..],"did:"):
+			raw := pull(str("https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=",mob_extra::url_enc(actor[..]))[..],"",""); d json::Doc ~= json::Doc{}; r,e := json::parse(if raw.len > 0 { raw[..] } else { "{}" },d); did = core::gs(d,r,"did")
+		return if did.len == 0 { Embed{kind:NONE,url:copy(j.url)} } else { from_sky(j.url[..],pull(str("https://public.api.bsky.app/xrpc/app.bsky.feed.getPosts?uris=",mob_extra::url_enc(str("at://",did,"/app.bsky.feed.post/",key)[..]))[..],"","")[..]) }
+	if id.len > 0: return from_tube(j.url[..],id[..],pull(str("https://www.youtube.com/oembed?url=",mob_extra::url_enc(str("https://www.youtube.com/watch?v=",id)[..]),"&format=json")[..],"","")[..])
+	if is_shot(j.url[..]): return Embed{kind:SHOT,url:copy(j.url),pic:copy(j.url)}
+	if !j.server || j.base.len == 0: return Embed{kind:NONE,url:copy(j.url)}
+	from_page(j.url[..],j.base[..],pull(str(j.base,"/api/link-preview?url=",mob_extra::url_enc(j.url[..]),if j.shared { "&shared=1" } else { "" })[..],j.token[..],j.keys[..])[..])
+thread_fn toil():
+	loop:
+		j := qget<Ask>()
+		if j.quit: break
+		out ~= answer(j); out.url = copy(j.url); qput(out)
+seek(url const byte[:]) int:
+	for i CACHE.len: if CACHE[i].url[..] == url { return i }
+	-1
+want(url const byte[:], base const byte[:], token const byte[:], server bool, shared bool) int:
+	CLOCK += 1; k := seek(url)
+	if k >= 0: CACHE[k].used = CLOCK; return k
+	if CACHE.len >= 96:
+		old ~= -1
+		for i CACHE.len: if CACHE[i].kind > 0 && (old < 0 || CACHE[i].used < CACHE[old].used) { old = i }
+		if old >= 0: remove_at(CACHE,old)
+	CACHE.push(Embed{url:str(url),used:CLOCK})
+	while CREW.len < 3: CREW.push(thread_spawn(toil))
+	qput(Ask{url:str(url),base:str(base),token:str(token),keys:trust::keys_for(base),server:server,shared:shared}); CACHE.len-1
+pump() bool:
+	got ~= false
+	loop:
+		v,ok := qpoll<Embed>()
+		if !ok: break
+		k := seek(v.url[..])
+		if k >= 0: used := CACHE[k].used; CACHE[k] = copy(v); CACHE[k].used = used; got = true; REV += 1
+	got
+forget(): CACHE.clear(); FOLDED.clear(); OPENED.clear(); FILM = Film{}; SIZING = 0; REV += 1
+stop():
+	for i CREW.len: qput(Ask{quit:true})
+	for id CREW: thread_wait(id)
+	CREW.clear()
+```

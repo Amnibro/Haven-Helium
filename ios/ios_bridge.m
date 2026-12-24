@@ -185,7 +185,9 @@ static void hv_page(NSArray<NSString *> *ask) {
 		g_page.scrollView.bounces = NO;
 		g_page.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
 		[under addSubview:g_page];
-		[g_page loadRequest:[NSURLRequest requestWithURL:url]];
+		NSMutableURLRequest *go = [NSMutableURLRequest requestWithURL:url];
+		if (ask.count > 8) [go setValue:ask[8] forHTTPHeaderField:@"Referer"];
+		[g_page loadRequest:go];
 	}
 	if (!g_page || ask.count < 6) return;
 	CGSize all = g_page.superview.bounds.size;
@@ -714,7 +716,9 @@ void ios_bridge_poll(void) {
 	if (film.length > 0) hv_ui(^{ hv_play(film); });
 	NSString *code = hv_word_req(@"auth-req");
 	if (code.length > 0) hv_ui(^{ hv_unlock(code); });
-	if (hv_take(@"info-req")) hv_ui(^{ hv_facts(); });
+	NSString *know = hv_word_req(@"info-req");
+	if ([know isEqualToString:@"calm"]) hv_write_str(@"info-res", NSProcessInfo.processInfo.lowPowerModeEnabled || NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious ? @"calm=true" : @"calm=false");
+	else if (know.length > 0) hv_ui(^{ hv_facts(); });
 	NSString *panel = hv_word_req(@"panel-req");
 	if (panel) hv_ui(^{
 		NSString *to = UIApplicationOpenSettingsURLString;
