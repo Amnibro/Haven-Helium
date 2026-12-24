@@ -1,20 +1,22 @@
 namespace mob_xlat
 use core
-use prefs
+use lang
 use sec_vault
 use json
 use net.http
+use crypto.hash
 OWNER ~= -1
 BASE byte[>..] ~= []
 CUR byte[>..] ~= []
 LANG byte[>..] ~= []
+FALLBACK byte[>..] ~= []
 AVAIL ~= -1
-ON ~= true
 STH net::Http[>..] ~= []
 REQ net::Http[>..] ~= []
 R_CUR byte[>..] ~= []
 R_LANG byte[>..] ~= []
 RETRY_AT real ~= 0.0
+AGAIN real ~= 0.0
 TID int[>..] ~= []
 TVAL byte[>..][>..] ~= []
 TLANG byte[>..][>..] ~= []
@@ -23,101 +25,146 @@ TSAME bool[>..] ~= []
 TRAW byte[>..][>..] ~= []
 QID int[>..] ~= []
 QRAW byte[>..][>..] ~= []
+QAT real[>..] ~= []
+SCANNED ~= -1
+NMSG ~= -1
+KNOWN := "en|fr|de|es|pl|ru|uk|zh|pt|fa|ja|ko"
+NAMES := ["English|French|German|Spanish|Polish|Russian|Ukrainian|Chinese|Portuguese|Persian|Japanese|Korean","anglais|français|allemand|espagnol|polonais|russe|ukrainien|chinois|portugais|persan|japonais|coréen","Englisch|Französisch|Deutsch|Spanisch|Polnisch|Russisch|Ukrainisch|Chinesisch|Portugiesisch|Persisch|Japanisch|Koreanisch","inglés|francés|alemán|español|polaco|ruso|ucraniano|chino|portugués|persa|japonés|coreano","angielski|francuski|niemiecki|hiszpański|polski|rosyjski|ukraiński|chiński|portugalski|perski|japoński|koreański","английский|французский|немецкий|испанский|польский|русский|украинский|китайский|португальский|персидский|японский|корейский","англійська|французька|німецька|іспанська|польська|російська|українська|китайська|португальська|перська|японська|корейська","英语|法语|德语|西班牙语|波兰语|俄语|乌克兰语|中文|葡萄牙语|波斯语|日语|韩语","inglês|francês|alemão|espanhol|polonês|russo|ucraniano|chinês|português|persa|japonês|coreano","انگلیسی|فرانسوی|آلمانی|اسپانیایی|لهستانی|روسی|اوکراینی|چینی|پرتغالی|فارسی|ژاپنی|کره‌ای","英語|フランス語|ドイツ語|スペイン語|ポーランド語|ロシア語|ウクライナ語|中国語|ポルトガル語|ペルシア語|日本語|韓国語","영어|프랑스어|독일어|스페인어|폴란드어|러시아어|우크라이나어|중국어|포르투갈어|페르시아어|일본어|한국어"]
+FROM := ["Translated from %","Traduit (%)","Übersetzt aus: %","Traducido de: %","Przetłumaczono z: %","Переведено с: %","Перекладено з: %","翻译自 %","Traduzido de: %","ترجمه شده از %","% から翻訳","%에서 번역됨"]
+ORIGINAL := ["Show original","Voir l'original","Original anzeigen","Mostrar original","Pokaż oryginał","Показать оригинал","Показати оригінал","显示原文","Mostrar original","نمایش اصل","原文を表示","원문 보기"]
+SHOW := ["Show translation","Voir la traduction","Übersetzung anzeigen","Mostrar traducción","Pokaż tłumaczenie","Показать перевод","Показати переклад","显示译文","Mostrar tradução","نمایش ترجمه","翻訳を表示","번역 보기"]
+REST := "it=Italian|nl=Dutch|ar=Arabic|tr=Turkish|sv=Swedish|hi=Hindi|vi=Vietnamese|th=Thai|id=Indonesian|he=Hebrew"
 find_i(a const int[:], v int) int:
 	for i a.len: if a[i] == v: return i
 	-1
+nth(row const byte[:], k int) const byte[:]:
+	n ~= 0
+	for w split(row,'|'):
+		if n == k: return w
+		n += 1
+	""
+place(code const byte[:]) int:
+	n ~= 0
+	for w split(KNOWN,'|'):
+		if w == code: return n
+		n += 1
+	-1
 norm(raw const byte[:]) byte[>..]:
-	if raw.len == 0: return str("en")
-	c1 := find(raw, "-"); c2 := find(raw, "_")
-	k := if c1 > 0 && (c2 < 0 || c1 < c2) { c1 } else if c2 > 0 { c2 } else { raw.len }
 	o byte[>..] ~= []
-	for i min(k, 8):
-		ch := raw[i]
-		o.push(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch })
-	if o.len == 0 { str("en") } else { o }
+	for b trim(raw):
+		if b == '-' || b == '_' || o.len == 3: break
+		c := if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+		if c >= 'a' && c <= 'z': o.push(c)
+	if o[..] == "in" { str("id") } else if o[..] == "iw" { str("he") } else if o.len > 2 { str(o[..2]) } else { o }
+target() byte[>..]:
+	c := norm(lang::code()[..])
+	if place(c[..]) >= 0 { c } else if FALLBACK.len > 0 { copy(FALLBACK) } else { str("en") }
+print_of(text const byte[:]) byte[>..]:
+	h := crypto::sha256(trim(text)); o byte[>..] ~= []; x := "0123456789abcdef"
+	for b h { o.push(x[(b >> 4) as int]); o.push(x[(b & 15) as int]) }
+	str(o[..17])
+fits(text const byte[:]) bool:
+	t := trim(text)
+	t.len > 0 && t.len <= 4000 && !(t[0] == '{' && find(t,"\"ct\"") >= 0 && find(t,"\"iv\"") >= 0)
 hdr(s core::Srv&, js bool) byte[>..]:
 	str(if js { "Content-Type: application/json\r\n" } else { "" }, "Authorization: Bearer ", s.token, "\r\n")
-SCANNED ~= -1
-NMSG ~= -1
-clear_chan():
-	SCANNED = -1; NMSG = -1
-	TID.clear(); TVAL.clear(); TLANG.clear(); TORIG.clear(); TSAME.clear(); TRAW.clear(); QID.clear(); QRAW.clear()
+unasked(): SCANNED = -1; NMSG = -1; QID.clear(); QRAW.clear(); QAT.clear()
+drop(k int): remove_at(TID,k); remove_at(TVAL,k); remove_at(TLANG,k); remove_at(TORIG,k); remove_at(TSAME,k); remove_at(TRAW,k)
+clear_all():
+	unasked(); TID.clear(); TVAL.clear(); TLANG.clear(); TORIG.clear(); TSAME.clear(); TRAW.clear()
 reset(s core::Srv&):
-	OWNER = s.uid; BASE = str(s.base[..]); CUR = str(s.cur[..]); AVAIL = -1; RETRY_AT = 0.0; STH.clear(); REQ.clear(); clear_chan()
-	l := prefs::get(s, "xlat.lang", ""); LANG = norm(if l.len > 0 { l[..] } else { "en" })
-	if find("|en|fr|de|es|pl|ru|uk|zh|pt|fa|ja|ko|", str("|", LANG[..], "|")[..]) < 0: LANG = str("en")
-	ON = prefs::get(s, "xlat.on", "1")[..] != "0"
-set_on(s core::Srv&, v bool):
-	if !v: clear_chan(); REQ.clear()
-	ON = v; prefs::set(s, "xlat.on", if v { "1" } else { "0" })
-set_lang(s core::Srv&, code const byte[:]):
-	LANG = norm(code); prefs::set(s, "xlat.lang", LANG[..]); clear_chan()
+	OWNER = s.uid; BASE = str(s.base[..]); CUR = str(s.cur[..]); FALLBACK.clear(); LANG = target(); AVAIL = -1; RETRY_AT = 0.0; STH.clear(); REQ.clear(); clear_all()
 toggle(id int):
 	k := find_i(TID[..], id)
 	if k >= 0: TORIG[k] = !TORIG[k]
 matching(id int, orig const byte[:]) int:
-	if !ON: return -1
 	k := find_i(TID[..], id)
 	if k < 0 || TSAME[k] || TVAL[k].len == 0 || TRAW[k][..] != orig { -1 } else { k }
 shown(id int, orig const byte[:]) const byte[:]:
 	k := matching(id, orig)
 	if k < 0 || TORIG[k] { orig } else { TVAL[k][..] }
-lang_name(code const byte[:]) const byte[:]:
-	if code == "en" { "English" } else if code == "pt" { "Portuguese" } else if code == "es" { "Spanish" } else if code == "fr" { "French" } else if code == "de" { "German" } else if code == "it" { "Italian" } else if code == "ja" { "Japanese" } else if code == "ko" { "Korean" } else if code == "zh" { "Chinese" } else if code == "ru" { "Russian" } else if code == "pl" { "Polish" } else if code == "uk" { "Ukrainian" } else if code == "fa" { "Persian" } else { code }
+lang_name(code const byte[:]) byte[>..]:
+	k := place(code); mine := max(place(LANG[..]),0)
+	if k >= 0: return str(nth(NAMES[mine],k))
+	for w split(REST,'|'): if w[..2] == code: return str(w[3..])
+	upper(code)
 badge(id int, orig const byte[:]) byte[>..]:
-	k := matching(id, orig)
+	k := matching(id, orig); me := max(place(LANG[..]),0)
 	if k < 0: return str("")
-	if TORIG[k] { str("Original · Show ", lang_name(LANG[..])) } else { str("Translated from ", lang_name(TLANG[k][..])) }
+	if TORIG[k]: return str(SHOW[me])
+	form := FROM[me]; at := find(form,"%")
+	str(form[..at],lang_name(TLANG[k][..]),form[at+1..]," · ",ORIGINAL[me])
 put(id int, sl const byte[:], tr const byte[:], same bool, raw const byte[:]):
 	k := find_i(TID[..], id)
-	if k >= 0: TLANG[k] = str(sl); TVAL[k] = str(tr); TSAME[k] = same; TRAW[k] = str(raw); return
-	TID.push(id); TLANG.push(str(sl)); TVAL.push(str(tr)); TSAME.push(same); TORIG.push(false); TRAW.push(str(raw))
+	if k >= 0: TLANG[k] = norm(sl); TVAL[k] = str(tr); TSAME[k] = same || trim(tr).len == 0; TRAW[k] = str(raw); return
+	if TID.len >= 1700: drop(0)
+	TID.push(id); TLANG.push(norm(sl)); TVAL.push(str(tr)); TSAME.push(same || trim(tr).len == 0); TORIG.push(false); TRAW.push(str(raw))
+settle(s core::Srv&, d json::Doc&, n int, id int) bool:
+	k := core::find_msg(s,id)
+	if k < 0 || s.msgs[k].burned || s.msgs[k].raw.len > 0: return false
+	if print_of(s.msgs[k].text[..])[..] != core::gs(d,n,"contentHash")[..]: return false
+	q := find_i(QID[..],id)
+	if q >= 0: remove_at(QID,q); remove_at(QRAW,q); remove_at(QAT,q)
+	body := core::gs(d,n,"translated"); src := core::gs(d,n,"sourceLang"); raw := copy(s.msgs[k].text)
+	put(id,src[..],body[..],core::gb(d,n,"same"),raw[..]); true
+heard(s core::Srv&, line const byte[:]) bool:
+	if line == "reset": AVAIL = -1; RETRY_AT = 0.0; STH.clear(); REQ.clear(); clear_all(); return true
+	d json::Doc ~= json::Doc{}; top,e := json::parse(line,d); if top < 0: return false
+	n := if json::kind(d,top) == json::K_ARR { core::kids(d,top) } else { top }; if n < 0: return false
+	if core::gs(d,n,"channelCode")[..] != s.cur[..] || norm(core::gs(d,n,"targetLang")[..])[..] != LANG[..]: return false
+	settle(s,d,n,core::gi(d,n,"messageId"))
+answer(s core::Srv&, body const byte[:]) bool:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(body,d); if r < 0: return false
+	c ~= core::kids(d,json::member(d,r,"translations")); any ~= false
+	while c >= 0:
+		id,ok := parse_int(json::name_of(d,c))
+		if ok && settle(s,d,c,id): any = true
+		c = d.nodes[c].next
+	kept int[>..] ~= []; c = core::kids(d,json::member(d,r,"pending"))
+	while c >= 0:
+		id,ok := parse_int(core::node(d,c)[..]); if ok: kept.push(id)
+		c = d.nodes[c].next
+	for i QID.len: if find_i(kept[..],QID[i]) < 0: QAT[i] = min(QAT[i],clock()-34.0)
+	any
+wanted(m core::Msg&) bool: m.id > 0 && m.tell == 0 && m.raw.len == 0 && !m.burned && m.vs != 3 && fits(m.text[..])
 step(s core::Srv&):
-	if s.st != core::S_LIVE || s.base.len == 0 || s.token.len == 0: return
+	if s.demo.len > 0 || s.base.len == 0 || s.token.len == 0: return
 	if BASE[..] != s.base[..] || OWNER != s.uid: reset(s)
-	if CUR[..] != s.cur[..]: CUR = str(s.cur[..]); clear_chan()
-	if AVAIL < 0 && STH.len == 0: STH.push(sec_vault::http_open("GET", str(s.base, "/api/translate/status")[..], hdr(s, false)[..], ""))
+	if s.st != core::S_LIVE: AVAIL = -1; STH.clear(); REQ.clear(); unasked(); return
+	now := clock(); tongue := target()
+	if LANG[..] != tongue[..]: LANG = tongue; REQ.clear(); clear_all(); s.rev += 1
+	if CUR[..] != s.cur[..]: CUR = str(s.cur[..]); unasked()
+	while s.tongues.len > 0:
+		line := copy(s.tongues[0]); remove_at(s.tongues,0)
+		if heard(s,line[..]): s.rev += 1
+	if AVAIL < 0 && STH.len == 0 && now >= RETRY_AT: STH.push(sec_vault::http_open("GET", str(s.base, "/api/translate/status")[..], hdr(s, false)[..], ""))
 	if STH.len > 0 && net::http_pump(STH[0]) != net::HTTP_PENDING:
-		d json::Doc ~= json::Doc{}; r, e := json::parse(STH[0].body[..], d)
-		AVAIL = if STH[0].status == 200 && r >= 0 && core::gb(d, r, "enabled") { 1 } else { 0 }
+		d json::Doc ~= json::Doc{}; r, e := json::parse(STH[0].body[..], d); good := STH[0].status == 200 && r >= 0
+		AVAIL = if good && core::gb(d, r, "enabled") && core::gb(d, r, "available") { 1 } else if good || STH[0].status == 404 { 0 } else { -1 }
+		if good && place(core::gs(d,r,"defaultLang")[..]) >= 0: FALLBACK = core::gs(d,r,"defaultLang")
+		if AVAIL < 0: RETRY_AT = now + 27.0
+		if AVAIL == 0 && TID.len > 0: clear_all(); s.rev += 1
 		STH.clear()
 	if REQ.len > 0 && net::http_pump(REQ[0]) != net::HTTP_PENDING:
-		rc := str(R_CUR[..]); rl := str(R_LANG[..]); st := REQ[0].status; bd := str(REQ[0].body[..]); REQ.clear()
-		if st == 404: AVAIL = 0
-		else if st != 200: QID.clear(); QRAW.clear(); RETRY_AT = clock() + 5.0
-		else if rc[..] == s.cur[..] && rl[..] == LANG[..]:
-			d json::Doc ~= json::Doc{}; r, e := json::parse(bd[..], d)
-			c ~= core::kids(d, json::member(d, r, "translations")); chg ~= false
-			while c >= 0:
-				ks := json::key_of(d, c); v ~= 0
-				for i ks.len: if ks[i] >= '0' && ks[i] <= '9': v = v * 10 + (ks[i] - '0') as int
-				if v > 0:
-					raw byte[>..] ~= []
-					mk := core::find_msg(s, v)
-					q := find_i(QID[..], v)
-					if mk < 0 || q < 0 || s.msgs[mk].burned || s.msgs[mk].raw.len > 0 || s.msgs[mk].text[..] != QRAW[q][..]: c = d.nodes[c].next; continue
-					raw.append(s.msgs[mk].text[..])
-					put(v, core::gs(d, c, "sourceLang")[..], core::gs(d, c, "translated")[..], core::gb(d, c, "same"), raw[..]); chg = true
-				c = d.nodes[c].next
-			if chg: s.rev += 1
-	if !ON || AVAIL != 1 || REQ.len > 0 || clock() < RETRY_AT || (SCANNED == s.rev && NMSG == s.msgs.len): return
+		same := R_CUR[..] == s.cur[..] && R_LANG[..] == LANG[..]; st := REQ[0].status; body := str(REQ[0].body[..]); REQ.clear()
+		if st != 200: unasked(); RETRY_AT = now + (if st == 404 { 47.0 } else { 7.0 }); AVAIL = if st == 404 { -1 } else { AVAIL }
+		else if same && answer(s,body[..]): s.rev += 1
+	if AVAIL != 1 || REQ.len > 0 || now < RETRY_AT || (SCANNED == s.rev && NMSG == s.msgs.len && now < AGAIN): return
 	channel := core::find_chan(s, s.cur[..])
 	if channel < 0 || s.chans[channel].dm || s.chans[channel].enc: return
-	ids byte[>..] ~= []; cnt ~= 0
-	for i s.msgs.len:
-		if cnt >= 47: break
-		let m .= s.msgs[i]
-		if m.id <= 0 || m.raw.len > 0 || m.burned || m.text.len < 2 || starts_with(m.text[..], "/uploads/") || starts_with(m.text[..], "http://") || starts_with(m.text[..], "https://"): continue
-		tk := find_i(TID[..], m.id)
-		if tk >= 0 && TRAW[tk][..] != m.text[..]: remove_at(TID, tk); remove_at(TVAL, tk); remove_at(TLANG, tk); remove_at(TORIG, tk); remove_at(TSAME, tk); remove_at(TRAW, tk)
-		qk := find_i(QID[..], m.id)
-		if qk >= 0 && QRAW[qk][..] == m.text[..]: continue
-		if find_i(TID[..], m.id) >= 0: continue
-		if qk < 0: QID.push(m.id); QRAW.push(str(m.text[..]))
-		else: QRAW[qk] = str(m.text[..])
-		if ids.len > 0: ids.push(',')
-		ids.append(str(m.id)[..]); cnt += 1
-	if cnt == 0: SCANNED = s.rev; NMSG = s.msgs.len; return
+	ids byte[>..] ~= []; many ~= 0
+	for back s.msgs.len:
+		if many >= 47: break
+		let m .= s.msgs[s.msgs.len-1-back]
+		if !wanted(m): continue
+		had := find_i(TID[..], m.id)
+		if had >= 0 && TRAW[had][..] == m.text[..]: continue
+		if had >= 0: drop(had)
+		q := find_i(QID[..], m.id)
+		if q >= 0 && QRAW[q][..] == m.text[..] && now - QAT[q] < 97.0: continue
+		if q < 0: QID.push(m.id); QRAW.push(str(m.text[..])); QAT.push(now)
+		else: QRAW[q] = str(m.text[..]); QAT[q] = now
+		ids.append(str(if many > 0 { "," } else { "" },m.id)[..]); many += 1
+	if many == 0: SCANNED = s.rev; NMSG = s.msgs.len; AGAIN = now + 27.0; return
 	R_CUR = str(s.cur[..]); R_LANG = str(LANG[..])
-	b byte[>..] ~= []; b.append("{\"channelCode\":"); json::format_string(b, s.cur[..]); b.append(",\"targetLang\":"); json::format_string(b, LANG[..]); b.append(",\"messageIds\":["); b.append(ids[..]); b.append("]}")
-	REQ.push(sec_vault::http_open("POST", str(s.base, "/api/translate/messages")[..], hdr(s, true)[..], b[..]))
+	REQ.push(sec_vault::http_open("POST", str(s.base, "/api/translate/messages")[..], hdr(s, true)[..], str("{\"channelCode\":",core::jq(s.cur[..]),",\"targetLang\":",core::jq(LANG[..]),",\"messageIds\":[",ids,"]}")[..]))

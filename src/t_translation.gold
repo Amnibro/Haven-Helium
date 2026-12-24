@@ -2,19 +2,35 @@ into t_translation.he
 lang he
 use std, os
 ```he
+use core
+use lang
 use mob_xlat
 check(ok bool, label const byte[:]):
 	print(if ok { "PASS " } else { "FAIL " }, label)
 	if !ok: exit(1)
+event(code const byte[:], tongue const byte[:], id int, hash const byte[:], body const byte[:]) byte[>..]: str("[{\"channelCode\":\"",code,"\",\"targetLang\":\"",tongue,"\",\"messageId\":",id,",\"contentHash\":\"",hash,"\",\"sourceLang\":\"en\",\"translated\":\"",body,"\",\"same\":false}]")
 main():
 	mob_xlat::LANG = str("pt")
 	mob_xlat::put(7, "en", "Bom dia", false, "Good morning")
 	check(mob_xlat::shown(7, "Good morning") == "Bom dia", "show the translation of the matching source")
 	check(mob_xlat::shown(7, "/uploads/photo.png") == "/uploads/photo.png", "never replace a new attachment with an old translation")
-	check(mob_xlat::shown(7, "x") == "x", "never reuse a translation after a short edit")
+	check(mob_xlat::shown(7, "x") == "x", "a changed message shows its own text")
 	check(mob_xlat::badge(7, "x").len == 0, "hide stale translation controls")
+	check(mob_xlat::badge(7, "Good morning")[..] == "Traduzido de: inglês · Mostrar original", "the label speaks the reader's language")
 	mob_xlat::toggle(7)
-	check(mob_xlat::shown(7, "Good morning") == "Good morning" && mob_xlat::badge(7, "Good morning").len > 0, "original text stays available")
-	mob_xlat::clear_chan()
-	check(mob_xlat::matching(7, "Good morning") < 0, "forget translations on channel changes")
+	check(mob_xlat::shown(7, "Good morning") == "Good morning" && mob_xlat::badge(7, "Good morning")[..] == "Mostrar tradução", "original text stays available")
+	mob_xlat::clear_all()
+	check(mob_xlat::matching(7, "Good morning") < 0, "forget translations on request")
+	check(mob_xlat::norm("pt-BR")[..] == "pt" && mob_xlat::norm("ZH_Hant")[..] == "zh" && mob_xlat::norm("in")[..] == "id", "language codes are shortened")
+	mob_xlat::LANG = str("fr"); check(mob_xlat::lang_name("ko")[..] == "coréen" && mob_xlat::lang_name("it")[..] == "Italian" && mob_xlat::lang_name("xx")[..] == "XX", "language names")
+	check(mob_xlat::print_of(" Good morning\n")[..] == "90a90a48e23dcc51a", "the content mark matches the server")
+	check(mob_xlat::fits("hi") && !mob_xlat::fits("  ") && !mob_xlat::fits("{\"iv\":\"a\",\"ct\":\"b\"}"), "empty and locked text is never sent")
+	s ~= core::Srv{uid:3,cur:str("aa")}; s.msgs.push(core::Msg{id:9,uid:4,text:str("Good morning")})
+	mark := mob_xlat::print_of("Good morning")
+	check(!mob_xlat::heard(s,event("bb","fr",9,mark[..],"Bonjour")[..]) && !mob_xlat::heard(s,event("aa","de",9,mark[..],"Guten Tag")[..]) && !mob_xlat::heard(s,event("aa","fr",9,"0000","Bonjour")[..]), "ignore other channels, languages and older text")
+	check(mob_xlat::heard(s,event("aa","fr",9,mark[..],"Bonjour")[..]) && mob_xlat::shown(9, "Good morning") == "Bonjour", "a live translation appears")
+	core::on_event(s,"message-translated",event("aa","fr",9,mark[..],"Salut")[..]); core::on_event(s,"message-translated",event("cc","fr",9,mark[..],"Salut")[..]); check(s.tongues.len == 1, "only the open channel queues live translations")
+	core::on_event(s,"server-setting-changed","[{\"key\":\"auto_translate_enabled\",\"value\":\"true\"}]"); check(s.tongues.len == 1 && s.tongues[0][..] == "reset" && mob_xlat::heard(s,"reset") && mob_xlat::TID.len == 0, "a server change starts over")
+	mob_xlat::QID.push(11); mob_xlat::QRAW.push(str("a")); mob_xlat::QAT.push(clock()); mob_xlat::QID.push(12); mob_xlat::QRAW.push(str("b")); mob_xlat::QAT.push(clock()); mob_xlat::answer(s,"{\"translations\":{},\"pending\":[12]}"); check(clock()-mob_xlat::QAT[0] > 30.0 && clock()-mob_xlat::QAT[1] < 7.0,"messages the server skipped are asked again sooner")
+	check(mob_xlat::answer(s,str("{\"translations\":{\"9\":{\"contentHash\":\"",mark,"\",\"sourceLang\":\"en\",\"translated\":\"Bonjour\",\"same\":false}},\"pending\":[]}")[..]) && mob_xlat::shown(9, "Good morning") == "Bonjour", "saved translations load")
 ```

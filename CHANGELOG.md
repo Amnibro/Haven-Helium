@@ -13,8 +13,12 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Burn-after-read messages stay covered until you tap them, then count down and disappear.
 - Self-destructing messages show the time they have left.
 - Role menus: tap a role to take it or drop it, hold it to see who picked it.
-- A warning appears when someone's encryption key changes, with a verification code to compare before you trust the new one.
+- A warning appears when someone's encryption key changes, with a verification code to compare before you trust the new one. Verify in a direct message's options shows the code at any time.
 - Group notices, missed calls and welcome lines appear in the conversation. Welcomes show the new member's picture.
+- Group invites waiting for you open as soon as you sign in.
+- Translations arrive while you read, newest messages first. They follow the app's language and their labels do too.
+- Join, leave and welcome lines no longer offer Edit.
+- Group conversations show the group's name, or its members when it has none.
 
 ### Rebuilt
 
