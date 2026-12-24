@@ -1,4 +1,5 @@
 namespace sec_vault
+use mob_trust
 use os
 use ffi
 use json
@@ -17,10 +18,6 @@ extern "libc.so.6?" {
 VKEY byte[32] ~= [0; 32]
 HAS_KEY ~= false
 STRICT_HTTPS ~= false
-PIN_TOFU ~= false
-PIN_DIR byte[>..] ~= []
-PHOST byte[>..][>..] ~= []
-PPIN byte[>..][>..] ~= []
 hx_val(c byte) int: if c >= '0' && c <= '9' { (c - '0') as int } else if c >= 'a' && c <= 'f' { (c - 'a') as int + 10 } else if c >= 'A' && c <= 'F' { (c - 'A') as int + 10 } else { -1 }
 to_hex(b const byte[:]) byte[>..]:
 	o byte[>..] ~= []; d := "0123456789abcdef"
@@ -136,76 +133,17 @@ url_allowed(url const byte[:]) bool:
 	if u.secure: return true
 	if starts_with(url, "http://") || starts_with(url, "ws://"): return is_local_host(u.host[..])
 	false
-find_pin_idx(host const byte[:]) int:
-	lh := low_s(host)
-	for i PHOST.len: if PHOST[i][..] == lh[..]: return i
-	-1
-pin_for(host const byte[:]) byte[>..]:
-	if !PIN_TOFU || host.len == 0: return str("")
-	k := find_pin_idx(host)
-	if k >= 0 { copy(PPIN[k]) } else { str("") }
-pin_hex_for(url const byte[:]) byte[>..]:
-	h := url_host(url)
-	if h.len == 0: return str("")
-	k := find_pin_idx(h[..])
-	if k >= 0 { to_hex(PPIN[k][..]) } else { str("") }
-save_pins():
-	if PIN_DIR.len == 0: return
-	o byte[>..] ~= []; o.push('{')
-	for i PHOST.len:
-		if i > 0: o.push(',')
-		json::format_string(o, PHOST[i][..]); o.push(':'); json::format_string(o, to_hex(PPIN[i][..])[..])
-	o.push('}')
-	write_file_atomic(str(PIN_DIR, "/cert_pins.json")[..], o[..])
-load_pins(dir const byte[:]):
-	PIN_DIR = str(dir); PHOST.clear(); PPIN.clear()
-	b byte[>..] ~= []
-	if !read_file(str(dir, "/cert_pins.json")[..], b): return
-	d json::Doc ~= json::Doc{}; root, err := json::parse(b[..], d)
-	if root < 0 || json::kind(d, root) != json::K_OBJ: return
-	c ~= d.nodes[root].first
-	while c >= 0:
-		k := json::key_of(d, c); sv, ok := json::as_string(d, c)
-		if ok && k.len > 0:
-			raw, hok := from_hex(sv)
-			if hok && raw.len == 32: PHOST.push(low_s(k)); PPIN.push(raw)
-		c = d.nodes[c].next
-note_pin(url const byte[:], spki const byte[:]) bool:
-	if !PIN_TOFU || spki.len != 32: return true
-	u, ok := net::url_parse(url)
-	if !ok || !u.secure: return true
-	h := low_s(u.host[..]); k := find_pin_idx(h[..])
-	if k >= 0: return crypto::ct_eq(PPIN[k][..], spki)
-	PHOST.push(h); p byte[>..] ~= []; p.append(spki); PPIN.push(p)
-	save_pins(); true
-set_pin_hex(url const byte[:], hex const byte[:]) bool:
-	h := url_host(url); raw, ok := from_hex(trim(hex))
-	if h.len == 0 || !ok || raw.len != 32: return false
-	k := find_pin_idx(h[..])
-	if k >= 0: PPIN[k] = raw
-	else: PHOST.push(h); PPIN.push(raw)
-	save_pins(); true
-clear_pin(url const byte[:]) bool:
-	h := url_host(url); k := find_pin_idx(h[..])
-	if k < 0: return false
-	remove_at(PHOST, k); remove_at(PPIN, k); save_pins(); true
-pin_label(url const byte[:]) byte[>..]:
-	if !PIN_TOFU: return str("Off")
-	hx := pin_hex_for(url)
-	if hx.len >= 12 { str("Pinned (sha256:", hx[0..12], "…)") } else { str("TOFU armed (pins on HTTPS)") }
-apply_pin(t net::Tls&):
-	if t.plain || t.want.len > 0 || t.host.len == 0: return
-	p := pin_for(t.host[..])
-	if p.len == 32: t.want = p
+apply_keys(t net::Tls&, url const byte[:]):
+	if !t.plain: t.trust = trust::keys_for(url)
 http_open(method const byte[:], url const byte[:], headers const byte[:], body const byte[:]) net::Http:
 	if STRICT_HTTPS && !url_allowed(url):
 		h ~= net::Http{}; h.st = -1; h.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return h
 	h ~= net::http_start(method, url, headers, body)
-	apply_pin(h.c); h
+	apply_keys(h.c,url); h
 sio_open(base const byte[:], auth_json const byte[:], headers const byte[:], polling bool) net::Sio:
 	if STRICT_HTTPS && !url_allowed(base):
 		s ~= net::Sio{}; s.st = -1; s.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return s
 	s ~= net::sio_open_mode(base, auth_json, headers, polling)
-	apply_pin(s.w.c)
-	for i s.hq.len: apply_pin(s.hq[i].c)
+	apply_keys(s.w.c,base)
+	for i s.hq.len: apply_keys(s.hq[i].c,base)
 	s

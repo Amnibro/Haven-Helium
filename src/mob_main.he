@@ -13,6 +13,7 @@ use mob_news
 use mob_log
 use mob_report
 use mob_check
+use mob_trust
 use qr
 use mob_tint
 use mob_hue
@@ -281,6 +282,7 @@ switch_srv(m Mob&, i int):
 	if m.mode == 2 && SERVERS[i].token.len == 0 && SERVERS[i].st != core::S_LOGIN: login_reset(m, SERVERS[i].base[..]); m.mode = 1
 	m.sh.def = -1; m.tools = false; m.restored = false; m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; m.dleft = false; m.dright = false; m.cfor = -1
 	if !WARP.on: warp_begin(m,i); WARP.t = 0.41
+	if SERVERS[i].err[..] == trust::UNTRUSTED: back := copy(SERVERS[i].base); trust_retry(m,back[..],false)
 	WARP.sent = true
 upper_ascii(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -417,9 +419,8 @@ pump_health(m Mob&):
 			if si.len > 0: ru := resolve_srv_url(SERVERS[m.at].base[..], si[..]); if ru.len > 0 && m.s_icon[m.at][..] != ru[..] { m.s_icon[m.at] = ru }
 	if m.h_req.len > 0:
 		if net::http_pump(m.h_req[0]) == net::HTTP_PENDING: return
-		st := m.h_req[0].status; bd := str(m.h_req[0].body[..]); pin := copy(m.h_req[0].c.pin); m.h_req.clear(); k := m.h_for; m.h_for = -1
+		st := m.h_req[0].status; bd := str(m.h_req[0].body[..]); m.h_req.clear(); k := m.h_for; m.h_for = -1
 		if st == 200 && k >= 0 && k < SERVERS.len:
-			if pin.len == 32: sec_vault::note_pin(SERVERS[k].base[..], pin[..])
 			d json::Doc ~= json::Doc{}; r, e := json::parse(bd[..], d)
 			if r >= 0:
 				nm := core::first(core::gs(d, r, "name"), core::gs(d, r, "serverName"), core::gs(d, r, "title"))
@@ -438,7 +439,7 @@ prepare():
 		for nm in split(ls[..], '\n' as byte):
 			if ends_with(nm, ".pem") || ends_with(nm, ".crt"):
 				pem.clear()
-				if read_file(str(cd[..], "/", nm)[..], pem): net::tls_add_roots(pem[..])
+				if read_file(str(cd[..], "/", nm)[..], pem): if nm == "tls_intermediates.pem" || nm == "issuers-found.pem" { net::tls_add_mids(pem[..]) } else { net::tls_add_roots(pem[..]) }
 scale(m Mob&) f32:
 	es := if ARG_SCALE.len > 0 { str(ARG_SCALE[..]) } else { envs("HN_SCALE") }; sv, sok := parse_flt(es[..]); ds := gfx::display_scale()
 	base := if sok && sv >= 1.0 && sv <= 4.0 { sv as f32 } else if ds > 0.0 { ds } else { 1.0 }
@@ -1623,6 +1624,7 @@ back_action(m Mob&) bool:
 	if m.ex.locked: return false
 	if ring_server() >= 0: return true
 	if ask::KIND != 0: ask::close(); return true
+	if trust_up(): trust_refuse(m); return true
 	if news::OPEN: news::close(); return true
 	if m.shkind >= REPORT && m.shkind <= CHECKUP: pages_back(m); return true
 	if STAGE.pick > 0: STAGE.pick = 0; return true
@@ -1858,6 +1860,61 @@ join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if obtn(c, m, ui::rect(fx, yy, fw, 46.0), "I already have an account", t.text_secondary, t.border, 12.0): b := copy(hosting::JOIN); hosting::leave(); login_reset(m, b[..])
 	ui::layout_space_end(c)
 	ui::end(c)
+trust_up() bool: trust::PHASE == trust::SHOWN && trust::LINE.len > 0
+trust_retry(m Mob&, base const byte[:], login bool):
+	for i SERVERS.len: if SERVERS[i].base[..] == base && SERVERS[i].st == core::S_OFF { SERVERS[i].retry = 0.0; SERVERS[i].streak = 0; SERVERS[i].err.clear() }
+	if login && m.mode == 1: login_submit(m)
+trust_done(m Mob&, keep bool):
+	base := copy(trust::LINE[0].base); login := trust::LINE[0].login
+	if keep: trust::accept()
+	else: trust::drop()
+	trust_retry(m,base[..],login)
+trust_known(m Mob&, first bool):
+	if trust::LINE.len == 0: return
+	f := probe::facts(FACTS[..]); stuck := f.live && (f.captive || !f.valid); trust::VPN = f.vpn
+	if !first:
+		if trust::KIND == trust::CAPTIVE && f.live && !stuck: trust_done(m,true)
+		return
+	trust::KIND = trust::judge(trust::LINE[0],stuck,f.captive)
+	if trust::KIND == trust::RETRY: trust_done(m,false)
+	else if !f.live || (m.mode == 2 && trust::hushed(trust::LINE[0],trust::KIND)): trust::drop()
+	else: trust::PHASE = trust::SHOWN; TRUSTSC = 0; if gfx::WIN != 0 { s_tstop(gfx::WIN) }
+trust_tick(m Mob&):
+	if trust::LINE.len == 0 || m.ex.locked: return
+	if trust::PHASE == trust::IDLE: trust::PHASE = if trust::chase(trust::LINE[0]) { trust::CHASING } else { trust::FACTS }
+	if trust::PHASE == trust::CHASING:
+		k := trust::caught()
+		if k == 1: trust_done(m,false)
+		else if k == 0: trust::PHASE = trust::FACTS
+	else if trust::PHASE == trust::FACTS && trust::ASKED == 0.0 && FACTFOR == 0: facts_ask(4); trust::ASKED = clock()
+	else if trust::PHASE == trust::SHOWN && trust::KIND == trust::CAPTIVE && FACTFOR == 0 && clock()-trust::ASKED > 3.0: facts_ask(5); trust::ASKED = clock()
+trust_refuse(m Mob&):
+	why := trust::status(trust::LINE[0]); trust::decline(); m.busy = 0
+	if m.mode != 2: m.err = why
+trust_dialog(c ui::Context, m Mob&, f ui::Rect):
+	t := mob_look::theme(); r0 := copy(trust::LINE[0]); kind := trust::KIND; title := trust::title(r0); body := trust::body(r0); iw := min(497.0,f.w-28.0)-40.0; lh := 21.0*FS
+	yes := if kind == trust::TRUST { "Trust this server" } else if kind == trust::FOREIGN { "Open sign-in page" } else { "Sign in" }; also := if kind == trust::FOREIGN { "Retry" } else if kind == trust::TRUST && !trust::MORE { "Details" } else { "" }
+	names := [lang::t(yes),lang::t("Cancel"),if also.len > 0 { lang::t(also) } else { also }]
+	total ~= 35.0
+	for one names: if one.len > 0: total += ui::text_width(m.f_sb,one)+28.0
+	stack := total > iw+26.0; n := if names[2].len > 0 { 3 } else { 2 }; foot := if stack { n as f32*48.0+14.0 } else { 70.0 }
+	th := draw_wrap(c,m.f_hd,title[..],0.0,0.0,iw,25.0*FS,0,0,false)+30.0; tall := draw_wrap(c,m.f_r,body[..],0.0,0.0,iw,lh,0,0,false)+8.0
+	box := min(th+tall+foot,f.h-14.0); r := dialog_box(c,m,f,"",box); area := ui::rect(r.x+7.0,r.y+th,r.w-14.0,box-th-foot)
+	draw_wrap(c,m.f_hd,title[..],r.x+20.0,r.y+17.0,iw,25.0*FS,t.bg_tertiary,t.text_primary)
+	drag_scroll(m,713,area,TRUSTSC,max(0,(tall-area.h) as int)); push_clip(c,area); draw_wrap(c,m.f_r,body[..],r.x+20.0,area.y-TRUSTSC as f32,iw,lh,t.bg_tertiary,t.text_secondary); pop_clip(c,f)
+	hit ~= 0; x ~= r.x+r.w-14.0; y ~= r.y+r.h-foot+(if stack { 4.0 } else { 14.0 })
+	for i n:
+		w := ui::text_width(m.f_sb,names[i])+28.0
+		b := if stack { ui::rect(r.x+r.w-w-14.0,y,w,44.0) } else if i == 2 { ui::rect(r.x+7.0,y,w,44.0) } else { ui::rect(x-w,y,w,44.0) }
+		if hbtn(c,m,b,names[i],t.bg_tertiary,if i == 1 { t.text_secondary } else { t.accent },7.0,true): hit = i+1
+		if stack: y += 48.0
+		else: x -= w+4.0
+	if hit == 1 && kind == trust::TRUST: trust_done(m,true)
+	else if hit == 1 && kind == trust::FOREIGN: go := copy(r0.away); trust_refuse(m); open_url_now(m,go[..])
+	else if hit == 1: open_url_now(m,trust::PORTAL)
+	else if hit == 2: trust_refuse(m)
+	else if hit == 3 && kind == trust::TRUST: trust::MORE = true
+	else if hit == 3: trust_done(m,false)
 draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme()
 	if !ui::begin(c, "Connect", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
@@ -5032,6 +5089,7 @@ REPBACK ~= 0
 REPKEPT ~= 0
 FACTS byte[>..] ~= []
 FACTFOR ~= 0
+TRUSTSC ~= 0
 FACTDUE real ~= 0.0
 BORN real ~= 0.0
 fact(key const byte[:], fallback const byte[:] = "") byte[>..]:
@@ -5054,6 +5112,7 @@ facts_pump(m Mob&):
 	if who == 1: report_gather(m)
 	else if who == 2: probe::known(raw[..])
 	else if who == 3 && !probe::again(raw[..]): toast(m,"Still on Wi-Fi. Turn Wi-Fi off and make sure mobile data is on.")
+	else if who > 3: trust_known(m,who == 4)
 props(list byte[>..]&, key const byte[:]) byte[>..]:
 	k := str("[",key,"]: ["); at := find(list[..],k[..])
 	if at < 0: return str("")
@@ -6555,11 +6614,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 			else: k := ensure_srv(m, base[..]); m.err.clear(); m.busy = 1; core::auth(SERVERS[k], base[..], 2, if u.len >= 3 { u[..] } else { "guest" }, "", ""); m.mode = 2
 			m.shkind = 0
 		yy += 50.0
-		if obtn(c, m, ui::rect(px, yy, pw, 40.0), "Clear Saved TLS Cert Pin", t.warning, t.border, 10.0):
-			base := origin(bstr(m.url[..], m.ul))
-			if sec_vault::clear_pin(base[..]): m.err.clear(); toast(m, "TLS pin cleared — will re-pin on connect")
-			else: toast(m, "No saved TLS pin for this server")
-			m.shkind = 0
 	else if kind == 23:
 		ui::draw_text(c, ui::rect(px, yy, pw, 22.0), "Games, Utilities & Hub", m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_primary)); yy += 28.0
 		gtbs := ["Games (13)", "Utilities (4)", "Server Hub"]; gw3 := (pw - 12.0) / 3.0
@@ -6696,14 +6750,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 			if IS_MOB: mob_extra::up_reset(m.ex); write_file_atomic(str(dir(), "/up-req")[..], "1"); toast(m, "Requesting UnifiedPush…")
 			else: toast(m, "UnifiedPush is Android-only")
 		sy0 += 50.0
-		if switch_row(c, m, ui::rect(px, sy0, pw, 44.0), "TLS Certificate Pinning (TOFU)", sec_vault::pin_label(SERVERS[active].base[..])[..], mob_look::LOOK.cert_pin) && !m.tdrag:
-			mob_look::LOOK.cert_pin = !mob_look::LOOK.cert_pin; sec_vault::PIN_TOFU = mob_look::LOOK.cert_pin; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-		sy0 += 50.0
-		phx := sec_vault::pin_hex_for(SERVERS[active].base[..])
-		if menu_row(c, m, ui::rect(px, sy0, pw, 44.0), 19, "Clear / Re-pin Server Cert", (if phx.len >= 12 { str("Reset sha256:", phx[0..12], "…") } else { str("No saved pin for this server") })[..], t.warning, t.text_primary) && !m.tdrag:
-			if sec_vault::clear_pin(SERVERS[active].base[..]): toast(m, "TLS pin cleared — will re-pin on connect")
-			else: toast(m, "No saved pin for this server")
-		sy0 += 50.0
 		menu_row(c, m, ui::rect(px, sy0, pw, 44.0), 19, "Token Vault & Transport", if sec_vault::has_key() { "Hardware AES-256-GCM · HTTPS Enforced" } else { "Software fallback · HTTPS Enforced" }, if sec_vault::has_key() { t.success } else { t.warning }, t.text_primary)
 		pop_clip(c, ui::rect(x, y, w, h))
 restore_account(c ui::Context,m Mob&):
@@ -6763,8 +6809,9 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		ack := transfer::poll(SERVERS[active],transfer::P)
 		if ack.len > 0: toast(m,ack[..])
 	if m.pending_chan.len > 0: target := copy(m.pending_chan); m.pending_chan.clear(); enter_chan(m, target[..]); voice_only(m, target[..])
-	if m.sh_p > 0.01: TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !m.tools && m.sh.def < 0 && ask::KIND == 0 && !news::OPEN; draw_sheet(c, m, x, y, x, y, w, h); LINED = false
+	if m.sh_p > 0.01: TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !m.tools && m.sh.def < 0 && ask::KIND == 0 && !news::OPEN && !trust_up(); draw_sheet(c, m, x, y, x, y, w, h); LINED = false
 	if ask::KIND != 0: TAP_OK = true; ask_dialog(c,m,SERVERS[active],ui::rect(x,y,w,h),x,y)
+	else if trust_up() && ring_server() < 0: TAP_OK = true; trust_dialog(c,m,ui::rect(x,y,w,h))
 	else if news::OPEN && ring_server() < 0: TAP_OK = true; news_dialog(c,m,ui::rect(x,y,w,h))
 	if NESTED && m.shkind == 0: thread_back(m)
 	if m.gm.active >= 0: mob_games::draw(c, m.gm, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, m.dt_ms, dir()[..], CUR_SC)
@@ -6855,7 +6902,7 @@ main():
 			else if ak[..] == "--haven-vfd": fv, fok := parse_int(av[..]); if fok { vfd = fv }; ai += 1
 		ai += 1
 	images::start(); cam::MOBILE = IS_MOB
-	sec_vault::STRICT_HTTPS = true; sec_vault::PIN_TOFU = true; if vfd >= 0 { sec_vault::init_fd(vfd) }; sec_vault::init(); sec_vault::load_pins(dir()[..])
+	sec_vault::STRICT_HTTPS = true; if vfd >= 0 { sec_vault::init_fd(vfd) }; sec_vault::init(); trust::load(dir()[..])
 	prepare()
 	m.url.resize(256, 0); m.user.resize(64, 0); m.pass.resize(128, 0); m.mask.resize(128, 0); m.regtok.resize(128, 0); m.totp.resize(16, 0)
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0); m.rec_b.resize(32, 0)
@@ -6925,12 +6972,13 @@ main():
 			if m.ex.locked:
 				if gfx::WIN != 0: s_tstop(gfx::WIN)
 				if privacy::STAGE > 0 || privacy::PROMPT: settings::choose(-1)
-		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; core::focus(SERVERS[m.at], foc && !m.ex.locked)
+		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; if foc && SERVERS[m.at].err[..] == trust::UNTRUSTED { back := copy(SERVERS[m.at].base); trust_retry(m,back[..],false) }; core::focus(SERVERS[m.at], foc && !m.ex.locked)
 		scope_media(m)
 		if PHOTOBACK > 0 && m.shkind != 19: back := PHOTOBACK; PHOTOBACK = 0; ALBUM = viewer::Album{}; if m.shkind == 0 { m.shkind = back; m.sh_vis = back; m.sh_p = 1.0 }
 		if envs("HN_DEMO")[..] != "1":
 			if privacy::signed_out(SERVERS): save_srv(m)
 			ask_tick(m)
+			trust_tick(m)
 			if m.at >= 0 && m.at < SERVERS.len: tint::removed(SERVERS[m.at]); warden_tick(m,SERVERS[m.at])
 			for i SERVERS.len:
 				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
@@ -6941,7 +6989,7 @@ main():
 				if i == m.at && SERVERS[i].st == core::S_AUTH && m.mode == 2:
 					if bstr(m.url[..], m.ul) != SERVERS[i].base[..]: login_reset(m, SERVERS[i].base[..])
 					m.mode = 1; m.busy = 0; er := if SERVERS[i].err.len > 0 { SERVERS[i].err[..] } else { "Sign in required" }; lo := lower_ascii(er)
-					m.err = if find(lo[..], "certificate rejected") >= 0 && sec_vault::pin_hex_for(SERVERS[i].base[..]).len > 0 { str("Server certificate changed! Clear TLS pin in More options.") } else { str(er) }
+					m.err = str(er)
 					if SERVERS[i].chal.len > 0 || find(lo[..], "2fa") >= 0 || find(lo[..], "totp") >= 0 || find(lo[..], "authenticator") >= 0: m.need_2fa = true
 			if m.mode != 2 && m.at >= 0 && m.at < SERVERS.len && (m.vc_svc || m.sharing || m.request != 0 || core::in_call(SERVERS[m.at])): hangup(m, SERVERS[m.at])
 			call_tick(m); sync_list(m)
@@ -6971,7 +7019,7 @@ main():
 		pump_health(m); arrived ~= pump_pics(m); pump_os_emoji(m)
 		if letters::pump(LETTERS,dir()[..],IS_MOB && (os_kind() == 1 || file_exists("/system/fonts/Roboto-Regular.ttf")),now): clear_layout(m); arrived = true
 		if IS_MOB:
-			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || m.shkind != 0 || m.tools || m.sh.def >= 0 || call_busy() || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
+			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || m.gm.active >= 0 || m.ut.active >= 0 || trust_up() || m.shkind != 0 || m.tools || m.sh.def >= 0 || call_busy() || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
 			if can != m.back_st: m.back_st = can; write_file_atomic(str(dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })
 		ev := gfx::events()
 		for i ev.len:
@@ -7003,7 +7051,7 @@ main():
 		sx := sa.x as f32 / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := max(120.0, sa.w as f32 / sc - kb)
 		bg := mob_look::theme().bg_primary
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
-		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || ask::KIND != 0 || news::OPEN || call_busy() || (WARP.on && WARP.t < 0.65))
+		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || ask::KIND != 0 || news::OPEN || trust_up() || call_busy() || (WARP.on && WARP.t < 0.65))
 		if gfx::mouse_pressed(1): m.ime_hit = false
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
 		input_frame(c)
@@ -7041,6 +7089,6 @@ main():
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
 	for i SERVERS.len: activity::save(SERVERS[i],true)
-	clear_feeds(m, 0); images::stop(); serversync::stop(m.listing)
+	clear_feeds(m, 0); images::stop(); trust::stop(); serversync::stop(m.listing)
 	gfx::close()
 	if NATIVE != 0: win_drop(NATIVE); NATIVE = 0

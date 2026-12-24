@@ -1,0 +1,200 @@
+into mob_trust.he
+lang he
+namespace trust
+use std, os, json, base64, crypto.hash, crypto.x509, net.tcp, net.tls, net.http
+
+```he
+use lang
+use tstamp
+struct Refusal { origin byte[>..] = [], host byte[>..] = [], base byte[>..] = [], key byte[>..] = [], had bool = false, code int = 0, subject byte[>..] = [], issuer byte[>..] = [], from int = 0, to int = 0, away byte[>..] = [], login bool = false, chain crypto::Cert[>..] = [] }
+struct Chase { host byte[>..] = [], chain crypto::Cert[>..] = [] }
+struct Chased { good bool = false, pem byte[>..] = [] }
+RETRY := 0
+FOREIGN := 1
+CAPTIVE := 2
+TRUST := 3
+IDLE := 0
+WAITING ~= 0.0
+CHASING := 1
+FACTS := 2
+SHOWN := 3
+PORTAL := "http://connectivitycheck.gstatic.com/generate_204"
+FILE byte[>..] ~= []
+FOUND byte[>..] ~= []
+ORIGINS byte[>..][>..] ~= []
+KEYS byte[>..][>..] ~= []
+SOUND byte[>..][>..] ~= []
+CHASEDON byte[>..][>..] ~= []
+DECLINED byte[>..][>..] ~= []
+DECLINEDAT real[>..] ~= []
+LINE Refusal[>..] ~= []
+PHASE ~= 0
+KIND ~= 0
+MORE ~= false
+VPN ~= false
+ASKED ~= 0.0
+WORKER ~= -1
+small(s const byte[:]) byte[>..]: lower(s)
+origin(host const byte[:], port int) byte[>..]: str(small(host)[..], ":", port)
+origin_of(url const byte[:]) byte[>..]:
+	u, ok := net::url_parse(url)
+	if !ok || !u.secure: return str("")
+	origin(u.host, u.port)
+host_of(at const byte[:]) byte[>..]: e ~= at.len; while e > 0 && at[e-1] != ':' { e -= 1 }; str(at[..max(0,e-1)])
+public_name(name const byte[:]) bool:
+	h ~= small(trim(name)); while h.len > 0 && h[h.len-1] == '.' { h.pop() }
+	if find(h[..],".") < 0 || find(h[..],":") >= 0: return false
+	digits ~= true; for ch h { digits = digits && (ch == '.' || (ch >= '0' && ch <= '9')) }
+	if digits && split(h[..],".").len == 4: return false
+	for end [".local",".lan",".home",".home.arpa",".internal",".localdomain",".localhost",".intranet",".corp",".private"]: if ends_with(h[..],end) { return false }
+	true
+slot(at const byte[:]) int:
+	for i ORIGINS.len: if ORIGINS[i][..] == at: return i
+	-1
+sound(at const byte[:], key const byte[:]) bool: want := str(at,"|",key); for s SOUND { if s[..] == want[..] { return true } }; false
+held(at const byte[:], key const byte[:]) bool:
+	k := slot(at)
+	if k >= 0: for i KEYS[k].len/32 { if KEYS[k][i*32..i*32+32] == key { return true } }
+	false
+keys_at(at const byte[:]) byte[>..]:
+	o byte[>..] ~= []; k := slot(at); if k >= 0 { o.append(KEYS[k][..]) }
+	for s SOUND: if s.len == at.len+33 && starts_with(s[..],at) && s[at.len] == '|' { o.append(s[at.len+1..]) }
+	o
+keys_for(url const byte[:]) byte[>..]:
+	at := origin_of(url)
+	if at.len == 0: return str("")
+	keys_at(at[..])
+save():
+	if FILE.len == 0: return
+	o byte[>..] ~= []; o.push('{')
+	for i ORIGINS.len:
+		if i > 0: o.push(',')
+		v byte[>..] ~= []
+		for j KEYS[i].len/32:
+			if j > 0: v.push(',')
+			v.append("sha256/"); base64::encode(v,KEYS[i][j*32..j*32+32])
+		json::format_string(o,ORIGINS[i][..]); o.push(':'); json::format_string(o,v[..])
+	o.push('}'); write_file_atomic(FILE[..],o[..])
+keep(at const byte[:], key const byte[:]):
+	if key.len != 32 || at.len == 0 || held(at,key): return
+	k := slot(at)
+	if k >= 0: KEYS[k].append(key)
+	else: ORIGINS.push(str(at)); KEYS.push(str(key))
+load(dir const byte[:]):
+	FILE = str(dir,"/cert_pins.json"); FOUND = str(dir,"/certs/issuers-found.pem"); ORIGINS.clear(); KEYS.clear()
+	b byte[>..] ~= []
+	if !read_file(FILE[..],b): return
+	d json::Doc ~= json::Doc{}; root, err := json::parse(b[..],d)
+	if root < 0 || json::kind(d,root) != json::K_OBJ: return
+	c ~= d.nodes[root].first
+	while c >= 0:
+		at := str(json::key_of(d,c)); v, ok := json::as_string(d,c)
+		if ok && find(at[..],":") > 0:
+			for q split(v,","):
+				one := trim(q); raw byte[>..] ~= []
+				if starts_with(one,"sha256/") && base64::decode(raw,one[7..]): keep(at[..],raw[..])
+		c = d.nodes[c].next
+tlv(d const byte[:], at int) int, int:
+	if at+2 > d.len: return -1, -1
+	n ~= d[at+1] as int; s ~= at+2
+	if n >= 128:
+		many := n-128; n = 0
+		if many < 1 || many > 3 || s+many > d.len: return -1, -1
+		for k many: n = n*256+(d[s+k] as int)
+		s += many
+	if s+n > d.len: return -1, -1
+	return s, s+n
+part(d const byte[:], want byte) byte[>..]:
+	mark ~= str("\x06\x03\x55\x04"); mark.push(want); at := find(d,mark[..])
+	if at < 0: return str("")
+	s, e := tlv(d,at+5)
+	if s < 0: return str("")
+	str(trim(d[s..e]))
+common(d const byte[:]) byte[>..]: n := part(d,3); if n.len > 0 { n } else { part(d,10) }
+maker(d const byte[:]) byte[>..]: org := part(d,10); cn := part(d,3); if org.len > 0 && cn.len > 0 && org[..] != cn[..] { str(org[..]," (",cn[..],")") } else if org.len > 0 { org } else { cn }
+known(list const byte[>..][:], v const byte[:]) bool: for x list { if x[..] == v { return true } }; false
+line_up(r Refusal&):
+	for i LINE.len: if LINE[i].base[..] == r.base[..]: if i > 0 || PHASE == IDLE { LINE[i] = copy(r) }; return
+	LINE.push(copy(r))
+refused(base const byte[:], t const net::Tls&, login bool = false) bool:
+	at := origin_of(base)
+	if at.len == 0 || t.certs.len == 0 || find(t.err[..],"certificate rejected") < 0: return false
+	r ~= Refusal{origin:at,host:host_of(at[..]),base:str(base),key:copy(t.pin),code:t.verify,subject:common(t.certs[0].subject[..]),issuer:maker(t.certs[0].issuer[..]),from:t.certs[0].nb,to:t.certs[0].na,login:login,chain:copy(t.certs)}
+	k := slot(at[..]); r.had = k >= 0 && KEYS[k].len > 0; line_up(r); true
+astray(base const byte[:], status int, to const byte[:]) bool:
+	if status < 300 || status >= 400 || to.len == 0: return false
+	u, ok := net::url_parse(to); b, fine := net::url_parse(base)
+	if !ok || !fine || (u.secure == b.secure && u.port == b.port && small(u.host)[..] == small(b.host)[..]): return false
+	r ~= Refusal{origin:origin(u.host,u.port),host:small(u.host),base:str(base),away:str(to),login:true}; line_up(r); true
+judge(r const Refusal&, stuck bool, captive bool) int: if r.away.len > 0 { if stuck { CAPTIVE } else { FOREIGN } } else if held(r.origin[..],r.key[..]) || sound(r.origin[..],r.key[..]) { RETRY } else if stuck && (captive || public_name(r.host[..])) { CAPTIVE } else { TRUST }
+tag(r const Refusal&, kind int) byte[>..]: if kind == TRUST { str(r.origin[..],"|",r.key[..]) } else { str(kind,"|",r.origin[..]) }
+hushed(r const Refusal&, kind int) bool:
+	w := tag(r,kind)
+	for i DECLINED.len: if kind == TRUST && DECLINED[i][..] == w[..] && clock()-DECLINEDAT[i] < 15.0: return true
+	false
+UNTRUSTED := "This server's certificate isn't trusted yet."
+drop(): if LINE.len > 0 { remove_at(LINE,0) }; PHASE = IDLE; KIND = 0; MORE = false; ASKED = 0.0
+accept():
+	if LINE.len == 0: return
+	if KIND == TRUST: keep(LINE[0].origin[..],LINE[0].key[..]); save()
+	w := tag(LINE[0],KIND); i ~= DECLINED.len
+	while i > 0: i -= 1; if DECLINED[i][..] == w[..] { remove_at(DECLINED,i); remove_at(DECLINEDAT,i) }
+	drop()
+decline():
+	if LINE.len == 0: return
+	DECLINED.push(tag(LINE[0],KIND)); DECLINEDAT.push(clock()); drop()
+colons(key const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i key.len:
+		if i > 0: o.push(if i%16 == 0 { '\n' } else { ':' })
+		o.push("0123456789ABCDEF"[(key[i] >> 4) as int]); o.push("0123456789ABCDEF"[(key[i] & 15) as int])
+	if o.len == 0 { str("?") } else { o }
+or_unknown(v const byte[:]) byte[>..]: str(if v.len > 0 { v } else { "?" })
+dated(at int) byte[>..]:
+	if at <= 0: return str("?")
+	d := tstamp::civil(tstamp::localsecs(at)); str(tstamp::month(d.m,false)[..]," ",d.d,", ",d.y)
+title(r const Refusal&) byte[>..]: str(lang::t(if KIND == FOREIGN { "Haven was redirected" } else if KIND == CAPTIVE { "Sign in to this Wi-Fi to continue" } else if !public_name(r.host[..]) { "Check this server's certificate" } else if VPN { "Your VPN is presenting its own certificate" } else { "This network is presenting its own certificate" }))
+AWAY := "Your network or VPN redirected Haven to %1$s. It may need you to sign in or allow this site."
+body(r const Refusal&) byte[>..]:
+	if KIND == FOREIGN: return lang::f(AWAY,r.host[..])
+	if KIND == CAPTIVE: return str(lang::t("This Wi-Fi needs you to sign in before Haven can connect. Haven reconnects by itself once you're signed in."))
+	o ~= if public_name(r.host[..]) { lang::f("Haven got a certificate for %1$s issued by %2$s instead of the usual one. Trust it to keep using Haven on this connection.",r.host[..],or_unknown(r.issuer[..])[..]) } else { lang::f("%1$s uses a certificate that your device doesn't trust. That's normal for a self-hosted server with its own certificate, but it can also mean someone is intercepting the connection.\n\nOnly continue if this fingerprint matches the one shown by the server's owner:\n\nSHA-256\n%2$s",r.origin[..],colons(r.key[..])[..]) }
+	if VPN && public_name(r.host[..]): o.append("\n\n"); o.append(lang::f("If your VPN has threat protection or a web filter, allow %1$s there, or exclude Haven from the VPN.",r.host[..])[..])
+	if r.had: o.append("\n\n"); o.append(lang::t("This is different from the certificate you trusted before."))
+	if MORE: o.append("\n\n"); o.append(lang::f("Issued to: %1$s\nIssued by: %2$s\nValid: %3$s to %4$s",or_unknown(r.subject[..])[..],or_unknown(r.issuer[..])[..],dated(r.from)[..],dated(r.to)[..])[..]); if public_name(r.host[..]) { o.append("\n\nSHA-256\n"); o.append(colons(r.key[..])[..]) }
+	o
+status(r const Refusal&) byte[>..]: if KIND == FOREIGN { lang::f(AWAY,r.host[..]) } else if KIND == CAPTIVE { str(lang::t("Sign in to this Wi-Fi to continue")) } else { str(lang::t(UNTRUSTED)) }
+pem(raw const byte[:]) byte[>..]: b byte[>..] ~= []; base64::encode(b,raw); str("-----BEGIN CERTIFICATE-----\n",b[..],"\n-----END CERTIFICATE-----\n")
+follow(host const byte[:], chain crypto::Cert[>..]&) bool, byte[>..]:
+	o byte[>..] ~= []
+	for hop 4:
+		names := copy(chain[chain.len-1].aia); mine := copy(chain[chain.len-1].issuer); hit ~= false
+		for u names:
+			if hit || (!starts_with(small(u[..])[..],"http://") && !starts_with(small(u[..])[..],"https://")): continue
+			h := net::http_fetch("GET",u[..],"","",5000)
+			if h.st != 3 || h.status != 200: continue
+			c, ok := crypto::x509_parse(h.body[..]); got ~= copy(c); fine ~= ok
+			if !fine: list := crypto::x509_pem(h.body[..]); if list.len > 0 { got = copy(list[0]); fine = true }
+			if fine && got.ca && got.subject[..] == mine[..]: o.append(pem(got.raw[..])[..]); chain.push(got); hit = true
+		if !hit: break
+		v := net::tls_judge(chain,host,chain[..0])
+		if v != crypto::X509_UNTRUSTED: return v == crypto::X509_OK, o
+	return false, o
+thread_fn work():
+	loop:
+		c := qget<Chase>()
+		if c.host.len == 0: break
+		chain ~= copy(c.chain); good, found := follow(c.host[..],chain); qput(Chased{good:good,pem:found})
+chase(r const Refusal&) bool:
+	w := str(r.origin[..],"|",r.key[..])
+	if r.code != crypto::X509_UNTRUSTED || r.chain.len == 0 || r.chain[r.chain.len-1].aia.len == 0 || known(CHASEDON,w[..]): return false
+	CHASEDON.push(w); if WORKER < 0 { WORKER = thread_spawn(work) }
+	qput(Chase{host:copy(r.host),chain:copy(r.chain)}); true
+caught() int:
+	v, ok := qpoll<Chased>()
+	if !ok: return -1
+	if v.good && LINE.len > 0:
+		SOUND.push(str(LINE[0].origin[..],"|",LINE[0].key[..])); all byte[>..] ~= []; read_file(FOUND[..],all); all.append(v.pem[..]); if FOUND.len > 0 { write_file_atomic(FOUND[..],all[..]) }
+	if v.good { 1 } else { 0 }
+stop(): if WORKER >= 0 { qput(Chase{}); thread_wait(WORKER); WORKER = -1 }
+```

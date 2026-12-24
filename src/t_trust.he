@@ -1,0 +1,42 @@
+use mob_trust
+use os
+use crypto.hash
+use crypto.x509
+use net.sock
+use net.tls
+use net.http
+FAILED ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAILED += 1; print("FAIL ",name)
+ROOT := "-----BEGIN CERTIFICATE-----\nMIIBqjCCAVCgAwIBAgIUWqdYz/umxJdQoBxBDfcCZrzNtSQwCgYIKoZIzj0EAwIw\nMjEUMBIGA1UECgwLSGVsaXVtIFRlc3QxGjAYBgNVBAMMEUhlbGl1bSBUcnVzdCBS\nb290MCAXDTI2MTIyNDAyNTYzM1oYDzIwNzYwNDA1MDI1NjMzWjAyMRQwEgYDVQQK\nDAtIZWxpdW0gVGVzdDEaMBgGA1UEAwwRSGVsaXVtIFRydXN0IFJvb3QwWTATBgcq\nhkjOPQIBBggqhkjOPQMBBwNCAATgf0DxIMzrskCR43ohCIYqJPGmX+Cf7caEVFP+\nHW/wvLUapcE7zhLNl8XFiKg9S4o2kVkRtdYomuTkZQaZr+6ao0IwQDAdBgNVHQ4E\nFgQUivn0E1RmhajeeRZHj4YqEs6+5OAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8B\nAf8EBAMCAQYwCgYIKoZIzj0EAwIDSAAwRQIhAJChIskdtGVfKsD+ORz7BKZ7DMmY\nio3lYiw+Yle0q4kAAiBG1lNFf1Ab0iKb7MLHoaP4K/biF6Uy1sYMLwHF2GOjfg==\n-----END CERTIFICATE-----\n"
+LEAF := "-----BEGIN CERTIFICATE-----\nMIIB1DCCAXqgAwIBAgIUYTlsjfsXYrsFntDMIcdSnmGmiOwwCgYIKoZIzj0EAwIw\nHjEcMBoGA1UEAwwTSGVsaXVtIFRydXN0IE1pZGRsZTAgFw0yNjEyMjQwMjU2MzNa\nGA8yMDc2MDQwNTAyNTYzM1owJzERMA8GA1UECgwITGVhZiBPcmcxEjAQBgNVBAMM\nCWxvY2FsaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOFiUPRpMoH+fvsJ\ntMjyapotUi4oxE1gRqFw8Dp8wQcMC6iayGux3UXu/qfadWtjTE2cxSooSo1aopUa\noF7pTFWjgYowgYcwFAYDVR0RBA0wC4IJbG9jYWxob3N0MBMGA1UdJQQMMAoGCCsG\nAQUFBwMBMFoGCCsGAQUFBwEBBE4wTDAoBggrBgEFBQcwAoYcaHR0cDovL2NlcnRz\nLmV4YW1wbGUvbWlkLmRlcjAgBggrBgEFBQcwAYYUaHR0cDovL29jc3AuZXhhbXBs\nZS8wCgYIKoZIzj0EAwIDSAAwRQIhAOa1UZtZHKZ1pI1V/cHeYNf4p4ZUyw/jw9o8\n5yWpf13XAiBQNovJL3xJkpGi0pAXj7Yn/1jwFxsy5ngEWNxHr404hA==\n-----END CERTIFICATE-----\n"
+MID := "-----BEGIN CERTIFICATE-----\nMIIBeDCCAR2gAwIBAgIUaqcf/GN1O95uK27+bO7rn78Z6kowCgYIKoZIzj0EAwIw\nMjEUMBIGA1UECgwLSGVsaXVtIFRlc3QxGjAYBgNVBAMMEUhlbGl1bSBUcnVzdCBS\nb290MCAXDTI2MTIyNDAyNTYzM1oYDzIwNzYwNDA1MDI1NjMzWjAeMRwwGgYDVQQD\nDBNIZWxpdW0gVHJ1c3QgTWlkZGxlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\nisbLPEUlXVD9FLoS1L2lzj4JqfttHawarDxdCpmERK/Q2rCeIJdgHtTd/950qJh/\nKGCI60SyURhQnDdDmXyFLaMjMCEwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8E\nBAMCAgQwCgYIKoZIzj0EAwIDSQAwRgIhAO3EOVpF4GiQChs9lCD6lOrmU35z4KDg\navylglj7zLyrAiEAnWDnjETKbWPMnA4hqyDXJxyS/5YqlS/IUp0B/7LKCHo=\n-----END CERTIFICATE-----\n"
+KEY := "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgPXdmYNN9o/vGSnP9\nELHDrAaJZLEsH7duxafD9QaK8TqhRANCAAThYlD0aTKB/n77CbTI8mqaLVIuKMRN\nYEahcPA6fMEHDAuomshrsd1F7v6n2nVrY0xNnMUqKEqNWqKVGqBe6UxV\n-----END PRIVATE KEY-----\n"
+SITE byte[>..] ~= []
+dial(port int&) bool:
+	cfg, cok := net::tls_srv_cfg(LEAF,KEY,"",""); lfd := net::listen(net::addr("127.0.0.1",port),7); port = net::local_port(lfd); base := str("https://localhost:",port)
+	c ~= net::tls_open("localhost",port,""); c.trust = trust::keys_for(base[..]); sfd ~= -1; st ~= default<net::Tls>(); t0 := clock()
+	while clock()-t0 < 5.0:
+		if sfd < 0: sfd = net::accept(lfd); if sfd >= 0 { net::blocking(sfd,false); st = net::tls_accept(sfd,cfg) }
+		cr := net::tls_pump(c); sr := if sfd >= 0 { net::tls_pump(st) } else { net::TLS_HANDSHAKE }
+		if cr == net::TLS_ERR || (cr == net::TLS_OPEN && sr == net::TLS_OPEN): break
+		sleep_ms(1)
+	open := net::tls_state(c) == net::TLS_OPEN; if !open { trust::refused(base[..],c) }
+	net::tls_close(c); if sfd >= 0 { net::tls_close(st) }; net::close(lfd); open
+main():
+	dir := str("/tmp/hvn-home/t_trust-",time() as! int); make_dir(dir[..]); make_dir(str(dir,"/certs")[..]); trust::load(dir[..]); net::tls_clear_roots(); net::tls_add_roots(ROOT)
+	for n ["haven.example.com","HAVEN.Example.com."]: check(trust::public_name(n),n)
+	for n ["localhost","nas.local","10.0.0.4","my.home.arpa","box","::1","server.LAN"]: check(!trust::public_name(n),n)
+	check(trust::origin_of("https://Haven.Example.com/app")[..] == "haven.example.com:443","origin"); check(trust::origin_of("http://x.y").len == 0,"plain origin"); check(trust::host_of("a.b:8443")[..] == "a.b","host")
+	port ~= 0; check(!dial(port),"refused at first"); check(trust::LINE.len == 1,"one refusal"); let r .= trust::LINE[0]
+	check(r.subject[..] == "localhost","subject"); check(r.issuer[..] == "Helium Trust Middle","issuer"); check(r.chain[0].aia.len == 1,"issuer address"); check(!r.had,"nothing trusted before")
+	check(trust::maker(crypto::x509_pem(ROOT)[0].subject[..])[..] == "Helium Test (Helium Trust Root)","organization and name")
+	check(trust::judge(r,false,false) == trust::TRUST,"asks"); check(trust::judge(r,true,true) == trust::CAPTIVE,"portal"); check(trust::judge(r,true,false) == trust::TRUST,"private name on a stuck network")
+	trust::KIND = trust::TRUST; print(trust::title(r)); print(trust::body(r)); trust::MORE = true; check(find(trust::body(r)[..],"Issued by: Helium Trust Middle\nValid: ") >= 0,"details")
+	trust::decline(); check(trust::LINE.len == 0,"declined"); check(!dial(port),"still refused"); check(trust::hushed(trust::LINE[0],trust::TRUST),"quiet after declining")
+	trust::KIND = trust::TRUST; trust::accept(); check(dial(port),"trusted key opens"); far ~= 0; check(!dial(far),"another port asks again"); trust::drop()
+	trust::ORIGINS.clear(); trust::KEYS.clear(); trust::load(dir[..]); check(dial(port),"kept on disk"); b byte[>..] ~= []; read_file(str(dir,"/cert_pins.json")[..],b); check(find(b[..],"\"sha256/") > 0,"saved form")
+	trust::KEYS[0][3] = trust::KEYS[0][3] ^ 1; check(!dial(port),"changed key refused"); check(trust::LINE[0].had,"knows it changed"); check(find(trust::body(trust::LINE[0])[..],"different from the certificate") > 0,"says it changed")
+	trust::drop(); trust::SOUND.push(str("localhost:",port,"|",crypto::sha256(crypto::x509_pem(LEAF)[0].spki)[..])); check(dial(port),"completed chain opens")
+	check(trust::astray("https://a.example",302,"https://login.wifi.example/go?x=1"),"redirect"); check(trust::judge(trust::LINE[0],false,false) == trust::FOREIGN && trust::judge(trust::LINE[0],true,false) == trust::CAPTIVE,"redirect kinds"); check(!trust::astray("https://a.example",302,"https://A.example/x") && !trust::astray("https://a.example",200,"https://b.example"),"same place")
+	print(if FAILED == 0 { "ALL PASS" } else { "FAILED" })

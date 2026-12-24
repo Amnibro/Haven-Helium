@@ -7,6 +7,7 @@ use emo
 use gif
 use mob_svg
 use sec_vault
+use mob_trust
 use core
 use mob_location
 extern "libpng16.so.16?" {
@@ -15,7 +16,7 @@ extern "libpng16.so.16?" {
 	png_free(im uint) = "png_image_free";
 }
 struct Box { w int = 420, h int = 320, r f32 = 0.0 }
-struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], pin byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{} }
+struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{} }
 struct Picture { path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
 TILE := 7
 RAW := 8
@@ -193,7 +194,7 @@ thread_fn run():
 			else if job.url.len == 0: qput(process(job))
 			else if !reuse(cache,job):
 				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
-				if !h.c.plain && job.pin.len == 32: h.c.want = job.pin
+				if !h.c.plain: h.c.trust = copy(job.keys)
 				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key,job.shape,job.box})
 		wait = if list.len == 0 { -1 } else { 5 }
 		i ~= list.len
@@ -225,7 +226,7 @@ launch(b const byte[:], small bool) int:
 fetch(url const byte[:], headers const byte[:], small bool, full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}) int:
 	u,ok := net::url_parse(url)
 	if !ok || !sec_vault::url_allowed(url) || find(url,"\r") >= 0 || find(url,"\n") >= 0: return -1
-	v ~= Task{small:small,url:str(url),headers:str(headers),pin:sec_vault::pin_for(u.host[..]),full:full,key:key,prior:prior,shape:shape,box:box}; submit(v)
+	v ~= Task{small:small,url:str(url),headers:str(headers),keys:trust::keys_for(url),full:full,key:key,prior:prior,shape:shape,box:box}; submit(v)
 local(path const byte[:], dest const byte[:] = "") int:
 	v ~= Task{path:str(path),dest:str(dest),small:true,shape:TILE}; submit(v)
 cancel(ticket int):

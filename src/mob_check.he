@@ -1,6 +1,7 @@
 namespace probe
 use core
 use sec_vault
+use mob_trust
 use mob_log
 use json
 use os
@@ -133,13 +134,13 @@ attempt(addr const byte[:], local bool, host const byte[:], port int, tls bool, 
 	r.tcp = true
 	if !tls: net::tcp_close(fd); r.ok = true; r.line = str("port ",port," open"); return r
 	t ~= net::tls_adopt(fd,host,"http/1.1")
-	if pin.len == 32: t.want = str(pin)
+	t.trust = str(pin)
 	rc := net::tls_wait(t,7000)
 	for i t.certs.len: trace.append(stamp(t0,str("cert[",i,"] subject=",named(t.certs[i].subject[..])[..],"\nissuer=",named(t.certs[i].issuer[..])[..],"\nsha256=",sec_vault::to_hex(crypto::sha256(t.certs[i].raw[..])[..])[..])[..])[..])
 	if rc == net::TLS_OPEN:
-		r.ok = true; r.line = str("secure (",if t.v12 { "TLSv1.2" } else { "TLSv1.3" },"), certificate for ",named(t.certs[0].subject[..])[..]," from ",named(t.certs[0].issuer[..])[..],if pin.len == 32 { ", trusted by you on this device" } else { "" }); net::tls_close(t); return r
+		r.ok = true; r.line = str("secure (",if t.v12 { "TLSv1.2" } else { "TLSv1.3" },"), certificate for ",named(t.certs[0].subject[..])[..]," from ",named(t.certs[0].issuer[..])[..],if pin.len > 0 && t.verify != crypto::X509_OK { ", trusted by you on this device" } else { "" }); net::tls_close(t); return r
 	why := if t.err.len > 0 { copy(t.err) } else { str("timed out") }; trace.append(stamp(t0,str("TLS ",r.ip[..],":",port," failed: ",why[..])[..])[..])
-	r.untrusted = find(why[..],"certificate rejected") >= 0; r.changed = r.untrusted && pin.len == 32; key := copy(t.pin); if t.fd >= 0 { net::tcp_close(t.fd) }
+	r.untrusted = find(why[..],"certificate rejected") >= 0; r.changed = r.untrusted && pin.len > 0; key := copy(t.pin); if t.fd >= 0 { net::tcp_close(t.fd) }
 	if r.untrusted: r.line = str(if r.changed { "certificate CHANGED since you trusted it (now SHA-256 " } else { "certificate not trusted by this device (SHA-256 " },grouped(key[..])[..],")"); return r
 	said := answered(peek(addr,host,t0,trace)[..]); r.plain = said.len > 0; r.line = if r.plain { str("NOT a secure server. It answered in plain text: ",said[..]) } else { str("secure handshake failed: ",why[..]) }; r
 listed(tries const Try[:], pick int) bool:
@@ -147,7 +148,7 @@ listed(tries const Try[:], pick int) bool:
 	false
 health(url const byte[:], pin const byte[:], ms int) net::Http:
 	h ~= net::http_start("GET",str(url,"/api/health")[..],"","")
-	if pin.len == 32 && !h.c.plain: h.c.want = str(pin)
+	if !h.c.plain: h.c.trust = str(pin)
 	net::http_wait(h,ms); h
 diagnose(a Ask&):
 	t0 := clock(); trace byte[>..] ~= []; f ~= Found{}; u, good := net::url_parse(a.url[..]); g := a.gen
@@ -240,7 +241,7 @@ facts(raw_lines const byte[:]) Facts:
 	f
 ask(kind int):
 	if WORKER < 0: WORKER = thread_spawn(work)
-	u, ok := net::url_parse(URL[..]); qput(Ask{gen:GEN,kind:kind,url:copy(URL),pin:if ok && u.secure { sec_vault::pin_for(u.host) } else { str("") },facts:copy(FACTS)})
+	qput(Ask{gen:GEN,kind:kind,url:copy(URL),pin:trust::keys_for(URL[..]),facts:copy(FACTS)})
 begin(url const byte[:], asks bool):
 	GEN += 1; URL = str(url); while URL.len > 0 && URL[URL.len-1] == '/' { URL.pop() }
 	ROWS.clear(); for i NAMES.len { ROWS.push(Row{text:str("Checking…")}) }

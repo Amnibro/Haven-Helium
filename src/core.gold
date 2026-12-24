@@ -7,6 +7,7 @@ use std, os, json, net.tcp, net.tls, net.http, net.ws, net.sio
 use lang
 use prefs
 use sec_vault
+use mob_trust
 use vfmt
 use e2e
 use grp
@@ -1354,17 +1355,18 @@ read_update(s Srv&, code const byte[:], id int, forum bool):
 	activity::mark(s.inbox_data,code,0,id)
 connection_end(s Srv&, failed bool):
 	why := copy(s.ss[0].err)
-	pin_bad := find(why[..],"certificate rejected") >= 0 && sec_vault::pin_hex_for(s.base[..]).len > 0
-	bad := if pin_bad { 2 } else if s.kick == 1 { 1 } else if s.kick == 2 { 0 } else { delivery::refusal(why[..]) }
+	shut := failed && (trust::refused(s.base[..],s.ss[0].w.c) || (s.ss[0].hq.len > 0 && trust::refused(s.base[..],s.ss[0].hq[0].c)))
+	bad := if shut { 0 } else if s.kick == 1 { 1 } else if s.kick == 2 { 0 } else { delivery::refusal(why[..]) }
 	if s.ss[0].st >= 0: net::sio_close(s.ss[0])
 	s.watch.due = 0.0; s.list_due = 0.0; s.rev += 1
 	if bad != 0:
 		if in_call(s): call_leave(s)
 		if bad == 1: clear_account(s)
-		s.err = if pin_bad { str("Server cert changed — clear TLS pin in Settings") } else if why.len > 0 { copy(why) } else { str("Session expired. Sign in again.") }
+		s.err = if why.len > 0 { copy(why) } else { str("Session expired. Sign in again.") }
 		s.st = S_AUTH; s.kick = 0; return
-	s.err = why
-	if s.kick == 2: s.retry = clock()+0.75
+	s.err = if shut { str(trust::UNTRUSTED) } else { why }
+	if shut: s.retry = clock()+700000.0
+	else if s.kick == 2: s.retry = clock()+0.75
 	else if failed && s.st == S_LINK:
 		s.streak += 1
 		j := crypto::random_bytes(1)
@@ -1893,8 +1895,10 @@ sign_in(s Srv&, base const byte[:], user const byte[:], pass const byte[:]): aut
 login_step(s Srv&):
 	r := net::http_pump(s.hs[0])
 	if r == net::HTTP_PENDING && clock() - s.retry < 15.0: return
+	if r != net::HTTP_DONE && trust::refused(s.base[..],s.hs[0].c,true): s.err = str(trust::UNTRUSTED); s.st = S_AUTH; return
 	if r != net::HTTP_DONE: s.err.clear(); s.err.append(if r == net::HTTP_PENDING { "The server did not answer" } else if s.hs[0].err.len > 0 { s.hs[0].err[..] } else { "Could not reach that server" }); s.st = S_AUTH; return
-	sec_vault::note_pin(s.base[..], s.hs[0].c.pin[..])
+	away := net::http_header(s.hs[0].head[..],"location")
+	if trust::astray(s.base[..],s.hs[0].status,away[..]): s.err = lang::f(trust::AWAY,trust::host_of(trust::LINE[trust::LINE.len-1].origin[..])[..]); s.st = S_AUTH; return
 	d json::Doc ~= json::Doc{}; root, e := json::parse(s.hs[0].body[..], d); tok := gs(d, root, "token"); ch := gs(d, root, "challengeToken"); must := gb(d, root, "mustChangePassword")
 	if ch.len > 0: s.chal = ch; s.err.append("Enter the code from your authenticator app"); s.st = S_AUTH; return
 	if s.mode == 3 && gb(d, root, "success"): s.err.append("Password reset. Sign in with your new password."); s.st = S_AUTH; s.mode = 0; s.secret.clear(); return
@@ -2192,7 +2196,7 @@ pump(s Srv&) int:
 	if s.pw == 1 && clock() - s.pwt > 15.0: s.pw = 0; s.pwa.clear(); s.pwb.clear(); s.pwh.clear(); note(s, lang::t("The server did not answer, so nothing was changed"))
 	if s.st == S_OFF && s.token.len > 0 && clock() >= s.retry: link(s)
 	if s.st != S_LINK && s.st != S_LIVE: return s.st
-	if s.ss[0].poll: for pi s.ss[0].hq.len { sec_vault::apply_pin(s.ss[0].hq[pi].c) }
+	if s.ss[0].poll: for pi s.ss[0].hq.len { sec_vault::apply_keys(s.ss[0].hq[pi].c,s.base[..]) }
 	r := net::sio_pump(s.ss[0])
 	if r == net::SIO_ERR || r == net::SIO_CLOSED:
 		for i s.ss[0].ei..s.ss[0].evn.len:
@@ -2200,7 +2204,6 @@ pump(s Srv&) int:
 		connection_end(s,r == net::SIO_ERR); return s.st
 	if r == net::SIO_OPEN && s.st == S_LINK:
 		s.streak = 0; s.list_due = clock()+10.0; s.list_tries = 0
-		sec_vault::note_pin(s.base[..], if s.ss[0].poll && s.ss[0].hq.len > 0 { s.ss[0].hq[0].c.pin[..] } else { s.ss[0].w.c.pin[..] })
 		s.st = S_LIVE; s.err.clear(); s.rev += 1; net::sio_emit(s.ss[0], "get-channels", ""); net::sio_emit(s.ss[0], "get-high-scores", "{\"game\":\"flappy\"}"); net::sio_emit(s.ss[0], "get-server-settings", ""); net::sio_emit(s.ss[0], "get-preferences", ""); net::sio_emit(s.ss[0], "get-encrypted-key", "{}"); net::sio_emit(s.ss[0], "get-voice-counts", ""); net::sio_emit(s.ss[0], "get-recovery-notice-state", ""); s.rps = -1; s.pgs = 0.0; s.rla = net::sio_call(s.ss[0], "get-roles", "{}"); s.emh.clear(); s.emh.push(sec_vault::http_open("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); s.cpboot.clear(); s.cpboot.push(sec_vault::http_open("GET", str(s.base, "/api/user/channel-prefs")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); s.ptok.clear(); s.ptok_at = 0.0; resume(s)
 	nm byte[>..] ~= []; a byte[>..] ~= []; k ~= 0
 	while net::sio_event(s.ss[0], nm, a) > -2:

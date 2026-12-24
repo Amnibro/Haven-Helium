@@ -20,6 +20,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Server Settings page, two-factor setup with a QR code, recovery codes, data export and account deletion.
 - What's New popup after a server update, with a choice of which updates show it.
 - Report a Bug, Debug recording and Connection check pages.
+- A certificate the phone cannot verify opens a prompt with its details. A server renewing its certificate keeps working.
 - Code in messages uses a monospace font.
 - 115 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.
