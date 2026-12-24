@@ -1,7 +1,10 @@
 namespace widget
 use lang
 use sec_vault
+use e2e
+use json
 use gfx.codec_png
+use codec.deflate
 struct Row { code byte[>..] = [], name byte[>..] = [], dm bool = false, unread int = 0, ments int = 0 }
 struct Board { server byte[>..] = [], name byte[>..] = [], unread int = 0, ments int = 0, rows Row[>..] = [] }
 struct Line { board int = 0, row int = 0 }
@@ -11,6 +14,7 @@ struct Own { url byte[>..] = [], name byte[>..] = [] }
 SHOWN := 3
 KEEP := 70
 SLOTS := 5
+HEAVY := 29000
 HOME byte[>..] ~= []
 LOOK Look ~= Look{}
 OWNS Own[>..] ~= []
@@ -161,11 +165,26 @@ choices() byte[>..]:
 paint():
 	if HOME.len == 0: return
 	DIRTY = false; make_dir(str(HOME,"/widget")[..])
+	if FEED: write_file_atomic(str(HOME,"/widget/feed")[..],feed()[..]); tell(HOME[..]); return
 	pages("",str(HOME,"/widget/all-")[..]); pages("widget://none",str(HOME,"/widget/none-")[..])
 	for s OWNS: pages(s.url[..],str(file_of("p",s.url[..])[..],"-")[..])
 	write_file_atomic(str(HOME,"/widget/servers")[..],strip()[..]); write_file_atomic(str(HOME,"/widget/choices")[..],choices()[..])
 	tell(HOME[..])
 settle(): if DIRTY && OPENED: paint()
+FEED ~= false
+jq(text const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o,text); o
+badge(url const byte[:]) byte[>..]:
+	at := picture(url); raw byte[>..] ~= []
+	if at.len == 0 || !read_file(at[..],raw) || raw.len >= HEAVY { str("") } else { str("data:image/png;base64,",e2e::b64(raw[..])) }
+feed() byte[>..]:
+	rgb := 0xFFFFFF as u32; o ~= str("widget_look\t{\"bg\":",LOOK.tint & rgb,",\"text\":",LOOK.ink & rgb,",\"muted\":",LOOK.soft & rgb,",\"accent\":",LOOK.accent & rgb,",\"on\":",LOOK.on & rgb,"}\nwidget_servers\t[")
+	for i OWNS.len: o.append(str(if i > 0 { "," } else { "" },"{\"url\":",jq(OWNS[i].url[..]),",\"name\":",jq(label(OWNS[i].url[..],"")[..]),",\"icon\":",jq(badge(OWNS[i].url[..])[..]),"}")[..])
+	o.append("]\n")
+	for b BOARDS:
+		o.append(str("widget_board|",norm(b.server[..]),"\t{\"server\":",jq(b.server[..]),",\"name\":",jq(b.name[..]),",\"unread\":",b.unread,",\"mentions\":",b.ments,",\"rows\":[")[..])
+		for i b.rows.len: o.append(str(if i > 0 { "," } else { "" },"{\"code\":",jq(b.rows[i].code[..]),",\"name\":",jq(b.rows[i].name[..]),",\"dm\":",if b.rows[i].dm { "true" } else { "false" },",\"unread\":",b.rows[i].unread,",\"mentions\":",b.rows[i].ments,"}")[..])
+		o.append("]}\n")
+	o
 tell(dir const byte[:]): if ASKS: write_file_atomic(str(dir,"/widget-req")[..],"1")
 ASKS ~= false
 look_line() byte[>..]:
@@ -220,17 +239,35 @@ wanted(server const byte[:], url const byte[:]) bool:
 		if raw.len > 0: delete_file(at[..]); delete_file(str(at[..],".png")[..]); DIRTY = true
 		return false
 	raw[..] != url
+halve(img const byte[:], n int) byte[>..]:
+	half := n/2; o byte[>..] ~= []; o.resize(half*half*4,0)
+	for y half:
+		for x half:
+			a ~= 0; sum int[4] ~= [0;4]; p := (y*2*n+x*2)*4
+			for q [p,p+4,p+n*4,p+n*4+4]: v := img[q+3] as int; a += v; for k 3 { sum[k] += (img[q+k] as int)*v }
+			z := (y*half+x)*4; o[z+3] = (a/4) as! byte
+			for k 3: o[z+k] = (if a > 0 { sum[k]/a } else { 0 }) as! byte
+	o
+pack(img const byte[:], n int) byte[>..]:
+	solid ~= true
+	for i n*n: if img[i*4+3] < 255 { solid = false }
+	unit := if solid { 3 } else { 4 }; wide := n*unit; raw byte[>..] ~= []; past byte[>..] ~= []; past.resize(wide,0); row byte[>..] ~= []; row.resize(wide,0)
+	for y n:
+		for x n: for k unit { row[x*unit+k] = img[(y*n+x)*4+k] }
+		cost int[3] ~= [0;3]
+		for i wide:
+			v := row[i] as int; left := if i >= unit { row[i-unit] as int } else { 0 }; up := past[i] as int
+			for k 3: d := (v-(if k == 0 { 0 } else if k == 1 { left } else { up })) & 255; cost[k] += min(d,256-d)
+		way := if cost[2] <= cost[1] && cost[2] <= cost[0] { 2 } else if cost[1] <= cost[0] { 1 } else { 0 }; raw.push(way as! byte)
+		for i wide: v := row[i] as int; near := if way == 2 { past[i] as int } else if way == 1 && i >= unit { row[i-unit] as int } else { 0 }; raw.push(((v-near) & 255) as! byte)
+		for i wide: past[i] = row[i]
+	head byte[>..] ~= []; codec::put_be32(head,n as u32); codec::put_be32(head,n as u32); head.append([8,if solid { 2 } else { 6 },0,0,0]); body byte[>..] ~= []; codec::zlib_compress(raw[..],body)
+	o byte[>..] ~= []; o.append([137,80,78,71,13,10,26,10]); codec_png::put_chunk(o,"IHDR",head[..]); codec_png::put_chunk(o,"IDAT",body[..]); codec_png::put_chunk(o,"IEND",""); o
 icon(server const byte[:], url const byte[:], w int, h int, px const byte[:]):
 	if w <= 0 || w != h || px.len != w*h*4: return
 	n ~= w; img ~= str(px)
-	while n > 170 && n%2 == 0:
-		half := n/2; o byte[>..] ~= []; o.resize(half*half*4,0)
-		for y half:
-			for x half:
-				a ~= 0; sum int[4] ~= [0;4]; p := (y*2*n+x*2)*4
-				for q [p,p+4,p+n*4,p+n*4+4]: v := img[q+3] as int; a += v; for k 3 { sum[k] += (img[q+k] as int)*v }
-				z := (y*half+x)*4; o[z+3] = (a/4) as! byte
-				for k 3: o[z+k] = (if a > 0 { sum[k]/a } else { 0 }) as! byte
-		img = o; n = half
-	out byte[>..] ~= []; codec_png::encode(n,n,4,img[..],out); at := file_of("i",server); make_dir(str(HOME,"/widget")[..])
+	while n > 170 && n%2 == 0: img = halve(img[..],n); n = n/2
+	out ~= pack(img[..],n)
+	while out.len >= HEAVY && n > 40 && n%2 == 0: img = halve(img[..],n); n = n/2; out = pack(img[..],n)
+	at := file_of("i",server); make_dir(str(HOME,"/widget")[..])
 	if out.len > 0 && write_file_atomic(str(at[..],".png")[..],out[..]): write_file_atomic(at[..],url); DIRTY = true

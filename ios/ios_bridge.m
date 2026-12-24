@@ -86,6 +86,17 @@ static void hv_inbox(void) {
 	if (now - sent >= 600.0 || (text.length == 0 && paths.count == 0)) return;
 	hv_write_str(@"incoming-share.txt", [NSString stringWithFormat:@"share\n%lu\n%lu\n%@%@%@", (unsigned long)(paths.count - kept.count), (unsigned long)kept.count, [kept componentsJoinedByString:@"\n"], kept.count > 0 ? @"\n" : @"", text]);
 }
+static void hv_widgets(void) {
+	NSUserDefaults *box = [[NSUserDefaults alloc] initWithSuiteName:HV_GROUP];
+	NSString *feed = [NSString stringWithContentsOfFile:[g_bdir stringByAppendingPathComponent:@"widget/feed"] encoding:NSUTF8StringEncoding error:nil];
+	if (!box || feed.length == 0) return;
+	NSMutableDictionary<NSString *, NSString *> *now = [NSMutableDictionary dictionary];
+	for (NSString *line in [feed componentsSeparatedByString:@"\n"]) { NSRange cut = [line rangeOfString:@"\t"]; if (cut.location != NSNotFound) now[[line substringToIndex:cut.location]] = [line substringFromIndex:cut.location + 1]; }
+	BOOL fresh = NO;
+	for (NSString *key in box.dictionaryRepresentation.allKeys) if ([key hasPrefix:@"widget_board|"] && !now[key]) { [box removeObjectForKey:key]; fresh = YES; }
+	for (NSString *key in now) if (![[box stringForKey:key] isEqualToString:now[key]]) { [box setObject:now[key] forKey:key]; fresh = YES; }
+	if (fresh) hv_ui(^{ [NSClassFromString(@"HVWidgets") performSelector:@selector(reload)]; });
+}
 static bool hv_drop_watch(void *ud, void *evp) {
 	(void)ud;
 	hv_drop_ev *ev = (hv_drop_ev *)evp;
@@ -93,6 +104,11 @@ static bool hv_drop_watch(void *ud, void *evp) {
 	NSString *s = [NSString stringWithUTF8String:ev->data];
 	if (!s) return true;
 	if ([s hasPrefix:@"haven://share"]) hv_inbox();
+	else if ([s hasPrefix:@"haven://widget"]) {
+		NSString *home = @"", *room = @"";
+		for (NSURLQueryItem *q in [NSURLComponents componentsWithString:s].queryItems) { if ([q.name isEqualToString:@"server"]) home = q.value ?: @""; if ([q.name isEqualToString:@"channel"]) room = q.value ?: @""; }
+		if (home.length > 0) hv_write_str(@"incoming-link.txt", [NSString stringWithFormat:@"haven://channel/%@?server=%@", room, home]);
+	}
 	else if ([s hasPrefix:@"haven://"] || [s hasPrefix:@"http://"] || [s hasPrefix:@"https://"]) hv_write_str(@"incoming-link.txt", s);
 	else if ([s hasPrefix:@"/"] || [s hasPrefix:@"file:"]) { NSString *p = hv_copy_url([s hasPrefix:@"/"] ? [NSURL fileURLWithPath:s] : [NSURL URLWithString:s], @"picked-"); if (p.length > 0) hv_write_str(@"incoming-share.txt", [NSString stringWithFormat:@"share\n0\n1\n%@\n", p]); }
 	return true;
@@ -712,6 +728,7 @@ void ios_bridge_poll(void) {
 	hv_alerts_poll();
 	hv_calls_poll();
 	for (NSString *skip in @[@"pip-req", @"pipok-req", @"back-grab", @"bg-task", @"ime-target", @"shield-req", @"host-req"]) hv_take(skip);
+	if (hv_take(@"widget-req")) hv_widgets();
 	NSString *film = hv_word_req(@"play-video");
 	if (film.length > 0) hv_ui(^{ hv_play(film); });
 	NSString *code = hv_word_req(@"auth-req");

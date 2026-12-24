@@ -1,6 +1,6 @@
 into t_widget.he
 lang he
-use std, json
+use std, os, json, gfx.codec_png
 ```he
 use core
 use mob_widget
@@ -51,6 +51,18 @@ main():
 	widget::arrived("https://b.example","news","news",false,true); widget::paint(); raw.clear(); read_file(str(home,"/widget/p",widget::key("https://b.example"),"-s")[..],raw); check(has(raw[..],"text\tw_n1\tnews\n") && has(raw[..],"text\tw_mention\t@1\n"),"a push while closed updates the card")
 	widget::read("https://b.example","news"); widget::paint(); raw.clear(); read_file(str(home,"/widget/p",widget::key("https://b.example"),"-s")[..],raw); check(has(raw[..],"All caught up"),"reading it clears the card")
 	px byte[>..] ~= []; px.resize(256*256*4,200 as byte); check(widget::wanted("https://a.example","u1"),"a new icon is wanted"); widget::icon("https://a.example","u1",256,256,px[..]); check(!widget::wanted("https://a.example","u1") && widget::picture("https://a.example").len > 0,"the icon is kept"); check(!widget::wanted("https://a.example","") && widget::picture("https://a.example").len == 0,"a removed icon goes away")
+	art byte[>..] ~= []; for y 128 { for x 128 { art.append([(x*2) as! byte,(y*2) as! byte,((x*7+y*3)&255) as! byte,if x < 9 { 0 } else { 255 }]) } }
+	flat := widget::pack(art[..],128); back byte[>..] ~= []; dw, dh, fine := codec_png::decode(flat[..],back); check(fine && dw == 128 && dh == 128 && back[..] == art[..] && flat.len < 50000,"a packed icon opens unchanged")
+	noise byte[>..] ~= []; z ~= 7; for i 256*256 { z = (z*1103515245+12345) & 0x7FFFFFFF; noise.append([(z >> 8 & 255) as! byte,(z >> 12 & 255) as! byte,(z >> 16 & 255) as! byte,255]) }
+	widget::icon("https://a.example","u2",256,256,noise[..]); heavy byte[>..] ~= []; read_file(widget::picture("https://a.example")[..],heavy); check(heavy.len > 0 && heavy.len < widget::HEAVY,"a busy icon is made small enough")
+	widget::icon("https://a.example","u1",256,256,px[..]); widget::BOARDS.clear(); widget::again(); fed := widget::feed(); parts := split(fed[..],'\n'); check(starts_with(fed[..],"widget_look\t{\"bg\":1974325,\"text\":14869744,\"muted\":9738419,\"accent\":8150268,\"on\":16777215}\nwidget_servers\t[{\"url\":\"https://a.example\",\"name\":\"Alpha\",\"icon\":\"data:image/png;base64,"),"the iPhone widgets get colors, servers and icons")
+	seen ~= 0
+	for line parts:
+		cut := find(line,"\t")
+		if cut < 0: continue
+		d json::Doc ~= json::Doc{}; root, e := json::parse(line[cut+1..],d); check(root >= 0 && e.len == 0,"each line is one valid value"); seen += 1
+		if line[..cut] == "widget_board|https://a.example": check(core::gi(d,root,"unread") == 125 && core::gi(d,root,"mentions") == 2 && core::kids(d,json::member(d,root,"rows")) >= 0,"a board carries its counts")
+	check(seen >= 3,"every part is there"); print("PASS iPhone widget feed")
 	last widget::Own[>..] ~= []; last.push(widget::Own{str("https://b.example"),str("")}); widget::dress(widget::Look{},last,"haven"); widget::paint(); raw.clear(); read_file(str(home,"/widget/p",widget::key("https://a.example"),"-s")[..],raw); check(has(raw[..],"Open Haven to sync") && !has(raw[..],"general") && widget::BOARDS.len == 1,"leaving a server empties its card")
 	sweep(home)
 ```

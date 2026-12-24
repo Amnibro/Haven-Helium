@@ -14,9 +14,9 @@ mkdir -p "$C" "$STAGE/src"
 (cd "$ROOT/src" && "$HCN" build mob_main.he --c --static -o "$C/haven-ios.c")
 cp -f "$C/haven-ios.c" "$STAGE/src/haven.c"
 cp -f "$HRT" "$STAGE/src/hrt.h"
-cp -f "$D"/ios_*.c "$D"/ios_*.m "$D"/ios_*.h "$STAGE/src/"
-rm -rf "$STAGE/certs" "$STAGE/fonts" "$STAGE/share" "$STAGE/push" "$STAGE/broadcast" "$STAGE/Assets.xcassets"
-cp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$D/share" "$D/push" "$D/broadcast" "$D/Assets.xcassets" "$STAGE/"
+cp -f "$D"/ios_*.c "$D"/ios_*.m "$D"/ios_*.h "$D"/ios_*.swift "$STAGE/src/"
+rm -rf "$STAGE/certs" "$STAGE/fonts" "$STAGE/share" "$STAGE/push" "$STAGE/broadcast" "$STAGE/widgets" "$STAGE/Assets.xcassets"
+cp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$D/share" "$D/push" "$D/broadcast" "$D/widgets" "$D/Assets.xcassets" "$STAGE/"
 rm -f "$STAGE/fonts/NotoColorEmoji.ttf"
 cp -f "$D/project.yml" "$STAGE/project.yml"
 case "$KIND" in

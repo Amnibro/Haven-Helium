@@ -29,6 +29,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `rules/KeyOwner.kt` | `5748aa01d3b5` | Done | `kslot`, `kadopt` in `core`, `keys` in `mob_legacy`, `t_legacy` |
 | `rules/TwoStepCode.kt` | `5d51b9f6753c` | Done | `code_of`, `code_ready` in `mob_door`, `front_dialog` |
 | `rules/VoiceNotes.kt` | `a3d6dfe8b7c7` | Done | `mob_tape`, `t_tape` |
+| `rules/WidgetBoard.kt` | `8b772c368034` | Done | `mob_widget`, `t_widget` with the shared cases |
 | `AccessibilityActivity.kt` | `053475ab04b8` | Partial | `access_page` · full-height page, preview, sizing sliders, radio choices, font licenses and reset. Compared API 35 at default and tested max text size, saved choices, readable font and reset. |
 | `AppLock.kt` | `2ef5bf344a8d` | Partial | `mob_lock` · credential-gated enrollment and removal, app-wide timeout, picker grace and private Recent Apps. Checked API 35 including direct overview. Older Android needs checks. |
 | `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |
@@ -228,6 +229,10 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `utilities/QuickNoteView.kt` | `4a18c5465158` | Open | — |
 | `utilities/ScribblepadView.kt` | `99fe36803e8b` | Open | — |
 | `utilities/StopwatchTimerView.kt` | `404f04372293` | Open | — |
+| `widget/HavenWidgetConfigActivity.kt` | `8c25a4378b6c` | Partial | `choices` in `mob_widget`, `HavenWidgetConfigActivity` in the bridge. Chooser untested on a device |
+| `widget/HavenWidgetProvider.kt` | `9983dc4c5ae8` | Partial | `card`, `view` in `mob_widget`, `t_widget`. Placement untested on a device |
+| `widget/ServerWidget.kt` | `235ca1b98513` | Partial | `strip` in `mob_widget`, `t_widget`. Placement untested on a device |
+| `widget/WidgetStore.kt` | `6c3f09d612d8` | Done | `store`, `publish`, `arrived`, `wipe` in `mob_widget`, `t_widget` |
 
 ## Layout XML
 
