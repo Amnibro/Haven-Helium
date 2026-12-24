@@ -26,6 +26,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - A hosted server sends browser notifications, sealed for each device, and honors mutes, mentions and Do Not Disturb.
 - Personas work on a hosted server.
 - Invite friends sits at the top of your own server in both layouts.
+- Hosting, inviting and joining pages are translated into 11 languages. Invite and two-step sign-in codes scan correctly in right-to-left languages.
 - Server switching opens through a hexagon gate.
 - Reply with a GIF or a sticker in channels, direct messages and threads.
 - Burn-after-read messages stay covered until you tap them, then count down and disappear.

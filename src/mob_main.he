@@ -2173,7 +2173,7 @@ rehome(m Mob&, k int):
 	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols, wrap: wrap}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
 host_tick(m Mob&, now real) bool:
 	woke ~= hosting::step(now)
-	if hosting::FRESH: hosting::FRESH = false; toast(m, "Friends can join from anywhere now"); woke = true
+	if hosting::FRESH: hosting::FRESH = false; toast(m, lang::t("Friends can join from anywhere now")); woke = true
 	if hosting::PROVED && hosting::TRY > 0 && hosting::TRY <= SERVERS.len: rehome(m, hosting::TRY - 1); return true
 	while hosting::JOIN.len > 0 && hosting::PARTY.len > 0 && hosting::ASK.len == 0 && m.mode == 1 && m.busy == 0 && hosting::TRY < SERVERS.len:
 		k := hosting::TRY; hosting::TRY++
@@ -2206,13 +2206,13 @@ draw_code(c ui::Context, code const qr::Code&, x f32, y f32, side f32):
 		while k < n:
 			from := k
 			while k < n && code.dark[r * n + k] != 0: k++
-			if k > from: ui::fill_rect(c, ui::rect(ox + u * from as f32, oy + u * r as f32, u * (k - from) as f32, u), 0.0, ui::rgb(0, 0, 0))
+			if k > from: ui::fill_rect(c, ui::rect(ox + u * (if flow::FLIP > 0.0 { n - k } else { from }) as f32, oy + u * r as f32, u * (k - from) as f32, u), 0.0, ui::rgb(0, 0, 0))
 			k++
 		k = 0
 		while k < n:
 			from := k
 			while k < n && code.dark[k * n + r] != 0: k++
-			if k > from + 1: ui::fill_rect(c, ui::rect(ox + u * r as f32, oy + u * from as f32, u, u * (k - from) as f32), 0.0, ui::rgb(0, 0, 0))
+			if k > from + 1: ui::fill_rect(c, ui::rect(ox + u * (if flow::FLIP > 0.0 { n - 1 - r } else { r }) as f32, oy + u * from as f32, u, u * (k - from) as f32), 0.0, ui::rgb(0, 0, 0))
 			k++
 host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); bg u32 := t.bg_primary; on u32 := mob_look::on_accent(t)
@@ -2223,86 +2223,87 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 		else: hosting::DETAIL.clear(); m.shkind = 0
 		return
 	detail := hosting::DETAIL.len > 0 || hosting::VIEW == 1
-	label_at(c, m.f_hd, ui::rect(f.x+56.0, cy-11.0*FS, f.w-70.0, 23.0*FS), if detail { "Sign-in details" } else { "Your phone server" }, t.bg_secondary, t.text_primary)
+	label_at(c, m.f_hd, ui::rect(f.x+56.0, cy-11.0*FS, f.w-70.0, 23.0*FS), if detail { lang::t("Sign-in details") } else { lang::t("Your phone server") }, t.bg_secondary, t.text_primary)
 	area := ui::rect(f.x, f.y+bar+1.0, f.w, f.h-bar-1.0); drag_scroll(m, hosting::PAGE, area, m.ssc, max(0, (HOSTTALL-area.h) as int))
 	cw := min(f.w-40.0, 420.0); x := f.x+(f.w-cw)*0.5; top := area.y+24.0-m.ssc as f32; y ~= top; lh := 21.0*FS; half := (cw-12.0)*0.5
 	push_clip(c, area)
 	if detail:
 		at := if hosting::DETAIL.len > 0 { copy(hosting::DETAIL) } else { hosting::base() }; name, pass := hosting::kept(at[..])
-		y += draw_wrap(c, m.f_r, "Use these to open the same account on another device. Tap one to copy it.", x, y, cw, lh, bg, t.text_secondary)+16.0
+		y += draw_wrap(c, m.f_r, lang::t("Use these to open the same account on another device. Tap one to copy it."), x, y, cw, lh, bg, t.text_secondary)+16.0
 		shown := if hosting::DETAIL.len > 0 { copy(at) } else { hosting::address() }
 		for i 3:
 			v := if i == 0 { shown[..] } else if i == 1 { name[..] } else { pass[..] }; r := ui::rect(x, y, cw, 64.0*max(FS, 1.0))
 			ui::fill_rect(c, r, 12.0, mob_look::col_opaque(t.bg_card))
 			label_at(c, m.f_sm, ui::rect(x+16.0, y+9.0, cw-32.0, 17.0*FS), if i == 0 { lang::t("Server") } else if i == 1 { lang::t("Name") } else { lang::t("Password") }, t.bg_card, t.text_muted)
-			label_at(c, m.f_hd, ui::rect(x+16.0, y+12.0+17.0*FS, cw-32.0, 23.0*FS), if v.len > 0 { v } else { "Not ready yet" }, t.bg_card, t.text_primary)
+			label_at(c, m.f_hd, ui::rect(x+16.0, y+12.0+17.0*FS, cw-32.0, 23.0*FS), if v.len > 0 { v } else { lang::t("Not ready yet") }, t.bg_card, t.text_primary)
 			if v.len > 0 && tapped(r): gfx::set_clipboard(v); toast(m, lang::t("Copied"))
 			y += r.h+10.0
-		y += draw_wrap(c, m.f_sm, "Keep the password private. If you changed it in Settings, use your new one.", x, y+4.0, cw, 17.0*FS, bg, t.text_muted)+24.0
+		y += draw_wrap(c, m.f_sm, lang::t("Keep the password private. If you changed it in Settings, use your new one."), x, y+4.0, cw, 17.0*FS, bg, t.text_muted)+24.0
 	else if hosting::VIEW == 2:
-		y += draw_wrap(c, m.f_hd, "Turn off your server?", x, y, cw, 25.0*FS, bg, t.text_primary, true, true)+8.0
-		y += draw_wrap(c, m.f_r, "Friends can't chat until you turn it back on. Nothing gets deleted.", x, y, cw, lh, bg, t.text_secondary, true, true)+20.0
-		if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Turn off", t.danger, 0xFFFFFFFF as u32, 12.0, true): hosting::halt(); toast(m, "Your server is off")
+		y += draw_wrap(c, m.f_hd, lang::t("Turn off your server?"), x, y, cw, 25.0*FS, bg, t.text_primary, true, true)+8.0
+		y += draw_wrap(c, m.f_r, lang::t("Friends can't chat until you turn it back on. Nothing gets deleted."), x, y, cw, lh, bg, t.text_secondary, true, true)+20.0
+		if hbtn(c, m, ui::rect(x, y, cw, 54.0), lang::t("Turn off"), t.danger, 0xFFFFFFFF as u32, 12.0, true): hosting::halt(); toast(m, lang::t("Your server is off"))
 		y += 64.0
-		if hbtn(c, m, ui::rect(x, y, cw, 54.0), "Keep it on", t.bg_tertiary, t.text_primary, 12.0, false): hosting::VIEW = 0
+		if hbtn(c, m, ui::rect(x, y, cw, 54.0), lang::t("Keep it on"), t.bg_tertiary, t.text_primary, 12.0, false): hosting::VIEW = 0
 		y += 64.0
 	else if hosting::STAGE == 2:
 		center(c, m.f_lg, hosting::NAME[..], x, y, cw, 31.0*FS, bg, t.text_primary); y += 34.0*FS
-		center(c, m.f_r, str("On · ", hosting::MEMBERS, if hosting::MEMBERS == 1 { " member · " } else { " members · " }, hosting::ONLINE, " online")[..], x, y, cw, lh, bg, t.success); y += lh+14.0
+		center(c, m.f_r, str(transfer::told(hosting::MEMBERS, "On · 1 member", "On · %1$d members"), " · ", lang::f("%1$d online", str(hosting::ONLINE)[..]))[..], x, y, cw, lh, bg, t.success); y += lh+14.0
 		if hosting::CODE.size > 0:
 			side := min(cw, 280.0); draw_code(c, hosting::CODE, x+(cw-side)*0.5, y, side); y += side+14.0
-			center(c, m.f_r, "Friends scan this to join", x, y, cw, lh, bg, t.text_primary); y += lh+2.0
-			center(c, m.f_sm, if hosting::AWAY { "Works from anywhere" } else if hosting::WANTS { "Works on your Wi-Fi now. Anywhere is on its way." } else { "Works on the same Wi-Fi" }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
-			if hbtn(c, m, ui::rect(x, y, cw, 54.0), if hosting::AWAY { "Send an invite" } else { "Send a Wi-Fi invite" }, t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, "Invite copied") }
+			center(c, m.f_r, lang::t("Friends scan this to join"), x, y, cw, lh, bg, t.text_primary); y += lh+2.0
+			center(c, m.f_sm, if hosting::AWAY { lang::t("Works from anywhere") } else if hosting::WANTS { lang::t("Works on your Wi-Fi now. Anywhere is on its way.") } else { lang::t("Works on the same Wi-Fi") }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
+			if hbtn(c, m, ui::rect(x, y, cw, 54.0), if hosting::AWAY { lang::t("Send an invite") } else { lang::t("Send a Wi-Fi invite") }, t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, lang::t("Invite copied")) }
 			y += 64.0
-		else: y += draw_wrap(c, m.f_r, if hosting::WANTS { "Getting your invite ready. The first one can take a while. Keep this phone online." } else { "Connect this phone to Wi-Fi to invite friends." }, x, y, cw, lh, bg, t.text_secondary, true, true)+20.0
+		else: y += draw_wrap(c, m.f_r, if hosting::WANTS { lang::t("Getting your invite ready. The first one can take a while. Keep this phone online.") } else { lang::t("Connect this phone to Wi-Fi to invite friends.") }, x, y, cw, lh, bg, t.text_secondary, true, true)+20.0
 		if hbtn(c, m, ui::rect(x, y, half, 48.0), lang::t("Open chat"), t.bg_tertiary, t.text_primary, 12.0, false):
 			k := saved_index(hosting::base()[..])
 			if k >= 0 && SERVERS[k].token.len > 0: switch_srv(m, k); m.shkind = 0; m.mode = 2
 			else: m.shkind = 0; hosting::ENTER = true
-		if hbtn(c, m, ui::rect(x+half+12.0, y, half, 48.0), "My sign-in", t.bg_tertiary, t.text_primary, 12.0, false): hosting::VIEW = 1; m.ssc = 0
+		if hbtn(c, m, ui::rect(x+half+12.0, y, half, 48.0), lang::t("My sign-in"), t.bg_tertiary, t.text_primary, 12.0, false): hosting::VIEW = 1; m.ssc = 0
 		y += 58.0
-		if obtn(c, m, ui::rect(x, y, cw, 48.0), "Turn off", t.danger, t.border, 12.0): hosting::VIEW = 2; m.ssc = 0
+		if obtn(c, m, ui::rect(x, y, cw, 48.0), lang::t("Turn off"), t.danger, t.border, 12.0): hosting::VIEW = 2; m.ssc = 0
 		y += 64.0
-		y += draw_wrap(c, m.f_sm, "Keep this phone charged and online. Chats are stored on this phone.", x, y, cw, 17.0*FS, bg, t.text_muted, true, true)+20.0
-		if obtn(c, m, ui::rect(x, y, cw, 48.0), if hosting::WANTS { "Switch to Wi-Fi only" } else { "Let friends join from anywhere" }, t.text_secondary, t.border, 12.0): hosting::roam(!hosting::WANTS)
+		y += draw_wrap(c, m.f_sm, lang::t("Keep this phone charged and online. Chats are stored on this phone."), x, y, cw, 17.0*FS, bg, t.text_muted, true, true)+20.0
+		if obtn(c, m, ui::rect(x, y, cw, 48.0), if hosting::WANTS { lang::t("Switch to Wi-Fi only") } else { lang::t("Let friends join from anywhere") }, t.text_secondary, t.border, 12.0): hosting::roam(!hosting::WANTS)
 		y += 58.0
-		y += draw_wrap(c, m.f_sm, if hosting::WANTS { "Friends away from your Wi-Fi connect through a free Cloudflare address made just for this phone." } else { "Only people on your Wi-Fi can reach this server." }, x, y, cw, 17.0*FS, bg, t.text_muted, true, true)+24.0
+		y += draw_wrap(c, m.f_sm, if hosting::WANTS { lang::t("Friends away from your Wi-Fi connect through a free Cloudflare address made just for this phone.") } else { lang::t("Only people on your Wi-Fi can reach this server.") }, x, y, cw, 17.0*FS, bg, t.text_muted, true, true)+24.0
 	else if hosting::STAGE == 1:
 		y += area.h*0.27; mob_icons::draw_hex_logo(c, x+cw*0.5, y, 40.0, t.accent); y += 70.0
-		center(c, m.f_hd, "Starting your server…", x, y, cw, 25.0*FS, bg, t.text_primary); y += 40.0*FS
+		center(c, m.f_hd, lang::t("Starting your server…"), x, y, cw, 25.0*FS, bg, t.text_primary); y += 40.0*FS
 	else:
 		mob_icons::draw_hex_logo(c, x+cw*0.5, y+40.0, 40.0, t.accent); y += 104.0
-		center(c, m.f_lg, if hosting::made() { "Your server is off" } else { "Host on this phone" }, x, y, cw, 31.0*FS, bg, t.text_primary); y += 40.0*FS
-		y += draw_wrap(c, m.f_r, if hosting::made() { "Turn it on and your friends can chat again." } else { "Your phone becomes a private server. Friends join by scanning a code." }, x, y, cw, lh, bg, t.text_secondary, true, true)+20.0
+		center(c, m.f_lg, if hosting::made() { lang::t("Your server is off") } else { lang::t("Host on this phone") }, x, y, cw, 31.0*FS, bg, t.text_primary); y += 40.0*FS
+		y += draw_wrap(c, m.f_r, if hosting::made() { lang::t("Turn it on and your friends can chat again.") } else { lang::t("Your phone becomes a private server. Friends join by scanning a code.") }, x, y, cw, lh, bg, t.text_secondary, true, true)+20.0
 		ev ~= 0
 		if !hosting::made():
-			ev = field_box(c, m, wx, wy, x, y, cw, 52.0, m.user[..], m.nl, "Your name", 3, true, 12.0); y += 64.0
-		if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(x, y, cw, 58.0), if hosting::made() { "Turn on" } else { "Start my server" }, t.accent, on, 12.0, true):
+			ev = field_box(c, m, wx, wy, x, y, cw, 52.0, m.user[..], m.nl, lang::t("Your name"), 3, true, 12.0); y += 64.0
+		if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(x, y, cw, 58.0), if hosting::made() { lang::t("Turn on") } else { lang::t("Start my server") }, t.accent, on, 12.0, true):
 			typed := trim(bstr(m.user[..], m.nl)); hosting::WHY = hosting::open(if typed.len > 0 { typed } else { "Host" })
 		y += 70.0
-		if hosting::WHY.len > 0: y += draw_wrap(c, m.f_r, hosting::WHY[..], x, y, cw, lh, bg, t.danger)+12.0
-		y += draw_wrap(c, m.f_sm, "It runs only while you want it to. Keep this phone charged and online. Friends join from anywhere through a free Cloudflare address, under Cloudflare's website terms.", x, y, cw, 17.0*FS, bg, t.text_muted, true, true)+24.0
+		if hosting::WHY.len > 0: y += draw_wrap(c, m.f_r, lang::t(hosting::WHY[..]), x, y, cw, lh, bg, t.danger)+12.0
+		y += draw_wrap(c, m.f_sm, lang::t("It runs only while you want it to. Keep this phone charged and online. Friends join from anywhere through a free Cloudflare address, under Cloudflare's website terms."), x, y, cw, 17.0*FS, bg, t.text_muted, true, true)+24.0
 	pop_clip(c, f); HOSTTALL = y-top+24.0
+lost_line(who const byte[:]) byte[>..]: if who.len > 0 { lang::f("Can't reach %1$s", who) } else { copy(lang::t("Can't reach this Haven")) }
 join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); bg u32 := t.bg_primary
 	if !ui::begin(c, "Join", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
 	fw := min(w-48.0, 400.0); fx := x+(w-fw)*0.5; yy ~= y+max(48.0, h*0.12)
 	mob_icons::draw_hex_logo(c, x+w*0.5, yy+36.0, 36.0, t.accent); yy += 92.0
-	center(c, m.f_r, "You're invited to", fx, yy, fw, 21.0*FS, bg, t.text_secondary); yy += 25.0*FS
-	center(c, m.f_lg, if hosting::PARTY.len > 0 { hosting::PARTY[..] } else { "a private Haven" }, fx, yy, fw, 31.0*FS, bg, t.text_primary); yy += 47.0*FS
+	center(c, m.f_r, lang::t("You're invited to"), fx, yy, fw, 21.0*FS, bg, t.text_secondary); yy += 25.0*FS
+	center(c, m.f_lg, if hosting::PARTY.len > 0 { hosting::PARTY[..] } else { lang::t("a private Haven") }, fx, yy, fw, 31.0*FS, bg, t.text_primary); yy += 47.0*FS
 	ui::layout_space_begin(c, ui::STATIC as int, h, 8)
-	ev := field_box(c, m, x, y, fx, yy, fw, 52.0, m.user[..], m.nl, "Your name", 3, true, 12.0); yy += 64.0
-	if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(fx, yy, fw, 58.0), if m.busy > 0 { "Joining…" } else { lang::t("Join") }, t.accent, mob_look::on_accent(t), 12.0, true):
+	ev := field_box(c, m, x, y, fx, yy, fw, 52.0, m.user[..], m.nl, lang::t("Your name"), 3, true, 12.0); yy += 64.0
+	if (ev & ui::EDIT_COMMITTED) != 0 || hbtn(c, m, ui::rect(fx, yy, fw, 58.0), if m.busy > 0 { lang::t("Joining…") } else { lang::t("Join") }, t.accent, mob_look::on_accent(t), 12.0, true):
 		n := hosting::tidy(bstr(m.user[..], m.nl)); b := copy(hosting::JOIN); pass := hosting::spell()
-		if n.len < 3: m.err = str("Type a name with at least 3 letters")
+		if n.len < 3: m.err = str(lang::t("Type a name with at least 3 letters"))
 		else if m.busy == 0: setbuf(m.user, m.nl, n[..]); hosting::keep(b[..], n[..], pass[..]); host_enter(m, b[..], n[..], pass[..], hosting::TICKET[..])
 	yy += 70.0
 	gone := m.err.len > 0 && m.err[0] >= 'a' && m.err[0] <= 'z'
-	if gone: yy += draw_wrap(c, m.f_r, str("Can't reach ", if hosting::PARTY.len > 0 { hosting::PARTY[..] } else { "this Haven" }, if starts_with(hosting::JOIN[..], "http:") { ". Connect to the same Wi-Fi as your friend and tap Join again." } else { ". Ask your friend to open Haven, then tap Join again." })[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
+	if gone: yy += draw_wrap(c, m.f_r, str(lost_line(hosting::PARTY[..]), "\n", if starts_with(hosting::JOIN[..], "http:") { lang::t("Connect to the same Wi-Fi as your friend and tap Join again.") } else { lang::t("Ask your friend to open Haven, then tap Join again.") })[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
 	else if m.err.len > 0: yy += draw_wrap(c, m.f_r, m.err[..], fx, yy, fw, 21.0*FS, bg, t.danger)+12.0
-	yy += draw_wrap(c, m.f_sm, "By joining you confirm you're old enough to use Haven and agree to its terms.", fx, yy, fw, 17.0*FS, bg, t.text_muted, true, true)+16.0
-	if obtn(c, m, ui::rect(fx, yy, fw, 46.0), "I already have an account", t.text_secondary, t.border, 12.0): b := copy(hosting::JOIN); hosting::leave(); login_reset(m, b[..])
+	yy += draw_wrap(c, m.f_sm, lang::t("By joining you confirm you're old enough to use Haven and agree to its terms."), fx, yy, fw, 17.0*FS, bg, t.text_muted, true, true)+16.0
+	if obtn(c, m, ui::rect(fx, yy, fw, 46.0), lang::t("I already have an account"), t.text_secondary, t.border, 12.0): b := copy(hosting::JOIN); hosting::leave(); login_reset(m, b[..])
 	ui::layout_space_end(c)
 	ui::end(c)
 trust_up() bool: trust::PHASE == trust::SHOWN && trust::LINE.len > 0
@@ -2687,7 +2688,7 @@ draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if mbtn(c,m,SPOTS[1],"🌐 Community",t.text_link,mob_look::on_color(t.text_link),12.0): setbuf(m.url,m.ul,door::COMMUNITY); m.err.clear(); if door::SKIP { connect_go(m) } else { FRONT.tour = 1; FRONT.step = 0; FRONT.skip = false }
 	if mbtn(c,m,ui::rect(fx+half+12.0,yy,half,48.0),"🛠 Dev",flat_btn(t),t.text_primary,12.0): setbuf(m.url,m.ul,door::MAKER); connect_go(m)
 	yy += 54.0; yy += max(ih,draw_wrap(c,m.f_sm,lang::t("Join the public Haven community"),fx,yy,half,ih,bg,t.text_muted,true,true))
-	if can_host(): yy += 14.0; if mbtn(c,m,ui::rect(fx,yy,cw,48.0),if hosting::made() { "🏠 My Server" } else { "🏠 Host a Server" },flat_btn(t),t.success,12.0) { host_open(m) }; yy += 48.0
+	if can_host(): yy += 14.0; if mbtn(c,m,ui::rect(fx,yy,cw,48.0),if hosting::made() { lang::t("🏠 My Server") } else { lang::t("🏠 Host a Server") },flat_btn(t),t.success,12.0) { host_open(m) }; yy += 48.0
 	yy += 18.0; names := [str(lang::t("🔍 Try Demo")),str(lang::t("🎨 Themes")),str(lang::t("Report a Bug"))]; wide f32[3] ~= [0.0 as f32; 3]; sum ~= 0.0 as f32
 	for i 3: wide[i] = line_width(m.f_r,names[i][..],16.0*FS)+17.0; sum += wide[i]
 	at ~= cx-sum*0.5
@@ -4404,13 +4405,13 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		ROWS.rev = -1; m.mvel = 0.0
 		if hosting::LOST > 0.0 && clock() >= hosting::LOST:
 			cw := min(w - 48.0, 340.0); cx := x + (w - cw) * 0.5; top := y + h * 0.35
-			used := draw_wrap(c, m.f_lg, str("Can't reach ", if s.alias.len > 0 { s.alias[..] } else { "this Haven" })[..], cx, top, cw, 31.0*FS, t.bg_primary, t.text_primary)
-			draw_wrap(c, m.f_r, if starts_with(s.base[..], "http:") { "Connect to the same Wi-Fi as your friend. Still stuck? Scan their code again." } else { "Ask your friend to open Haven on their phone." }, cx, top + used + 12.0, cw, 22.0*FS, t.bg_primary, t.text_muted)
+			used := draw_wrap(c, m.f_lg, lost_line(s.alias[..])[..], cx, top, cw, 31.0*FS, t.bg_primary, t.text_primary)
+			draw_wrap(c, m.f_r, if starts_with(s.base[..], "http:") { lang::t("Connect to the same Wi-Fi as your friend. Still stuck? Scan their code again.") } else { lang::t("Ask your friend to open Haven on their phone.") }, cx, top + used + 12.0, cw, 22.0*FS, t.bg_primary, t.text_muted)
 			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 		if s.st != core::S_LIVE && s.streak > 1 && s.base != hosting::base() && !demo::mine(s.base[..]):
 			if down_card(c,m,s,ui::rect(x,y,w,h)): core::resume(s); toast(m,lang::t("Connecting…"))
 			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
-		msg := if s.st != core::S_LIVE && !hosting::ON && s.base == hosting::base() { "Your server is off" } else if s.st != core::S_LIVE { lang::t("Connecting…") } else if (s.cur.len == 0 && s.list_due > 0.0 || clock()-s.asked < 10.0) { lang::t("Loading...") } else { "No messages yet. Say hi!" }; tw0 := wide(m.f_r, msg)
+		msg := if s.st != core::S_LIVE && !hosting::ON && s.base == hosting::base() { lang::t("Your server is off") } else if s.st != core::S_LIVE { lang::t("Connecting…") } else if (s.cur.len == 0 && s.list_due > 0.0 || clock()-s.asked < 10.0) { lang::t("Loading...") } else { lang::t("No messages yet. Say hi!") }; tw0 := wide(m.f_r, msg)
 		say(c, ui::rect(x + (w - tw0) * 0.5, y + h * 0.45, tw0 + 16.0, 22.0), msg, m.f_r, bg, mob_look::col_opaque(t.text_muted))
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 	gut := mob_look::LOOK.gutter-20.0; top_p := if mob_fx::has(mob_look::active_fx(),"christmas") { 20.0 } else { 7.0 }
@@ -4627,7 +4628,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 	if s.st != core::S_LIVE && envs("HN_DEMO")[..] != "1":
 		rr := ui::rect(x, y + bh + extra, w, 28.0); off := !hosting::ON && s.base == hosting::base()
 		ui::fill_rect(c, rr, 0.0, mob_look::cola(t.warning, 42))
-		say(c, ui::rect(x + 16.0, rr.y + 6.0, w - 32.0, 16.0), if off { "Your server is off · Tap to turn it on" } else { "Reconnecting to server… · Tap to retry" }, m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.warning))
+		say(c, ui::rect(x + 16.0, rr.y + 6.0, w - 32.0, 16.0), if off { lang::t("Your server is off · Tap to turn it on") } else { lang::t("Reconnecting to server… · Tap to retry") }, m.f_sm, mob_look::col_opaque(t.bg_primary), mob_look::col_opaque(t.warning))
 		if tapped(rr) && off: host_open(m)else if tapped(rr): core::resume(s); toast(m, lang::t("Connecting…"))
 		extra += 28.0
 	if !focus && ck >= 0 && s.chans[ck].topic.len > 0:
@@ -5464,7 +5465,7 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 		asr := ui::rect(dx, top_c, dw, 36.0)
 		if inside(mpos(), asr): ui::fill_rect(c, asr, 0.0, mob_look::col_opaque(t.bg_hover))
 		mob_icons::draw(c, if j == 0 { 26 } else { 23 }, dx + 24.0, top_c + 18.0, 16.0, t.accent)
-		say(c, ui::rect(dx + 40.0, top_c + 10.0, dw - 52.0, 18.0), if j == 0 { "Invite friends" } else { lang::t("Server Settings") }, m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
+		say(c, ui::rect(dx + 40.0, top_c + 10.0, dw - 52.0, 18.0), if j == 0 { lang::t("Invite friends") } else { lang::t("Server Settings") }, m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
 		if tapped(asr):
 			m.dleft = false
 			if j == 0: host_open(m)
@@ -5660,7 +5661,7 @@ server_options(c ui::Context, m Mob&, frame ui::Rect, notify bool):
 			txt := choices[j]
 			if wide(m.f_hd,txt) <= w-92.0: label_at(c,m.f_hd,ui::rect(x+72.0,r.y+14.0,w-83.0,22.0),txt,bg,t.text_primary)
 			else: draw_wrap(c,m.f_hd,txt,x+72.0,r.y+3.0,w-83.0,21.0,bg,t.text_primary)
-		else: label_at(c,m.f_menu,ui::rect(x+15.0,r.y+17.0,w-30.0,31.0),if j < plain { labels[j] } else if more == 1 { "Phone server" } else { "Sign-in details" },bg,t.text_primary)
+		else: label_at(c,m.f_menu,ui::rect(x+15.0,r.y+17.0,w-30.0,31.0),if j < plain { labels[j] } else if more == 1 { lang::t("Phone server") } else { lang::t("Sign-in details") },bg,t.text_primary)
 		if tapped(r): pick = j
 	pop_clip(c,frame)
 	if pick < 0: return
@@ -6024,7 +6025,7 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		cy ~= top_l - m.hsc as f32; maxy ~= 0.0
 		lift := live_row(c, m, s, x, cy, w, ww >= 600.0, ui::rect(x, top_l, w, lh)); cy += lift; maxy += lift
 		if can_host() && s.base[..] == hosting::base()[..]:
-			if menu_row(c,m,ui::rect(x+12.0,cy,w-24.0,44.0),26,"Invite friends","",t.accent,t.text_primary): host_open(m)
+			if menu_row(c,m,ui::rect(x+12.0,cy,w-24.0,44.0),26,lang::t("Invite friends"),"",t.accent,t.text_primary): host_open(m)
 			cy += 48.0; maxy += 48.0
 		if m.admin_mode && actions::administrator(s):
 			if menu_row(c,m,ui::rect(x+12.0,cy,w-24.0,44.0),23,lang::t("Server Settings"),"",t.accent,t.text_primary): open_sheet(m,board::PAGE)
@@ -6522,7 +6523,7 @@ confirm_data(c ui::Context, m Mob&, i int, x f32, y f32, w f32, h f32):
 	draw_wrap(c,m.f_r,msg[..],dx+18.0,dy+56.0,dw-36.0,20.0,bg,t.text_primary)
 	if !final: field_box(c,m,x,y,dx+18.0,dy+dh-125.0,dw-36.0,44.0,privacy::SECRET[..],privacy::LEN,lang::t("Current password"),4,false,9.0)
 	if hbtn(c,m,ui::rect(dx+18.0,dy+dh-61.0,bw,44.0),lang::t("Cancel"),bg,t.text_secondary,9.0,false): settings::choose(-1); return
-	if hbtn(c,m,ui::rect(dx+dw-bw-18.0,dy+dh-61.0,bw,44.0),if !final { "Continue" } else if disabled { "Turn off" } else { lang::t("Confirm") },if disabled { t.accent } else { t.danger },0xFFFFFFFF,9.0,true):
+	if hbtn(c,m,ui::rect(dx+dw-bw-18.0,dy+dh-61.0,bw,44.0),if !final { "Continue" } else if disabled { lang::t("Turn off") } else { lang::t("Confirm") },if disabled { t.accent } else { t.danger },0xFFFFFFFF,9.0,true):
 		if !final:
 			if privacy::LEN == 0: toast(m,lang::t("Enter your password")); return
 			privacy::STAGE = 2; return
