@@ -1,21 +1,25 @@
 name: HavenHelium
 options:
-  bundleIdPrefix: com.havenapp
+  bundleIdPrefix: com.amniscient
   deploymentTarget:
     iOS: "16.0"
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: "11.0.0"
 settings:
   base:
-    DEVELOPMENT_TEAM: ""
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_TEAM: SMYWHJKC74
     CODE_SIGN_STYLE: Automatic
-    PRODUCT_BUNDLE_IDENTIFIER: com.havenapp.helium
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     MARKETING_VERSION: "9.5.0"
     CURRENT_PROJECT_VERSION: "90500"
     TARGETED_DEVICE_FAMILY: "1,2"
-    HEADER_SEARCH_PATHS: ["$(SRCROOT)/src/include", "$(SRCROOT)/src"]
-    OTHER_LDFLAGS: [@LIBS@, "-framework", "AVKit", "-framework", "AVFoundation", "-framework", "LocalAuthentication", "-framework", "Photos", "-framework", "PhotosUI", "-framework", "Security", "-framework", "UniformTypeIdentifiers", "-framework", "UserNotifications", "-framework", "Network", "-framework", "WebKit", "-framework", "CFNetwork"]
     ENABLE_BITCODE: "NO"
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 targets:
-  HavenHelium:
+  Haven:
     type: application
     platform: iOS
     sources:
@@ -23,30 +27,145 @@ targets:
         compilerFlags: ["-w", "-O2", "-fwrapv", "-Dmain=SDL_main"]
       - path: src/ios_main.c
       - path: src/ios_bridge.m
-      - path: res
-        type: folder
+      - path: src/ios_alerts.m
+      - path: src/ios_calls.m
+      - path: Assets.xcassets
       - path: fonts
         type: folder
       - path: certs
         type: folder
+      - path: GoogleService-Info.plist
+        buildPhase: resources
+        optional: true
     info:
       path: Haven/Info.plist
       properties:
-        CFBundleDisplayName: Haven (Helium)
+        CFBundleDisplayName: Haven
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        FirebaseAppDelegateProxyEnabled: false
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
+        NSUserActivityTypes: [INSendMessageIntent, INStartCallIntent]
         UIApplicationSupportsIndirectInputEvents: true
-        NSMicrophoneUsageDescription: Haven uses the microphone for voice channels and calls.
-        NSCameraUsageDescription: Haven uses the camera for video calls.
-        NSPhotoLibraryUsageDescription: Haven accesses photos so you can share images in chat.
-        NSPhotoLibraryAddUsageDescription: Haven saves chat images to your Photos library when you tap Save.
-        NSFaceIDUsageDescription: Haven uses Face ID to unlock the app when App Lock is enabled.
+        UIBackgroundModes: [audio, remote-notification]
+        UIRequiredDeviceCapabilities: [arm64]
+        NSCameraUsageDescription: Haven uses your camera for video calls, avatar photos, and the photos and videos you send.
+        NSMicrophoneUsageDescription: Haven uses your microphone for voice calls and the videos you record.
+        NSFaceIDUsageDescription: Haven uses Face ID to unlock the app when App lock is on.
+        NSPhotoLibraryUsageDescription: Haven uses your photo library to share images.
+        NSPhotoLibraryAddUsageDescription: Haven saves received images to your photo library.
+        NSLocalNetworkUsageDescription: Haven connects to Haven servers on your local network.
         CFBundleURLTypes:
-          - CFBundleURLName: com.havenapp.helium
+          - CFBundleURLName: com.amniscient.haven
             CFBundleURLSchemes: [haven]
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UILaunchScreen: {}
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+    entitlements:
+      path: Haven/Haven.entitlements
+      properties:
+        aps-environment: production
+        com.apple.developer.usernotifications.communication: true
+        com.apple.security.application-groups: [group.com.amniscient.haven]
+        keychain-access-groups: [SMYWHJKC74.com.amniscient.haven, SMYWHJKC74.com.amniscient.haven.push]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amniscient.haven
+        PRODUCT_NAME: Haven
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
+        GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "HV_FIREBASE=1"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/src"]
+        LIBRARY_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/libs-$(PLATFORM_NAME)"]
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC", "-Wl,-force_load,$(SRCROOT)/libs-$(PLATFORM_NAME)/libopus.a", "-Wl,-force_load,$(SRCROOT)/libs-$(PLATFORM_NAME)/libspeexdsp.a", "-Wl,-force_load,$(SRCROOT)/libs-$(PLATFORM_NAME)/libvpx.a", "-lSDL3", "-lharfbuzz", "-lfreetype", "-lpng16", "-lz", "-lc++", "-framework", "AVFoundation", "-framework", "AVKit", "-framework", "AudioToolbox", "-framework", "CFNetwork", "-framework", "CoreAudio", "-framework", "CoreBluetooth", "-framework", "CoreGraphics", "-framework", "CoreMedia", "-framework", "CoreMotion", "-framework", "CoreText", "-framework", "CoreVideo", "-framework", "Foundation", "-framework", "GameController", "-framework", "LocalAuthentication", "-framework", "Metal", "-framework", "Network", "-framework", "Photos", "-framework", "PhotosUI", "-framework", "QuartzCore", "-framework", "ReplayKit", "-framework", "Security", "-framework", "UIKit", "-framework", "UniformTypeIdentifiers", "-framework", "UserNotifications", "-framework", "WebKit", "-weak_framework", "CoreHaptics"]
+    dependencies:
+      - target: HavenShare
+      - target: HavenBroadcast
+      - target: HavenPush
+      - package: Firebase
+        product: FirebaseMessaging
+      - package: Firebase
+        product: FirebaseCore
+  HavenShare:
+    type: app-extension
+    platform: iOS
+    sources: [share]
+    info:
+      path: share/Info.plist
+      properties:
+        CFBundleDisplayName: Haven
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 5
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    entitlements:
+      path: share/HavenShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.amniscient.haven]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amniscient.haven.share
+        PRODUCT_NAME: HavenShare
+  HavenBroadcast:
+    type: app-extension
+    platform: iOS
+    sources: [broadcast]
+    info:
+      path: broadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Haven Screen
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: broadcast/HavenBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.amniscient.haven]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amniscient.haven.broadcast
+        PRODUCT_NAME: HavenBroadcast
+  HavenPush:
+    type: app-extension
+    platform: iOS
+    sources: [push]
+    info:
+      path: push/Info.plist
+      properties:
+        CFBundleDisplayName: Haven Push
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: push/HavenPush.entitlements
+      properties:
+        keychain-access-groups: [SMYWHJKC74.com.amniscient.haven.push]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amniscient.haven.push
+        PRODUCT_NAME: HavenPush
+schemes:
+  Haven:
+    build:
+      targets:
+        Haven: all
+    run:
+      config: Debug
+    archive:
+      config: Release

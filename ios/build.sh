@@ -6,24 +6,30 @@ HCN="${HCN:-hcn}"
 HRT="${HRT:-$(dirname "$(command -v "$HCN")")/../hc/hrt.h}"
 C="${HV_BUILD:-$HOME/.cache/haven-helium-ios}"
 STAGE="${IOS_STAGE:-$C/stage}"
-SIM_DEST="${IOS_DEST:-generic/platform=iOS Simulator}"
-mkdir -p "$C"
-(cd "$ROOT/src" && "$HCN" build mob_main.he --c --static -o "$C/mob95-ios.c")
+KIND="${1:-simulator}"
+LIBS="${IOS_LIBS:?point IOS_LIBS at the folder holding libs-iphoneos and libs-iphonesimulator}"
+CLOUD="${IOS_CLOUD:-}"
+PKGS="${IOS_PACKAGES:-packages}"
+mkdir -p "$C" "$STAGE/src"
+(cd "$ROOT/src" && "$HCN" build mob_main.he --c --static -o "$C/haven-ios.c")
+cp -f "$C/haven-ios.c" "$STAGE/src/haven.c"
+cp -f "$HRT" "$STAGE/src/hrt.h"
+cp -f "$D"/ios_*.c "$D"/ios_*.m "$D"/ios_*.h "$STAGE/src/"
+rm -rf "$STAGE/certs" "$STAGE/fonts" "$STAGE/share" "$STAGE/push" "$STAGE/broadcast" "$STAGE/Assets.xcassets"
+cp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$D/share" "$D/push" "$D/broadcast" "$D/Assets.xcassets" "$STAGE/"
+rm -f "$STAGE/fonts/NotoColorEmoji.ttf"
+cp -f "$D/project.yml" "$STAGE/project.yml"
+case "$KIND" in
+	simulator) BUILD="xcodebuild build -sdk iphonesimulator -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY=-";;
+	device) BUILD="xcodebuild archive -destination 'generic/platform=iOS' -configuration Release -archivePath build/Haven.xcarchive CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= PROVISIONING_PROFILE_SPECIFIER=";;
+	*) echo "use simulator or device"; exit 2;;
+esac
+RUN="set -e; export PATH=/opt/homebrew/bin:\$PATH; ln -sfn $LIBS/libs-iphoneos libs-iphoneos; ln -sfn $LIBS/libs-iphonesimulator libs-iphonesimulator; [ -z '$CLOUD' ] || cp $CLOUD GoogleService-Info.plist; xcodegen generate -q; $BUILD -project HavenHelium.xcodeproj -scheme Haven -derivedDataPath build/derived -clonedSourcePackagesDirPath $PKGS -quiet"
 if [ -n "${MAC_HOST:-}" ]; then
-	RSTAGE="${MAC_STAGE:-~/build/haven-helium/app95}"
-	ssh "$MAC_HOST" "mkdir -p $RSTAGE/src && rm -rf $RSTAGE/certs $RSTAGE/fonts"
-	scp "$C/mob95-ios.c" "$MAC_HOST:$RSTAGE/src/haven.c"
-	scp "$HRT" "$MAC_HOST:$RSTAGE/src/hrt.h"
-	scp "$D/ios_main.c" "$D/ios_bridge.m" "$MAC_HOST:$RSTAGE/src/"
-	scp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$MAC_HOST:$RSTAGE/"
-	ssh "$MAC_HOST" "set -euo pipefail; cd $RSTAGE; xcodegen generate; xcodebuild -project HavenHelium.xcodeproj -scheme HavenHelium -sdk iphonesimulator -configuration Debug -destination \"$SIM_DEST\" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=\"-\" build"
+	FAR="${MAC_STAGE:?name a folder on the Mac}"
+	ssh "$MAC_HOST" "mkdir -p $FAR"
+	rsync -a --delete --exclude build --exclude packages --exclude 'libs-*' --exclude GoogleService-Info.plist --exclude '*.xcodeproj' "$STAGE/" "$MAC_HOST:$FAR/"
+	ssh "$MAC_HOST" "cd $FAR; $RUN"
 else
-	mkdir -p "$STAGE/src"
-	cp -f "$C/mob95-ios.c" "$STAGE/src/haven.c"
-	cp -f "$HRT" "$STAGE/src/hrt.h"
-	cp -f "$D/ios_main.c" "$D/ios_bridge.m" "$STAGE/src/"
-	cp -f "$D/project.yml" "$STAGE/project.yml"
-	rm -rf "$STAGE/certs" "$STAGE/fonts"
-	cp -r "$ROOT/app/certs" "$ROOT/app/fonts" "$STAGE/"
-	(cd "$STAGE" && xcodegen generate && xcodebuild -project HavenHelium.xcodeproj -scheme HavenHelium -sdk iphonesimulator -configuration Debug -destination "$SIM_DEST" -derivedDataPath build/sim CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" build)
+	(cd "$STAGE" && bash -c "$RUN")
 fi
