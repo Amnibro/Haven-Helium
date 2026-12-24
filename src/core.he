@@ -1222,6 +1222,7 @@ up_run(s Srv&):
 		if net::http_pump(s.up[0]) != net::HTTP_PENDING: up_done(s)
 		return
 	if s.upq.len == 0 || s.st != S_LIVE: return
+	if s.demo.len > 0: s.upq.clear(); note(s,demo::SIMPLE); return
 	p0 byte[>..] ~= []; p0.append(s.upq[0][..]); remove_at(s.upq, 0); nl := find(p0[..], "\n"); p byte[>..] ~= []; p.append(p0[max(nl + 1, 0)..p0.len]); s.upr.clear(); s.upr.append(p0[0..max(nl, 0)]); b byte[>..] ~= []; f byte[>..] ~= []; i ~= p.len
 	x byte[>..] ~= []
 	cut := find(s.upr[..], "\t")
@@ -1879,10 +1880,12 @@ link(s Srv&):
 	seq := if s.ss.len > 0 { s.ss[0].next } else { 1 }
 	s.ss.clear(); s.demo.clear(); if demo::mine(s.base[..]) { s.demo.push(demo::make((clock()*1000.0) as int)); s.ss.push(net::sio_local()) } else { s.ss.push(sec_vault::sio_open(s.base[..], a[..], CLIENT_AGENT[..], false)) }; s.ss[0].next = seq; s.st = S_LINK; s.fresh = true; s.link_tv = s.tv; s.kick = 0; s.rca = -1; s.rma = -1; s.rmb = -1; s.ba = -1; s.pa = -1; s.rcw = 0
 auth(s Srv&, base const byte[:], mode int, user const byte[:], pass const byte[:], extra const byte[:]):
-	b byte[>..] ~= []; cut := find(extra, "\n"); x1 := if cut >= 0 { extra[0..cut] } else { extra }; x2 := if cut >= 0 { extra[cut + 1..extra.len] } else { extra[0..0] }; hd byte[>..] ~= []; hd.append("Content-Type: application/json\r\n")
+	b byte[>..] ~= []; cut := find(extra, "\n"); x1 := if cut >= 0 { extra[0..cut] } else { extra }; rest := if cut >= 0 { extra[cut + 1..extra.len] } else { extra[0..0] }; cut2 := find(rest, "\n"); x2 := if cut2 >= 0 { rest[0..cut2] } else { rest }; x3 := if cut2 >= 0 { rest[cut2 + 1..rest.len] } else { rest[0..0] }; hd byte[>..] ~= []; hd.append("Content-Type: application/json\r\n")
 	b.append("{\"username\":"); json::format_string(b, user); b.append(if mode == 3 { ",\"newPassword\":" } else { ",\"password\":" }); json::format_string(b, pass); b.append(",\"eulaVersion\":\"2.0\",\"ageVerified\":true")
 	if mode == 1 && x1.len > 0: b.append(",\"inviteCode\":"); json::format_string(b, x1)
 	if mode == 1 && x2.len > 0: b.append(",\"registrationToken\":"); json::format_string(b, x2)
+	if mode == 1 && cut2 >= 0 && x1.len > 0: b.append(",\"inviteToken\":"); json::format_string(b, x1); b.append(",\"invite_token\":"); json::format_string(b, x1)
+	if mode == 1 && x3.len > 0: b.append(",\"captchaToken\":"); json::format_string(b, x3)
 	if mode == 3: b.append(",\"code\":"); json::format_string(b, x1)
 	if mode == 4: b.clear(); b.append("{\"challengeToken\":"); json::format_string(b, s.chal[..]); b.append(",\"code\":"); json::format_string(b, x1)
 	if mode == 5: b.clear(); b.append(if user.len > 0 { "{\"oldPassword\":" } else { "{\"newPassword\":" }); json::format_string(b, if user.len > 0 { user } else { pass }); hd.append("Authorization: Bearer "); hd.append(s.hold[..]); hd.append("\r\n")

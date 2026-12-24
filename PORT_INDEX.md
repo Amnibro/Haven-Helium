@@ -33,7 +33,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core`, `mob_actions` and `t_menus` cover channel defaults, timed mute, personal levels and server mute with DM exemption. Background push needs comparison. |
 | `ChannelPrefsSync.kt` | `8aa500bdf67b` | Partial | `core` · explicit member choices from all and muted arrays, union on reconnect and updates per channel. Test changes on another signed-in client separately. |
 | `ClipboardImages.kt` | `39ad02dd3871` | Partial | Android bridge accepts image MIME or an image suffix before a query, deduplicates URIs and restores missing image extensions. Keyboard and long-press paste used the disposable emulator clipboard. |
-| `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
+| `ConnectActivity.kt` | `8bf1aa08cc04` | Done | `draw_connect`, `draw_chips`, `front_dialog`, `mob_door` |
 | `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data`, `core`, `mob_profile` · permissions, age, blocked senders and account events. Verify export to Downloads separately |
 | `DataListActivity.kt` | `b1d44c8f9486` | Partial | `mob_data` and `mob_main` · session and blocked lists, refresh and sign-out confirmation. No real session revocation or unblock performed |
 | `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Partial | `record_page`, `mob_log`, `t_log` · phone facts need a device check |
@@ -56,7 +56,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `IconSwitcher.kt` | `ae2ff3476cb5` | Open | — |
 | `ImageViewerActivity.kt` | `2abfd1a73408` | Partial | `mob_viewer`, `mob_images`, `mob_main` and the Android provider implement zoom, pan, gallery navigation, protected media and original-byte export. Compared the same 3 photos on the emulator. Verify physical pinch and older file formats. |
 | `LinkGuard.kt` | `8dc744dcdc13` | Open | — |
-| `LoginActivity.kt` | `e1a0954a44c4` | Open | — |
+| `LoginActivity.kt` | `e1a0954a44c4` | Partial | `draw_login`, `front_info`, `t_door` · human check needs a device check |
 | `MainActivity.kt` | `98c225510161` | Partial | `mob_main` · navigation, touch routing, modal input and back behavior. Activity lifecycle remains open |
 | `MyFirebaseMessagingService.kt` | `c7d65f265eb5` | Open | — |
 | `NetCheck.kt` | `4dc1813bf393` | Partial | `mob_check`, `t_check` · phone facts need a device check |
@@ -86,7 +86,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ThemeManager.kt` | `52e4ba33b4a8` | Partial | `mob_look` · Haven palette compared in chat and picker, icon defaults in t_menus. Other effects need checks. |
 | `ThreadIndex.kt` | `f32533d3baf5` | Partial | `core`, `mob_threads` · per-account seen counts and followed threads, 120-row channel limit, no offline transcript cache |
 | `TimeFormat.kt` | `b326e4980053` | Open | — |
-| `TrustPrompt.kt` | `0cd161e55a6e` | Open | — |
+| `TrustPrompt.kt` | `0cd161e55a6e` | Partial | `mob_trust`, `trust_dialog`, `t_trust` · Wi-Fi sign-in needs a device check |
 | `VideoViewerActivity.kt` | `117bfe626077` | Open | — |
 | `VoiceKeepAliveService.kt` | `0f058cd9e9f9` | Open | — |
 | `adapter/BotPartsUi.kt` | `1a6c61b19c2d` | Open | — |
@@ -167,7 +167,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `network/AuthStore.kt` | `2e3f631b900b` | Open | — |
 | `network/AuthedMedia.kt` | `2a789b5c2f47` | Open | — |
 | `network/AutoTranslate.kt` | `bef025fdf3ba` | Open | — |
-| `network/DemoManager.kt` | `c36a3485d438` | Open | — |
+| `network/DemoManager.kt` | `c36a3485d438` | Done | `mob_demo`, `demo_start` |
 | `network/E2EManager.kt` | `044907569928` | Open | — |
 | `network/EmbedResolver.kt` | `944f4ede2186` | Open | — |
 | `network/GroupCrypto.kt` | `64af2fc11540` | Open | — |
@@ -175,11 +175,11 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `network/HavenApi.kt` | `402a80fd2a31` | Open | — |
 | `network/KeyPins.kt` | `03644e0defdc` | Open | — |
 | `network/MediaPrivacy.kt` | `14aaf8c137cc` | Partial | `mob_location`, `core`, `t_location` · scrub the upload copy before encryption, retain orientation, reject malformed chunks. Verify Android content providers and extended metadata. |
-| `network/NetWatch.kt` | `b6c72459a291` | Open | — |
+| `network/NetWatch.kt` | `b6c72459a291` | Partial | `trust_tick`, `mob_check` · phone facts need a device check |
 | `network/Outbox.kt` | `2c77e400a3cf` | Open | — |
 | `network/ServerOrigin.kt` | `6c457afd095b` | Open | — |
 | `network/ServerSyncManager.kt` | `8898ac9eab7e` | Partial | `serversync` runs GET, worker decrypt and PUT after password sign-in. Isolated test verifies merge, wrong key preservation and switch cancellation. Signed-in destinations stay local when remotely removed. |
-| `network/ServerTrust.kt` | `74634ea97ef3` | Open | — |
+| `network/ServerTrust.kt` | `74634ea97ef3` | Partial | `mob_trust`, `t_trust` · iOS needs a device check |
 | `network/SocketEventBus.kt` | `96d1482f9e2b` | Open | — |
 | `network/SocketManager.kt` | `1e16cb9e7db5` | Partial | `core`, `delivery`, `mob_group` and `mob_settings` · channel watch, member lists, name color, reply push state, account events and active thread recovery. See protocol candidates above |
 | `network/SslHelper.kt` | `94d42384e205` | Open | — |
@@ -213,11 +213,11 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/StickerSheet.kt` | `63eb025fff23` | Open | — |
 | `ui/TableBlock.kt` | `3ea2827d5ade` | Open | — |
 | `ui/TagUi.kt` | `ae0a24845741` | Partial | `lookup_picker` · filter dialogs, asynchronous suggestions, empty result and retry. Attachment tag editor remains separate |
-| `ui/TermsGate.kt` | `629bcf487581` | Open | — |
+| `ui/TermsGate.kt` | `629bcf487581` | Done | `gate_draw`, `mob_door` |
 | `ui/ThemeGallery.kt` | `912283da9a50` | Partial | `mob_settings` and `mob_main` · 51 keys, seven sections and filters. Gallery and Christmas preview exercised |
 | `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Partial | `thread_index` · this channel, all channels, unread, following, read action and navigation |
 | `ui/ThreadSheet.kt` | `37c139678e16` | Partial | `mob_main`, `mob_share` · thread root, Context jump, reply preview, GIF, sticker, photo, camera, file and emoji. Android loopback checks covered draft retention after disconnect |
-| `ui/TutorialOverlay.kt` | `6aa15cd1329c` | Open | — |
+| `ui/TutorialOverlay.kt` | `6aa15cd1329c` | Done | `tour_draw`, `front_tick` |
 | `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Partial | `member_card`, `card_roles`, `warden_dialog`, `mob_mod`, `mob_profile` · 9.4.3 layout, themed card, photo viewing, permission-gated tools, reason and duration forms, history, notes, roles and devices. Verified against a test server in the preview |
 | `utilities/CalculatorView.kt` | `8af25cbb0bd9` | Open | — |
 | `utilities/QuickNoteView.kt` | `4a18c5465158` | Open | — |
@@ -281,7 +281,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/BuiltinEmoji.kt` | `d906870061ae` | Partial | `mob_emojis`, `app/fonts` · seven picture glyphs. |
 | `rules/BurnTimer.kt` | `769c3f32cbdc` | Open | — |
 | `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
-| `rules/Captcha.kt` | `96f1e844090e` | Open | — |
+| `rules/Captcha.kt` | `96f1e844090e` | Partial | `front_dialog` · human check needs a device check |
 | `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `t_menus` · received channel defaults, preference precedence, explicit personal override and admin-only payload for regular channels. |
 | `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Partial | `delivery.Watch`, `core.check_delivery`, `t_delivery` · channel, visibility, traffic, retry and call guards |
 | `rules/ChannelLayout.kt` | `e63489a6b935` | Open | — |
@@ -327,7 +327,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/StreamPick.kt` | `59732000a03f` | Open | — |
 | `rules/Subtext.kt` | `8a45f41a9744` | Open | — |
 | `rules/TagSearch.kt` | `06cc28b1a7c7` | Partial | `mob_search`, `t_search` · scoped filters, date and tag tokens, paging, stale results and retry. Tag validation and attachment limits remain |
-| `rules/TermsText.kt` | `1ef946c71173` | Open | — |
+| `rules/TermsText.kt` | `1ef946c71173` | Done | `app/fonts/terms.txt` |
 | `rules/ThreadFeed.kt` | `f5e871e2287d` | Partial | `mob_threads`, `t_threads` · sort, replacement, count deltas, read baselines, eligibility and request limit |
 | `rules/TimeCommand.kt` | `339d6d78a2e5` | Partial | `mob_share`, `t_share` · relative times, calendar values, style tokens, invalid dates and minute offsets. Check locale and DST transitions. |
 | `rules/TimeoutNotice.kt` | `7612e0c2db83` | Open | — |

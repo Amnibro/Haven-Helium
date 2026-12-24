@@ -1,0 +1,102 @@
+into mob_door.he
+lang he
+namespace door
+use std, math
+
+```he
+struct Own { base byte[>..] = [], name byte[>..] = [], icon byte[>..] = [] }
+MINE Own[>..] ~= []
+FOCUS ~= false
+STAY ~= true
+AUTO ~= false
+AGREED ~= false
+SKIP ~= false
+PENDING ~= false
+LAST byte[>..] ~= []
+PAST byte[>..][>..] ~= []
+HOME byte[>..] ~= []
+LOADED ~= false
+CODE := "da0b9be7"
+COMMUNITY := "https://haven.moviethingy.xyz/app"
+MAKER := "https://haven.amni-scient.com/app"
+TAILS := ["/app.html","/index.html","/login.html","/login","/app"]
+AGE := 2.2
+load(dir const byte[:]):
+	HOME = str(dir,"/door.txt"); LOADED = true; PAST.clear(); MINE.clear(); raw byte[>..] ~= []
+	if !read_file(HOME[..],raw): return
+	for line split(raw[..],'\n'):
+		at := find(line,"=")
+		if at <= 0: continue
+		key := line[..at]; v := line[at+1..]
+		if key == "stay": STAY = v == "1"
+		else if key == "auto": AUTO = v == "1"
+		else if key == "terms": AGREED = v == "2"
+		else if key == "skip": SKIP = v == "1"
+		else if key == "pending": PENDING = v == "1"
+		else if key == "focus": FOCUS = v == "1"
+		else if key == "own":
+			bits := split(v,'\t')
+			if bits.len == 3: MINE.push(Own{str(bits[0]),str(bits[1]),str(bits[2])})
+		else if key == "last": LAST = str(v)
+		else if key == "past" && v.len > 0: PAST.push(str(v))
+save() bool:
+	if HOME.len == 0: return false
+	o := str("stay=",STAY as int,"\nauto=",AUTO as int,"\nterms=",if AGREED { 2 } else { 0 },"\nskip=",SKIP as int,"\npending=",PENDING as int,"\nfocus=",FOCUS as int,"\nlast=",LAST[..],"\n")
+	for one PAST: o.append(str("past=",one[..],"\n")[..])
+	for one MINE: o.append(str("own=",one.base[..],"\t",one.name[..],"\t",one.icon[..],"\n")[..])
+	write_file_atomic(HOME[..],o[..])
+mine_at(base const byte[:]) int: for i MINE.len { if MINE[i].base[..] == base { return i } }; -1
+name_of(base const byte[:]) byte[>..]: i := mine_at(base); str(if i < 0 { "" } else { MINE[i].name[..] })
+icon_of(base const byte[:]) byte[>..]: i := mine_at(base); str(if i < 0 { "" } else { MINE[i].icon[..] })
+plain(s const byte[:]) byte[>..]: o byte[>..] ~= []; for i s.len { if s[i] >= 32 { o.push(s[i]) } }; o
+own(base const byte[:], name const byte[:], icon const byte[:]):
+	i := mine_at(base)
+	if i >= 0: remove_at(MINE,i)
+	if name.len > 0 || icon.len > 0: MINE.push(Own{str(base),plain(name),plain(icon)})
+	save()
+forget(base const byte[:]):
+	i := mine_at(base)
+	if i >= 0: remove_at(MINE,i)
+	for k PAST.len: if PAST[k][..] == base { remove_at(PAST,k); break }
+	if LAST[..] == base: LAST.clear(); AUTO = false
+	save()
+remember(base const byte[:]):
+	LAST = str(base)
+	for i PAST.len: if PAST[i][..] == base { remove_at(PAST,i); break }
+	insert_at(PAST,0,str(base))
+	while PAST.len > 27: remove_at(PAST,PAST.len-1)
+	save()
+ends(s const byte[:], tail const byte[:]) bool:
+	if s.len < tail.len: return false
+	low := lower(s[s.len-tail.len..]); low[..] == tail
+server_root(raw const byte[:]) byte[>..]:
+	e ~= raw.len; mark := find(raw,"://"); low := if mark < 0 { 0 } else { mark+3 }
+	for i raw.len: if raw[i] == '#' || raw[i] == '?' { e = i; break }
+	more ~= true
+	while more:
+		more = false
+		while e > low && raw[e-1] == '/': e -= 1
+		for tail TAILS: if e-tail.len > low && ends(raw[..e],tail) { e -= tail.len; more = true; break }
+	str(raw[..e])
+has(low const byte[:], word const byte[:]) bool: find(low,word) >= 0
+missing(err const byte[:]) bool: low := lower(err); has(low[..],"request failed (404)") || low[..] == "not found"
+friendly(err const byte[:]) byte[>..]:
+	low := lower(err)
+	if trim(err).len == 0: return str("Connection failed")
+	if missing(err): return str("Haven's sign-in was not found at this server address (error 404). Check the address and try again.")
+	if has(low[..],"too many") || has(low[..],"rate limit") || has(low[..],"429"): return str("Too many login attempts. Wait a minute and try again.")
+	str(err)
+wants_code(err const byte[:]) bool: low := lower(err); has(low[..],"invite") || has(low[..],"token") && has(low[..],"regist")
+limit(mb int) int: if mb < 1 { 5 } else { min(mb,10) }
+picture_kind(name const byte[:]) bool:
+	low := lower(name)
+	for tail [".jpg",".jpeg",".png",".gif",".webp"]: if ends(low[..],tail) { return true }
+	false
+refusal(name const byte[:], size int, mb int) byte[>..]:
+	if !picture_kind(name): return str("Not an image file")
+	if size > limit(mb)*1048576: return str("Image too large (max ",limit(mb)," MB)")
+	str("")
+picture_hint(mb int) byte[>..]: str("JPG, PNG, GIF or WebP, up to ",limit(mb)," MB")
+ease(t real, from real, span real) f32: x := min(1.0,max(0.0,(t-from)/span)); (1.0-(1.0-x)*(1.0-x)) as f32
+spring(t real, from real, span real) f32: x := min(1.0,max(0.0,(t-from)/span))-1.0; (x*x*(2.5*x+1.5)+1.0) as f32
+```

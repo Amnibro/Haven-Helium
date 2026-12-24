@@ -107,6 +107,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
 | `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | Not available |
 | `info-req` / `info-res` | Bidirectional | Network, device, installer and push facts for reports and the connection check | The same facts from iOS |
+| `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up | The same page in a web view |
 | `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
 | `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
 | `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
@@ -125,6 +126,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req` |
 | Shell | `lang` | — | 113 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls |
+| Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
+| Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |
 | Session | `delivery` | — | Send queue, retry and duplicate protection |
 | Session | `prefs`, `mob_settings`, `mob_data` | `core`, `sec_vault` | Per-account preferences, settings pages, storage and account data |
 | Session | `mob_servers`, `mob_identity` | `core`, `e2e` | Saved servers, account sync, profile links |
@@ -158,6 +161,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 
 Pages: `kit_page`, `kit_card`, `kit_row`, `kit_toggle`, `kit_field` and `kit_button` in `mob_main` lay out full-screen pages from top to bottom. `report_page`, `record_page` and `check_page` use them. `mono_view` shows logs.
 
+Entry flow: `draw_connect` lists saved servers and takes an address, `draw_login` signs in or registers, and `front_layers` draws what sits above them: terms, language, two-factor, new password, server editing, tours and the certificate prompt. `front_tick` decides which one is due. Only the server being opened can raise a certificate or redirect prompt.
+
 Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message into a `Topic`, `mob_main` draws `topic_card` or `topic_tile` and opens the topic as a thread. `topic_dialog` creates and edits topics.
 
 ### Phone server
@@ -169,6 +174,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | Path | Format | Contents |
 |---|---|---|
 | `servers.json` | JSON Array | Saved servers: `url`, `name`, `icon` (auto-fetched via `/api/health`), AES-256-GCM encrypted `token` (`enc1:...`), `vols` |
+| `door.txt` | Key-Value | Terms accepted, last and past addresses, stay logged in, automatic connect, tutorial progress, custom server names and icons |
 | `vault.key` | Binary (`0600`, Android) | `AndroidKeyStore` AES-256-GCM wrapped 32-byte vault master key (iOS stores the master key directly in hardware Keychain) |
 | `cert_pins.json` | JSON Object | Per-host SPKI SHA-256 TLS certificate pins (`TOFU`, enforced before any HTTP/Socket.IO data) |
 | `friends.json` | Legacy JSON array | Retained locally. The client now reads the account's `friends` preference for each server and combines the IDs with live member status. |

@@ -6,6 +6,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 ### New
 
+- Try Demo opens a sample server with no account.
 - Host a Haven server from an Android phone and share it with friends.
 - Server switching opens through a hexagon gate.
 - Reply with a GIF or a sticker in channels, direct messages and threads.
@@ -19,6 +20,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Banner color and profile theme editors with a color picker and avatar colors.
 - Server Settings page, two-factor setup with a QR code, recovery codes, data export and account deletion.
 - What's New popup after a server update, with a choice of which updates show it.
+- Connect and Login pages with saved servers, address suggestions, terms, language choice, two-factor, forced password changes and guided tours.
+- Log Out signs out of every server and keeps themes and settings.
 - Report a Bug, Debug recording and Connection check pages.
 - A certificate the phone cannot verify opens a prompt with its details. A server renewing its certificate keeps working.
 - Code in messages uses a monospace font.

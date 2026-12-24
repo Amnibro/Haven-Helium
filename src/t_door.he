@@ -1,0 +1,31 @@
+use mob_door
+use os
+FAILED ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAILED += 1; print("FAIL ",name)
+same(a const byte[:], b const byte[:], name const byte[:]):
+	if a != b: FAILED += 1; print("FAIL ",name,": ",a)
+main() int:
+	same(door::server_root("https://a.b/app/")[..],"https://a.b","app")
+	same(door::server_root("https://a.b/x/APP.html?z=1#q")[..],"https://a.b/x","page")
+	same(door::server_root("https://a.b/app/login.html")[..],"https://a.b","twice")
+	same(door::server_root("https://app/")[..],"https://app","bare host")
+	same(door::server_root("http://10.0.0.2:3000///")[..],"http://10.0.0.2:3000","slashes")
+	same(door::friendly(" ")[..],"Connection failed","blank")
+	same(door::friendly("HTTP 429")[..],"Too many login attempts. Wait a minute and try again.","busy")
+	same(door::friendly("Invalid password")[..],"Invalid password","plain")
+	check(door::missing("Request failed (404)") && door::missing("Not found") && !door::missing("User not found here"),"missing")
+	check(door::wants_code("Invalid or missing registration token.") && door::wants_code("Invite required") && !door::wants_code("Bad token"),"invite")
+	check(door::limit(0) == 5 && door::limit(40) == 10 && door::limit(2) == 2,"limit")
+	same(door::refusal("a.txt",7,5)[..],"Not an image file","kind")
+	same(door::refusal("a.PNG",7000000,5)[..],"Image too large (max 5 MB)","size")
+	same(door::refusal("a.webp",700,5)[..],"","fine")
+	check(door::ease(0.0,0.2,0.7) == 0.0 && door::ease(2.0,0.2,0.7) == 1.0 && door::spring(3.0,0.2,0.7) == 1.0 && door::spring(0.7,0.2,0.7) > 1.0,"motion")
+	home := "/tmp/hvn-home/doortest"; delete_file(str(home,"/door.txt")[..]); door::load(home); check(door::STAY && !door::AUTO && !door::AGREED,"defaults")
+	door::AGREED = true; door::STAY = false; door::AUTO = true; door::remember("https://a.b"); door::remember("https://c.d"); door::remember("https://a.b")
+	door::AGREED = false; door::STAY = true; door::AUTO = false; door::LAST.clear(); door::load(home)
+	check(door::AGREED && !door::STAY && door::AUTO && door::LAST[..] == "https://a.b" && door::PAST.len == 2 && door::PAST[1][..] == "https://c.d","saved")
+	door::own("https://a.b","My\tplace",""); door::FOCUS = true; door::own("https://c.d","","https://i.j/k.png"); door::load(home); same(door::name_of("https://a.b")[..],"Myplace","own name"); same(door::icon_of("https://c.d")[..],"https://i.j/k.png","own icon"); check(door::FOCUS && door::name_of("https://x.y").len == 0,"focus")
+	door::forget("https://a.b"); door::load(home); check(door::LAST.len == 0 && !door::AUTO && door::PAST.len == 1 && door::name_of("https://a.b").len == 0 && door::icon_of("https://c.d").len > 0,"forget")
+	print(if FAILED == 0 { "door ok" } else { "door failed" })
+	FAILED
