@@ -1,0 +1,36 @@
+into t_outbox.he
+lang he
+use std
+```he
+use mob_outbox
+check(ok bool, what const byte[:]): if ok { print("PASS ",what,"\n") } else { print("FAIL ",what,"\n"); exit(1) }
+put(text const byte[:], mode int = 0, code const byte[:] = "c1", key const byte[:] = "k") int: outbox::where(outbox::add(key,code,text,"",mode,0,0,0,100,false,false,1.0))
+main():
+	a := put("hello"); b := put("second"); c := put("elsewhere",0,"c1","other")
+	check(outbox::next("k",1.0) == a && outbox::next("other",1.0) == c,"each account has its own line")
+	outbox::sent(a,"hello",10,1.0)
+	check(outbox::next("k",1.0) == -1,"one message is on its way at a time")
+	check(outbox::echo("k","c2","hello",11) == -1 && outbox::echo("other","c1","hello",11) == -1,"an echo must match its channel and account")
+	check(outbox::echo("k","c1"," hello ",11) == a,"plain text matches when the server trims it")
+	outbox::drop(a)
+	check(outbox::next("k",1.0) == 0 && outbox::MAILS[0].text[..] == "second","order is kept")
+	outbox::sent(0,"second",20,5.0); outbox::late("k",16.0)
+	check(outbox::MAILS[0].state == outbox::FLY,"waits before it doubts"); outbox::late("k",17.0)
+	check(outbox::MAILS[0].state == outbox::DOUBT && outbox::next("k",18.0) == -1,"a silent server puts the message in doubt and holds the line")
+	check(!outbox::settle(0,false,20.0) && outbox::MAILS[0].state == outbox::WAIT && outbox::next("k",21.0) == -1 && outbox::next("k",22.0) == 0,"a missing message goes again after a pause")
+	outbox::sent(0,"second",20,22.0); outbox::lost("k")
+	check(outbox::echo("k","c1","second",30) == 0,"a late echo still settles it")
+	check(outbox::settle(0,true,23.0) && outbox::first("k",outbox::DOUBT) == -1,"a message the server has is never sent twice")
+	outbox::forget("other"); check(outbox::MAILS.len == 0,"signing out empties that account's line")
+	d := put("sealed",1); outbox::sent(d,"{envelope}",5,1.0)
+	check(outbox::echo("k","c1","{another}",9) == -1 && outbox::echo("k","c1","{envelope}",9) == d,"encrypted messages match exactly")
+	check(outbox::fresh("k",9.0) == d && outbox::fresh("k",9.5) == -1,"only a prompt server error belongs to the message")
+	outbox::fail(d,"Slow mode"); check(outbox::next("k",99.0) == -1 && outbox::MAILS[d].err[..] == "Slow mode","a failed message waits for a retry")
+	outbox::retry(d); check(outbox::next("k",0.0) == d && outbox::MAILS[d].err.len == 0,"retry starts over")
+	for i 4: outbox::sent(d,"x",5,1.0); outbox::lost("k"); outbox::settle(d,false,1.0)
+	check(outbox::MAILS[d].state == outbox::DEAD,"four tries, then it asks")
+	outbox::drop(d); e := put("/roll 20"); f := put("/uploads/a.png")
+	check(outbox::command(e) && !outbox::command(f),"commands are sent once")
+	outbox::MAILS[e].until = 160
+	check(outbox::lifetime(e,100) == 60 && outbox::lifetime(e,400) == 1 && outbox::lifetime(f,100) == 0,"a timed message keeps its deadline")
+```

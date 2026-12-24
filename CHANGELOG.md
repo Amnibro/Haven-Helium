@@ -18,6 +18,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Group invites waiting for you open as soon as you sign in.
 - Translations arrive while you read, newest messages first. They follow the app's language and their labels do too.
 - Join, leave and welcome lines no longer offer Edit.
+- Messages written without a connection wait in the conversation and send themselves in order once you are back. A message that fails says why, and a tap retries, deletes or copies it. A reply lost on the way never causes a double post.
+- The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.
 
 ### Rebuilt

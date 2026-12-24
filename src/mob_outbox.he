@@ -1,0 +1,57 @@
+namespace outbox
+WAIT := 0
+FLY := 1
+DOUBT := 2
+DEAD := 3
+struct Mail { id int = 0, key byte[>..] = [], code byte[>..] = [], text byte[>..] = [], more byte[>..] = [], err byte[>..] = [], wires byte[>..][>..] = [], mode int = 0, reply int = 0, burn int = 0, until int = 0, made int = 0, born real = 0.0, silent bool = false, loud bool = false, state int = 0, tries int = 0, line int = 0, at real = 0.0, due real = 0.0 }
+MAILS Mail[>..] ~= []
+LAST ~= 0
+add(key const byte[:], code const byte[:], text const byte[:], more const byte[:], mode int, reply int, burn int, until int, made int, silent bool, loud bool, now real) int:
+	LAST += 1
+	MAILS.push(Mail{id:LAST,key:str(key),code:str(code),text:str(text),more:str(more),mode:mode,reply:reply,burn:burn,until:until,made:made,born:now,silent:silent,loud:loud})
+	LAST
+where(id int) int:
+	for i MAILS.len: if MAILS[i].id == id: return i
+	-1
+first(key const byte[:], state int) int:
+	for i MAILS.len: if MAILS[i].state == state && MAILS[i].key[..] == key: return i
+	-1
+next(key const byte[:], now real) int:
+	i := first(key,WAIT)
+	if i < 0 || first(key,FLY) >= 0 || first(key,DOUBT) >= 0 || MAILS[i].due > now { -1 } else { i }
+command(i int) bool: MAILS[i].mode == 0 && starts_with(MAILS[i].text[..],"/") && !starts_with(MAILS[i].text[..],"/uploads")
+lifetime(i int, now int) int: if MAILS[i].until > 0 { clamp(MAILS[i].until-now,1,86400) } else { 0 }
+sent(i int, wire const byte[:], line int, now real):
+	MAILS[i].state = FLY; MAILS[i].tries += 1; MAILS[i].line = line; MAILS[i].at = now; MAILS[i].err.clear(); MAILS[i].wires.push(str(wire))
+wrote(i int, body const byte[:]) bool:
+	for j MAILS[i].wires.len: if MAILS[i].wires[j][..] == body || (MAILS[i].mode == 0 && trim(MAILS[i].wires[j][..]) == trim(body)): return true
+	false
+drop(i int): remove_at(MAILS,i)
+echo(key const byte[:], code const byte[:], body const byte[:], id int) int:
+	live ~= 0; one ~= -1
+	for i MAILS.len:
+		if (MAILS[i].state != FLY && MAILS[i].state != DOUBT) || MAILS[i].key[..] != key || MAILS[i].code[..] != code: continue
+		if wrote(i,body): return i
+		live += 1; one = i
+	if live == 1 && MAILS[one].mode == 0 && MAILS[one].state == FLY && id > MAILS[one].line { one } else { -1 }
+fresh(key const byte[:], now real) int:
+	i := first(key,FLY)
+	if i >= 0 && now-MAILS[i].at <= 8.0 { i } else { -1 }
+fail(i int, why const byte[:]): MAILS[i].state = DEAD; MAILS[i].err = str(why)
+lost(key const byte[:]):
+	for i MAILS.len: if MAILS[i].state == FLY && MAILS[i].key[..] == key: MAILS[i].state = DOUBT
+late(key const byte[:], now real):
+	for i MAILS.len: if MAILS[i].state == FLY && MAILS[i].key[..] == key && now-MAILS[i].at >= 12.0: MAILS[i].state = DOUBT
+settle(i int, found bool, now real) bool:
+	if found: drop(i); return true
+	pause := [0.0,2.0,5.0,15.0,30.0]
+	MAILS[i].state = if MAILS[i].tries >= 4 { DEAD } else { WAIT }
+	MAILS[i].due = now+pause[min(MAILS[i].tries,4)]
+	false
+retry(i int):
+	if MAILS[i].state == DEAD: MAILS[i].state = WAIT; MAILS[i].tries = 0; MAILS[i].due = 0.0; MAILS[i].err.clear()
+forget(key const byte[:]):
+	i ~= MAILS.len-1
+	while i >= 0:
+		if MAILS[i].key[..] == key: drop(i)
+		i -= 1

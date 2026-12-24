@@ -1,4 +1,5 @@
 use core
+use mob_outbox
 use mob_lock
 use mob_links
 use mob_identity
@@ -1564,8 +1565,31 @@ ask_box(c ui::Context, m Mob&, f ui::Rect, title const byte[:], body const byte[
 		if hbtn(c,m,ui::rect(at,y,q,44.0),labels[i],t.bg_tertiary,if lead && alarm { t.danger } else if i == labels.len-1 && labels.len > 1 { t.text_secondary } else { t.accent },7.0,i == 0): out = i+1
 		if stack: y += 47.0 else: x -= q+3.0
 	out
+MAILAT ~= 0
+WRITING ~= false
+mail_back(m Mob&, s core::Srv&):
+	if s.bounce == 0: return
+	i := outbox::where(s.bounce); s.bounce = 0
+	if i < 0 || m.dl > 0 || m.edit > 0: return
+	setbuf(m.draft[..],m.dl,outbox::MAILS[i].text[..]); CARET = m.dl; ACEND = CARET; HINTS.pending = true
+	m.reply = if core::find_msg(s,outbox::MAILS[i].reply) >= 0 { outbox::MAILS[i].reply } else { 0 }
+	outbox::drop(i)
+mail_panel(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	i := outbox::where(MAILAT)
+	if i < 0: m.shkind = 0; return
+	dead := outbox::MAILS[i].state == outbox::DEAD; why := if !dead { str(lang::t("This message will be sent when Haven reconnects.")) } else if outbox::MAILS[i].err.len > 0 { copy(outbox::MAILS[i].err) } else { str(lang::t("Haven couldn't deliver this message.")) }
+	got := ask_box(c,m,f,lang::t(if dead { "Message not sent" } else { "Waiting to send" }),why[..],[lang::t(if dead { "Retry" } else { "OK" }),lang::t("Delete"),lang::t("Copy text")],false)
+	if got == 0: return
+	m.shkind = 0; s.rev += 1
+	if got == 1 && dead: outbox::retry(i)
+	else if got == 2 && outbox::MAILS[i].state != outbox::FLY: outbox::drop(i)
+	else if got == 3: gfx::set_clipboard(outbox::MAILS[i].text[..]); toast(m,lang::t("Copied"))
+mail_line(c ui::Context, ms core::Msg&, x f32, y f32, w f32, base u32, paint bool) f32:
+	if ms.mail < 2: return 0.0
+	t := mob_look::theme(); bad := ms.mail == 3; v := if bad { str(lang::t("Not sent · tap to retry"),if ms.mailerr.len > 0 { "\n" } else { "" },ms.mailerr) } else { str(lang::t("Sending…")) }
+	draw_wrap(c,F_SN,v[..],x,y+3.0,w,ui::font_height(F_SN)+3.0,base,if bad { mob_look::readable(t.danger,base) } else { t.text_muted },paint)+5.0
 foot_strips(c ui::Context, m Mob&, s core::Srv&, x f32, bottom f32, w f32) f32:
-	hold_wait(m,s); high ~= selection_bar(c,m,s,x,bottom,w); k := core::find_chan(s,s.cur[..])
+	hold_wait(m,s); mail_back(m,s); high ~= selection_bar(c,m,s,x,bottom,w); k := core::find_chan(s,s.cur[..])
 	if k < 0 || s.demo.len > 0 || !s.chans[k].dm: return high
 	if GPSNOTE < 0: GPSNOTE = if file_exists(str(dir(),"/dm-notice.txt")[..]) { 1 } else { 0 }
 	if GPSNOTE == 0 && strip(c,m,x,bottom-high,w,lang::t("📍 Files in DMs are encrypted before they reach the server, so the server can't remove location data from them. Haven removes it from photos and videos on this device before sending, but other files keep whatever they carry. Turn off location in your camera for photos you'll send."),[lang::t("Got it")],false,high) == 1: GPSNOTE = 1; write_file(str(dir(),"/dm-notice.txt")[..],"1")
@@ -1642,14 +1666,15 @@ timed(m Mob&, s core::Srv&, body const byte[:], kind int):
 submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	thread := kind == 1 || kind == 3; media := kind >= 2
 	k := core::find_chan(s,s.cur[..])
-	if !live_io(s) || !core::can_post(s,k) || (thread && s.closed && !s.can_manage && !s.is_admin) || (media && !core::can_attach(s,k)): toast(m,"Cannot post here"); return false
+	away := !live_io(s); if away && (thread || s.demo.len > 0 || s.token.len == 0 || core::staged(s,0) > 0 || body.len == 0): toast(m,lang::t("You're offline. Reconnect and try again.")); return false
+	if !core::can_post(s,k) || (thread && s.closed && !s.can_manage && !s.is_admin) || (media && !core::can_attach(s,k)): toast(m,"Cannot post here"); return false
 	if secs > 0 && !s.destruct && !s.chans[k].dm: toast(m,"Self-destruct is unavailable here"); return false
 	panel := if thread { 1 } else { 0 }; count,item := core::staged(s,panel)
 	if !media && count > 0 && !core::can_attach(s,k): toast(m,"Attachments are disabled here"); return false
 	quiet := if thread || media { 0 } else { core::hush_at(body) }
 	bundle := !media && !thread && count > 0 && !s.chans[k].dm && !starts_with(body,"/")
 	gate := core::send_gate(s,s.cur[..])
-	if gate > 0: hold(m,s,body,kind,secs,0,gate); return false
+	if gate > 0 && (!away || gate == 1): hold(m,s,body,kind,secs,0,gate); return false
 	ok := if bundle { core::parcel(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else if body.len == 0 { count > 0 } else if thread { core::thread_say(s,body,secs) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else { core::say(s,body,m.reply) }
 	if !ok: return false
 	if !media && !bundle && count > 0: core::flush_att(s,panel,secs)
@@ -3186,7 +3211,7 @@ msg_height(m Mob&, ms core::Msg&, tw f32, head bool, div bool) f32:
 	if opts > 0 && open: h += 38.0 + min(opts, 5) as f32 * 30.0
 	if opts == 0 && ms.rm.len > 2 && open: none ~= false; h += role_chips(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,false,0,false,none)
 	if ms.parts.len >= 12 && open: none ~= false; h += bot_parts(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,false,none)
-	h += fuse_high(ms,hid)
+	h += fuse_high(ms,hid)+mail_line(ui::Context{0},ms,0.0,0.0,tw,0,false)
 	if ms.atags.len > 0 && open: none ~= -1; h += tag_line(ui::Context{0},m,ms.atags[..],0.0,0.0,tw,false,0,none)
 	if open && mob_xlat::badge(ms.id, ms.text[..]).len > 0: h += 24.0
 	if ms.re.len > 0 && !ms.burned && hid != 2: h += 31.0
@@ -3774,7 +3799,7 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		if can && hit && mp.y > y && mp.y < y+h: m.profid = ms.uid; ROWHIT.profile = ms.uid; open_sheet(m,5)
 		else if can && mp.y > y+4.0 && mp.y < y+h-4.0-m.ac_h && held(m,ui::rect(x,cy,w,mh)): m.msgid = ms.id; open_sheet(m,1)
 		return
-	if can && gfx::mouse_pressed(1) && inside(mp, ui::rect(x, cy, w, mh)): m.sw_id = ms.id
+	if can && ms.mail == 0 && gfx::mouse_pressed(1) && inside(mp, ui::rect(x, cy, w, mh)): m.sw_id = ms.id
 	sox := if m.sw_id == ms.id { m.sw_dx } else { 0.0 }
 	ry ~= cy; tx := x + 68.0 + gut + sox; tw := room; row_r := ui::rect(x, ry, w, mh); hit_sub ~= false
 	if sox < -10.0: mob_icons::draw(c, 40, x + w - 26.0, ry + mh * 0.5, 22.0, t.accent)
@@ -3849,6 +3874,11 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		mob_icons::draw(c, 4, tr.x + 11.0, tr.y + 10.5, 14.0, t.accent)
 		say(c, ui::rect(tr.x + 22.0, tr.y + 3.0, tw1 - 24.0, 15.0), tl[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.accent))
 		if can && tapped(tr): m.msgid = ms.id; ROWHIT.thread = ms.id; open_sheet(m, 4); hit_sub = true
+	if ms.mail > 0:
+		if ms.mail == 2: ui::fill_rect(c,row_r,0.0,mob_look::cola(base,102))
+		mail_line(c,ms,tx,ry,tw,base,true)
+		if can && mp.y > y+4.0 && mp.y < y+h-4.0-m.ac_h && (held(m,row_r) || !m.tdrag && tapped(row_r)): MAILAT = -ms.id; open_sheet(m,86)
+		return
 	if !side && actions::selecting(s) && actions::marked(ms.id):
 		ui::fill_rect(c,row_r,0.0,mob_look::cola(t.accent,43))
 		ui::fill_rect(c,ui::rect(row_r.x,row_r.y,3.0,row_r.h),0.0,mob_look::col_opaque(t.accent))
@@ -4145,7 +4175,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		m.msc = maxsc; m.stick = false; m.mvel = 0.0
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc, 0, maxsc)
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
-		lid := s.msgs[s.msgs.len - 1].id
+		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0
 	if can && !SLIDE.on && gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = 1; m.my0 = mp.y; m.mlasty = mp.y; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
@@ -4838,9 +4868,11 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if ACSHOW: suggest::update(HINTS,s,m.draft[..m.dl],CARET,m.cn[..])
 	if m.dl > m.prev_dl && live_io(s): core::typing(s)
 	m.prev_dl = m.dl
+	if !gfx::mouse_down(1) && !gfx::mouse_released(1): WRITING = ev & ui::EDIT_ACTIVE != 0
 	send_now := (ev & ui::EDIT_COMMITTED) != 0 && (!ACSHOW || HINTS.rows.len == 0) || ibtn(c,if focus { ui::rect(x+w-54.0,yy+8.0,43.0,43.0) } else { ui::rect(x+w-48.0,yy+8.0,36.0,36.0) },11,20.0,t.accent,mob_look::on_accent(t),if focus { 22.0 } else { 9.0 })
+	if send_now && WRITING: HINTS.pending = true
 	if send_now && (m.dl > 0 || files):
-		if !live_io(s) || s.cur.len == 0: toast(m, "Connect to a chat first"); return th
+		if s.cur.len == 0: toast(m, "Connect to a chat first"); return th
 		raw := trim(bstr(m.draft[..],m.dl)); cmd := lower_ascii(raw)
 		if cmd[..] == "/clear": m.dl = 0; m.prev_dl = 0; CARET = -1; return th
 		if starts_with(cmd[..],"/poll"): m.dl = 0; m.prev_dl = 0; open_sheet(m,13); return th
@@ -8532,6 +8564,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		return
 	if kind == 51 || kind == 53: text_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 53); return
 	if kind == 10: hold_panel(c,m,SERVERS[active],frame); return
+	if kind == 86: mail_panel(c,m,SERVERS[active],frame); return
 	if kind == 42: expiry_panel(c,m,SERVERS[active],frame,wx,wy,TIMER); return
 	if kind == 48 || kind == 20 && !NESTED && mob_look::LOOK.layout[..] == "amniview": focus_grid(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 48); return
 	if kind == 20 || kind == 40: share_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 40); return
