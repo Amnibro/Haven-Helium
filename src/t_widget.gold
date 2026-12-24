@@ -1,0 +1,56 @@
+into t_widget.he
+lang he
+use std, json
+```he
+use core
+use mob_widget
+check(ok bool, what const byte[:]): if ok { print("PASS ",what,"\n") } else { print("FAIL ",what,"\n"); exit(1) }
+CASES := "{\"boards\":[{\"server\":\"https://a.example\",\"name\":\"Alpha\",\"unread\":9,\"mentions\":2,\"rows\":[{\"code\":\"gen\",\"name\":\"general\",\"dm\":false,\"unread\":5,\"mentions\":2},{\"code\":\"dm1\",\"name\":\"\",\"dm\":true,\"unread\":3,\"mentions\":0},{\"code\":\"mem\",\"name\":\"memes\",\"dm\":false,\"unread\":1,\"mentions\":0}]},{\"server\":\"https://b.example\",\"name\":\"Beta\",\"unread\":6,\"mentions\":0,\"rows\":[{\"code\":\"news\",\"name\":\"news\",\"dm\":false,\"unread\":4,\"mentions\":0},{\"code\":\"dev\",\"name\":\"dev\",\"dm\":false,\"unread\":2,\"mentions\":0}]}],\"cases\":[{\"pick\":\"\",\"name\":\"\",\"unread\":15,\"mentions\":2,\"known\":true,\"lines\":[\"https://a.example|gen\",\"https://b.example|news\",\"https://a.example|dm1\"]},{\"pick\":\"https://a.example\",\"name\":\"Alpha\",\"unread\":9,\"mentions\":2,\"known\":true,\"lines\":[\"https://a.example|gen\",\"https://a.example|dm1\",\"https://a.example|mem\"]},{\"pick\":\"https://B.EXAMPLE/\",\"name\":\"Beta\",\"unread\":6,\"mentions\":0,\"known\":true,\"lines\":[\"https://b.example|news\",\"https://b.example|dev\"]},{\"pick\":\"https://missing.example\",\"name\":\"\",\"unread\":0,\"mentions\":0,\"known\":false,\"lines\":[]},{\"pick\":\"http://a.example\",\"name\":\"\",\"unread\":0,\"mentions\":0,\"known\":false,\"lines\":[]}]}"
+row(code const byte[:], name const byte[:], dm bool, unread int, ments int) widget::Row: widget::Row{str(code),str(name),dm,unread,ments}
+has(text const byte[:], want const byte[:]) bool: find(text,want) >= 0
+sweep(home const byte[:]):
+	for url ["https://a.example","https://b.example"]:
+		for one ["b","i"]: delete_file(str(home,"/widget/",one,widget::key(url))[..])
+		delete_file(str(home,"/widget/i",widget::key(url),".png")[..])
+		for tail ["s","w"]: delete_file(str(home,"/widget/p",widget::key(url),"-",tail)[..])
+	for one ["all-s","all-w","none-s","none-w","servers","choices","look"]: delete_file(str(home,"/widget/",one)[..])
+	delete_dir(str(home,"/widget")[..]); delete_file(str(home,"/widget-req")[..]); delete_dir(home)
+main():
+	d json::Doc ~= json::Doc{}; n, e := json::parse(CASES,d); check(n >= 0,"the shared cases load")
+	b ~= core::kids(d,json::member(d,n,"boards"))
+	while b >= 0:
+		rows widget::Row[>..] ~= []; r ~= core::kids(d,json::member(d,b,"rows"))
+		while r >= 0: rows.push(row(core::gs(d,r,"code")[..],core::gs(d,r,"name")[..],core::gb(d,r,"dm"),core::gi(d,r,"unread"),core::gi(d,r,"mentions"))); r = d.nodes[r].next
+		made := widget::build(core::gs(d,b,"server")[..],core::gs(d,b,"name")[..],rows); check(made.unread == core::gi(d,b,"unread") && made.ments == core::gi(d,b,"mentions"),"totals match")
+		raw := widget::encode(made); back, ok := widget::decode(raw[..]); twice := widget::encode(back); check(ok && twice[..] == raw[..],"a board survives being saved"); widget::BOARDS.push(made); b = d.nodes[b].next
+	c ~= core::kids(d,json::member(d,n,"cases"))
+	while c >= 0:
+		v := widget::view(core::gs(d,c,"pick")[..]); got byte[>..] ~= []; want byte[>..] ~= []
+		for l v.lines: got.append(str(widget::BOARDS[l.board].server[..],"|",widget::BOARDS[l.board].rows[l.row].code[..],";")[..])
+		q ~= core::kids(d,json::member(d,c,"lines"))
+		while q >= 0: want.append(str(json::text_of(d,q),";")[..]); q = d.nodes[q].next
+		name := core::gs(d,c,"name"); check(got[..] == want[..] && v.unread == core::gi(d,c,"unread") && v.ments == core::gi(d,c,"mentions") && v.known == core::gb(d,c,"known") && v.name[..] == name[..],"a shared case shows the same lines"); c = d.nodes[c].next
+	one ~= widget::Board{server:str("https://a.example")}
+	widget::bump(one,"x","lounge",false,true); widget::bump(one,"x","",false,false); widget::bump(one,"p","Nova",true,true)
+	check(one.unread == 3 && one.ments == 1 && one.rows.len == 2 && one.rows[0].name[..] == "lounge" && one.rows[0].unread == 2 && one.rows[1].name.len == 0,"new messages add up and people's names stay out")
+	widget::clear(one,"x"); check(one.unread == 1 && one.ments == 0 && one.rows.len == 1,"reading a channel takes its count away")
+	many widget::Row[>..] ~= []
+	for i 90: many.push(row(str("c",i)[..],"n",false,i+1,0))
+	full := widget::build("https://a.example","A",many); check(full.rows.len == widget::KEEP && full.rows[0].unread == 90 && full.unread == 4095,"long lists keep the busiest rows and the full total")
+	check(widget::key("https://A.example/") == widget::key("https://a.example") && widget::key("hello") == 99162322,"file names follow the address")
+	home := "/tmp/hvn-t-widget"; sweep(home); make_dir(home); widget::BOARDS.clear(); widget::load(home); check(!widget::OPENED,"a fresh install has nothing yet")
+	widget::paint(); raw byte[>..] ~= []; check(read_file(str(home,"/widget/none-s")[..],raw) && has(raw[..],"Open Haven to sync"),"before the first start the card asks to open Haven")
+	owns widget::Own[>..] ~= []; owns.push(widget::Own{str("https://a.example"),str("Alpha")}); owns.push(widget::Own{str("https://b.example"),str("")})
+	widget::ASKS = true; widget::dress(widget::Look{},owns,"haven"); live widget::Row[>..] ~= []; live.push(row("gen","general",false,5,2)); live.push(row("dm1","Nova",true,120,0)); widget::publish("https://a.example","Alpha",live); check(widget::DIRTY,"a change asks for a redraw"); widget::paint()
+	check(file_exists(str(home,"/widget-req")[..]),"the phone is told to redraw"); raw.clear(); read_file(str(home,"/widget/all-w")[..],raw)
+	check(has(raw[..],"layout\twidget_haven_wide\n") && has(raw[..],"text\tw_unread\t99+\n") && has(raw[..],"text\tw_mention\t@2\n") && has(raw[..],"text\tw_n1\tgeneral  ·  Alpha\n") && has(raw[..],"text\tw_n2\tDirect message  ·  Alpha\n") && has(raw[..],"open\tw_r1\tgen?server=https://a.example\n") && !has(raw[..],"Nova"),"the wide card lists channels and never a person")
+	raw.clear(); read_file(str(home,"/widget/p",widget::key("https://b.example"),"-s")[..],raw); check(has(raw[..],"text\tw_name\tb.example\n") && has(raw[..],"Open Haven to sync") && has(raw[..],"open\tw_root\t?server=https://b.example\n"),"a server without counts asks to sync")
+	raw.clear(); read_file(str(home,"/widget/servers")[..],raw); check(has(raw[..],"text\twidget_badge_text_0\t@2\n") && has(raw[..],"text\twidget_letter_1\tB\n") && has(raw[..],"show\twidget_slot_2\t8\n"),"the server strip shows badges and letters")
+	widget::publish("https://a.example","Alpha",live); check(!widget::DIRTY,"the same counts change nothing")
+	widget::load(home); check(widget::OPENED && widget::BOARDS.len == 1 && widget::OWNS.len == 2,"counts survive a restart")
+	widget::arrived("https://b.example","news","news",false,true); widget::paint(); raw.clear(); read_file(str(home,"/widget/p",widget::key("https://b.example"),"-s")[..],raw); check(has(raw[..],"text\tw_n1\tnews\n") && has(raw[..],"text\tw_mention\t@1\n"),"a push while closed updates the card")
+	widget::read("https://b.example","news"); widget::paint(); raw.clear(); read_file(str(home,"/widget/p",widget::key("https://b.example"),"-s")[..],raw); check(has(raw[..],"All caught up"),"reading it clears the card")
+	px byte[>..] ~= []; px.resize(256*256*4,200 as byte); check(widget::wanted("https://a.example","u1"),"a new icon is wanted"); widget::icon("https://a.example","u1",256,256,px[..]); check(!widget::wanted("https://a.example","u1") && widget::picture("https://a.example").len > 0,"the icon is kept"); check(!widget::wanted("https://a.example","") && widget::picture("https://a.example").len == 0,"a removed icon goes away")
+	last widget::Own[>..] ~= []; last.push(widget::Own{str("https://b.example"),str("")}); widget::dress(widget::Look{},last,"haven"); widget::paint(); raw.clear(); read_file(str(home,"/widget/p",widget::key("https://a.example"),"-s")[..],raw); check(has(raw[..],"Open Haven to sync") && !has(raw[..],"general") && widget::BOARDS.len == 1,"leaving a server empties its card")
+	sweep(home)
+```

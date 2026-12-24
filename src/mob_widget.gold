@@ -1,0 +1,240 @@
+into mob_widget.he
+lang he
+namespace widget
+use std, gfx.codec_png
+```he
+use lang
+use sec_vault
+struct Row { code byte[>..] = [], name byte[>..] = [], dm bool = false, unread int = 0, ments int = 0 }
+struct Board { server byte[>..] = [], name byte[>..] = [], unread int = 0, ments int = 0, rows Row[>..] = [] }
+struct Line { board int = 0, row int = 0 }
+struct View { name byte[>..] = [], unread int = 0, ments int = 0, known bool = false, lines Line[>..] = [] }
+struct Look { base u32 = 0xFF191b28 as u32, tint u32 = 0xFF1e2035 as u32, deep u32 = 0xFF252840 as u32, edge u32 = 0xFF2d3050 as u32, ink u32 = 0xFFe2e4f0 as u32, soft u32 = 0xFF9498b3 as u32, dim u32 = 0xFF5d6180 as u32, accent u32 = 0xFF7c5cfc as u32, on u32 = 0xFFFFFFFF as u32, round int = 14 }
+struct Own { url byte[>..] = [], name byte[>..] = [] }
+SHOWN := 3
+KEEP := 70
+SLOTS := 5
+HOME byte[>..] ~= []
+LOOK Look ~= Look{}
+OWNS Own[>..] ~= []
+BOARDS Board[>..] ~= []
+MARK byte[>..] ~= []
+DIRTY ~= false
+OPENED ~= false
+norm(url const byte[:]) byte[>..]:
+	u := trim(url); n ~= u.len
+	while n > 0 && u[n-1] == '/': n -= 1
+	sec_vault::low_s(u[..n])
+key(url const byte[:]) int:
+	h ~= 0
+	for c norm(url): h = (h*31+c as int) & 0xFFFFFFFF
+	if h > 0x7FFFFFFF { h-0x100000000 } else { h }
+same(a const byte[:], b const byte[:]) bool: x := norm(a); y := norm(b); x[..] == y[..]
+host(url const byte[:]) byte[>..]: h := sec_vault::url_host(url); if h.len > 0 { h } else { str(url) }
+flat(text const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c trim(text): o.push(if c < 32 { 32 as byte } else { c })
+	o
+order(a const byte[:], b const byte[:]) int:
+	for i min(a.len,b.len): if a[i] != b[i]: return if a[i] < b[i] { -1 } else { 1 }
+	if a.len == b.len { 0 } else if a.len < b.len { -1 } else { 1 }
+rank(a const Row&, b const Row&) int:
+	if (a.ments > 0) != (b.ments > 0): return if a.ments > 0 { -1 } else { 1 }
+	if a.ments != b.ments: return if a.ments > b.ments { -1 } else { 1 }
+	if a.unread != b.unread: return if a.unread > b.unread { -1 } else { 1 }
+	x := sec_vault::low_s(a.name[..]); y := sec_vault::low_s(b.name[..]); k := order(x[..],y[..])
+	if k != 0 { k } else { order(a.code[..],b.code[..]) }
+seat(rows Row[>..]&, one Row):
+	at ~= rows.len
+	while at > 0 && rank(one,rows[at-1]) < 0: at -= 1
+	rows.push(Row{}); k ~= rows.len-1
+	while k > at: rows[k] = copy(rows[k-1]); k -= 1
+	rows[at] = one
+	if rows.len > KEEP: rows.resize(KEEP)
+build(server const byte[:], name const byte[:], rows Row[>..]&) Board:
+	b ~= Board{server:str(server),name:flat(name)}
+	for r rows:
+		if r.code.len == 0 || r.unread <= 0 && r.ments <= 0: continue
+		m := if r.dm { 0 } else { r.ments }; b.unread += r.unread; b.ments += m
+		seat(b.rows,Row{code:copy(r.code),name:if r.dm { str("") } else { flat(r.name[..]) },dm:r.dm,unread:r.unread,ments:m})
+	b
+find_row(b Board&, code const byte[:]) int:
+	for i b.rows.len: if b.rows[i].code[..] == code: return i
+	-1
+bump(b Board&, code const byte[:], name const byte[:], dm bool, mention bool):
+	if code.len == 0: return
+	k := find_row(b,code); r ~= if k >= 0 { copy(b.rows[k]) } else { Row{code:str(code),dm:dm} }; more := if mention && !dm { 1 } else { 0 }
+	if r.name.len == 0 && !dm: r.name = flat(name)
+	r.unread += 1; r.ments += more; b.unread += 1; b.ments += more
+	if k >= 0: remove_at(b.rows,k)
+	seat(b.rows,r)
+clear(b Board&, code const byte[:]):
+	k := find_row(b,code)
+	if k < 0: return
+	b.unread = max(0,b.unread-b.rows[k].unread); b.ments = max(0,b.ments-b.rows[k].ments); remove_at(b.rows,k)
+owned(url const byte[:]) int:
+	for i OWNS.len: if same(OWNS[i].url[..],url): return i
+	-1
+board_of(url const byte[:]) int:
+	for i BOARDS.len: if same(BOARDS[i].server[..],url): return i
+	-1
+view(pick const byte[:]) View:
+	v ~= View{}
+	for i BOARDS.len:
+		if pick.len > 0 && !same(BOARDS[i].server[..],pick) || pick.len == 0 && OWNS.len > 0 && owned(BOARDS[i].server[..]) < 0: continue
+		v.known = true; v.unread += BOARDS[i].unread; v.ments += BOARDS[i].ments
+		if pick.len > 0: v.name = copy(BOARDS[i].name)
+		for k BOARDS[i].rows.len:
+			at ~= v.lines.len
+			while at > 0:
+				q := v.lines[at-1]; d := rank(BOARDS[i].rows[k],BOARDS[q.board].rows[q.row])
+				if d > 0 || d == 0 && order(BOARDS[i].server[..],BOARDS[q.board].server[..]) >= 0: break
+				at -= 1
+			if at >= SHOWN: continue
+			v.lines.push(Line{}); z ~= v.lines.len-1
+			while z > at: v.lines[z] = v.lines[z-1]; z -= 1
+			v.lines[at] = Line{i,k}
+			if v.lines.len > SHOWN: v.lines.resize(SHOWN)
+	v
+encode(b Board&) byte[>..]:
+	o ~= str(b.server[..],"\t",b.name[..],"\t",b.unread,"\t",b.ments,"\n")
+	for r b.rows: o.append(str(r.code[..],"\t",r.name[..],"\t",r.dm as int,"\t",r.unread,"\t",r.ments,"\n")[..])
+	o
+count_of(text const byte[:]) int: n, ok := parse_int(text); if ok && n > 0 { n } else { 0 }
+decode(raw const byte[:]) Board, bool:
+	b ~= Board{}; lines := split(raw,'\n'); head := split(lines[0],'\t')
+	if head.len != 4 || head[0].len == 0: return b, false
+	b.server = str(head[0]); b.name = str(head[1]); b.unread = count_of(head[2]); b.ments = count_of(head[3])
+	for line lines[1..]:
+		f := split(line,'\t')
+		if f.len == 5 && f[0].len > 0: seat(b.rows,Row{code:str(f[0]),name:str(f[1]),dm:f[2] == "1",unread:count_of(f[3]),ments:count_of(f[4])})
+	return b, true
+file_of(kind const byte[:], url const byte[:]) byte[>..]: str(HOME,"/widget/",kind,key(url))
+shade(c u32) int: v := c as int; if v > 0x7FFFFFFF { v-0x100000000 } else { v }
+count(n int) byte[>..]: if n > 99 { str("99+") } else { str(n) }
+picture(url const byte[:]) byte[>..]: at := str(file_of("i",url)[..],".png"); if url.len > 0 && file_exists(at[..]) { at } else { str("") }
+label(url const byte[:], known const byte[:]) byte[>..]:
+	k := owned(url)
+	if k >= 0 && OWNS[k].name.len > 0 { copy(OWNS[k].name) } else if known.len > 0 { str(known) } else { host(url) }
+link(server const byte[:], code const byte[:]) byte[>..]: if server.len == 0 { str("") } else { str(code,"?server=",server) }
+spoken(name const byte[:], unread int, ments int) byte[>..]: lang::f("%1$s: %2$s unread, %3$s mentions",name,count(unread)[..],count(ments)[..])
+card(pick const byte[:], wide bool) byte[>..]:
+	v := view(pick); one := pick.len > 0; name := if one { label(pick,v.name[..]) } else if OPENED { str(lang::t("All servers")) } else { str("Haven") }
+	o ~= str("layout\twidget_haven_",if wide { "wide" } else { "small" },"\ntint\tw_bg\t",shade(LOOK.tint & 0xFFFFFF as u32 | 0xF2000000 as u32),"\nicon\tw_icon\t",picture(pick)[..],"\ntext\tw_name\t",name[..],"\ncolor\tw_name\t",shade(LOOK.ink),"\n")
+	o.append(str("text\tw_unread\t",count(v.unread)[..],"\ncolor\tw_unread\t",shade(if v.unread > 0 { LOOK.ink } else { LOOK.dim }),"\ntext\tw_unread_label\t",lang::t("unread"),"\ncolor\tw_unread_label\t",shade(LOOK.soft),"\nshow\tw_mention_box\t",if v.ments > 0 { 0 } else { 8 },"\n")[..])
+	if v.ments > 0: o.append(str("text\tw_mention\t@",count(v.ments)[..],"\ncolor\tw_mention\t",shade(LOOK.on),"\npill\tw_mention_bg\t@",count(v.ments)[..],"\t11\t",shade(LOOK.accent),"\n")[..])
+	shown := min(v.lines.len,if wide { SHOWN } else { 1 })
+	for i SHOWN:
+		o.append(str("show\tw_r",i+1,"\t",if i < shown { 0 } else { 8 },"\n")[..])
+		if i >= shown: continue
+		at := v.lines[i]; r := copy(BOARDS[at.board].rows[at.row]); base := copy(BOARDS[at.board].server); hot := r.ments > 0
+		o.append(str("text\tw_n",i+1,"\t",if r.dm { lang::t("Direct message") } else if r.name.len > 0 { r.name[..] } else { r.code[..] })[..])
+		if !one: o.append(str("  ·  ",label(base[..],BOARDS[at.board].name[..])[..])[..])
+		o.append(str("\ncolor\tw_n",i+1,"\t",shade(if hot { LOOK.ink } else { LOOK.soft }),"\ntext\tw_c",i+1,"\t",count(r.unread)[..],"\ncolor\tw_c",i+1,"\t",shade(if hot { LOOK.on } else { LOOK.dim }),"\nshow\tw_pb",i+1,"\t",if hot { 0 } else { 8 },"\n")[..])
+		if hot: o.append(str("pill\tw_pb",i+1,"\t",count(r.unread)[..],"\t11\t",shade(LOOK.accent),"\n")[..])
+		o.append(str("open\tw_r",i+1,"\t",link(base[..],r.code[..])[..],"\n")[..])
+	o.append(str("show\tw_empty\t",if shown == 0 { 0 } else { 8 },"\ntext\tw_empty\t",lang::t(if OPENED && (v.known || !one) { "All caught up" } else { "Open Haven to sync" }),"\ncolor\tw_empty\t",shade(LOOK.dim),"\nsay\tw_root\t",spoken(name[..],v.unread,v.ments)[..],"\nopen\tw_root\t",link(pick,"")[..],"\n")[..])
+	o
+strip() byte[>..]:
+	o ~= str("layout\twidget_servers\ntint\twidget_bg\t",shade(LOOK.tint & 0xFFFFFF as u32 | 0xF2000000 as u32),"\nshow\twidget_empty\t",if OWNS.len == 0 { 0 } else { 8 },"\ntext\twidget_empty\t",lang::t(if OPENED { "Add a server in Haven to see it here" } else { "Open Haven to sync" }),"\ncolor\twidget_empty\t",shade(LOOK.dim),"\nopen\twidget_root\t\n")
+	for i SLOTS:
+		o.append(str("show\twidget_slot_",i,"\t",if i < OWNS.len { 0 } else { 8 },"\n")[..])
+		if i >= OWNS.len: continue
+		url := copy(OWNS[i].url); name := label(url[..],""); k := board_of(url[..]); unread := if k >= 0 { BOARDS[k].unread } else { 0 }; ments := if k >= 0 { BOARDS[k].ments } else { 0 }; busy := unread > 0 || ments > 0; face := picture(url[..]); first := letter(name[..])
+		if face.len > 0: o.append(str("icon\twidget_icon_",i,"\t",face[..],"\n")[..])
+		o.append(str("show\twidget_icon_",i,"\t",if face.len > 0 { 0 } else { 8 },"\nshow\twidget_letter_",i,"\t",if face.len > 0 { 4 } else { 0 },"\ntext\twidget_letter_",i,"\t",if face.len > 0 { "" } else { first[..] },"\nshow\twidget_badge_",i,"\t",if busy { 0 } else { 8 },"\n")[..])
+		if busy:
+			t := if ments > 0 { str("@",count(ments)[..]) } else { count(unread) }
+			o.append(str("text\twidget_badge_text_",i,"\t",t[..],"\ncolor\twidget_badge_text_",i,"\t",shade(if ments > 0 { LOOK.on } else { LOOK.ink }),"\npill\twidget_badge_bg_",i,"\t",t[..],"\t10\t",shade(if ments > 0 { LOOK.accent } else { LOOK.deep }),"\n")[..])
+		o.append(str("text\twidget_name_",i,"\t",name[..],"\ncolor\twidget_name_",i,"\t",shade(if busy { LOOK.ink } else { LOOK.soft }),"\nsay\twidget_slot_",i,"\t",spoken(name[..],unread,ments)[..],"\nopen\twidget_slot_",i,"\t",link(url[..],"")[..],"\n")[..])
+	o
+letter(text const byte[:]) byte[>..]:
+	if text.len == 0: return str("H")
+	n ~= 1
+	while n < text.len && (text[n] & 0xC0) == 0x80: n += 1
+	o ~= str(text[..n])
+	if o[0] >= 'a' && o[0] <= 'z': o[0] = o[0]-32
+	o
+pages(url const byte[:], stem const byte[:]):
+	write_file_atomic(str(stem,"s")[..],card(url,false)[..]); write_file_atomic(str(stem,"w")[..],card(url,true)[..])
+choices() byte[>..]:
+	o ~= str(shade(LOOK.base),"\t",shade(LOOK.tint),"\t",shade(LOOK.edge),"\t",shade(LOOK.ink),"\t",shade(LOOK.soft),"\t",shade(LOOK.accent),"\t",LOOK.round,"\n",lang::t("Choose a server"),"\n",lang::t("The widget shows unread counts and channel names only. It never shows message text or people's names."),"\n\t",lang::t("All servers"),"\t\n")
+	for s OWNS: o.append(str(s.url[..],"\t",label(s.url[..],"")[..],"\t",picture(s.url[..])[..],"\n")[..])
+	o
+paint():
+	if HOME.len == 0: return
+	DIRTY = false; make_dir(str(HOME,"/widget")[..])
+	pages("",str(HOME,"/widget/all-")[..]); pages("widget://none",str(HOME,"/widget/none-")[..])
+	for s OWNS: pages(s.url[..],str(file_of("p",s.url[..])[..],"-")[..])
+	write_file_atomic(str(HOME,"/widget/servers")[..],strip()[..]); write_file_atomic(str(HOME,"/widget/choices")[..],choices()[..])
+	tell(HOME[..])
+settle(): if DIRTY && OPENED: paint()
+tell(dir const byte[:]): if ASKS: write_file_atomic(str(dir,"/widget-req")[..],"1")
+ASKS ~= false
+look_line() byte[>..]:
+	o ~= str((LOOK.base) as int,"\t",(LOOK.tint) as int,"\t",(LOOK.deep) as int,"\t",(LOOK.edge) as int,"\t",(LOOK.ink) as int,"\t",(LOOK.soft) as int,"\t",(LOOK.dim) as int,"\t",(LOOK.accent) as int,"\t",(LOOK.on) as int,"\t",LOOK.round,"\n")
+	for s OWNS: o.append(str(s.url[..],"\t",s.name[..],"\n")[..])
+	o
+hue(text const byte[:]) u32: n, ok := parse_int(text); if ok { n as! u32 } else { 0xFF000000 as u32 }
+load(dir const byte[:]):
+	HOME = str(dir); OWNS.clear(); BOARDS.clear(); raw byte[>..] ~= []; OPENED = read_file(str(dir,"/widget/look")[..],raw)
+	if !OPENED: return
+	lines := split(raw[..],'\n'); f := split(lines[0],'\t')
+	if f.len == 10: LOOK = Look{base:hue(f[0]),tint:hue(f[1]),deep:hue(f[2]),edge:hue(f[3]),ink:hue(f[4]),soft:hue(f[5]),dim:hue(f[6]),accent:hue(f[7]),on:hue(f[8]),round:count_of(f[9])}
+	for line lines[1..]: p := split(line,'\t'); if p.len == 2 && p[0].len > 0 { OWNS.push(Own{str(p[0]),str(p[1])}) }
+	again()
+again():
+	BOARDS.clear()
+	for s OWNS:
+		one byte[>..] ~= []
+		if read_file(file_of("b",s.url[..])[..],one): b, ok := decode(one[..]); if ok { BOARDS.push(b) }
+wipe(url const byte[:]):
+	k := board_of(url)
+	if k >= 0: remove_at(BOARDS,k); DIRTY = true
+	at := file_of("b",url)
+	if file_exists(at[..]): delete_file(at[..])
+dress(look Look, owns Own[>..]&, tag const byte[:]):
+	mark ~= str(tag)
+	for s owns: mark.append(str("\n",s.url[..],"\t",s.name[..])[..])
+	if MARK[..] == mark[..] || HOME.len == 0: return
+	MARK = mark; gone Own[>..] ~= []; OPENED = true
+	for s OWNS: kept ~= false; for q owns { if same(s.url[..],q.url[..]) { kept = true } }; if !kept { gone.push(copy(s)) }
+	LOOK = look; OWNS.clear()
+	for s owns: OWNS.push(Own{copy(s.url),flat(s.name[..])})
+	make_dir(str(HOME,"/widget")[..]); write_file_atomic(str(HOME,"/widget/look")[..],look_line()[..])
+	for s gone: wipe(s.url[..]); pages(s.url[..],str(file_of("p",s.url[..])[..],"-")[..])
+	DIRTY = true
+store(b Board):
+	k := board_of(b.server[..]); raw := encode(b)
+	if k >= 0: old := encode(BOARDS[k]); if old[..] == raw[..] { return }
+	at := file_of("b",b.server[..])
+	if k >= 0: BOARDS[k] = b
+	else: BOARDS.push(b)
+	make_dir(str(HOME,"/widget")[..]); write_file_atomic(at[..],raw[..]); DIRTY = true
+publish(server const byte[:], name const byte[:], rows Row[>..]&): if HOME.len > 0 && server.len > 0: store(build(server,name,rows))
+arrived(server const byte[:], code const byte[:], place const byte[:], dm bool, mention bool):
+	k := board_of(server); b ~= if k >= 0 { copy(BOARDS[k]) } else { Board{server:str(server),name:label(server,"")} }
+	bump(b,code,place,dm,mention); store(b)
+read(server const byte[:], code const byte[:]): k := board_of(server); if k >= 0 { b ~= copy(BOARDS[k]); clear(b,code); store(b) }
+wanted(server const byte[:], url const byte[:]) bool:
+	if HOME.len == 0 || server.len == 0: return false
+	at := file_of("i",server); raw byte[>..] ~= []; read_file(at[..],raw)
+	if url.len == 0:
+		if raw.len > 0: delete_file(at[..]); delete_file(str(at[..],".png")[..]); DIRTY = true
+		return false
+	raw[..] != url
+icon(server const byte[:], url const byte[:], w int, h int, px const byte[:]):
+	if w <= 0 || w != h || px.len != w*h*4: return
+	n ~= w; img ~= str(px)
+	while n > 170 && n%2 == 0:
+		half := n/2; o byte[>..] ~= []; o.resize(half*half*4,0)
+		for y half:
+			for x half:
+				a ~= 0; sum int[4] ~= [0;4]; p := (y*2*n+x*2)*4
+				for q [p,p+4,p+n*4,p+n*4+4]: v := img[q+3] as int; a += v; for k 3 { sum[k] += (img[q+k] as int)*v }
+				z := (y*half+x)*4; o[z+3] = (a/4) as! byte
+				for k 3: o[z+k] = (if a > 0 { sum[k]/a } else { 0 }) as! byte
+		img = o; n = half
+	out byte[>..] ~= []; codec_png::encode(n,n,4,img[..],out); at := file_of("i",server); make_dir(str(HOME,"/widget")[..])
+	if out.len > 0 && write_file_atomic(str(at[..],".png")[..],out[..]): write_file_atomic(at[..],url); DIRTY = true
+```

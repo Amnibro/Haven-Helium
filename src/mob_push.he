@@ -2,6 +2,7 @@ namespace push
 use lang
 use sec_vault
 use mob_notice
+use mob_widget
 use os
 use json
 use base64
@@ -198,6 +199,9 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&) byte[>..]:
 	r, ok := recall(base[..]); one, why := judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now)
 	if one.kind == 0: note("suppressed",why[..]); return str("")
 	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
+	if one.kind != notice::CALL:
+		widget::load(HOME[..])
+		if widget::OPENED: widget::arrived(base[..],one.code[..],one.place[..],notice::direct(one.kind),one.kind == notice::MENTION || one.kind == notice::REPLY); widget::settle()
 	notice::slip(base[..],one)
 scope_name(n int) const byte[:]: if n > 0 { "mentions" } else { "all" }
 active() bool: notice::VIA != 2 && APPS.len > 0
@@ -212,10 +216,11 @@ serve() bool:
 	raw byte[>..] ~= []; read_stdin(raw); lines := split(raw[..],'\n'); dir byte[>..] ~= []; words byte[>..] ~= []; speak byte[>..] ~= []
 	if lines.len < 4 || !env("HAVEN_PUSH",dir) || dir.len == 0: return false
 	env("HAVEN_WORDS",words); env("HAVEN_LANG",speak); sec_vault::set_key_hex(trim(lines[0])); lang::begin(words[..],dir[..],speak[..]); notice::load(dir[..]); load(dir[..])
+	if lines[1] == "widget": widget::load(dir[..]); widget::paint(); return true
 	body := unb64u(lines[3]); hint byte[>..] ~= []; bases byte[>..][>..] ~= []
 	if lines[1] == "reply":
 		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); ok := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
-		write_stdout(if ok { "sent" } else { "failed" }); return ok
+		write_stdout(if ok { "sent" } else { "failed" }); if ok { widget::load(dir[..]); widget::read(base[..],code[..]); widget::settle() }; return ok
 	for i POSTS.len: bases.push(copy(POSTS[i].base)); if lines[2].len > 0 && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
 	if lines[2].len > 0 && hint.len == 0: return false
 	out := arrive(body[..],hint[..],bases); write_stdout(out); true
