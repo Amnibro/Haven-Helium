@@ -80,10 +80,11 @@ save() bool:
 	for i POSTS.len: o.append(str("post=",POSTS[i].tag[..],"|",POSTS[i].at,"|",POSTS[i].base[..],"\n")[..])
 	HOME.len > 0 && write_file_atomic(str(HOME,"/push.txt")[..],o[..])
 keys() bool:
-	if PUB.len > 0 && AUTH.len > 0 && PRIV.len > 0: return true
-	secret := crypto::ec_generate(crypto::P256); open, ok := crypto::ec_public(crypto::P256,secret[..])
+	raw byte[>..] ~= []; env("HN_PUSH_KEY",raw); held, fixed := sec_vault::from_hex(raw[..]); own := fixed && held.len == 48
+	if PUB.len > 0 && AUTH.len > 0 && PRIV.len > 0 && (!own || PRIV[..] == b64u(held[..32])[..] && AUTH[..] == b64u(held[32..])[..]): return true
+	secret := if own { str(held[..32]) } else { crypto::ec_generate(crypto::P256) }; open, ok := crypto::ec_public(crypto::P256,secret[..])
 	if !ok: return false
-	PUB = b64u(open[..]); AUTH = b64u(crypto::random_bytes(16)[..]); PRIV = b64u(secret[..]); save()
+	PUB = b64u(open[..]); AUTH = if own { b64u(held[32..]) } else { b64u(crypto::random_bytes(16)[..]) }; PRIV = b64u(secret[..]); save()
 open(payload const byte[:]) byte[>..], bool:
 	none byte[>..] ~= []
 	if payload.len < 103 || payload[20] != 65: return none, false
@@ -323,26 +324,49 @@ report(live bool) byte[>..]:
 	quiet := if notice::MUTE <= 0 { str("Off") } else if left <= 0 { str("Off (expired)") } else { str(age(left)[..]," remaining") }
 	o.append(str("\nmute_until: ",quiet[..],"\n\nAlso under Push delivery › Diagnostics.")[..])
 	o
+struct Errand { base byte[>..] = [], token byte[>..] = [], code byte[>..] = [], text byte[>..] = [], root int = 0, read bool = false, born real = 0.0, me int = 0, asked bool = false, sent bool = false, line net::Sio[>..] = [] }
+RUNNING Errand[>..] ~= []
+errand(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int, read bool) Errand:
+	e ~= Errand{base:str(base),token:str(token),code:str(code),text:str(text),root:root,read:read,born:clock(),..}
+	if base.len > 0 && token.len > 0 && code.len > 0 && (read || text.len > 0): e.line.push(sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false))
+	e
+errand_step(e Errand&) int:
+	if e.line.len == 0: return -1
+	did := errand_look(e); late := clock()-e.born > 8.0
+	if did != 0 || late: net::sio_close(e.line[0]); e.line.clear()
+	if did == 0 && late { -1 } else { did }
+errand_look(e Errand&) int:
+	st := net::sio_pump(e.line[0]); name byte[>..] ~= []; args byte[>..] ~= []
+	if st == net::SIO_ERR || st == net::SIO_CLOSED: return -1
+	if st == net::SIO_OPEN && !e.asked: e.asked = true; net::sio_emit(e.line[0],"get-channels","")
+	while net::sio_event(e.line[0],name,args) > -2:
+		d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
+		if name[..] == "session-info": e.me = gi(d,first,"id")
+		else if name[..] == "channels-list" && !e.sent:
+			k ~= if first >= 0 && json::kind(d,first) == json::K_ARR { d.nodes[first].first } else { -1 }; open ~= false
+			while k >= 0: if gs(d,k,"code")[..] == e.code[..] { open = e.read || (gi(d,k,"is_dm") == 0 && gi(d,k,"is_group") == 0 && gi(d,k,"encrypted") == 0) }; k = d.nodes[k].next
+			if !open: return -1
+			if e.read: e.sent = net::sio_emit(e.line[0],"mark-read-channel",str("{\"code\":",jq(e.code[..])[..],"}")[..]) && net::sio_emit(e.line[0],"get-channels",""); continue
+			tail := if e.root > 0 { str(",\"parentId\":",e.root) } else { str("") }
+			e.sent = net::sio_emit(e.line[0],if e.root > 0 { "send-thread-message" } else { "send-message" },str("{\"code\":",jq(e.code[..])[..],",\"content\":",jq(e.text[..])[..],tail[..],"}")[..])
+		else if name[..] == "channels-list" && e.read: return 1
+		else if e.sent && (name[..] == "new-message" || name[..] == "new-thread-message"):
+			inner := json::member(d,first,"message"); at := if inner >= 0 { inner } else { first }
+			if e.me > 0 && gi(d,at,"user_id") == e.me: return 1
+		else if e.sent && name[..] == "error-msg": return -1
+	0
+errand_tick(dir const byte[:]) bool:
+	if RUNNING.len == 0:
+		raw byte[>..] ~= []; from := str(dir,"/note-act")
+		if !read_file(from[..],raw): return false
+		delete_file(from[..]); lines := split(raw[..],'\n'); if lines.len < 2: return false
+		base := notice::part(lines[1],"server"); code := notice::room(lines[1]); text := unb64u(if lines.len > 2 { trim(lines[2]) } else { "" })
+		RUNNING.push(errand(base[..],pass(base[..])[..],code[..],trim(text[..]),notice::number(lines[1],"thread"),lines[0] == "read"))
+	did := errand_step(RUNNING[0])
+	if did != 0: RUNNING.clear(); write_file_atomic(str(dir,"/note-act-res")[..],if did > 0 { "sent" } else { "failed" })
+	did == 0
 answer(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int) bool:
-	if base.len == 0 || token.len == 0 || code.len == 0 || text.len == 0: return false
-	line ~= sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false); born := clock(); me ~= 0; asked ~= false; sent ~= false; name byte[>..] ~= []; args byte[>..] ~= []; good ~= false
-	while !good && clock()-born < 8.0:
-		st := net::sio_pump(line)
-		if st == net::SIO_ERR || st == net::SIO_CLOSED: break
-		if st == net::SIO_OPEN && !asked: asked = true; net::sio_emit(line,"get-channels","")
-		while net::sio_event(line,name,args) > -2:
-			d json::Doc ~= json::Doc{}; n, e := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
-			if name[..] == "session-info": me = gi(d,first,"id")
-			else if name[..] == "channels-list" && !sent:
-				k ~= if first >= 0 && json::kind(d,first) == json::K_ARR { d.nodes[first].first } else { -1 }; open ~= false
-				while k >= 0: if gs(d,k,"code")[..] == code { open = gi(d,k,"is_dm") == 0 && gi(d,k,"is_group") == 0 && gi(d,k,"encrypted") == 0 }; k = d.nodes[k].next
-				if !open: net::sio_close(line); return false
-				tail := if root > 0 { str(",\"parentId\":",root) } else { str("") }
-				sent = net::sio_emit(line,if root > 0 { "send-thread-message" } else { "send-message" },str("{\"code\":",jq(code)[..],",\"content\":",jq(text)[..],tail[..],"}")[..])
-			else if sent && (name[..] == "new-message" || name[..] == "new-thread-message"):
-				inner := json::member(d,first,"message"); at := if inner >= 0 { inner } else { first }
-				if me > 0 && gi(d,at,"user_id") == me: good = true
-			else if sent && name[..] == "error-msg": net::sio_close(line); return false
-		sleep(0.02)
-	net::sio_close(line); good
+	e ~= errand(base,token,code,text,root,false); did ~= errand_step(e)
+	while did == 0: sleep(0.02); did = errand_step(e)
+	did > 0
 ```
