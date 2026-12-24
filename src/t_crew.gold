@@ -1,0 +1,32 @@
+into t_crew.he
+lang he
+use std, json, net.sio
+```he
+use core
+use mob_crew
+check(ok bool, what const byte[:]): if ok { print("PASS ",what,"\n") } else { print("FAIL ",what,"\n"); exit(1) }
+names(o const int[:]) byte[>..]:
+	v byte[>..] ~= []
+	for i o: v.append(str(crew::ROWS[i].name," ")[..])
+	v
+main():
+	now := 1798000000
+	crew::read("[{\"members\":[{\"id\":1,\"username\":\"amber\",\"displayName\":\"Amber\",\"isAdmin\":true,\"online\":true,\"createdAt\":\"2026-01-02 03:04:05\",\"roles\":[{\"name\":\"Mod\",\"color\":\"#ff0000\"},{\"name\":\"\"}],\"storage\":{\"total\":700,\"dm\":7}},{\"id\":2,\"username\":\"milo\",\"online\":true,\"banned\":true,\"storage\":{\"total\":0}},{\"id\":3,\"username\":\"kit\",\"displayName\":\"Foxglove\",\"storage\":{\"total\":9000}}],\"callerPerms\":{\"isAdmin\":true},\"channelOnly\":true}]")
+	check(crew::STATE == crew::READY && crew::ROWS.len == 3 && crew::ADMIN && crew::ONLY,"the list and the viewer's rights are read")
+	check(crew::ROWS[0].roles.len == 1 && crew::ROWS[1].name[..] == "milo" && crew::ROWS[0].dm == 7,"unnamed roles are left out and a login stands in for a missing name")
+	check(names(crew::pick(0,"",now)[..])[..] == "Amber milo Foxglove ","everyone is listed in the server's order")
+	check(names(crew::pick(1,"",now)[..])[..] == "Amber " && names(crew::pick(2,"",now)[..])[..] == "Foxglove " && names(crew::pick(4,"",now)[..])[..] == "milo ","banned members only show under Banned")
+	check(names(crew::pick(5,"",now)[..])[..] == "Foxglove Amber ","storage lists the biggest first and skips empty accounts")
+	check(names(crew::pick(0," KIT ",now)[..])[..] == "Foxglove " && names(crew::pick(0,"glove",now)[..])[..] == "Foxglove ","search matches the name and the login")
+	crew::ROWS[0].joined = now-crew::WEEK+7; crew::ROWS[1].joined = now-crew::WEEK-7
+	check(names(crew::pick(3,"",now)[..])[..] == "Amber ","new means joined within a week")
+	crew::read("[{\"error\":\"Not allowed\"}]"); check(crew::STATE == crew::FAILED && crew::WHY[..] == "Not allowed","a refusal is kept to show")
+	s core::Srv ~= core::Srv{}; s.uid = 1; s.st = core::S_LIVE; s.cur = str("aaaaaaaa"); s.ss.push(net::sio_local())
+	core::on_event(s,"member-timed-out","[{\"username\":\"kit\",\"minutes\":7,\"by\":{\"username\":\"milo\"},\"reason\":\"spam\"}]")
+	check(s.note[..] == "milo gave kit a 7 min timeout. Reason: spam","staff hear about a timeout")
+	core::on_event(s,"member-timed-out","[{\"username\":\"kit\",\"minutes\":7,\"auto\":true}]")
+	check(s.note[..] == "Auto-mod gave kit a 7 min timeout.","an automatic timeout is named as one")
+	core::on_event(s,"muted","[{\"reason\":\"x\"}]"); check(find(s.note[..],"10") >= 0,"a timeout without a length says ten minutes")
+	core::on_event(s,"banned","[{\"reason\":\"raid\"}]"); check(s.kick == 3 && find(s.err[..],"raid") >= 0,"a ban gives its reason")
+	s.kick = 0; core::on_event(s,"channels-list","[[{\"id\":7,\"code\":\"bbbbbbbb\",\"name\":\"b\"}]]"); check(s.gone,"losing the open channel is reported")
+```

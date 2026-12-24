@@ -1,0 +1,65 @@
+namespace crew
+use core
+use mob_profile
+use tstamp
+use json
+use net.sio
+LOADING := 0
+READY := 1
+FAILED := 2
+CAP := 150
+WEEK := 604800
+struct Row { id int = 0, name byte[>..] = [], login byte[>..] = [], avatar byte[>..] = [], roles card::Badge[>..] = [], admin bool = false, banned bool = false, online bool = false, status byte[>..] = [], joined int = 0, storage int = 0, dm int = 0 }
+ROWS Row[>..] ~= []
+STATE ~= 0
+WHY byte[>..] ~= []
+ADMIN ~= false
+ONLY ~= false
+FILTER ~= 0
+CODE byte[>..] ~= []
+BASE byte[>..] ~= []
+REQ ~= -1
+SINCE real ~= 0.0
+AGAIN real ~= 0.0
+QUERY byte[211] ~= [0;211]
+SIZE ~= 0
+SC ~= 0
+SIDE ~= 0
+ask(s core::Srv&):
+	REQ = if s.st == core::S_LIVE && s.ss.len > 0 { net::sio_call(s.ss[0],"get-all-members",(if CODE.len > 0 { str("{\"channelCode\":",core::jq(CODE[..]),"}") } else { str("{}") })[..]) } else { -1 }
+	SINCE = clock(); AGAIN = 0.0
+	if REQ < 0: STATE = FAILED; WHY.clear()
+begin(s core::Srv&):
+	ROWS.clear(); STATE = LOADING; WHY.clear(); ADMIN = false; ONLY = false; FILTER = 0; SIZE = 0; SC = 0; SIDE = 0; CODE = copy(s.cur); BASE = copy(s.base); ask(s)
+row_of(d json::Doc&, n int) Row:
+	u ~= Row{id:core::gi(d,n,"id"),login:core::gs(d,n,"username"),avatar:core::gs(d,n,"avatar"),admin:core::gb(d,n,"isAdmin"),banned:core::gb(d,n,"banned"),online:core::gb(d,n,"online"),status:core::gs(d,n,"status"),joined:max(0,tstamp::parse_iso(core::gs(d,n,"createdAt")[..])),storage:core::gi(d,json::member(d,n,"storage"),"total"),dm:core::gi(d,json::member(d,n,"storage"),"dm")}
+	shown := core::gs(d,n,"displayName"); u.name = if shown.len > 0 { copy(shown) } else { copy(u.login) }
+	j ~= core::kids(d,json::member(d,n,"roles"))
+	while j >= 0: card::badge(d,j,u.roles); j = d.nodes[j].next
+	u
+read(body const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,body); err := if r < 0 { str("") } else { core::gs(d,r,"error") }
+	if r < 0 || err.len > 0: STATE = FAILED; WHY = copy(err); ROWS.clear(); return
+	ROWS.clear(); STATE = READY; ADMIN = core::gb(d,json::member(d,r,"callerPerms"),"isAdmin"); ONLY = core::gb(d,r,"channelOnly")
+	j ~= core::kids(d,json::member(d,r,"members"))
+	while j >= 0: ROWS.push(row_of(d,j)); j = d.nodes[j].next
+pump(s core::Srv&):
+	if AGAIN > 0.0 && clock() >= AGAIN: ask(s)
+	if REQ < 0: return
+	if s.ss.len == 0 || s.st != core::S_LIVE || clock()-SINCE > 14.0: REQ = -1; STATE = FAILED; WHY.clear(); return
+	b byte[>..] ~= []
+	if net::sio_ack(s.ss[0],REQ,b): REQ = -1; read(b[..]); s.rev += 1
+unban(s core::Srv&, id int):
+	if s.st == core::S_LIVE && s.ss.len > 0: net::sio_emit(s.ss[0],"unban-user",str("{\"userId\":",id,"}")[..]); AGAIN = clock()+0.4
+fits(u const Row&, mode int, q const byte[:], now int) bool:
+	if q.len > 0 && find(lower(u.name[..])[..],q) < 0 && find(lower(u.login[..])[..],q) < 0: return false
+	if mode == 1 { u.online && !u.banned } else if mode == 2 { !u.online && !u.banned } else if mode == 3 { u.joined > 0 && now-u.joined < WEEK } else if mode == 4 { u.banned } else if mode == 5 { u.storage > 0 } else { true }
+pick(mode int, query const byte[:], now int) int[>..]:
+	q := lower(trim(query)); o int[>..] ~= []
+	for i ROWS.len: if fits(ROWS[i],mode,q[..],now) { o.push(i) }
+	if mode != 5: return o
+	for i 1..o.len:
+		v := o[i]; j ~= i
+		while j > 0 && ROWS[o[j-1]].storage < ROWS[v].storage: o[j] = o[j-1]; j -= 1
+		o[j] = v
+	o
