@@ -40,6 +40,10 @@ TAGS := 33
 READERS := 34
 MARK := 35
 NSFW := 37
+STOP := 38
+HOSTS := 39
+IDLE := 40
+IDLES := [0,1,4,12,24,72,168]
 HEAD := 1
 RADIO := 2
 TICK := 3
@@ -178,6 +182,13 @@ readers(s core::Srv&, id int):
 flag_message(s core::Srv&, op int, id int, on bool):
 	if OP != 0: return
 	close(); MID = id; call(s,op,if op == MARK { "set-message-highlight" } else { "set-message-nsfw" },str("{\"messageId\":",id,if op == MARK { str(",\"on\":",on,",\"highlight\":",on) } else { str(",\"nsfw\":",on) },"}")[..])
+stop_hosting(id int): begin(STOP); MID = id
+set_hosts(s core::Srv&, id int, list core::Host[>..]&):
+	if OP != 0: return
+	o byte[>..] ~= []
+	for h list: o.append(str(if o.len > 0 { "," } else { "" },h.id)[..])
+	close(); MID = id; call(s,HOSTS,"set-topic-cohosts",str("{\"messageId\":",id,",\"userIds\":[",o,"]}")[..])
+spell(hours int) byte[>..]: if hours <= 0 { str(lang::t("Off")) } else if hours == 24 { str(lang::t("1 day")) } else if hours % 24 == 0 { lang::f("%1$d days",str(hours/24)[..]) } else if hours == 1 { str(lang::t("1 hour")) } else { lang::f("%1$d hours",str(hours)[..]) }
 sought(s core::Srv&, raw const byte[:]):
 	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := core::gs(d,r,"error"); arr := json::member(d,r,"tags"); SNAG = if err[..] == "rate_limited" { 2 } else if err.len > 0 || arr < 0 { 1 } else { 0 }; DIRTY = true
 	if SNAG > 0: return
@@ -399,6 +410,8 @@ title() byte[>..]:
 	if KIND == DELETE: return lang::f("Delete %1$s?",CNAME[..])
 	if KIND == LEAVE: return str(lang::t("Leave group"))
 	if KIND == QUIT: return str(lang::t("Leave Channel"))
+	if KIND == STOP: return str(lang::t("Stop co-hosting"))
+	if KIND == IDLE: return str(lang::t("Sign in again after time away"))
 	if KIND == ADDALL: return str(lang::t("Add all members"))
 	if KIND == MEMBERS: return lang::f("Members of #%1$s",CNAME[..])
 	if KIND == MERGE: return lang::f("Merge #%1$s into…",CNAME[..])
@@ -421,6 +434,7 @@ accept() byte[>..]:
 	if KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP: return str(lang::t("Delete"))
 	if KIND == LEAVE: return str(lang::t("Leave group"))
 	if KIND == QUIT: return str(lang::t("Leave"))
+	if KIND == STOP: return str(lang::t("Stop co-hosting"))
 	if KIND == ADDALL: return str(lang::t("Add"))
 	if KIND == PREVIEW || KIND == MERGING: return str(lang::t("Merge"))
 	if KIND == TYPES: return str(lang::t("New channel type"))
@@ -436,7 +450,7 @@ accept() byte[>..]:
 	str("")
 refuse() byte[>..]: str(if KIND == INVITE { lang::t("Decline") } else if KIND == NOTE || KIND == READERS { "" } else { lang::t("Cancel") })
 other(s core::Srv&) byte[>..]: str(if KIND == EXPIRY { lang::t("Off") } else if KIND == PREVIEW { lang::t("Back") } else if KIND == PICKER && can_types(s) { lang::t("Manage types…") } else if KIND == INVITE { lang::t("Later") } else if KIND == TAGS && HAD > 0 { lang::t("Remove all") } else { "" })
-alarm() bool: KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP || KIND == LEAVE || KIND == QUIT || KIND == REMOVE || KIND == MERGING || KIND == MEMBERS && moves(true).len == 0 && moves(false).len > 0
+alarm() bool: KIND == DELETE || KIND == DROPDM || KIND == TYPEDROP || KIND == LEAVE || KIND == QUIT || KIND == STOP || KIND == REMOVE || KIND == MERGING || KIND == MEMBERS && moves(true).len == 0 && moves(false).len > 0
 ready() bool: OP == 0 && (KIND != PREVIEW || READY) && (KIND != LAYOUT || count(true) > 0)
 pinned() const byte[:]: if KIND == MEMBERS { lang::t("Search people") } else if KIND == LAYOUT { lang::t("Find a channel or tag") } else { "" }
 notes() byte[>..]: str(if KIND == MEMBERS { lang::t("Tick people to add them, untick to remove them. Nothing changes until you tap the button.") } else if KIND == LAYOUT { lang::t("Tick channels, then move, tag or reorder them. Nobody sees a change until you press Save.") } else { "" })
@@ -494,6 +508,14 @@ build(s core::Srv&):
 	if KIND == PRIVATE: text(lang::t(if TICKED { "This opens the channel to the whole server, history included." } else { "Only members can see this channel. Turning it on keeps everyone who is already in." }))
 	if KIND == DELETE: text(lang::t("This cannot be undone."))
 	if KIND == QUIT: text(str("# ",CNAME)[..])
+	if KIND == STOP: text(lang::t("Stop co-hosting this post? You will no longer be able to edit it."))
+	if KIND == IDLE:
+		placed ~= false
+		for h IDLES:
+			if !placed && TID < h: option(TID,spell(TID)[..],"",true); placed = true
+			if h == TID: placed = true
+			option(h,spell(h)[..],"",h == TID)
+		if !placed: option(TID,spell(TID)[..],"",true)
 	if KIND == DROPDM: text(str("⚠️ ",lang::t("Delete this DM?\nAll messages will be permanently deleted for both users."))[..])
 	if KIND == LEAVE: text(lang::f("Leave %1$s? You won't see new messages unless someone adds you again.",CNAME[..])[..])
 	if KIND == ADDALL: text(lang::f("Add everyone on the server to #%1$s? They will see it in their channel list.",CNAME[..])[..])
@@ -572,6 +594,7 @@ tap(s core::Srv&, i int, second bool = false):
 		if name.len > 0: PICKED.push(name); put(true,"")
 		return
 	if KIND == SUB: TICKED = !TICKED
+	if KIND == IDLE: send(s,"update-server-setting",str("{\"key\":\"idle_signout_hours\",\"value\":\"",id,"\"}")[..]); close(); return
 	if KIND == SLOW: send(s,"set-slow-mode",core::arg(CODE[..],str(",\"interval\":",SPEEDS[id])[..])[..]); close(); return
 	if KIND == EXPIRY || KIND == PICKER: PICK = id
 	if KIND == MEDIA: send(s,"toggle-channel-permission",core::arg(CODE[..],str(",\"permission\":\"",["streams","music","calendar"][id],"\"")[..])[..]); close(); return
@@ -643,6 +666,7 @@ submit(s core::Srv&):
 	if k == EXPIRY: send(s,"set-channel-expiry",core::arg(CODE[..],str(",\"hours\":",hours(v[..]),",\"mode\":\"",if PICK == 1 { "clear" } else { "delete" },"\"")[..])[..]); close()
 	if k == PRIVATE: send(s,"toggle-channel-permission",core::arg(CODE[..],",\"permission\":\"private\"")[..]); close()
 	if k == DELETE: send(s,"delete-channel",core::arg(CODE[..],"")[..]); close()
+	if k == STOP: id := MID; close(); MID = id; call(s,STOP,"leave-topic-cohosts",str("{\"messageId\":",id,"}")[..]); return
 	if k == QUIT: send(s,"leave-channel",core::arg(CODE[..],"")[..]); close()
 	if k == LEAVE: LEFT = copy(CODE); send(s,"leave-group-dm",core::arg(CODE[..],str(",\"attachments\":",uploads(s))[..])[..]); close()
 	if k == DROPDM: call(s,DROPDM,"delete-dm",core::arg(CODE[..],",\"confirmed\":true")[..])
@@ -701,6 +725,8 @@ settle(s core::Srv&, op int, got bool, raw const byte[:]):
 		roster(s,d,r)
 		if !MANAGE && holders(-1) == 0: say(lang::t("Everyone is already in this channel")); return
 		begin(MEMBERS)
+	if op == STOP: say(if good { lang::t("You are no longer a co-host of this post.") } else { why[..] })
+	if op == HOSTS && !good: say(why[..])
 	if op == MARK && got && r >= 0 && json::member(d,r,"ok") >= 0 && !core::gb(d,r,"ok"): say(lang::t("Could not change the official mark"))
 	if op == NSFW && !core::gb(d,r,"success"): say(if err.len > 0 { err[..] } else { lang::t("No response from the server. Check your connection and try again.") })
 	if op == READERS:

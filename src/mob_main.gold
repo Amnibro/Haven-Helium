@@ -946,6 +946,7 @@ ask_tick(m Mob&):
 		seen := core::key_view(SERVERS[m.at])
 		if !SERVERS[m.at].kseen && (seen == 2 || seen == 3 || (seen == 1 && (SERVERS[m.at].e2ep || SERVERS[m.at].klag))) && m.shkind == 0 && !games::OPEN && !settings::OPEN && !m.ex.locked && !WARP.on && !front_up(m) && ask::KIND == 0 && chan::KIND == 0 && !news::OPEN && !trust_up() && !call_busy(): SERVERS[m.at].kseen = true; open_sheet(m,76)
 		to := chan::arrive(SERVERS[m.at]); if to.len > 0: m.pending_chan = to
+	if m.at >= 0 && m.at < SERVERS.len: clash_back(m,SERVERS[m.at])
 	word := chan::said(); if word.len > 0: toast(m,word[..])
 	line := ask::said(); if line.len > 0: toast(m,line[..])
 	if LINKED > 0.0 && clock()-LINKED > 1.0:
@@ -1471,14 +1472,20 @@ answer(m Mob&, s core::Srv&, ms core::Msg&, quote bool):
 	else: tag := str(if at > 0 && m.tdraft[at-1] != ' ' && m.tdraft[at-1] != '\n' { " @" } else { "@" },name," "); THREADCARET = max(at,entry::replace_range(m.tdraft[..],m.tdl,at,at,tag[..]))
 	THREADFOCUS = true
 revise(m Mob&, s core::Srv&, ms core::Msg&):
+	core::claims(s,ms)
 	if NESTED || m.shkind == 4: m.msgid = ms.id; open_sheet(m,53)
 	else: m.edit = ms.id; m.reply = 0; m.quote = 0; setbuf(m.draft[..],m.dl,ms.text[..])
+WHY byte[>..] ~= []
+clash_back(m Mob&, s core::Srv&):
+	if s.clash.len == 0 || (m.shkind != 0 && m.shkind != 4): return
+	m.msgid = s.claim; open_sheet(m,53)
 text_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32, change bool):
 	if PICKNEW:
-		if !pull(m,s): m.shkind = 0; return
-		PICK.clear(); PICK.resize(max(ACT.text.len+2,if change { 16385 } else { 0 }),0); setbuf(PICK[..],PICKN,ACT.text[..])
+		if !pull(m,s): m.shkind = 0; s.clash.clear(); return
+		PICK.clear(); PICK.resize(max(ACT.text.len+2,if change { 16385 } else { 0 }),0); setbuf(PICK[..],PICKN,if change && s.clash.len > 0 { s.sent[..] } else { ACT.text[..] }); WHY = if change { copy(s.clash) } else { str("") }
+		if WHY.len > 0: s.clash.clear(); core::claims(s,ACT)
 	t := mob_look::theme(); w := min(497.0,frame.w-28.0); pw := w-40.0; fh := ui::font_height(m.mdf.r)
-	box_h := min(frame.h*0.57,max(52.0,fh+27.0)+entry::spread(m.mdf.r,PICK[..PICKN],pw-8.0,if change { 9 } else { 999 })); h := box_h+123.0
+	box_h := min(frame.h*0.57,max(52.0,fh+27.0)+entry::spread(m.mdf.r,PICK[..PICKN],pw-8.0,if change { 9 } else { 999 })); told := if change && WHY.len > 0 { draw_wrap(c,m.f_sm,WHY[..],0.0,0.0,pw,17.0*FS,0,0,false)+10.0 } else { 0.0 as f32 }; h := box_h+told+123.0
 	x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*0.5; box := ui::rect(x,y,w,h)
 	if tapped(frame) && !inside(mpos(),box): m.shkind = 0; return
 	ui::fill_rect(c,frame,0.0,mob_look::cola(0,151)); ui::fill_rect(c,box,17.0,mob_look::col_opaque(t.bg_tertiary))
@@ -1489,7 +1496,8 @@ text_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32,
 			let d .= ui::CT[k].ws[ui::CT[k].current].ed
 			d.cursor = if change { n } else { 0 }; d.sel_start = if change { n } else { n }; d.sel_end = d.cursor; d.sx = 0; d.sy = 0
 		if change: start_ime(m,0) else: entry::BAR = true
-	field_box(c,m,wx,wy,x+20.0,y+55.0,pw,box_h,PICK[..],PICKN,"",0,false,9.0,true,!change)
+	if told > 0.0: draw_wrap(c,m.f_sm,WHY[..],x+20.0,y+51.0,pw,17.0*FS,t.bg_tertiary,t.danger)
+	field_box(c,m,wx,wy,x+20.0,y+55.0+told,pw,box_h,PICK[..],PICKN,"",0,false,9.0,true,!change)
 	if hbtn(c,m,ui::rect(x+w-204.0,y+h-56.0,90.0,44.0),if change { lang::t("Cancel") } else { lang::t("Close") },t.bg_tertiary,t.text_secondary,7.0,false): m.shkind = 0; return
 	if hbtn(c,m,ui::rect(x+w-108.0,y+h-56.0,90.0,44.0),if change { lang::t("Save") } else { "Copy all" },t.bg_tertiary,t.accent,7.0,true):
 		if !change: gfx::set_clipboard(PICK[..PICKN]); toast(m,lang::t("Copied")); m.shkind = 0; return
@@ -1735,7 +1743,7 @@ thread_row(c ui::Context, m Mob&, s core::Srv&, msg core::Msg&, x f32, y f32, w 
 	h
 thread_title(c ui::Context, m Mob&, s core::Srv&, parent core::Msg&, x f32, y f32, w f32):
 	t := mob_look::theme()
-	name := str(parent.user,": "); nw := min(w*0.47,wide(m.f_sb,name[..]))
+	post := core::posting(s,parent); name := fit_text(m.f_sb,str(if post { forum::headline(parent,time() as int) } else { copy(parent.user) },": ")[..],w*(if post { 0.71 } else { 0.47 })); nw := wide(m.f_sb,name[..])
 	preview := if parent.burned || veil(m,parent) > 0 { str(cover(m,parent)) } else { compose::preview(core::body_of(parent)[..]) }
 	label_at(c,m.f_sb,ui::rect(x+16.0,y+71.0,nw,21.0),name[..],t.bg_tertiary,t.text_secondary)
 	span := max(1.0,w-nw-32.0); edge := wrap_edge(m.f_r,preview[..],span)
@@ -4094,7 +4102,7 @@ topic_open(m Mob&, s core::Srv&, id int): m.msgid = id; core::thread(s,id); open
 topic_card(c ui::Context, m Mob&, v forum::Topic&, r ui::Rect, paint bool) f32:
 	t := mob_look::theme(); x := r.x+12.0; w := r.w-106.0; y ~= r.y+10.0; bg u32 := t.bg_card; rad := mob_look::rad(10.0)
 	if paint: ui::fill_rect(c,r,rad,mob_look::col_opaque(bg)); ui::stroke_rect(c,r,rad,1.0,mob_look::col_opaque(t.border))
-	y += clamp_text(c,m,m.f_sm,str(v.user," · ",forum::ago(v.at,time() as int))[..],x,y,w,1,bg,t.text_muted,paint)
+	y += clamp_text(c,m,m.f_sm,forum::byline(v,time() as int)[..],x,y,w,1,bg,t.text_muted,paint)
 	y += clamp_text(c,m,m.f_sm,v.tags[..],x,y,w,1,bg,t.accent,paint)
 	y += clamp_text(c,m,F_TT,str(forum::badges(v),v.title)[..],x,y,w,2,bg,t.text_primary,paint)
 	y += clamp_text(c,m,F_SN,v.snippet[..],x,y,w,2,bg,t.text_secondary,paint)+7.0
@@ -4109,7 +4117,7 @@ topic_tile(c ui::Context, m Mob&, v forum::Topic&, area ui::Rect):
 	shade(c,m,ui::rect(r.x,r.y+r.h-h,r.w,h),rad,ui::rgba(0,0,0,0),ui::rgba(8,8,14,215),0,false)
 	y += clamp_text(c,m,m.f_sm,v.tags[..],r.x+10.0,y,w,1,ink,mob_look::mix(t.accent,0xFFFFFFFF as u32,0.6))
 	y += clamp_text(c,m,m.f_b,title[..],r.x+10.0,y,w,2,ink,0xFFFFFFFF as u32)
-	y += clamp_text(c,m,m.f_sm,str(v.user," · ",forum::ago(v.at,time() as int))[..],r.x+10.0,y,w,1,ink,pale)
+	y += clamp_text(c,m,m.f_sm,forum::byline(v,time() as int)[..],r.x+10.0,y,w,1,ink,pale)
 	clamp_text(c,m,m.f_sm,forum::replies(v.n)[..],r.x+10.0,y,w,1,ink,if v.n == 0 { mob_look::mix(t.accent,0xFFFFFFFF as u32,0.5) } else { pale })
 	if v.closed: ui::fill_rect(c,ui::rect(r.x-0.5,r.y-0.5,r.w+1.0,r.h+1.0),rad,mob_look::cola(t.bg_primary,97))
 tag_chip(c ui::Context, m Mob&, r ui::Rect, label const byte[:], on bool, base u32) bool:
@@ -4144,6 +4152,15 @@ tag_row(c ui::Context, m Mob&, tags forum::Tag[>..]&, picks byte[>..][>..]&, are
 	if clear:
 		label_at(c,m.f_sm,ui::rect(x+10.0,area.y+(area.h-ui::font_height(m.f_sm))*0.5,107.0,area.h),"✕ Clear",base,mob_look::theme().text_muted)
 		if tapped(ui::rect(x,area.y-4.0,tag_wide(m,"✕ Clear"),area.h+8.0)): hit = str("\n")
+	hit
+people_row(c ui::Context, m Mob&, list core::Host[>..]&, area ui::Rect, id int, sc int&, picked bool, base u32) int:
+	total f32 ~= 0.0; hit ~= -1
+	for h list: total += tag_wide(m,str(h.name,if picked { " ✕" } else { "" })[..])+7.0
+	drag_scroll(m,id,area,sc,max(0,ceil(total-area.w) as int),true); push_clip(c,area); x ~= area.x-sc as f32
+	for i list.len:
+		name := str(list[i].name,if picked { " ✕" } else { "" }); w := tag_wide(m,name[..])
+		if tag_chip(c,m,ui::rect(x,area.y+1.0,w,area.h-2.0),name[..],picked,base): hit = i
+		x += w+7.0
 	hit
 forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bool):
 	forum::sync(s); let b .= forum::BOARD; t := mob_look::theme(); bg u32 := t.bg_primary; mark := f.w*(FONTGEN as f32+1.0)
@@ -4211,7 +4228,13 @@ dialog_done(c ui::Context, m Mob&, r ui::Rect, label const byte[:], alarm bool =
 topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32, fresh bool):
 	let v .= forum::FORM; t := mob_look::theme(); w := min(497.0,frame.w-28.0)-40.0; fh := ui::font_height(m.f_r); tagged := forum::BOARD.tags.len > 0
 	th := fh+24.0+entry::spread(m.f_r,v.title[..v.tl],w-8.0,2); room := frame.h-th-(if tagged { 199.0 } else { 137.0 })
-	bh := if fresh { clamp(max(fh*3.0,fh+entry::spread(m.f_r,v.body[..v.bl],w-8.0,8))+24.0,fh+24.0,max(room,fh+24.0)) } else { 0.0 }; r := dialog_box(c,m,frame,if fresh { lang::t("New topic") } else { lang::t("Edit topic") },th+bh+(if fresh { 7.0 } else { 0.0 })+(if tagged { 61.0 } else { 0.0 })+123.0)
+	bh := if fresh { clamp(max(fh*3.0,fh+entry::spread(m.f_r,v.body[..v.bl],w-8.0,8))+24.0,fh+24.0,max(room,fh+24.0)) } else { 0.0 }
+	crew := !fresh && v.mine; chip := ui::font_height(m.f_sm)+13.0; ask := trim(v.q[..v.ql]).len > 0; found := if s.mem.len > 0 { forum::matches(s.mem,v.q[..v.ql]) } else { forum::matches(s.users,v.q[..v.ql]) }
+	miss := if !crew || !ask || found.len > 0 { "" } else if v.hosts.len >= core::COHOSTS { lang::t("A post can have up to 10 co-hosts.") } else { lang::t("No member of this channel matches.") }
+	guide := lang::t("Co-hosts can edit this post's text, title and tags. Their name shows on it once they have edited it.")
+	base := th+bh+(if fresh { 7.0 } else { 0.0 })+(if tagged { 61.0 } else { 0.0 })+123.0+(if crew { 24.0+fh+31.0+(if v.hosts.len > 0 { chip+7.0 } else { 0.0 })+(if ask { chip+7.0 } else { 0.0 }) } else { 0.0 })
+	tall := if crew { draw_wrap(c,m.f_sm,guide,0.0,0.0,w,17.0*FS,0,0,false)+7.0 } else { 0.0 as f32 }; hint := crew && base+tall < frame.h-14.0
+	r := dialog_box(c,m,frame,if fresh { lang::t("New topic") } else { lang::t("Edit topic") },base+(if hint { tall } else { 0.0 }))
 	out ~= if tapped(frame) && !inside(mpos(),r) { 3 } else { 0 }; y ~= r.y+53.0
 	if v.focus: v.focus = false; focus_field(c); start_ime(m,0,true)
 	field_box(c,m,wx,wy,r.x+20.0,y,w,th,v.title[..],v.tl,lang::t("Title"),0,false,0.0,true)
@@ -4222,6 +4245,20 @@ topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 		label_at(c,m.f_sm,ui::rect(r.x+20.0,y+3.0,w,17.0),lang::t("Tags (up to 5)"),t.bg_tertiary,t.text_muted)
 		hit := tag_row(c,m,forum::BOARD.tags,v.picks,ui::rect(r.x+20.0,y+24.0,w,ui::font_height(m.f_sm)+13.0),165,0.0,v.x,t.bg_tertiary,false); push_clip(c,frame)
 		if hit.len > 0 && !forum::toggle(v.picks,hit[..],5): toast(m,lang::t("Up to 5 tags"))
+		y += 61.0
+	if crew:
+		label_at(c,m.f_sm,ui::rect(r.x+20.0,y+3.0,w,17.0*FS),lang::t("Co-hosts"),t.bg_tertiary,t.text_muted); y += 24.0
+		if v.hosts.len > 0:
+			gone := people_row(c,m,v.hosts,ui::rect(r.x+20.0,y,w,chip),167,v.hx,true,t.bg_tertiary); push_clip(c,frame); y += chip+7.0
+			if gone >= 0: remove_at(v.hosts,gone)
+		field_box(c,m,wx,wy,r.x+20.0,y,w,fh+24.0,v.q[..],v.ql,lang::t("Type a member's name"),0,true,0.0); y += fh+31.0
+		if ask:
+			if miss.len > 0: draw_wrap(c,m.f_sm,miss,r.x+20.0,y+3.0,w,17.0*FS,t.bg_tertiary,t.text_muted)
+			else:
+				got := people_row(c,m,found,ui::rect(r.x+20.0,y,w,chip),168,v.fx,false,t.bg_tertiary); push_clip(c,frame)
+				if got >= 0: v.hosts.push(found[got]); v.ql = 0; v.fx = 0
+			y += chip+7.0
+		if hint: draw_wrap(c,m.f_sm,guide,r.x+20.0,y,w,17.0*FS,t.bg_tertiary,t.text_muted)
 	pressed := dialog_done(c,m,r,if fresh { lang::t("Post") } else { lang::t("Save") }); pop_clip(c,frame)
 	if pressed > 0: out = pressed
 	if fresh: forum::keep(s,out)
@@ -4229,7 +4266,9 @@ topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 	if out == 3: m.shkind = 0; return
 	title := str(trim(v.title[..v.tl])); text := str(trim(v.body[..v.bl])); body := copy(if text.len > 0 { text[..] } else { title[..] }); m.shkind = 0
 	if out == 2 && !fresh:
-		if live_io(s): core::fire(s,"set-topic-meta",forum::meta(v.id,title[..],v.picks)[..]) else: toast(m,lang::t("You're offline. Reconnect and try again."))
+		if !live_io(s): toast(m,lang::t("You're offline. Reconnect and try again.")); return
+		core::fire(s,"set-topic-meta",forum::meta(v.id,title[..],v.picks)[..])
+		if v.mine && forum::shuffled(): chan::set_hosts(s,v.id,v.hosts)
 		return
 	if out == 2 && body.len > 0 && live_io(s):
 		more := forum::extra(if title[..] == body[..] { "" } else { title[..] },v.picks); count,item := core::staged(s)
@@ -7841,7 +7880,8 @@ menu_choice(m Mob&, s core::Srv&, i int):
 	if i == 12: move_begin(m,s,id); return
 	if i == 13: actions::mark(s,id); return
 	if i == 23: mob_xlat::toggle(id); return
-	if i == 14: forum::revise(ACT); open_sheet(m,55); return
+	if i == 14: forum::revise(ACT,s.uid); open_sheet(m,55); return
+	if i == 25: chan::stop_hosting(id); return
 	if i == 15 || i == 16: forum::shut(s,ACT,i == 16); return
 	if !live_io(s): toast(m,lang::t("Reconnecting to server…")); return
 	if i == 8 || i == 9: net::sio_emit(s.ss[0],if i == 9 { "archive-message" } else { "unarchive-message" },str("{\"messageId\":",id,"}")[..]); return
@@ -8912,6 +8952,7 @@ input_frame(c ui::Context):
 	ui::input_from_gfx(c)
 	for i mask.len / 2: gfx::EVS[mask[i * 2]].keycode = mask[i * 2 + 1] as i32
 NEXTSAVE ~= 0.0
+KEPT ~= -1
 main():
 	m Mob ~= Mob{}; IS_MOB = envs("HN_MOBILE").len > 0; m.mystat = str("online")
 	ai ~= 1; an := arg_count(); vfd ~= -1
@@ -9049,7 +9090,7 @@ main():
 		if attention || arrived || rev != seen_rev: awake = now + (if media && !attention { 0.027 } else { 0.35 })
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
 		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || games::GAME.len > 0 && games::PAGE.len == 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= (if CALM { 4.0 } else { 0.031 }) || CLOCKS && now-drawn >= 0.25 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
-		if live && SERVERS[m.at].token.len > 0 && now >= NEXTSAVE: NEXTSAVE = now+2.0; save_srv(m)
+		if live && SERVERS[m.at].token.len > 0 && (now >= NEXTSAVE || SERVERS[m.at].tv != KEPT): NEXTSAVE = now+2.0; KEPT = SERVERS[m.at].tv; save_srv(m)
 		if (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"): sleep_ms(if media { 7 } else { 31 }); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
 		movie := !m.ex.locked && play_pics(m, last_frame, now)

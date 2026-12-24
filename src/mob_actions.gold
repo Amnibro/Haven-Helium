@@ -9,12 +9,12 @@ use prefs
 use mob_look
 use md
 use vfmt
-struct Flags { mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
+struct Flags { cohost bool = false, mine bool = false, saved bool = true, mod bool = false, lower bool = false, pin bool = false, archive bool = false, move bool = false, tags bool = false, highlight bool = false, seen bool = false, dm bool = false, group bool = false, ro bool = false, forum bool = false, system bool = false, reply bool = false, inside bool = false, thread bool = false, pinned bool = false, archived bool = false, marked bool = false, nsfw bool = false, closed bool = false }
 label(i int) const byte[:]:
-	v := [lang::t("Copy"),lang::t("Copy Link"),lang::t("Reply"),lang::t("Quote"),lang::t("Open Thread"),lang::t("Start Thread"),lang::t("Unpin"),lang::t("Pin"),lang::t("Unprotect"),lang::t("Protect from cleanup"),lang::t("Edit"),lang::t("Delete"),lang::t("Move"),lang::t("Select"),lang::t("Edit Topic"),lang::t("Reopen Topic"),lang::t("Close Topic"),lang::t("Edit Tags"),lang::t("Speak officially"),lang::t("Remove official mark"),lang::t("Mark NSFW"),lang::t("Remove NSFW mark"),lang::t("Seen by"),lang::t("Toggle Original / Translation"),lang::t("Select Text")]
+	v := [lang::t("Copy"),lang::t("Copy Link"),lang::t("Reply"),lang::t("Quote"),lang::t("Open Thread"),lang::t("Start Thread"),lang::t("Unpin"),lang::t("Pin"),lang::t("Unprotect"),lang::t("Protect from cleanup"),lang::t("Edit"),lang::t("Delete"),lang::t("Move"),lang::t("Select"),lang::t("Edit Topic"),lang::t("Reopen Topic"),lang::t("Close Topic"),lang::t("Edit Tags"),lang::t("Speak officially"),lang::t("Remove official mark"),lang::t("Mark NSFW"),lang::t("Remove NSFW mark"),lang::t("Seen by"),lang::t("Toggle Original / Translation"),lang::t("Select Text"),lang::t("Stop co-hosting")]
 	v[i]
 icon(i int) int:
-	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085,0xE04D]
+	v := [0xE034,0xE036,0xE031,0xE052,0xE003,0xE003,0xE002,0xE002,0xE047,0xE043,0xE032,0xE033,0xE075,0xE025,0xE032,0xE047,0xE046,0xE04F,0xE04B,0xE04B,0xE02C,0xE02C,0xE025,0xE085,0xE04D,0xE057]
 	v[i]
 choices(f Flags) int[>..]:
 	r int[>..] ~= [0,24,1]
@@ -26,12 +26,14 @@ choices(f Flags) int[>..]:
 		if f.archive: r.push(if f.archived { 8 } else { 9 })
 		if f.mine && (f.marked || (f.highlight && !f.dm)): r.push(if f.marked { 19 } else { 18 })
 		if f.mine || (f.mod && !f.dm): r.push(if f.nsfw { 21 } else { 20 })
-	if f.mine && !f.system: r.push(10)
+	if (f.mine || f.cohost) && !f.system: r.push(10)
 	if f.mine || ((f.mod || f.lower) && !f.dm): r.push(11)
 	if f.seen && f.mine && f.saved && (!f.dm || f.group) && !f.reply && !f.inside && !f.system: r.push(22)
 	if f.move && !f.dm: r.push(12)
 	if !f.reply && !f.inside && !f.dm && (f.move || f.mod): r.push(13)
 	if f.forum && !f.reply && (f.mine || f.mod): r.push(14); r.push(if f.closed { 15 } else { 16 })
+	else if f.cohost: r.push(14)
+	if f.cohost: r.push(25)
 	if f.tags: r.push(17)
 	r
 flag(d json::Doc&, n int, key const byte[:]) bool: core::gb(d,n,key) || core::gi(d,n,key) > 0
@@ -48,7 +50,7 @@ inspect(s core::Srv&, ms core::Msg&, inside bool = false) Flags:
 			f.ro = !s.chans[ch].dm && (disabled || (f.ro && !(r >= 0 && core::gb(d,r,"isAdmin")) && !flag(cd,chn,"canOverrideReadOnly")))
 	if n >= 0:
 		f.reply = core::gi(a,n,"thread_id") > 0; f.system = ms.tell > 0 || flag(a,n,"system") || flag(a,n,"is_system")
-		f.nsfw = ms.sensitive; f.closed = flag(a,n,"closed"); f.marked = ms.marked
+		f.nsfw = ms.sensitive; f.closed = flag(a,n,"closed"); f.marked = ms.marked; f.cohost = f.forum && !f.reply && !f.mine && core::cohosting(ms.js[..],s.uid)
 	if r >= 0:
 		f.pin = core::grants(d,r,"pin_message"); f.archive = core::grants(d,r,"archive_messages"); f.move = core::grants(d,r,"move_messages"); f.mod = core::grants(d,r,"delete_message"); f.lower = core::grants(d,r,"delete_lower_messages")
 		f.highlight = core::grants(d,r,"highlight_messages")

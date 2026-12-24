@@ -201,7 +201,7 @@ Pages: `kit_page`, `kit_card`, `kit_row`, `kit_toggle`, `kit_field` and `kit_but
 
 Entry flow: `draw_connect` lists saved servers and takes an address, `draw_login` signs in or registers, and `front_layers` draws what sits above them: terms, language, two-factor, new password, server editing, tours and the certificate prompt. `front_tick` decides which one is due. Only the server being opened can raise a certificate or redirect prompt.
 
-Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message into a `Topic`, `mob_main` draws `topic_card` or `topic_tile` and opens the topic as a thread. `topic_dialog` creates and edits topics.
+Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message into a `Topic`, `mob_main` draws `topic_card` or `topic_tile` and opens the topic as a thread. `topic_dialog` creates and edits topics. Co-hosts come from `core::Msg` topic data: `mob_forum` builds the byline, `topic_dialog` picks them from `Srv.mem`, `mob_actions` offers "Stop co-hosting", and an edit the server refuses because the text changed opens the conflict window with both versions.
 
 ### Phone server
 

@@ -2,6 +2,7 @@ namespace board
 use core
 use lang
 use mob_ask
+use mob_chan
 use json
 use net.sio
 PAGE := 71
@@ -55,6 +56,9 @@ build(s core::Srv&, manage bool):
 		head(lang::t("Server banner")); slide(d,r,"banner_default_height",lang::t("Default height"),80,400,10,180); slide(d,r,"banner_default_offset",lang::t("Default vertical offset"),0,100,1,0)
 		note(lang::t("Everyone on the web and desktop apps sees the banner at this height and offset unless they pick their own under Settings > Banner Display.")); rule()
 	flagged(d,r,"member_list_needs_permission",lang::t("Members"),lang::t("Only people with \"View Channel Members\" see other members"),lang::t("Off: the permission only decides who can open a channel's Members window. On: people whose roles lack it also see only themselves in the member list and the @ list, and cannot start a new DM with a member. Use it to keep new arrivals from looking through your members until you give them a role. Check that your regular member role has the permission before turning this on."))
+	if has(d,r,"idle_signout_hours"):
+		hours := max(0,number(d,r,"idle_signout_hours")); head(lang::t("Sign-in")); line("idle_signout_hours",lang::t("Sign in again after time away"),chan::spell(hours)); ROWS[ROWS.len-1].at = hours
+		note(lang::t("A device that stays disconnected from this server for longer than this must sign in again, even if its login session has not run out. It protects a lost or stolen phone. Each device is counted on its own, and time the server is down counts as time away.")); rule()
 	flagged(d,r,"automod_ai_enabled",lang::t("AI link checks (experimental)"),lang::t("Let the AutoMod Quarantine plugin use this server"),lang::t("Experimental. Off by default. Turns on the server side of the AutoMod Quarantine plugin: checking links with an AI model running on this server (set up with scripts/setup-automod-ai.sh), and passing moderators' requests on to cloud AI services that refuse browsers. Only the link is ever sent to an AI, never the message. Members still choose whether to turn the plugin on, in Plugins & Themes on the web and desktop apps."))
 	if manage:
 		head(lang::t("GIF Search")); note(lang::t("GIF search is powered by GIPHY and needs a free API key: sign in at developers.giphy.com, click Create an App, choose API, and copy the key."))
@@ -71,6 +75,7 @@ press(s core::Srv&, i int):
 	k := copy(ROWS[i].key); name := copy(ROWS[i].title); v := copy(ROWS[i].value); set := v[..] != lang::t("None")
 	if k[..] == "server_code": ask::begin(ask::CODE); ask::TICK = set; ask::put(if set { v[..] } else { "" })
 	else if k[..] == "cleanup_max_age_days" || k[..] == "cleanup_max_size_mb": ask::edit(k[..],name[..],str(ROWS[i].at)[..],true)
+	else if k[..] == "idle_signout_hours": chan::begin(chan::IDLE); chan::TID = ROWS[i].at
 	else if k[..] == "run_cleanup": ask::begin(ask::SWEEP)
 	else if k[..] == "transfer_admin": ask::begin(ask::HAND)
 	else if k[..] == "server_name" || k[..] == "blocked_upload_extensions": ask::edit(k[..],name[..],if set { v[..] } else { "" })

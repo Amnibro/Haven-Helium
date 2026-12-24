@@ -8,10 +8,11 @@ use mob_compose
 use mob_look
 use md
 use prefs
+use lang
 struct Tag { name byte[>..] = [], emoji byte[>..] = [] }
-struct Topic { id int = 0, user byte[>..] = [], title byte[>..] = [], snippet byte[>..] = [], tags byte[>..] = [], glyph byte[>..] = [], letter bool = false, pic byte[>..] = [], art int = 0, closed bool = false, pinned bool = false, kept bool = false, n int = 0, made int = 0, at int = 0, h f32 = 0.0 }
+struct Topic { with byte[>..] = [], id int = 0, user byte[>..] = [], title byte[>..] = [], snippet byte[>..] = [], tags byte[>..] = [], glyph byte[>..] = [], letter bool = false, pic byte[>..] = [], art int = 0, closed bool = false, pinned bool = false, kept bool = false, n int = 0, made int = 0, at int = 0, h f32 = 0.0 }
 struct Board { owner byte[>..] = [], gallery bool = false, sc int = 0, tagx int = 0, rev int = -1, rows Topic[>..] = [], tags Tag[>..] = [], width f32 = 0.0, fit int = -1 }
-struct Form { id int = 0, title byte[>..] = [], tl int = 0, body byte[>..] = [], bl int = 0, picks byte[>..][>..] = [], x int = 0, focus bool = false, code byte[>..] = [], kept byte[>..] = [], at real = 0.0 }
+struct Form { mine bool = false, author int = 0, hosts core::Host[>..] = [], had int[>..] = [], q byte[>..] = [], ql int = 0, hx int = 0, fx int = 0, id int = 0, title byte[>..] = [], tl int = 0, body byte[>..] = [], bl int = 0, picks byte[>..][>..] = [], x int = 0, focus bool = false, code byte[>..] = [], kept byte[>..] = [], at real = 0.0 }
 struct Poll { q byte[>..] = [], ql int = 0, o byte[>..] = [], ol int = 0, many bool = false, anon bool = false, focus bool = false }
 BOARD Board ~= Board{}
 FORM Form ~= Form{}
@@ -136,7 +137,7 @@ raster(w int, h int, rad f32, a ui::Color, b ui::Color, dir int, top bool) byte[
 topic(ms core::Msg&, tags const Tag[:]) Topic:
 	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.js[..],d); th json::Doc ~= json::Doc{}; q,bad := json::parse(ms.thr[..],th)
 	title := core::gs(d,r,"title"); body := if r >= 0 { core::gs(d,r,"content") } else { copy(ms.text) }
-	v ~= Topic{id:ms.id,user:copy(ms.user),title:heading(title[..],body[..]),snippet:excerpt(title[..],body[..]),pic:photo(body[..]),closed:r >= 0 && core::flagged(d,r,"closed"),pinned:ms.pinned,kept:ms.arch,n:ms.tc,made:ms.at,at:ms.at}
+	v ~= Topic{with:core::credited(ms.js[..]),id:ms.id,user:copy(ms.user),title:heading(title[..],body[..]),snippet:excerpt(title[..],body[..]),pic:photo(body[..]),closed:r >= 0 && core::flagged(d,r,"closed"),pinned:ms.pinned,kept:ms.arch,n:ms.tc,made:ms.at,at:ms.at}
 	if q >= 0: v.at = max(v.at,core::iso(core::first(core::gs(th,q,"lastReplyAt"),core::gs(th,q,"last_reply_at"),str(""))[..]))
 	picked := names(ms.js[..])
 	for i picked.len:
@@ -181,6 +182,25 @@ ago(at int, now int) byte[>..]:
 	if at <= 0: return str("")
 	v := max(0,now-at)
 	if v < 60 { str("just now") } else if v < 3600 { str(v/60,"m ago") } else if v < 86400 { str(v/3600,"h ago") } else if v < 2592000 { str(v/86400,"d ago") } else { str(v/2592000,"mo ago") }
+byline(v Topic&, now int) byte[>..]: str(v.user,if v.with.len > 0 { " " } else { "" },if v.with.len > 0 { lang::f("with %1$s",v.with[..]) } else { str("") }," · ",ago(v.at,now))
+headline(ms core::Msg&, now int) byte[>..]:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.js[..],d); who := core::gs(d,r,"edited_by_name"); with := core::credited(ms.js[..]); at := core::edited_at(ms); then := ago(at,now)
+	str(ms.user,if with.len > 0 { " " } else { "" },if with.len > 0 { lang::f("with %1$s",with[..]) } else { str("") },if at > 0 { " · " } else { "" },if at <= 0 { str("") } else if who.len > 0 { lang::f("edited by %1$s %2$s",who[..],then[..]) } else { lang::f("edited %1$s",then[..]) })
+matches(people core::User[>..]&, q const byte[:]) core::Host[>..]:
+	o core::Host[>..] ~= []; want := lower(trim(q))
+	if want.len == 0 || FORM.hosts.len >= core::COHOSTS: return o
+	for u people:
+		if o.len >= 7: break
+		if u.id <= 0 || u.bot || u.id == FORM.author || picked(u.id): continue
+		if find(lower(u.name[..])[..],want[..]) >= 0 || find(lower(u.login[..])[..],want[..]) >= 0: o.push(core::Host{id:u.id,name:copy(u.name)})
+	o
+picked(id int) bool:
+	for h FORM.hosts: if h.id == id: return true
+	false
+shuffled() bool:
+	if FORM.hosts.len != FORM.had.len: return true
+	for id FORM.had: if !picked(id): return true
+	false
 replies(n int) byte[>..]: if n == 0 { str("Reply to this topic") } else { str("💬 ",n,if n == 1 { " reply" } else { " replies" }) }
 badges(t Topic&) byte[>..]: str(if t.pinned { "📌 " } else { "" },if t.closed { "✔ " } else { "" },if t.kept { "🛡️ " } else { "" })
 load(buf byte[>..]&, n int&, room int, v const byte[:]):
@@ -205,9 +225,10 @@ fresh(s core::Srv&, body const byte[:]):
 		if n == 0: l := trim(raw); first = str(clip(if starts_with(l,"# ") { l[2..] } else { l },120))
 		n += 1
 	load(FORM.title,FORM.tl,487,if n > 1 { first[..] } else { "" }); load(FORM.body,FORM.bl,16385,body)
-revise(ms core::Msg&):
+revise(ms core::Msg&, me int = 0):
 	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.js[..],d)
-	FORM = Form{id:ms.id,picks:names(ms.js[..]),focus:true}; load(FORM.title,FORM.tl,487,core::gs(d,r,"title")[..]); load(FORM.body,FORM.bl,1,"")
+	FORM = Form{id:ms.id,picks:names(ms.js[..]),focus:true}; load(FORM.title,FORM.tl,487,core::gs(d,r,"title")[..]); load(FORM.body,FORM.bl,1,""); load(FORM.q,FORM.ql,71,""); FORM.mine = me > 0 && ms.uid == me; FORM.author = ms.uid; FORM.hosts = core::cohosts(ms.js[..])
+	for h FORM.hosts: FORM.had.push(h.id)
 list(tags byte[>..][>..]&) byte[>..]:
 	o byte[>..] ~= []; o.push('[')
 	for i tags.len: o.append(str(if i > 0 { "," } else { "" },core::jq(tags[i][..]))[..])
