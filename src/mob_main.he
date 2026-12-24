@@ -934,17 +934,20 @@ SOUNDAT byte[>..] ~= []
 SCRUB ~= false
 SCRUBAT ~= 0
 SCREENON ~= false
-tape_key(s const core::Srv&) byte[>..]: str(s.base,"|",s.cur)
+tape_key(s const core::Srv&, root int = 0) byte[>..]: str(s.base,"|",s.cur,if root > 0 { str("|",root) } else { str("") })
+tape_near(s const core::Srv&, spot const byte[:]) bool: spot == tape_key(s)[..] || s.sparent > 0 && spot == tape_key(s,s.sparent)[..]
 tape_tick(m Mob&):
 	tape::record(); tape::listen(); word := tape::said(); if word.len > 0: toast(m,word[..])
-	live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len; here := if live { tape_key(SERVERS[m.at]) } else { str("") }
-	if tape::REC != tape::IDLE && tape::REC != tape::CLOSING && tape::WHERE[..] != here[..]: tape::halt()
+	live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len; here := if live { tape_key(SERVERS[m.at],SERVERS[m.at].sparent) } else { str("") }
+	if tape::REC != tape::IDLE && tape::REC != tape::CLOSING && !(live && tape_near(SERVERS[m.at],tape::WHERE[..])): tape::halt()
 	if tape::URL[..] != SOUNDFOR[..]: SOUNDFOR = copy(tape::URL); SOUNDAT = copy(here); SCRUB = false
-	else if SOUNDFOR.len > 0 && SOUNDAT[..] != here[..]: tape::stop()
+	else if SOUNDFOR.len > 0 && !(live && tape_near(SERVERS[m.at],SOUNDAT[..])): tape::stop()
 	if IS_MOB && SCREENON != (tape::REC >= tape::OPENING): SCREENON = tape::REC >= tape::OPENING; write_file_atomic(str(dir(),"/awake-req")[..],if SCREENON { "1" } else { "0" })
 	path := tape::made()
 	if path.len == 0: return
-	if !live || tape::WHERE[..] != here[..] || !core::stage_att(SERVERS[m.at],path[..]): core::release_copy(path[..]); return
+	side := if live && tape::WHERE[..] != tape_key(SERVERS[m.at])[..] { 1 } else { 0 }
+	if !live || !tape_near(SERVERS[m.at],tape::WHERE[..]) || !core::stage_att(SERVERS[m.at],path[..],side): core::release_copy(path[..]); return
+	if tape::AFTER == tape::SEND && side == 1: send_body(m,SERVERS[m.at],"",1); return
 	if tape::AFTER == tape::SEND: submit_body(m,SERVERS[m.at],"",0,if m.burn_s > 0 { m.burn_s } else { 0 })
 pump_file(m Mob&):
 	if tape::STATE == tape::LOADING && tape::TICKET == 0:
@@ -1730,7 +1733,7 @@ submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	if !ok: return false
 	if !media && !bundle && count > 0: core::flush_att(s,panel,secs)
 	if thread:
-		THREADBURN = false
+		THREADBURN = false; THREADSCROLL = THREADMAX
 		if !media: m.tdl = 0; THREADCARET = -1
 	else:
 		m.reply = 0; m.silent = false; m.stick = true; m.burn_s = if s.chans[k].dm { m.burn_s } else { 0 }
@@ -1816,7 +1819,8 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX: THREADSCROLL = maxsc
 	LASTTHREAD = s.sparent; THREADMAX = maxsc
 	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
-	can := TAP_OK && inside(mpos(),area)
+	down := maxsc-THREADSCROLL > 120; arrow := ui::rect(x+w-52.0,area.y+area.h-52.0,38.0,38.0)
+	can := TAP_OK && inside(mpos(),area) && !(down && inside(mpos(),arrow))
 	if enabled && TAP_OK && m.sw_id > 0 && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,x,w,mpos().x-m.p_x0,mpos().y-m.p_y0):
 		if swipe_fire(m,mpos().x-m.p_x0,w):
 			quote := mob_look::LOOK.swipe_mode[..] == "quote"
@@ -1836,9 +1840,12 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 		ry = top+sizes[j]
 	if ROWHIT.profile > 0: card::begin(s,ROWHIT.profile)
 	if m.follow.len > 0: link := copy(m.follow); m.follow.clear(); core::follow(s,link[..])
+	if down && ibtn(c,arrow,12,18.0,t.accent,mob_look::on_accent(t),19.0) && TAP_OK: THREADSCROLL = maxsc; GLIDE = flow::Motion{}
 	pop_clip(c,frame)
 	if !enabled: draw_wrap(c,m.f_sm,lang::t("This channel is read-only. Only members allowed to post here can reply or start a thread."),x+12.0,bottom,w-24.0,17.0,t.bg_tertiary,t.text_muted); return
 	if count > 0: draw_tray(c,m,s,1,x,bottom-84.0,w,frame)
+	spoken := tape_key(s,s.sparent)
+	if tape::REC >= tape::OPENING && count == 0 && tape::WHERE[..] == spoken[..]: tape_bar(c,m,x,bottom+inputH*0.5-29.0,w,true); return
 	ox ~= x+14.0
 	if core::can_attach(s,channel):
 		paper := ui::rect(ox,bottom,36.0,36.0)
@@ -1863,6 +1870,9 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if ev & ui::EDIT_ACTIVE != 0:
 		image_paste(c,m,true); k := ui::ctx_get(c,"thread")
 		if k >= 0 && ui::CT[k].current >= 0: THREADCARET = entry::offset(m.tdraft[..m.tdl],ui::CT[k].ws[ui::CT[k].current].ed.cursor as int)
+	if m.tdl == 0 && count == 0 && s.demo.len == 0 && core::can_attach(s,channel):
+		if ibtn_clear(c,ui::rect(x+w-51.0,bottom,36.0,36.0),0xE009,22.0,t.text_secondary): haptic(); tape::begin(spoken[..])
+		return
 	if ev & ui::EDIT_COMMITTED != 0 || ibtn(c,ui::rect(x+w-51.0,bottom,36.0,36.0),11,20.0,t.accent,mob_look::on_accent(t),7.0):
 		line := trim(m.tdraft[..m.tdl])
 		if line.len > 0 || count > 0:
@@ -5089,12 +5099,12 @@ draw_tray(c ui::Context, m Mob&, s core::Srv&, panel int, x f32, y f32, w f32, f
 	pop_clip(c,frame)
 	if gone >= 0: core::drop_att(s,gone,panel)
 	else if tagging >= 0: chan::tag_edit(s,0,s.att[tagging].path[..],s.att[tagging].tags[..])
-tape_bar(c ui::Context, m Mob&, x f32, y f32, w f32):
-	t := mob_look::theme(); cy := y+29.0; drop := ui::rect(x+10.0,cy-22.0,44.0,44.0); go := ui::rect(x+w-54.0,cy-22.0,44.0,44.0); pill := ui::rect(x+61.0,cy-22.0,max(44.0,w-122.0),44.0); live := tape::REC == tape::ROLLING
-	if ibtn(c,drop,20,22.0,t.bg_tertiary,t.text_primary,22.0): haptic(); tape::halt(); return
-	ui::fill_rect(c,pill,22.0,mob_look::col_opaque(t.bg_tertiary)); ui::stroke_rect(c,pill,22.0,1.0,mob_look::col_opaque(t.border_light))
-	dim := !mob_look::LOOK.lite && !mob_look::LOOK.reduce_motion && ((clock()/0.7) as int)%2 == 1; ui::fill_circle(c,ui::rect(pill.x+15.0,cy-5.0,10.0,10.0),mob_look::col_opaque(if dim { mob_look::mix(t.bg_tertiary,t.danger,0.35) } else { t.danger }))
-	time := tape::span(tape::elapsed()); tw := wide(m.f_sb,"0:00")+7.0; say(c,ui::rect(pill.x+34.0,cy-ui::font_height(m.f_sb)*0.5,tw+14.0,ui::font_height(m.f_sb)+3.0),time[..],m.f_sb,mob_look::col_opaque(t.bg_tertiary),mob_look::col_opaque(t.text_primary))
+tape_bar(c ui::Context, m Mob&, x f32, y f32, w f32, sheet bool = false):
+	t := mob_look::theme(); bed u32 := if sheet { t.bg_secondary } else { t.bg_tertiary }; cy := y+29.0; drop := ui::rect(x+10.0,cy-22.0,44.0,44.0); go := ui::rect(x+w-54.0,cy-22.0,44.0,44.0); pill := ui::rect(x+61.0,cy-22.0,max(44.0,w-122.0),44.0); live := tape::REC == tape::ROLLING
+	if ibtn(c,drop,20,22.0,bed,t.text_primary,22.0): haptic(); tape::halt(); return
+	ui::fill_rect(c,pill,22.0,mob_look::col_opaque(bed)); ui::stroke_rect(c,pill,22.0,1.0,mob_look::col_opaque(t.border_light))
+	dim := !mob_look::LOOK.lite && !mob_look::LOOK.reduce_motion && ((clock()/0.7) as int)%2 == 1; ui::fill_circle(c,ui::rect(pill.x+15.0,cy-5.0,10.0,10.0),mob_look::col_opaque(if dim { mob_look::mix(bed,t.danger,0.35) } else { t.danger }))
+	time := tape::span(tape::elapsed()); tw := wide(m.f_sb,"0:00")+7.0; say(c,ui::rect(pill.x+34.0,cy-ui::font_height(m.f_sb)*0.5,tw+14.0,ui::font_height(m.f_sb)+3.0),time[..],m.f_sb,mob_look::col_opaque(bed),mob_look::col_opaque(t.text_primary))
 	left := pill.x+41.0+tw; right := pill.x+pill.w-17.0
 	for i tape::LEVELS.len:
 		bx := right-5.0*(tape::LEVELS.len-i) as f32
