@@ -1,0 +1,83 @@
+use mob_legacy
+use mob_door
+use mob_notice
+use mob_push
+use mob_look
+use mob_access
+use mob_trust
+use mob_pins
+use os
+use json
+check(ok bool, why const byte[:]): if !ok: print("FAIL ",why); exit(1)
+xml(root const byte[:], name const byte[:], body const byte[:]): write_file(str(root,"/shared_prefs/",name,".xml")[..],str("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n",body,"</map>\n")[..])
+s1(k const byte[:], v const byte[:]) byte[>..]:
+	o byte[>..] ~= str("    <string name=\"",k,"\">")
+	for c v: if c == '&' { o.append("&amp;") } else if c == '<' { o.append("&lt;") } else if c == '"' { o.append("&quot;") } else if c == '\n' { o.append("&#10;") } else { o.push(c) }
+	o.append("</string>\n"); o
+v1(kind const byte[:], k const byte[:], v const byte[:]) byte[>..]: str("    <",kind," name=\"",k,"\" value=\"",v,"\" />\n")
+slurp(f const byte[:]) byte[>..]: b byte[>..] ~= []; read_file(f,b); b
+main():
+	root := str("/tmp/hvn-legacy-",time() as int); dir := str(root,"/files"); make_dir(root[..]); make_dir(dir[..]); make_dir(str(root,"/shared_prefs")[..])
+	check(!legacy::run(dir[..]) && !file_exists(str(dir,"/legacy-import")[..]),"no old app means nothing happens")
+	a := "https://one.example.test"; b := "http://192.168.1.7:3000"; tok := str("aa.",e2e::b64u("{\"id\":7,\"username\":\"amber\"}"),".cc"); tok2 := str("aa.",e2e::b64u("{\"user_id\":9}"),".dd")
+	wrap := "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	o ~= str("")
+	o.append(s1("haven_servers_json",str("[{\"url\":\"",b,"\",\"name\":\"Den \\\"two\\\"\",\"icon\":null,\"customIcon\":\"/uploads/den.png\",\"position\":1},{\"url\":\"",a,"/\",\"name\":\"One\",\"icon\":\"/uploads/one.png\",\"position\":0}]")[..])[..])
+	o.append("    <set name=\"server_history\">\n        <string>https://one.example.test</string>\n        <string>https://three.example.test</string>\n    </set>\n    <set name=\"servers_removed\">\n        <string>https://gone.example.test</string>\n    </set>\n    <set name=\"muted_channel_keys\" />\n")
+	o.append(s1("last_server_url",a)[..]); o.append(s1(str("jwt_",a)[..],tok[..])[..]); o.append(s1(str("jwt_",b)[..],tok2[..])[..]); o.append(s1(str("e2e_wrapping_key_",a)[..],wrap)[..])
+	o.append(s1("servers_removed_at","{\"https://gone.example.test\":1750000000000}")[..]); o.append(s1("servers_kept_at","{\"https://one.example.test\":1750000000001}")[..])
+	o.append(v1("boolean","stay_logged_in","true")[..]); o.append(v1("boolean","auto_connect","true")[..]); o.append(v1("boolean","terms_accepted_v2","true")[..])
+	o.append(s1("theme_preset","DRACULA")[..]); o.append(v1("int","custom_accent","-8627972")[..]); o.append(s1("chat_density","compact")[..]); o.append(v1("float","swipe_resistance","0.55")[..]); o.append(s1("quick_emoji","")[..]); o.append(s1("auto_scroll_mode","fixed")[..]); o.append(v1("boolean","ui_highlight_staff","false")[..]); o.append(s1("focus_bar_tiles","gif,emoji")[..]); o.append(s1("qr_usage","{\"😂\":7,\"👍\":2}")[..]); o.append(s1("qr_manual","[\"🔥\",\"👀\"]")[..])
+	o.append(s1(str("nicknames_",a)[..],"{\"5\":\"Kit & Co\"}")[..]); o.append(s1("last_channel:https://one.example.test","room1")[..]); o.append(v1("boolean","server_mute|https://one.example.test","true")[..])
+	o.append(s1("channel_notification_states","{\"https://one.example.test\\nroom2\":{\"mode\":\"muted\",\"muteUntil\":0},\"https://one.example.test\\nroom3\":{\"mode\":\"mentions\",\"muteUntil\":0},\"http://192.168.1.7:3000\\nroom4\":{\"mode\":\"muted\",\"muteUntil\":4102444800000}}")[..])
+	o.append(s1("pinned_dms|https://one.example.test|7","[\"dm9\"]")[..]); o.append(s1("forum_post_drafts","{\"https://one.example.test\\nboard\":{\"title\":\"Half\",\"text\":\"line one\\nline two\",\"tags\":[\"help\"]}}")[..])
+	o.append(v1("float","a11y_ui_scale","1.2")[..]); o.append(v1("float","a11y_line_spacing","1.25")[..]); o.append(s1("a11y_motion","on")[..]); o.append(v1("boolean","a11y_large_targets","true")[..])
+	o.append(v1("boolean","app_lock","true")[..]); o.append(v1("int","app_lock_after_min","5")[..]); o.append(v1("boolean","inapp_dm","false")[..]); o.append(s1("push_transport","up")[..]); o.append(s1("update_reminders","daily")[..])
+	xml(root[..],"haven_prefs",o[..])
+	d32 byte[>..] ~= []; for i 32: d32.push((i+1) as! byte)
+	seed byte[>..] ~= []; for i 64: seed.push((i*3) as! byte)
+	xml(root[..],"haven_e2e",str(s1(str("private_jwk_",legacy::java(a))[..],str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"",e2e::b64u(d32[..]),"\"}")[..]),s1(str("pq_seeds_",legacy::java(a))[..],str("{\"kemSeed\":\"",e2e::b64(seed[..]),"\",\"dsaSeed\":\"",e2e::b64(d32[..]),"\"}")[..]),s1("pins|https://one.example.test|7","{\"5\":\"abc.def\"}"))[..])
+	der byte[>..] ~= []; for v [48,65,2,1,0,48,19,4,39,48,37,2,1,1,4,32]: der.push(v as! byte)
+	der.append(d32[..]); xml(root[..],"haven_up_keys",str(s1("priv",e2e::b64(der[..])[..]),s1("p256dh","PUBKEY"),s1("auth","AUTHKEY"))[..])
+	xml(root[..],str("ti_",legacy::java(str(a,"/")[..]))[..],str(s1("room1","[{\"r\":44,\"a\":\"kit\",\"s\":\"hi\",\"c\":3,\"l\":1750000000000,\"v\":2,\"k\":44}]"),v1("long","~baseline","1750000000000"))[..])
+	xml(root[..],str("tr_",legacy::java(str(a,"/")[..]))[..],"    <set name=\"room1\">\n        <string>44</string>\n        <string>51</string>\n    </set>\n")
+	xml(root[..],"amni_inbox",s1(a,"[{\"key\":\"x\",\"kind\":\"MENTION\",\"who\":\"kit\",\"at\":1750000000000,\"code\":\"room1\",\"msgId\":91,\"root\":0,\"count\":1,\"read\":false}]")[..])
+	xml(root[..],"haven_friends",s1("friends_list","[{\"id\":5,\"username\":\"kit\",\"displayName\":\"Kit\",\"avatar\":\"\",\"avatarShape\":\"hex\"}]")[..])
+	xml(root[..],"haven_games",str(v1("int","best_2048","4096"),v1("boolean","sound","true"),s1("qn_body","buy milk\nand eggs"))[..]); xml(root[..],"haven_tls_pins",s1("home.example.test:443","sha256/AAAA=")[..])
+	check(legacy::run(dir[..]),"first run imports")
+	raw := slurp(str(dir,"/servers.json")[..]); d json::Doc ~= json::Doc{}; r,e := json::parse(raw[..],d); c := core::kids(d,r)
+	check(c >= 0 && core::gs(d,c,"url")[..] == a && core::gb(d,c,"active") && core::gs(d,c,"icon")[..] == "/uploads/one.png","first server in the old order")
+	t,plain := sec_vault::open_token(core::gs(d,c,"token")[..],a); check(t[..] == tok[..],"login kept")
+	k,plain2 := sec_vault::open_token(core::gs(d,c,"keys")[..],str(a,"#keys")[..]); check(k[..] == wrap,"key wrapper kept")
+	n := d.nodes[c].next; check(n >= 0 && core::gs(d,n,"url")[..] == b && core::gs(d,n,"name")[..] == "Den \"two\"","second server")
+	z := d.nodes[n].next; check(z >= 0 && core::gs(d,z,"url")[..] == "https://three.example.test" && core::gs(d,z,"token").len == 0 && d.nodes[z].next < 0,"history server without a login")
+	print("PASS servers, order and logins")
+	s ~= core::Srv{base:str(a),uid:7,kdir:copy(dir)}; kf := slurp(core::kpath(s)[..])
+	check(e2e::unb(e2e::field(kf[..],"d")[..])[..] == d32[..] && e2e::unb(e2e::field(kf[..],"seed")[..])[..] == seed[..] && e2e::unb(e2e::field(kf[..],"dseed")[..])[..] == d32[..],"private keys")
+	check(prefs::get(s,"pins.dh","")[..] == "{\"5\":\"abc.def\"}","key pins")
+	print("PASS encryption keys and pins")
+	mob_look::load_pref(s); access::load(dir[..])
+	check(mob_look::LOOK.theme[..] == "dracula" && mob_look::LOOK.accent_ov == 0xff7c58fc as u32 && mob_look::LOOK.density[..] == "compact" && mob_look::LOOK.quick_emoji[..] == "off" && mob_look::LOOK.auto_scroll[..] == "manual" && !mob_look::LOOK.highlight_staff,"look settings")
+	check(abs(mob_look::LOOK.swipe_res-0.55) < 0.01 && abs(mob_look::LOOK.ui_scale-1.2) < 0.01 && mob_look::LOOK.large && mob_look::LOOK.reduce_motion && mob_look::LOOK.underline,"access settings")
+	other ~= core::Srv{base:str(b),uid:9,kdir:copy(dir)}
+	check(prefs::get(other,"mob.theme","")[..] == "dracula" && prefs::get(other,"qr_usage","")[..] == "7 😂|2 👍" && prefs::get(other,"qr_manual","")[..] == "🔥|👀" && prefs::get(other,"focus_bar_tiles","")[..] == "gif,emoji","settings shared by every server")
+	check(prefs::get(other,"mute_until.room4","")[..] == "4102444800" && prefs::get(other,"nickname.5","none")[..] == "none" && find(slurp(core::lpath(other,0)[..])[..],"room4") >= 0,"second server mutes")
+	check(prefs::get(s,"nickname.5","")[..] == "Kit & Co" && prefs::get(s,"last_channel","")[..] == "room1" && prefs::get(s,"server_mute","")[..] == "1" && prefs::get(s,"mentions_only.room3","")[..] == "1" && prefs::get(s,"mob.dm_pins","")[..] == "[\"dm9\"]" && slurp(core::lpath(s,0)[..])[..] == "room2\n","per server settings")
+	check(prefs::get(s,"thread.room1.44","")[..] == "5" && prefs::get(s,"thread.room1.51","")[..] == "1" && prefs::get(s,"threads.first","")[..] == "1750000000","followed threads")
+	check(find(prefs::get(s,"forum_draft.board","")[..],"line one\\nline two") > 0 && find(prefs::get(s,"mob.friend_cards","")[..],"\"name\":\"Kit\"") > 0,"forum draft and friends")
+	activity::ensure(s); check(s.inbox_data.items.len == 1 && s.inbox_data.items[0].id == 91 && s.inbox_data.items[0].at == 1750000000,"activity history")
+	print("PASS settings, mutes, threads, drafts and activity")
+	door::load(dir[..]); notice::load(dir[..]); push::load(dir[..])
+	check(door::STAY && door::AUTO && door::AGREED && door::LAST[..] == a && door::PAST.len == 3 && door::icon_of(b)[..] == "/uploads/den.png","sign-in page")
+	check(notice::MUTED[4] && notice::MUTED[7] && !notice::MUTED[1] && notice::DAILY && notice::VIA == 1,"notice choices")
+	check(push::PUB[..] == "PUBKEY" && push::AUTH[..] == "AUTHKEY" && push::PRIV[..] == e2e::b64u(d32[..])[..],"push keys")
+	check(slurp(str(dir,"/device-lock")[..])[..] == "300" && find(slurp(str(dir,"/games.txt")[..])[..],"best_2048=4096\nsound=1\n") == 0 && slurp(str(dir,"/quick-note.txt")[..])[..] == "buy milk\nand eggs" && slurp(str(dir,"/cert_pins.json")[..])[..] == "{\"home.example.test:443\":\"sha256/AAAA=\"}","lock, games, note and pins")
+	check(find(slurp(str(dir,"/server-marks.json")[..])[..],"gone.example.test") > 0,"removed servers stay removed")
+	print("PASS sign-in page, alerts, push keys, lock and games")
+	write_file(str(dir,"/servers.json")[..],"[]"); check(!legacy::run(dir[..]) && slurp(str(dir,"/servers.json")[..])[..] == "[]","second start leaves everything alone")
+	delete_file(str(dir,"/legacy-import")[..]); check(legacy::run(dir[..]) && slurp(str(dir,"/servers.json")[..])[..] == "[]" && file_exists(str(root,"/shared_prefs/haven_prefs.xml")[..]),"existing files and the old store are never replaced")
+	for f ["haven_prefs","haven_e2e","haven_up_keys","amni_inbox","haven_friends","haven_games","haven_tls_pins"]: delete_file(str(root,"/shared_prefs/",f,".xml")[..])
+	for f ["ti_","tr_"]: delete_file(str(root,"/shared_prefs/",f,legacy::java(str(a,"/")[..]),".xml")[..])
+	for f ["servers.json","door.txt","server-marks.json","accessibility","device-lock","notice.txt","push.txt","games.txt","quick-note.txt","cert_pins.json","legacy-import","prefs-shared"]: delete_file(str(dir,"/",f)[..])
+	for f [core::kpath(s),core::kpath(other),core::lpath(s,0),core::lpath(other,0),prefs::path(s),prefs::path(other),activity::cache(s)]: delete_file(f[..])
+	delete_dir(str(root,"/shared_prefs")[..]); delete_dir(dir[..]); delete_dir(root[..]); check(!file_exists(root[..]),"test folder removed"); print("PASS runs once and never overwrites")

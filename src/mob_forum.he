@@ -10,7 +10,7 @@ use ui
 struct Tag { name byte[>..] = [], emoji byte[>..] = [] }
 struct Topic { id int = 0, user byte[>..] = [], title byte[>..] = [], snippet byte[>..] = [], tags byte[>..] = [], glyph byte[>..] = [], letter bool = false, pic byte[>..] = [], art int = 0, closed bool = false, pinned bool = false, kept bool = false, n int = 0, made int = 0, at int = 0, h f32 = 0.0 }
 struct Board { owner byte[>..] = [], gallery bool = false, sc int = 0, tagx int = 0, rev int = -1, rows Topic[>..] = [], tags Tag[>..] = [], width f32 = 0.0, fit int = -1 }
-struct Form { id int = 0, title byte[>..] = [], tl int = 0, body byte[>..] = [], bl int = 0, picks byte[>..][>..] = [], x int = 0, focus bool = false }
+struct Form { id int = 0, title byte[>..] = [], tl int = 0, body byte[>..] = [], bl int = 0, picks byte[>..][>..] = [], x int = 0, focus bool = false, code byte[>..] = [], kept byte[>..] = [], at real = 0.0 }
 struct Poll { q byte[>..] = [], ql int = 0, o byte[>..] = [], ol int = 0, many bool = false, anon bool = false, focus bool = false }
 BOARD Board ~= Board{}
 FORM Form ~= Form{}
@@ -186,8 +186,19 @@ load(buf byte[>..]&, n int&, room int, v const byte[:]):
 	buf.clear(); buf.resize(room,0); n = min(v.len,room-1)
 	while n < v.len && n > 0 && v[n] & 192 == 128: n -= 1
 	for i n: buf[i] = v[i]
-fresh(body const byte[:]):
-	FORM = Form{focus:true}; first ~= str(""); n ~= 0
+slot(code const byte[:]) byte[>..]: str("forum_draft.",code)
+keep(s core::Srv&, out int):
+	if FORM.code.len == 0 || FORM.code[..] != s.cur[..]: return
+	a := FORM.title[..FORM.tl]; b := FORM.body[..FORM.bl]
+	now := if out == 1 || out == 2 || (trim(a).len == 0 && trim(b).len == 0) { str("") } else { str("{\"title\":",core::jq(a),",\"text\":",core::jq(b),",\"tags\":",list(FORM.picks),"}") }
+	if now[..] == FORM.kept[..] || (out == 0 && clock()-FORM.at < 0.7): return
+	FORM.kept = now; FORM.at = clock(); prefs::set(s,slot(s.cur[..])[..],FORM.kept[..])
+fresh(s core::Srv&, body const byte[:]):
+	if trim(body).len == 0:
+		raw := prefs::get(s,slot(s.cur[..])[..],""); d json::Doc ~= json::Doc{}; r,e := json::parse(raw[..],d)
+		if r >= 0:
+			FORM = Form{picks:names(raw[..]),focus:true,code:copy(s.cur),kept:copy(raw)}; load(FORM.title,FORM.tl,487,core::gs(d,r,"title")[..]); load(FORM.body,FORM.bl,16385,core::gs(d,r,"text")[..]); return
+	FORM = Form{focus:true,code:copy(s.cur)}; first ~= str(""); n ~= 0
 	for raw split(body,'\n'):
 		if trim(raw).len == 0: continue
 		if n == 0: l := trim(raw); first = str(clip(if starts_with(l,"# ") { l[2..] } else { l },120))

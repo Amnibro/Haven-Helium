@@ -31,6 +31,7 @@ use mob_hue
 use mob_friends
 use cam
 use mob_look
+use mob_legacy
 use mob_ink
 use mob_access
 use mob_flow
@@ -1769,7 +1770,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
 	can := TAP_OK && inside(mpos(),area)
 	if enabled && TAP_OK && m.sw_id > 0 && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,x,w,mpos().x-m.p_x0,mpos().y-m.p_y0):
-		if swipe_fire(m,mpos().x-m.p_x0):
+		if swipe_fire(m,mpos().x-m.p_x0,w):
 			quote := mob_look::LOOK.swipe_mode[..] == "quote"
 			if m.sw_id == ROOT.id: answer(m,s,ROOT,quote)
 			else:
@@ -3669,9 +3670,9 @@ draw_autocomplete(c ui::Context, m Mob&, x f32, y f32, w f32) f32:
 swiping(m Mob&, x f32, w f32, dx f32, dy f32) bool:
 	way := mob_look::LOOK.swipe_dir[..]
 	m.sw_id > 0 && ((way == "left" && dx < -12.0) || (way == "right" && dx > 12.0)) && abs(dx) > abs(dy)*1.4 && m.p_x0 > x+44.0 && m.p_x0 < x+w-44.0
-swipe_fire(m Mob&, dx f32) bool:
-	m.tdrag = true; DID_DRAG = true; m.sw_dx = if mob_look::LOOK.swipe_dir[..] == "right" { min(68.0,dx*0.78) } else { max(-68.0,dx*0.78) }
-	if m.sw_fired || abs(m.sw_dx) < 46.0*mob_look::LOOK.swipe_res: return false
+swipe_fire(m Mob&, dx f32, w f32) bool:
+	m.tdrag = true; DID_DRAG = true; m.sw_dx = dx*mob_look::LOOK.swipe_res
+	if m.sw_fired || abs(m.sw_dx) < w*0.15: return false
 	m.sw_fired = true; haptic(); true
 AGO ~= false
 stamps(s core::Srv&): AGO = prefs::get(s, "ctl.pl.p.MessageTimestamps.plugin.js", "0")[..] == "1"
@@ -3944,8 +3945,7 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 	if can && ms.mail == 0 && gfx::mouse_pressed(1) && inside(mp, ui::rect(x, cy, w, mh)): m.sw_id = ms.id
 	sox := if m.sw_id == ms.id { m.sw_dx } else { 0.0 }
 	ry ~= cy; tx := x + 68.0 + gut + sox; tw := room; row_r := ui::rect(x, ry, w, mh); hit_sub ~= false
-	if sox < -10.0: mob_icons::draw(c, 40, x + w - 26.0, ry + mh * 0.5, 22.0, t.accent)
-	else if sox > 10.0: mob_icons::draw(c, 40, x + 26.0, ry + mh * 0.5, 22.0, t.accent)
+	if sox != 0.0: mob_icons::draw(c, 40, if sox < 0.0 { x + w - 28.0 } else { x + 28.0 }, ry + mh * 0.5, 24.0, mob_look::mix(base,t.accent,min(1.0,abs(sox)/(w*0.15))))
 	if mob_look::LOOK.highlight_staff && ms.marked: ui::fill_rect(c, ui::rect(x + 4.0 + gut, ry + 4.0, 3.0, mh - 8.0), 1.5, mob_look::col_opaque(t.accent))
 	else if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x + 8.0 + gut, ry + 4.0, 2.0, mh - 8.0), 1.0, mob_look::cola(t.border_light, 150))
 	if s.lit == ms.id && clock() < s.litat:
@@ -4157,7 +4157,7 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 	maxsc := max(0,ceil(total-f.h) as int); mp := mpos(); over := TAP_OK && !m.dleft && !m.dright && m.shkind == 0 && inside(mp,f); dx := mp.x-m.p_x0; dy := mp.y-m.p_y0
 	if over && gfx::mouse_down(1) && peel_home(m,s,f.x,f.w,dx,dy): GLIDE = flow::Motion{}
 	else if over && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,f.x,f.w,dx,dy):
-		if swipe_fire(m,dx): topic_open(m,s,m.sw_id)
+		if swipe_fire(m,dx,f.w): topic_open(m,s,m.sw_id)
 	else: drag_scroll(m,163,f,b.sc,maxsc)
 	if TAP_OK && gfx::mouse_released(1): m.sw_id = 0; m.sw_dx = 0.0
 	b.sc = clamp(b.sc,0,maxsc)
@@ -4165,7 +4165,7 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 	push_clip(c,f); y ~= f.y+8.0-b.sc as f32; edge := f.x+f.w-12.0
 	if can:
 		label := lang::t("New post"); w := wide(m.f_b,label)+30.0
-		if hbtn(c,m,ui::rect(edge-w,y,w,pill),label,t.accent,mob_look::on_accent(t),18.0,true): forum::fresh(m.draft[..m.dl]); m.dl = 0; m.prev_dl = 0; open_sheet(m,54)
+		if hbtn(c,m,ui::rect(edge-w,y,w,pill),label,t.accent,mob_look::on_accent(t),18.0,true): forum::fresh(s,m.draft[..m.dl]); m.dl = 0; m.prev_dl = 0; open_sheet(m,54)
 		y += pill+7.0
 	x ~= edge; opts := [lang::t("Gallery"),lang::t("List"),if s.fnew { "↓ Newest" } else { "↓ Active" }]
 	for i 3:
@@ -4212,7 +4212,7 @@ topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 	let v .= forum::FORM; t := mob_look::theme(); w := min(497.0,frame.w-28.0)-40.0; fh := ui::font_height(m.f_r); tagged := forum::BOARD.tags.len > 0
 	th := fh+24.0+entry::spread(m.f_r,v.title[..v.tl],w-8.0,2); room := frame.h-th-(if tagged { 199.0 } else { 137.0 })
 	bh := if fresh { clamp(max(fh*3.0,fh+entry::spread(m.f_r,v.body[..v.bl],w-8.0,8))+24.0,fh+24.0,max(room,fh+24.0)) } else { 0.0 }; r := dialog_box(c,m,frame,if fresh { lang::t("New topic") } else { lang::t("Edit topic") },th+bh+(if fresh { 7.0 } else { 0.0 })+(if tagged { 61.0 } else { 0.0 })+123.0)
-	out ~= if tapped(frame) && !inside(mpos(),r) { 1 } else { 0 }; y ~= r.y+53.0
+	out ~= if tapped(frame) && !inside(mpos(),r) { 3 } else { 0 }; y ~= r.y+53.0
 	if v.focus: v.focus = false; focus_field(c); start_ime(m,0,true)
 	field_box(c,m,wx,wy,r.x+20.0,y,w,th,v.title[..],v.tl,lang::t("Title"),0,false,0.0,true)
 	for i v.tl: if v.title[i] == '\n' { v.title[i] = ' ' }
@@ -4224,7 +4224,9 @@ topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32
 		if hit.len > 0 && !forum::toggle(v.picks,hit[..],5): toast(m,lang::t("Up to 5 tags"))
 	pressed := dialog_done(c,m,r,if fresh { lang::t("Post") } else { lang::t("Save") }); pop_clip(c,frame)
 	if pressed > 0: out = pressed
+	if fresh: forum::keep(s,out)
 	if out == 0: return
+	if out == 3: m.shkind = 0; return
 	title := str(trim(v.title[..v.tl])); text := str(trim(v.body[..v.bl])); body := copy(if text.len > 0 { text[..] } else { title[..] }); m.shkind = 0
 	if out == 2 && !fresh:
 		if live_io(s): core::fire(s,"set-topic-meta",forum::meta(v.id,title[..],v.picks)[..]) else: toast(m,lang::t("You're offline. Reconnect and try again."))
@@ -4331,7 +4333,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		if peel_home(m,s,x,w,dx,dy): m.mvel = 0.0
 		else if swiping(m,x,w,dx,dy):
 			m.mvel = 0.0
-			if swipe_fire(m,dx):
+			if swipe_fire(m,dx,w):
 				rk := core::find_msg(s, m.sw_id)
 				if rk >= 0: threaded := swipe_thread(m,s,s.msgs[rk]); if !threaded { answer(m,s,s.msgs[rk],mob_look::LOOK.swipe_mode[..] == "quote") }; if !threaded && m.reply > 0 { toast(m, str("Replying to ", s.msgs[rk].user)[..]) }
 		else if abs(dy) > 7.0 && !GRAB.on: m.tdrag = true; DID_DRAG = true; m.sw_id = 0; m.sw_dx = 0.0; GRAB = Grab{}; m.msc = clamp(m.msc0 - (dy as int), 0, maxsc)
@@ -5055,7 +5057,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			if gate > 0: hold(m,s,em_msg[..],0,0,m.edit,gate)
 			else if m.edit > 0:
 				if core::edit(s,m.edit,em_msg[..]): m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
-			else if ck >= 0 && s.chans[ck].mode == 1 && m.reply == 0 && !starts_with(em_msg[..],"/"): forum::fresh(em_msg[..]); m.quote = 0; m.dl = 0; m.prev_dl = 0; CARET = -1; open_sheet(m,54)
+			else if ck >= 0 && s.chans[ck].mode == 1 && m.reply == 0 && !starts_with(em_msg[..],"/"): forum::fresh(s,em_msg[..]); m.quote = 0; m.dl = 0; m.prev_dl = 0; CARET = -1; open_sheet(m,54)
 			else: send_body(m,s,em_msg[..],0)
 	th
 cat_is_fold(m Mob&, cat const byte[:]) bool: find(m.cat_fold[..], str("|", cat, "|")[..]) >= 0
@@ -8926,7 +8928,7 @@ main():
 			else if ak[..] == "--haven-vfd": fv, fok := parse_int(av[..]); if fok { vfd = fv }; ai += 1
 		ai += 1
 	images::start(); cam::MOBILE = IS_MOB
-	sec_vault::STRICT_HTTPS = true; if vfd >= 0 { sec_vault::init_fd(vfd) }; sec_vault::init(); trust::load(dir()[..])
+	sec_vault::STRICT_HTTPS = true; if vfd >= 0 { sec_vault::init_fd(vfd) }; sec_vault::init(); legacy::run(dir()[..]); trust::load(dir()[..])
 	prepare()
 	m.url.resize(256, 0); m.user.resize(64, 0); m.pass.resize(128, 0); m.mask.resize(128, 0); m.regtok.resize(128, 0); m.totp.resize(16, 0)
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0)
@@ -8941,7 +8943,7 @@ main():
 	if IS_MOB: hosting::begin(dir()[..])
 	BORN = clock(); dbg::begin(dir()[..],ANDROID); report::begin(dir()[..],if APPLE { "ios" } else { "android" })
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
-	access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
+	front := core::Srv{kdir:dir()}; mob_look::load_pref(front); access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
 	speak := envs("HAVEN_LANG"); lang::begin(font_base()[..], dir()[..], if speak.len > 0 { speak[..] } else { envs("LANG")[..] }); dates_ask()
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
 	em ~= if ARG_EMOJI.len > 0 { str(ARG_EMOJI[..]) } else { envs("HN_EMOJI") }

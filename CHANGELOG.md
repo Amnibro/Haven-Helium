@@ -6,6 +6,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 ### New
 
+- Updating from 9.4.3 keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity.
+- Theme and behavior settings apply to every server, and the sign-in page uses your theme.
+- An unfinished forum post is saved until you post it or cancel it.
 - Try Demo opens a sample server with no account.
 - Host a Haven server from an Android phone and share it with friends.
 - A hosted server sends browser notifications, sealed for each device, and honors mutes, mentions and Do Not Disturb.

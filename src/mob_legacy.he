@@ -1,0 +1,344 @@
+namespace legacy
+use core
+use e2e
+use prefs
+use mob_pins
+use sec_vault
+use mob_servers
+use mob_activity
+use json
+struct Item { key byte[>..] = [], text byte[>..] = [], many byte[>..][>..] = [], list bool = false }
+struct Home { raw byte[>..] = [], base byte[>..] = [], name byte[>..] = [], icon byte[>..] = [], own byte[>..] = [], token byte[>..] = [], wrap byte[>..] = [], pos int = 0, uid int = 0 }
+RENAME := ["theme_effects=mob.effect","fx_speed=mob.fx_speed","icon_pack=mob.icon_pack","ui_layout=mob.layout","amni_swipe_channels=mob.amni_swipe","amni_gutter=mob.gutter","swipe_direction=mob.swipe_dir","swipe_reply_mode=mob.swipe_mode","swipe_resistance=mob.swipe_res","double_tap_own=mob.dtap_own","embed_size=mob.embed_size","haven_whats_new=mob.news","my_avatar_shape=mob.av_shape","chat_density=mob.density","focus_bar_tiles=focus_bar_tiles","global_notify_mode=global_notify_mode","forum_sort=forum_sort"]
+SWITCH := ["ui_highlight_staff=mob.hl_staff","ui_edge_preview=mob.clear_edges","hide_embeds=mob.hide_embeds","hide_media=mob.hide_media","hide_nsfw=mob.hide_nsfw","emote_words=mob.emote_words","dms_first=mob.dms_first","previews_folded=mob.fold_prev","read_receipts=mob.read_rcpt","channel_read_receipts=mob.chan_rcpt","skip_launch_anim=mob.skip_anims","admin_mode=mob.admin","forum_gallery=forum_gallery","reply_ping=reply_ping","braid_form=mob.braid_form"]
+plain(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < v.len:
+		if v[i] != '&': o.push(v[i]); i += 1; continue
+		e := find(v[i..],";")
+		if e <= 1: o.push('&'); i += 1; continue
+		w := v[i+1..i+e]; i += e+1
+		if w == "amp": o.push('&')
+		else if w == "lt": o.push('<')
+		else if w == "gt": o.push('>')
+		else if w == "quot": o.push('"')
+		else if w == "apos": o.push('\'')
+		else if w[0] == '#':
+			n ~= 0; hex := w.len > 2 && (w[1] == 'x' || w[1] == 'X')
+			for c w[(if hex { 2 } else { 1 })..]: n = if hex { n*16+(if c >= 'a' { c as int-87 } else if c >= 'A' { c as int-55 } else { c as int-48 }) } else { n*10+c as int-48 }
+			push_utf8(o,n)
+	o
+attr(tag const byte[:], key const byte[:]) byte[>..]:
+	at := find(tag,str(" ",key,"=\"")[..])
+	if at < 0: return str("")
+	rest := tag[at+key.len+3..]; e := find(rest,"\"")
+	if e < 0 { str("") } else { plain(rest[..e]) }
+parse(raw const byte[:]) Item[>..]:
+	o Item[>..] ~= []; i ~= 0; inside ~= false
+	while i < raw.len:
+		a := find(raw[i..],"<")
+		if a < 0: break
+		s := i+a+1; b := find(raw[s..],">")
+		if b < 0: break
+		tag := raw[s..s+b]; i = s+b+1
+		if starts_with(tag,"/set"): inside = false
+		else if starts_with(tag,"set "): o.push(Item{key:attr(tag,"name"),list:true}); inside = !ends_with(tag,"/")
+		else if starts_with(tag,"string"):
+			text ~= str("")
+			if !ends_with(tag,"/"):
+				z := find(raw[i..],"</string>")
+				if z < 0: break
+				text = plain(raw[i..i+z]); i += z+9
+			if inside && o.len > 0: o[o.len-1].many.push(text) else: o.push(Item{key:attr(tag,"name"),text:text})
+		else if starts_with(tag,"int ") || starts_with(tag,"long ") || starts_with(tag,"float ") || starts_with(tag,"boolean "): o.push(Item{key:attr(tag,"name"),text:attr(tag,"value")})
+	o
+where(dir const byte[:], name const byte[:]) byte[>..]:
+	f := str(dir,"/../shared_prefs/",name,".xml"); b := str(f,".bak")
+	if file_exists(b[..]) { b } else { f }
+open(dir const byte[:], name const byte[:]) Item[>..]:
+	raw byte[>..] ~= []; f := where(dir,name)
+	if file_exists(f[..]): read_file(f[..],raw)
+	parse(raw[..])
+slot(st Item[>..]&, k const byte[:]) int:
+	for i st.len: if st[i].key[..] == k: return i
+	-1
+text(st Item[>..]&, k const byte[:], d const byte[:] = "") byte[>..]:
+	i := slot(st,k)
+	if i < 0 || st[i].list { str(d) } else { copy(st[i].text) }
+many(st Item[>..]&, k const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []; i := slot(st,k)
+	if i >= 0: for v st[i].many: o.push(copy(v))
+	o
+yes(st Item[>..]&, k const byte[:], d bool = false) bool:
+	v := text(st,k)
+	if v.len == 0 { d } else { v[..] == "true" }
+whole(v const byte[:]) int:
+	dot := find(v,"."); n, ok := parse_int(if dot > 0 { v[..dot] } else { v })
+	if ok { n } else { 0 }
+trimmed(url const byte[:]) byte[>..]:
+	u ~= str(trim(url))
+	while u.len > 0 && u[u.len-1] == '/': u.resize(u.len-1,0)
+	u
+flat(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c v: o.push(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+	o
+java(v const byte[:]) byte[>..]:
+	h ~= 0
+	for c v: h = (h*31+c as int) & 0xffffffff
+	str(if h >= 0x80000000 { h-0x100000000 } else { h })
+field(raw const byte[:], k const byte[:]) byte[>..]:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(raw,d)
+	if r < 0 { str("") } else { core::gs(d,r,k) }
+person(token const byte[:]) int:
+	bits := split(token,'.')
+	if bits.len < 2: return 0
+	body := e2e::unb(bits[1]); d json::Doc ~= json::Doc{}; r, e := json::parse(body[..],d)
+	if r < 0: return 0
+	n := core::gi(d,r,"id")
+	if n > 0 { n } else { core::gi(d,r,"user_id") }
+seek(list Home[>..]&, base const byte[:]) int:
+	for i list.len: if list[i].base[..] == base: return i
+	-1
+homes(p Item[>..]&) Home[>..]:
+	list Home[>..] ~= []; raw := text(p,"haven_servers_json"); d json::Doc ~= json::Doc{}; r, e := json::parse(raw[..],d); c ~= core::kids(d,r); n ~= 0
+	while c >= 0:
+		u := core::gs(d,c,"url"); b := trimmed(u[..]); at := json::member(d,c,"position"); pos := if at >= 0 { core::gi(d,c,"position") } else { -1 }
+		if b.len > 0 && seek(list,b[..]) < 0:
+			list.push(Home{raw:u,base:b,name:core::gs(d,c,"name"),icon:core::gs(d,c,"icon"),own:core::gs(d,c,"customIcon"),pos:if pos >= 0 { pos } else { n }})
+		n += 1; c = d.nodes[c].next
+	more ~= many(p,"server_history")
+	more.push(text(p,"last_server_url")); more.push(text(p,"jwt_token_url"))
+	for i p.len: if starts_with(p[i].key[..],"jwt_http"): more.push(str(p[i].key[4..]))
+	for v more: b := trimmed(v[..]); if b.len > 0 && seek(list,b[..]) < 0 { n += 1; list.push(Home{raw:copy(v),base:b,pos:n+1000}) }
+	for i list.len: for j list.len-1-i: if list[j].pos > list[j+1].pos: t := copy(list[j]); list[j] = copy(list[j+1]); list[j+1] = t
+	stay := yes(p,"stay_logged_in",true)
+	for i list.len:
+		for form 3:
+			u := if form == 0 { copy(list[i].raw) } else if form == 1 { copy(list[i].base) } else { str(list[i].base,"/") }
+			if list[i].token.len == 0: list[i].token = text(p,str("jwt_",u)[..])
+			if list[i].wrap.len == 0: list[i].wrap = text(p,str("e2e_wrapping_key_",u)[..])
+		if list[i].token.len == 0 && trimmed(text(p,"jwt_token_url")[..])[..] == list[i].base[..]: list[i].token = text(p,"jwt_token")
+		if list[i].wrap.len == 0 && trimmed(text(p,"e2e_wrapping_key_url")[..])[..] == list[i].base[..]: list[i].wrap = text(p,"e2e_wrapping_key")
+		list[i].uid = person(list[i].token[..])
+		if !stay: list[i].token.clear()
+	list
+tidy(raw const byte[:], counts bool) byte[>..]:
+	o byte[>..] ~= []; d json::Doc ~= json::Doc{}; r, e := json::parse(raw,d); c ~= core::kids(d,r)
+	while c >= 0:
+		v := if counts { str(core::gi(d,r,json::name_of(d,c))+0," ",json::name_of(d,c)) } else { str(json::text_of(d,c)) }
+		if o.len > 0: o.push('|')
+		o.append(v[..]); c = d.nodes[c].next
+	o
+pair(row const byte[:]) byte[>..], byte[>..]:
+	at := find(row,"="); a := str(row[..at]); b := str(row[at+1..])
+	return a, b
+look(dir const byte[:], p Item[>..]&):
+	if file_exists(str(dir,"/prefs-shared")[..]): return
+	b ~= prefs::Batch{}
+	for row RENAME:
+		k, to := pair(row); v := text(p,k[..])
+		if v.len > 0: prefs::put(b,to[..],flat(v[..])[..])
+	for row SWITCH:
+		k, to := pair(row)
+		if slot(p,k[..]) >= 0: prefs::put(b,to[..],if yes(p,k[..]) { "1" } else { "0" })
+	th := lower(text(p,"theme_preset")[..])
+	if th.len > 0: prefs::put(b,"mob.theme",th[..])
+	if slot(p,"braid_form") < 0 && (th[..] == "braid" || th[..] == "braid_light"): prefs::put(b,"mob.braid_form","1")
+	ac := whole(text(p,"custom_accent")[..])
+	if ac != 0: prefs::put(b,"mob.accent",str(ac & 0xffffffff)[..])
+	if slot(p,"quick_emoji") >= 0: q := text(p,"quick_emoji"); prefs::put(b,"mob.quick_emoji",if q.len > 0 { q[..] } else { "off" })
+	sc := text(p,"auto_scroll_mode")
+	if sc.len > 0: prefs::put(b,"mob.auto_scroll",if sc[..] == "fixed" { "manual" } else { sc[..] })
+	else if slot(p,"auto_scroll") >= 0: prefs::put(b,"mob.auto_scroll",if yes(p,"auto_scroll") { "always" } else { "manual" })
+	bg := text(p,"chat_bg_uri")
+	if starts_with(bg[..],"file://"): prefs::put(b,"mob.chat_bg",plain(bg[7..])[..])
+	else if starts_with(bg[..],"/"): prefs::put(b,"mob.chat_bg",bg[..])
+	u := text(p,"qr_usage"); w := text(p,"qr_manual")
+	if u.len > 0: prefs::put(b,"qr_usage",tidy(u[..],true)[..])
+	if w.len > 0: prefs::put(b,"qr_manual",tidy(w[..],false)[..])
+	s ~= core::Srv{kdir:str(dir)}; prefs::commit(s,b)
+servers(dir const byte[:], p Item[>..]&, list Home[>..]&):
+	f := str(dir,"/servers.json")
+	if file_exists(f[..]) || list.len == 0: return
+	last := trimmed(text(p,"last_server_url")[..]); o ~= str("[")
+	for i list.len:
+		if i > 0: o.push(',')
+		o.append(str("{\"url\":",core::jq(list[i].base[..]),",\"name\":",core::jq(list[i].name[..]),",\"icon\":",core::jq(list[i].icon[..]),",\"token\":",core::jq(sec_vault::seal_token(list[i].token[..],list[i].base[..])[..]))[..])
+		if list[i].wrap.len == 64 && list[i].token.len > 0: o.append(str(",\"keys\":",core::jq(sec_vault::seal_token(list[i].wrap[..],str(list[i].base,"#keys")[..])[..]))[..])
+		o.append(if list[i].base[..] == last[..] && list[i].token.len > 0 { ",\"vols\":[],\"active\":true}" } else { ",\"vols\":[]}" })
+	o.push(']'); write_file_atomic(f[..],o[..])
+bare(url const byte[:]) const byte[:]:
+	at := find(url,"://"); h := if at >= 0 { url[at+3..] } else { url }; e := find(h,"/"); g := if e >= 0 { h[..e] } else { h }; c := find(g,":")
+	if c > 0 { g[..c] } else { g }
+door(dir const byte[:], p Item[>..]&, list Home[>..]&):
+	f := str(dir,"/door.txt")
+	if file_exists(f[..]): return
+	o := str("stay=",yes(p,"stay_logged_in",true) as int,"\nauto=",yes(p,"auto_connect",true) as int,"\nterms=",if yes(p,"terms_accepted_v2") { 2 } else { 0 },"\nskip=",yes(p,"tutorial_community_skip") as int,"\npending=",yes(p,"pending_app_tutorial") as int,"\nfocus=",yes(p,"tut_focus_view") as int,"\nlast=",trimmed(text(p,"last_server_url")[..]),"\n")
+	for i list.len: o.append(str("past=",list[i].base,"\n")[..])
+	for i list.len: if list[i].own.len > 0 || (list[i].name.len > 0 && list[i].name[..] != bare(list[i].base[..])): o.append(str("own=",list[i].base,"\t",flat(list[i].name[..]),"\t",flat(list[i].own[..]),"\n")[..])
+	write_file_atomic(f[..],o[..])
+marks(dir const byte[:], p Item[>..]&):
+	f := serversync::markfile(dir); gone_ := many(p,"servers_removed")
+	if file_exists(f[..]): return
+	raw ~= str("[]"); gone json::Doc ~= json::Doc{}; g, e := json::parse(text(p,"servers_removed_at","{}")[..],gone); kept json::Doc ~= json::Doc{}; h, e2 := json::parse(text(p,"servers_kept_at","{}")[..],kept)
+	for v gone_: raw = serversync::stamp(raw[..],v[..],max(1,core::gi(gone,g,v[..])),false)
+	c ~= core::kids(kept,h)
+	while c >= 0:
+		u := str(json::name_of(kept,c)); at := core::gi(kept,h,u[..]); out ~= false
+		for v gone_: if v[..] == u[..]: out = true
+		if !out && at > 1: raw = serversync::stamp(raw[..],u[..],at-1,false); raw = serversync::stamp(raw[..],u[..],at,true)
+		c = kept.nodes[c].next
+	if raw.len > 2: write_file_atomic(f[..],raw[..])
+keys(dir const byte[:], k Item[>..]&, h Home&):
+	s ~= core::Srv{base:copy(h.base),uid:h.uid,kdir:str(dir)}; f := core::kpath(s)
+	if file_exists(f[..]): return
+	tag := java(h.base[..]); jwk ~= text(k,str("private_jwk_",tag)[..]); pq ~= text(k,str("pq_seeds_",tag)[..])
+	if jwk.len == 0: jwk = text(k,"private_jwk")
+	if pq.len == 0: pq = text(k,"pq_seeds_global")
+	d := e2e::unb(field(jwk[..],"d")[..]); a := e2e::unb(field(pq[..],"kemSeed")[..]); b := e2e::unb(field(pq[..],"dsaSeed")[..])
+	if d.len == 0 || d.len > 32: return
+	full byte[>..] ~= []; full.resize(32-d.len,0); full.append(d[..])
+	write_file_atomic(f[..],str("{\"d\":\"",e2e::b64(full[..]),"\"",if a.len == 64 && b.len == 32 { str(",\"seed\":\"",e2e::b64(a[..]),"\",\"dseed\":\"",e2e::b64(b[..]),"\"") } else { str("") },"}")[..])
+mutes(s core::Srv&, p Item[>..]&, h Home&, b prefs::Batch&):
+	d json::Doc ~= json::Doc{}; r, e := json::parse(text(p,"channel_notification_states","{}")[..],d); c ~= core::kids(d,r); quiet byte[>..] ~= []; now := time() as int*1000
+	while c >= 0:
+		name := str(json::name_of(d,c)); at := find(name[..],"\n")
+		if at > 0 && trimmed(name[..at])[..] == h.base[..]:
+			code := str(name[at+1..]); mode := core::gs(d,c,"mode"); until := core::gi(d,c,"muteUntil")
+			if mode[..] == "muted" && (until <= 0 || until > now):
+				quiet.append(code[..]); quiet.push('\n')
+				if until > 0: prefs::put(b,core::deadline(code[..])[..],str(until/1000)[..])
+			else if mode[..] == "mentions" || mode[..] == "all": prefs::put(b,core::chosen(code[..])[..],if mode[..] == "mentions" { "1" } else { "0" })
+		c = d.nodes[c].next
+	for v many(p,"muted_channel_keys"):
+		at := find(v[..],"\n")
+		if at > 0 && trimmed(v[..at])[..] == h.base[..] && find(str("\n",quiet)[..],str("\n",v[at+1..],"\n")[..]) < 0 && json::member(d,r,v[..]) < 0: quiet.append(v[at+1..]); quiet.push('\n')
+	f := core::lpath(s,0)
+	if quiet.len > 0 && !file_exists(f[..]): write_file_atomic(f[..],quiet[..])
+threads(dir const byte[:], h Home&, b prefs::Batch&):
+	ti := open(dir,str("ti_",java(h.raw[..]))[..]); tr := open(dir,str("tr_",java(h.raw[..]))[..])
+	for i ti.len:
+		if ti[i].key[..] == "~baseline": prefs::put(b,"threads.first",str(whole(ti[i].text[..])/1000)[..]); continue
+		d json::Doc ~= json::Doc{}; r, e := json::parse(ti[i].text[..],d); c ~= core::kids(d,r); f := slot(tr,ti[i].key[..])
+		while c >= 0:
+			id := core::gi(d,c,"r"); on ~= 0
+			if f >= 0: for v tr[f].many: if v[..] == str(id)[..]: on = 1
+			if id > 0: prefs::put(b,core::feed_key(ti[i].key[..],id)[..],str(core::gi(d,c,"v")*2+on)[..])
+			c = d.nodes[c].next
+	for i tr.len:
+		for v tr[i].many:
+			id := whole(v[..]); key := core::feed_key(tr[i].key[..],id); had ~= false
+			for q b.keys: if q[..] == key[..]: had = true
+			if id > 0 && !had: prefs::put(b,key[..],"1")
+drafts(p Item[>..]&, h Home&, b prefs::Batch&):
+	d json::Doc ~= json::Doc{}; r, e := json::parse(text(p,"forum_post_drafts","{}")[..],d); c ~= core::kids(d,r)
+	while c >= 0:
+		name := str(json::name_of(d,c)); at := find(name[..],"\n")
+		if at > 0 && name[..at] == lower(h.base[..])[..]:
+			tags ~= str("["); q ~= core::kids(d,json::member(d,c,"tags"))
+			while q >= 0: v, ok := json::as_string(d,q); if ok { if tags.len > 1 { tags.push(',') }; tags.append(core::jq(v)[..]) }; q = d.nodes[q].next
+			tags.push(']'); prefs::put(b,str("forum_draft.",name[at+1..])[..],str("{\"title\":",core::jq(core::gs(d,c,"title")[..]),",\"text\":",core::jq(core::gs(d,c,"text")[..]),",\"tags\":",tags,"}")[..])
+		c = d.nodes[c].next
+history(dir const byte[:], s core::Srv&, inbox Item[>..]&, h Home&):
+	f := activity::cache(s); raw ~= text(inbox,h.raw[..])
+	if raw.len == 0: raw = text(inbox,h.base[..])
+	if raw.len == 0 || file_exists(f[..]): return
+	names := ["","mention","reply","thread","dm","channel","call","group"]; d json::Doc ~= json::Doc{}; r, e := json::parse(raw[..],d); c ~= core::kids(d,r); o ~= str("[")
+	while c >= 0:
+		k := lower(core::gs(d,c,"kind")[..]); kind ~= 0; id := core::gi(d,c,"msgId"); at := core::gi(d,c,"at")
+		for i names.len: if names[i] == k[..]: kind = i
+		if kind > 0:
+			if o.len > 1: o.push(',')
+			o.append(str("{\"kind\":",kind,",\"at\":",if at > 100000000000 { at/1000 } else { at },",\"code\":",core::jq(core::gs(d,c,"code")[..]),",\"id\":",id,",\"root\":",core::gi(d,c,"root"),",\"by\":0,\"count\":",max(1,core::gi(d,c,"count")),",\"read\":",if core::gb(d,c,"read") { "true" } else { "false" },"}")[..])
+		c = d.nodes[c].next
+	o.push(']'); write_file_atomic(f[..],o[..])
+friends(h Home&, st Item[>..]&, b prefs::Batch&):
+	d json::Doc ~= json::Doc{}; r, e := json::parse(text(st,"friends_list","[]")[..],d); c ~= core::kids(d,r); o ~= str("{\"server\":",core::jq(h.base[..]),",\"owner\":",h.uid,",\"rows\":["); n ~= 0
+	while c >= 0:
+		id := core::gi(d,c,"id"); name := core::first(core::gs(d,c,"displayName"),core::gs(d,c,"username"),str(""))
+		if id > 0: o.append(str(if n > 0 { "," } else { "" },"{\"id\":",id,",\"name\":",core::jq(name[..]),",\"avatar\":",core::jq(core::gs(d,c,"avatar")[..]),",\"shape\":",core::jq(core::gs(d,c,"avatarShape")[..]),"}")[..]); n += 1
+		c = d.nodes[c].next
+	if n > 0: o.append("]}"); prefs::put(b,"mob.friend_cards",o[..])
+own(dir const byte[:], p Item[>..]&, k Item[>..]&, pals Item[>..]&, inbox Item[>..]&, h Home&, last bool):
+	if h.uid <= 0: return
+	s ~= core::Srv{base:copy(h.base),uid:h.uid,kdir:str(dir)}; b ~= prefs::Batch{}; low := lower(h.base[..]); tail := str("|",low,"|",h.uid)
+	history(dir,s,inbox,h)
+	if file_exists(prefs::path(s)[..]): return
+	ch ~= text(p,str("last_channel:",h.raw)[..])
+	if ch.len == 0: ch = text(p,str("last_channel:",h.base)[..])
+	if ch.len > 0: prefs::put(b,"last_channel",flat(ch[..])[..])
+	if yes(p,str("server_mute|",low)[..]): prefs::put(b,"server_mute","1")
+	nick ~= text(p,str("nicknames_",h.raw)[..])
+	if nick.len == 0: nick = text(p,str("nicknames_",h.base)[..])
+	d json::Doc ~= json::Doc{}; r, e := json::parse(nick[..],d); c ~= core::kids(d,r)
+	while c >= 0: prefs::put(b,str("nickname.",json::name_of(d,c))[..],flat(json::text_of(d,c))[..]); c = d.nodes[c].next
+	for row ["pinned_dms=mob.dm_pins","dm_order=mob.dm_order","dm_sort=mob.dm_sort","dm_tags=mob.dm_tags","dm_tag_folded=mob.dm_folds"]:
+		from, to := pair(row); v := text(p,str(from,tail)[..])
+		if v.len > 0: prefs::put(b,to[..],flat(v[..])[..])
+	for i 4:
+		v := text(k,str(if i == 0 { "pins" } else if i == 1 { "pqpins" } else if i == 2 { "signpins" } else { "pqsignpins" },tail)[..])
+		if v.len > 0: prefs::put(b,pins::slot(i),flat(v[..])[..])
+	mutes(s,p,h,b); threads(dir,h,b); drafts(p,h,b)
+	if last: friends(h,pals,b)
+	prefs::commit(s,b)
+reach(dir const byte[:], p Item[>..]&):
+	f := str(dir,"/accessibility"); any ~= false
+	for i p.len: if starts_with(p[i].key[..],"a11y_"): any = true
+	if any && !file_exists(f[..]):
+		step(v byte[>..]) int: n, ok := parse_flt(v[..]); if ok { clamp((n*10.0+0.5) as int-8,0,12) } else { 2 }
+		gap, ok := parse_flt(text(p,"a11y_line_spacing","1.0")[..]); mo := text(p,"a11y_motion","system"); o byte[>..] ~= [1]
+		o.push(step(text(p,"a11y_ui_scale","1.0")) as! byte); o.push(step(text(p,"a11y_msg_scale","1.0")) as! byte); o.push((if ok && gap > 1.375 { 2 } else if ok && gap > 1.125 { 1 } else { 0 }) as! byte); o.push((if mo[..] == "on" { 1 } else if mo[..] == "off" { 2 } else { 0 }) as! byte)
+		for row ["a11y_readable_font","a11y_high_contrast","a11y_underline_links","a11y_large_targets","a11y_lite"]: o.push(yes(p,row,row == "a11y_underline_links") as! byte)
+		write_file_atomic(f[..],o[..])
+	g := str(dir,"/device-lock")
+	if yes(p,"app_lock") && !file_exists(g[..]): write_file_atomic(g[..],str(whole(text(p,"app_lock_after_min","0")[..])*60)[..])
+alerts(dir const byte[:], p Item[>..]&, up Item[>..]&):
+	f := str(dir,"/notice.txt"); quiet := whole(text(p,"mute_until","0")[..])/1000; seen := text(p,"update_reminders")
+	via := text(p,"push_transport")
+	if !file_exists(f[..]):
+		o := str("mute=",if quiet > time() as int { quiet } else { 0 },"\nremind=",if seen[..] == "daily" { "daily" } else { "weekly" },"\nchosen=",yes(p,"update_reminders_chosen",seen.len > 0) as int,"\nvia=",if via[..] == "up" || via[..] == "fcm" { via[..] } else { "auto" },"\n")
+		for k ["mention","reply","thread","dm","channel","call"]: if !yes(p,str("inapp_",k)[..],true): o.append(str("off=",k,"\n")[..]); if k == "dm" { o.append("off=group\n") }
+		write_file_atomic(f[..],o[..])
+	g := str(dir,"/push.txt"); raw := e2e::unb(text(up,"priv")[..]); at := find(raw[..],[2 as byte,1,1,4,32][..])
+	if !file_exists(g[..]):
+		key := if at >= 0 && at+37 <= raw.len { e2e::b64u(raw[at+5..at+37]) } else { str("") }; full := key.len > 0 && text(up,"p256dh").len > 0
+		write_file_atomic(g[..],str("pub=",if full { text(up,"p256dh") } else { str("") },"\nauth=",if full { text(up,"auth") } else { str("") },"\npriv=",if full { sec_vault::seal_token(key[..],"push") } else { str("") },"\nhost=",flat(text(p,"push_hint_up_server")[..]),"\nhint=",flat(text(p,"push_hint_up_note")[..]),"\nsnooze=",whole(text(p,"up_prompt_snooze_ts","0")[..])/1000,"\nnever=",yes(p,"up_prompt_dismissed") as int,"\n")[..])
+odds(dir const byte[:], p Item[>..]&):
+	tls := open(dir,"haven_tls_pins"); f := str(dir,"/cert_pins.json"); o ~= str("{")
+	for i tls.len:
+		v ~= copy(tls[i].text)
+		for q tls[i].many: v.append(str(if v.len > 0 { "," } else { "" },q)[..])
+		if v.len > 0: o.append(str(if o.len > 1 { "," } else { "" },core::jq(tls[i].key[..]),":",core::jq(v[..]))[..])
+	if o.len > 1 && !file_exists(f[..]): o.push('}'); write_file_atomic(f[..],o[..])
+	guard_ := open(dir,"haven_link_guard"); g := str(dir,"/trusted_hosts.json"); w ~= str("[")
+	for i guard_.len: for q guard_[i].many: w.append(str(if w.len > 1 { "," } else { "" },core::jq(q[..]))[..])
+	if w.len > 1 && !file_exists(g[..]): w.push(']'); write_file_atomic(g[..],w[..])
+	fun := open(dir,"haven_games"); h := str(dir,"/games.txt"); note := text(fun,"qn_body"); n := str(dir,"/quick-note.txt"); z ~= str("")
+	for i fun.len:
+		if fun[i].key[..] == "qn_body": continue
+		v ~= if fun[i].text[..] == "true" { str("1") } else if fun[i].text[..] == "false" { str("0") } else { flat(fun[i].text[..]) }
+		for q fun[i].many: v.append(str(if v.len > 0 { "," } else { "" },q)[..])
+		z.append(str(fun[i].key,"=",v,"\n")[..])
+	if z.len > 0 && !file_exists(h[..]): write_file_atomic(h[..],z[..])
+	if note.len > 0 && !file_exists(n[..]): write_file_atomic(n[..],note[..])
+	bots := text(p,"easybots_json"); bf := str(dir,"/easybots.json"); py := str(dir,"/easybots-python"); gps := str(dir,"/dm-notice.txt")
+	if bots.len > 2 && !file_exists(bf[..]): write_file_atomic(bf[..],bots[..])
+	if yes(p,"py_runtime_consent") && !file_exists(py[..]): write_file_atomic(py[..],"1")
+	if yes(p,"dm_gps_dismissed") && !file_exists(gps[..]): write_file_atomic(gps[..],"1")
+	rep := text(open(dir,"haven_reports"),"list"); rf := str(dir,"/reports.json")
+	if rep.len > 2 && !file_exists(rf[..]): write_file_atomic(rf[..],rep[..])
+	lf := str(dir,"/language"); al byte[>..] ~= []; af := str(dir,"/androidx.appcompat.app.AppCompatDelegate.application_locales_record_file")
+	if !file_exists(lf[..]) && file_exists(af[..]) && read_file(af[..],al):
+		v := attr(al[..],"application_locales"); c := find(v[..],",")
+		if v.len > 0: write_file_atomic(lf[..],if c > 0 { v[..c] } else { v[..] })
+run(dir const byte[:]) bool:
+	done := str(dir,"/legacy-import")
+	if dir.len == 0 || file_exists(done[..]) || !file_exists(where(dir,"haven_prefs")[..]): return false
+	p := open(dir,"haven_prefs"); k := open(dir,"haven_e2e"); pals := open(dir,"haven_friends"); inbox := open(dir,"amni_inbox"); up := open(dir,"haven_up_keys")
+	if p.len == 0: return false
+	list := homes(p); last := trimmed(text(p,"last_server_url")[..])
+	look(dir,p)
+	for i list.len: keys(dir,k,list[i]); own(dir,p,k,pals,inbox,list[i],list[i].base[..] == last[..])
+	door(dir,p,list); marks(dir,p); reach(dir,p); alerts(dir,p,up); odds(dir,p); servers(dir,p,list)
+	write_file_atomic(done[..],"1")

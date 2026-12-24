@@ -8,11 +8,29 @@ REVISION ~= 0
 LOADED ~= -1
 LBASE byte[>..] ~= []
 DATA byte[>..] ~= []
+SHARED byte[>..] ~= []
+SDIR byte[>..] ~= []
+ALIKE := ["global_notify_mode","qr_usage","qr_manual","forum_sort","forum_gallery","focus_bar_tiles","reply_ping"]
+common(k const byte[:]) bool:
+	if starts_with(k,"mob."): return !starts_with(k,"mob.dm_") && k != "mob.friend_cards"
+	for v ALIKE: if k == v: return true
+	false
+gather(s core::Srv&):
+	if SDIR[..] == s.kdir[..]: return
+	SDIR = copy(s.kdir); SHARED.clear(); REVISION += 1
+	if s.kdir.len > 0: read_file(str(s.kdir,"/prefs-shared")[..],SHARED)
+line(data const byte[:], k const byte[:]) byte[>..], bool:
+	r byte[>..] ~= []; found ~= false
+	for ln split(data, '\n'):
+		e := find(ln, "=")
+		if e > 0 && ln[0..e] == k: r.clear(); r.append(ln[e + 1..]); found = true
+	return r, found
 path(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []; o.append(s.kdir[..]); o.append("/prefs-")
 	for i s.base.len: if (s.base[i] >= 'a' && s.base[i] <= 'z') || (s.base[i] >= '0' && s.base[i] <= '9') || s.base[i] == '.': o.push(s.base[i])
 	o.append("-"); o.append(str(s.uid)[..]); o
 load(s core::Srv&):
+	gather(s)
 	if LOADED == s.uid && LBASE[..] == s.base[..]: return
 	REVISION += 1; LOADED = s.uid; LBASE.clear(); LBASE.append(s.base[..])
 	DATA.clear()
@@ -20,40 +38,45 @@ load(s core::Srv&):
 		if !read_file(str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
 has(s core::Srv&, k const byte[:]) bool:
 	load(s)
-	for ln split(DATA[..], '\n'): if find(ln, "=") > 0 && ln[0..find(ln, "=")] == k: return true
-	false
+	if common(k):
+		v, ok := line(SHARED[..],k)
+		if ok: return true
+	w, own := line(DATA[..],k)
+	own
 get(s core::Srv&, k const byte[:], d const byte[:]) byte[>..]:
 	load(s)
-	r byte[>..] ~= []
-	found ~= false
-	for ln split(DATA[..], '\n'):
-		e := find(ln, "=")
-		if e > 0 && ln[0..e] == k: r.clear(); r.append(ln[e + 1..]); found = true
-	if !found: r.append(d)
-	r
+	if common(k):
+		v, ok := line(SHARED[..],k)
+		if ok: return v
+	w, own := line(DATA[..],k)
+	if own { w } else { str(d) }
 struct Batch { keys byte[>..][>..] = [], values byte[>..][>..] = [] }
 put(b Batch&, k const byte[:], v const byte[:]):
 	for i b.keys.len:
 		if b.keys[i][..] == k: b.values[i] = str(v); return
 	b.keys.push(str(k)); b.values.push(str(v))
-commit(s core::Srv&, b Batch&) bool:
-	load(s)
+merge(data byte[>..]&, b Batch&, side bool) bool:
 	nw byte[>..] ~= []; seen byte[>..] ~= []; seen.resize(b.keys.len,0); changed ~= false
-	for ln split(DATA[..], '\n'):
+	for ln split(data[..], '\n'):
 		if ln.len == 0: continue
 		e := find(ln, "="); match_at ~= -1
 		if e > 0:
-			for j b.keys.len: if b.keys[j][..] == ln[0..e]: match_at = j; break
+			for j b.keys.len: if b.keys[j][..] == ln[0..e] && common(b.keys[j][..]) == side: match_at = j; break
 		if match_at < 0: nw.append(ln); nw.push('\n'); continue
 		if seen[match_at] != 0 || b.values[match_at][..] != ln[e+1..]: changed = true
 		seen[match_at] = 1
 	for i b.keys.len:
+		if common(b.keys[i][..]) != side: continue
 		if seen[i] == 0: changed = true
 		nw.append(b.keys[i][..]); nw.push('='); nw.append(b.values[i][..]); nw.push('\n')
-	if !changed: return false
-	REVISION += 1; DATA = nw
-	if s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..], DATA[..])
-	true
+	if changed: data = nw
+	changed
+commit(s core::Srv&, b Batch&) bool:
+	load(s); wide := merge(SHARED,b,true); own := merge(DATA,b,false)
+	if wide && s.kdir.len > 0: write_file_atomic(str(s.kdir,"/prefs-shared")[..],SHARED[..])
+	if own && s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..],DATA[..])
+	if wide || own: REVISION += 1
+	wide || own
 set(s core::Srv&, k const byte[:], v const byte[:]):
 	b ~= Batch{}; put(b,k,v); commit(s,b)
 ```

@@ -63,7 +63,7 @@ flowchart LR
     CORE["core.he + mob_xlat.he + mob_extra.he\nNon-Blocking HTTP/WS Pump"]
     E2["e2e.he / grp.he / dsa.he\nSeal & Unseal DM / Group Payloads"]
     UI["mob_main.he + mob_games.he + mob_utils.he\nSDL3 GPU + Nuklear Immediate UI"]
-    DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · games.txt\nprefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
+    DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · games.txt\nprefs-shared · prefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
     BR["Native Platform Bridge\nAndroid Helium bindings / iOS ios_bridge.m"]
 
     SRV <-->|"TLS + JWT + Socket.IO"| CORE
@@ -140,6 +140,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls. Covers and burn timers (`reveal`, `expire`) and role menus (`role_pick`, `role_step`) live here and `mob_main` draws them |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
+| Session | `mob_legacy` | `prefs`, `sec_vault`, `pins`, `serversync` | One-time upgrade from the Kotlin app: reads its `shared_prefs/*.xml` and writes servers, logins, private keys, key pins, settings, mutes, followed threads, activity and push keys in this app's formats. Never replaces a file that exists, never deletes the old store |
 | Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |
 | Session | `delivery` | — | Send queue, retry and duplicate protection |
 | Session | `prefs`, `mob_settings`, `mob_data` | `core`, `sec_vault` | Per-account preferences, settings pages, storage and account data |
@@ -239,7 +240,9 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
 | `games.txt` | Key-Value | Saved games, best scores and utility settings under the key names of Haven mobile 9.4.3 (`g_sol_tab0`, `g_itd_tw`, …) |
 | `servers.json` `keys` | Sealed text | Key backup unlock key per server, written only when the vault key exists. Bound to `<url>#keys` |
-| `prefs-<hash>` | Key-Value | All `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
+| `prefs-shared` | Key-Value | Look, behavior, reaction ranking, forum sort and notification settings, common to every server |
+| `legacy-import` | Marker | Written once the 9.4.3 upgrade import has finished |
+| `prefs-<base>-<uid>` | Key-Value | Settings of one account: key pins, mutes, nicknames, direct message order, followed threads, unfinished forum posts (`forum_draft.<code>`). Older installs also hold the `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
