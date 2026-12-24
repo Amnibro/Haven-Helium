@@ -1,0 +1,33 @@
+use core
+use mob_hue
+use mob_mod
+use mob_tint
+use json
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+ask(kind int, raw const byte[:]) bool: warden::ASK = kind; warden::ROWS.clear(); warden::READY = false; warden::answer(raw,1766500000)
+main():
+	warden::NAME = str("Nova"); warden::WHO = 9
+	check(ask(warden::HISTORY,"[{\"ok\":true,\"points\":3,\"pointsDays\":90,\"canRevoke\":true,\"canAdd\":true,\"cases\":[{\"id\":4,\"type\":\"warn\",\"severity\":3,\"actor\":\"amber\",\"createdAt\":\"2026-12-20T10:00:00Z\",\"reason\":\"Too loud\"},{\"id\":5,\"type\":\"mute\",\"durationMinutes\":10,\"revoked\":true}]}]"),"read history")
+	check(warden::ROWS.len == 2 && warden::ROWS[0].id == 4 && warden::ROWS[0].title[..] == "Warning · 3 pts · amber · 2026-12-20" && warden::ROWS[0].note[..] == "Too loud" && warden::ROWS[1].title[..] == "Mute · 10 min · revoked" && warden::ROWS[1].done,"history lines")
+	warden::KIND = warden::HISTORY; line := warden::title(); check(line[..] == "Nova: 3 pts in 90 days" && warden::CAN_NOTE && warden::CAN_REVOKE,"history title and rights")
+	check(ask(warden::ROLES,"[{\"roles\":[{\"id\":2,\"name\":\"Mod\",\"level\":50},{\"id\":3,\"name\":\"Tea\"}],\"users\":[{\"id\":7,\"currentRoles\":[{\"role_id\":3}]},{\"id\":9,\"currentRoles\":[{\"role_id\":2,\"channel_id\":null},{\"role_id\":3,\"channel_id\":14}]}]}]"),"read roles")
+	check(warden::ROWS.len == 2 && warden::ROWS[0].on && !warden::ROWS[1].on && warden::ROWS[0].level == 50 && warden::ROWS[1].level == -1,"held server roles only")
+	warden::CASE = 0; warden::ASK = warden::ROLES+100; check(warden::answer("[{\"success\":true}]",0) && warden::ROWS[0].done && warden::said()[..] == "Revoked","revoke a role")
+	check(!ask(warden::ROLES,"[{\"roles\":[],\"users\":[]}]") && warden::said().len > 0,"no roles message")
+	check(ask(warden::DEVICES,"[{\"sessions\":[{\"device\":\"Pixel\",\"since\":1766499990000},{\"since\":0}]}]") && warden::ROWS[0].title[..] == "Pixel · just now" && warden::ROWS[1].title[..] == "?","devices")
+	check(!ask(warden::WARN,"[{\"error\":\"Say why\"}]") && warden::said()[..] == "Say why","server error is shown")
+	check(ask(warden::WARN,"[{\"ok\":true,\"points\":8}]") && warden::said()[..] == "Warned Nova. Points now: 8","warn result")
+	s ~= core::Srv{uid:7}; check(!warden::unmute(s,9) && warden::said().len > 0,"offline action is refused")
+	warden::open(s,warden::HISTORY,9,"Nova"); check(warden::KIND == 0,"offline list does not open")
+	warden::open(s,warden::MUTE,9,"Nova"); check(warden::KIND == warden::MUTE && warden::PICK == 1 && warden::MINUTES[warden::PICK] == 10,"mute defaults to 10 minutes")
+	s.base = str("https://one.example.test"); s.info = str("{\"username\":\"nova\",\"avatar\":\"/uploads/a.png\",\"avatarColor\":\"#4d6cae\",\"bannerColor\":null,\"profileTheme\":null}"); tint::refresh(s)
+	check(tint::ON && tint::shown(tint::PICKED) == 0x4d6cae && tint::TOP < 0,"banner color follows the avatar")
+	tint::begin(50); check(!tint::TWO && tint::A == 0x4d6cae && tint::B == hue::shade(0x4d6cae),"theme starts from the banner color")
+	tint::begin(49); tint::drag(2,0.5,0.0); tint::drag(1,1.0,0.0); check(tint::OWN && tint::color() == 0x00ffff,"drag to a pure color")
+	tint::own(false); check(tint::color() == 0x4d6cae,"match avatar puts the color back")
+	s.info = str("{\"username\":\"nova\",\"profileTheme\":{\"top\":\"#112233\",\"bottom\":\"#445566\"}}"); s.rev += 1; tint::refresh(s); check(tint::TOP == 0x112233 && tint::LOW == 0x445566,"read a saved theme")
+	s.info = str("{\"username\":\"nova\"}"); s.rev += 1; tint::refresh(s); check(!tint::ON && !tint::visible(50),"hidden on older servers")
+	px byte[>..] ~= []; for i 64 { left := i%8 < 4; for v [if left { 220 } else { 20 },40,if left { 20 } else { 220 },255] { px.push(v as byte) } }
+	dots := tint::shrink(px[..],8,8,4); a,b := hue::avatar(dots[..]); check(dots.len == 16 && a >= 0 && b >= 0 && a != b,"two colors from a picture")

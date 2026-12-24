@@ -218,7 +218,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ui/ThreadListSheet.kt` | `7928ba6fd30f` | Partial | `thread_index` · this channel, all channels, unread, following, read action and navigation |
 | `ui/ThreadSheet.kt` | `37c139678e16` | Partial | `mob_main`, `mob_share` · thread root, Context jump, reply preview, GIF, sticker, photo, camera, file and emoji. Android loopback checks covered draft retention after disconnect |
 | `ui/TutorialOverlay.kt` | `6aa15cd1329c` | Open | — |
-| `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Partial | `member_card`, `mob_profile` · avatar, banner, role badges, joined date, nickname, friend, block and moderator actions. Linked pages and nested moderator forms still differ |
+| `ui/UserProfileSheet.kt` | `099bd5ce4b89` | Partial | `member_card`, `card_roles`, `warden_dialog`, `mob_mod`, `mob_profile` · 9.4.3 layout, themed card, photo viewing, permission-gated tools, reason and duration forms, history, notes, roles and devices. Verified against a test server in the preview |
 | `utilities/CalculatorView.kt` | `8af25cbb0bd9` | Open | — |
 | `utilities/QuickNoteView.kt` | `4a18c5465158` | Open | — |
 | `utilities/ScribblepadView.kt` | `99fe36803e8b` | Open | — |
@@ -312,7 +312,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
 | `rules/Presence.kt` | `aee9980177f5` | Partial | `mob_compose.presence`, `t_compose` · offline, invisible and active colors. |
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
-| `rules/ProfileLook.kt` | `51c8981b7671` | Partial | `mob_profile.name_color` · matched all five original name-palette fixtures, including a surrogate pair. Profile gradients remain open |
+| `rules/ProfileLook.kt` | `51c8981b7671` | Partial | `mob_profile.name_color` · matched all five original name-palette fixtures, including a surrogate pair. `mob_hue` and `mob_tint` cover fades, readable ink, avatar colors and both editors (`t_hue`, `t_mod`) |
 | `rules/PushGate.kt` | `42ee8525e36f` | Open | — |
 | `rules/ReactionUsers.kt` | `eb2a80896093` | Open | — |
 | `rules/ReadSync.kt` | `0f07b082e765` | Partial | `delivery.read_clears`, `core.read_update`, `t_delivery` · newer arrivals survive stale reads, matching IDs clear unread and mentions |

@@ -1,0 +1,145 @@
+namespace warden
+use core
+use lang
+use tstamp
+use json
+use net.sio
+struct Row { id int = 0, title byte[>..] = [], note byte[>..] = [], level int = -1, on bool = false, done bool = false }
+KICK := 1
+BAN := 2
+MUTE := 3
+WARN := 4
+NOTE := 5
+HISTORY := 6
+REVOKE := 7
+ROLES := 8
+DEVICES := 9
+SIGNOUT := 10
+KIND ~= 0
+WHO ~= 0
+NAME byte[>..] ~= []
+INPUT byte[>..] ~= []
+LEN ~= 0
+SCRUB ~= false
+PICK ~= 0
+SCROLL ~= 0
+ROWS Row[>..] ~= []
+POINTS ~= 0
+SPAN ~= 90
+CAN_REVOKE ~= false
+CAN_NOTE ~= false
+READY ~= false
+CASE ~= 0
+REQ ~= -1
+ASK ~= 0
+SENT real ~= 0.0
+SAY byte[>..] ~= []
+MINUTES int[7] ~= [5,10,30,60,1440,10080,0]
+LEVELS int[5] ~= [1,2,3,5,10]
+CHOICES := 6
+close(): KIND = 0; REQ = -1; LEN = 0; SCROLL = 0; ROWS.clear(); READY = false; SCRUB = false; PICK = 0
+span(k int) byte[>..]: if k < 3 { lang::f("%1$d min",str(MINUTES[k])[..]) } else if k == 3 { str(lang::t("1 hour")) } else if k == 4 { lang::f("%1$d hours","24") } else { lang::f("%1$d days","7") }
+points(n int) byte[>..]: lang::f("%1$d pts",str(n)[..])
+writing(kind int) bool: kind >= KICK && kind <= NOTE
+send(s core::Srv&, kind int, ev const byte[:], body const byte[:]) bool:
+	if s.st != core::S_LIVE || s.ss.len == 0: SAY = str(lang::t("That didn't work, try again")); return false
+	ASK = kind; SENT = clock(); REQ = net::sio_call(s.ss[0],ev,body); REQ >= 0
+tell(s core::Srv&, ev const byte[:], body const byte[:], said const byte[:]) bool:
+	if s.st != core::S_LIVE || s.ss.len == 0: SAY = str(lang::t("That didn't work, try again")); return false
+	net::sio_emit(s.ss[0],ev,body); SAY = str(said); true
+target() byte[>..]: str("{\"userId\":",WHO)
+open(s core::Srv&, kind int, who int, name const byte[:]):
+	close(); KIND = kind; WHO = who; NAME = str(name); INPUT.clear(); INPUT.resize(2049,0); PICK = if kind == MUTE { 1 } else { 0 }
+	ok := if kind == HISTORY { send(s,kind,"get-mod-history",str(target(),"}")[..]) } else if kind == ROLES { send(s,kind,"get-role-assignment-data","{}") } else if kind == DEVICES { send(s,kind,"get-member-sessions",str(target(),"}")[..]) } else { true }
+	if !ok: close()
+title() byte[>..]:
+	if KIND == KICK: return str(lang::t("Kick"))
+	if KIND == BAN: return str(lang::t("Ban"))
+	if KIND == MUTE: return str(lang::t("Timeout / Mute"))
+	if KIND == WARN: return lang::f("Warn %1$s",NAME[..])
+	if KIND == NOTE: return str(lang::t("Add note"))
+	if KIND == HISTORY: return lang::f("%1$s: %2$d pts in %3$d days",NAME[..],str(POINTS)[..],str(SPAN)[..])
+	if KIND == ROLES: return str(lang::t("Roles")," — ",NAME)
+	if KIND == DEVICES: return lang::f("%1$s: devices",NAME[..])
+	str("")
+hint() const byte[:]: if KIND == KICK { lang::t("Kick reason (optional)") } else if KIND == BAN { lang::t("Ban reason (optional)") } else if KIND == MUTE { lang::t("Reason (optional)") } else if KIND == WARN { lang::t("Reason (required). They see it in a notice only they can see.") } else { lang::t("A note only moderators can see") }
+accept() byte[>..]: if KIND == MUTE { str(lang::t("Mute")) } else if KIND == REVOKE { str(lang::t("Revoke")) } else if KIND == DEVICES || KIND == SIGNOUT { str(lang::t("Sign out everywhere")) } else { title() }
+question() byte[>..]: if KIND == REVOKE { str(lang::t("Revoke this record? It stays in the history, crossed out.")) } else { lang::f("Sign %1$s out of every device?",NAME[..]) }
+submit(s core::Srv&) bool:
+	why := core::jq(trim(INPUT[..LEN])); who := target()
+	if KIND == KICK: return tell(s,"kick-user",str(who,",\"reason\":",why,",\"scrubMessages\":",SCRUB,",\"scrubScope\":\"channel\"}")[..],lang::t("Kicked"))
+	if KIND == BAN: return tell(s,"ban-user",str(who,",\"reason\":",why,",\"scrubMessages\":",SCRUB,"}")[..],lang::t("Banned"))
+	if KIND == MUTE: said := lang::f("Muted %1$dm",str(MINUTES[PICK])[..]); return tell(s,"mute-user",str(who,",\"duration\":",MINUTES[PICK],",\"reason\":",why,"}")[..],said[..])
+	if KIND == WARN: return send(s,KIND,"warn-user",str(who,",\"reason\":",why,",\"severity\":",LEVELS[PICK],"}")[..])
+	if KIND == NOTE: return send(s,KIND,"add-mod-note",str(who,",\"text\":",why,"}")[..])
+	if KIND == REVOKE: return send(s,KIND,"revoke-mod-case",str("{\"id\":",CASE,"}")[..])
+	if KIND == SIGNOUT: return send(s,KIND,"revoke-member-sessions",str(who,"}")[..])
+	false
+unmute(s core::Srv&, who int) bool: WHO = who; tell(s,"unmute-user",str(target(),"}")[..],lang::t("Unmuted"))
+role(s core::Srv&, i int):
+	if REQ >= 0 || i < 0 || i >= ROWS.len || ROWS[i].done: return
+	CASE = i; send(s,ROLES+100,if ROWS[i].on { "revoke-role" } else { "assign-role" },str(target(),",\"roleId\":",ROWS[i].id,"}")[..])
+kind_name(raw const byte[:]) byte[>..]: str(if raw == "warn" { lang::t("Warning") } else if raw == "note" { lang::t("Note") } else if raw == "kick" { lang::t("Kick") } else if raw == "mute" { lang::t("Mute") } else if raw == "unmute" { lang::t("Unmute") } else if raw == "ban" { lang::t("Ban") } else if raw == "unban" { lang::t("Unban") } else { raw })
+join(o byte[>..]&, x const byte[:]):
+	if x.len == 0: return
+	if o.len > 0: o.append(" · ")
+	o.append(x)
+read_history(d json::Doc&, r int):
+	POINTS = core::gi(d,r,"points"); SPAN = core::gi(d,r,"pointsDays"); CAN_REVOKE = core::gb(d,r,"canRevoke"); CAN_NOTE = core::gb(d,r,"canAdd")
+	if SPAN <= 0: SPAN = 90
+	k ~= core::kids(d,json::member(d,r,"cases"))
+	while k >= 0:
+		o ~= kind_name(core::gs(d,k,"type")[..]); n := core::gi(d,k,"severity"); mins := core::gi(d,k,"durationMinutes"); at := core::gs(d,k,"createdAt"); gone := core::gb(d,k,"revoked")
+		if n > 0: join(o,points(n)[..])
+		if mins > 0: join(o,lang::f("%1$d min",str(mins)[..])[..])
+		join(o,core::gs(d,k,"actor")[..]); join(o,at[..min(at.len,10)])
+		if gone: join(o,lang::t("revoked"))
+		ROWS.push(Row{id:core::gi(d,k,"id"),title:o,note:core::gs(d,k,"reason"),done:gone}); k = d.nodes[k].next
+read_roles(d json::Doc&, r int):
+	held int[>..] ~= []; u ~= core::kids(d,json::member(d,r,"users"))
+	while u >= 0:
+		if core::gi(d,u,"id") == WHO:
+			mine := json::member(d,u,"currentRoles"); g ~= core::kids(d,if mine >= 0 { mine } else { json::member(d,u,"roles") })
+			while g >= 0:
+				v,ok := json::as_i64(d,g); own := core::gi(d,g,"role_id")
+				if core::gi(d,g,"channel_id") <= 0: held.push(if ok { v as int } else if own > 0 { own } else { core::gi(d,g,"id") })
+				g = d.nodes[g].next
+		u = d.nodes[u].next
+	k ~= core::kids(d,json::member(d,r,"roles"))
+	while k >= 0:
+		id := core::gi(d,k,"id"); on ~= false
+		for h held: if h == id: on = true
+		if id > 0: ROWS.push(Row{id:id,title:core::first(core::gs(d,k,"name"),str("role ",id),str("")),level:if json::member(d,k,"level") >= 0 { core::gi(d,k,"level") } else { -1 },on:on})
+		k = d.nodes[k].next
+read_devices(d json::Doc&, r int, now int):
+	k ~= core::kids(d,json::member(d,r,"sessions"))
+	while k >= 0:
+		o ~= core::first(core::gs(d,k,"device"),str("?"),str("")); at := core::gi(d,k,"since")/1000
+		if at > 0: ago := if now-at < 60 { str(lang::t("just now")) } else { tstamp::relative(at,now) }; join(o,ago[..])
+		ROWS.push(Row{title:o}); k = d.nodes[k].next
+answer(raw const byte[:], now int) bool:
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := core::gs(d,r,"error"); ok := core::gb(d,r,"ok") || core::gb(d,r,"success")
+	listing := ASK == ROLES || ASK == DEVICES || ASK == ROLES+100
+	if r < 0 || err.len > 0 || (!listing && !ok):
+		SAY = if err.len > 0 { err } else { str(if ASK == DEVICES || ASK == SIGNOUT { lang::t("Could not load or end their sessions.") } else { lang::t("That didn't work, try again") }) }
+		return false
+	if ASK == HISTORY: read_history(d,r); READY = true
+	if ASK == DEVICES: read_devices(d,r,now); READY = true
+	if ASK == ROLES:
+		read_roles(d,r); READY = true
+		if ROWS.len == 0: SAY = str(lang::t("No roles you can assign")); return false
+	if ASK == ROLES+100: ROWS[CASE].done = true; SAY = str(if ROWS[CASE].on { lang::t("Revoked") } else { lang::t("Assigned") })
+	if ASK == WARN: SAY = lang::f("Warned %1$s. Points now: %2$d",NAME[..],str(core::gi(d,r,"points"))[..])
+	if ASK == NOTE: SAY = str(lang::t("Note saved"))
+	if ASK == REVOKE: SAY = str(lang::t("revoked"))
+	if ASK == SIGNOUT: SAY = lang::f("%1$s was signed out everywhere.",NAME[..])
+	true
+pump(s core::Srv&):
+	if REQ < 0: return
+	b byte[>..] ~= []; got := s.ss.len > 0 && net::sio_ack(s.ss[0],REQ,b); late := s.ss.len == 0 || clock()-SENT > 8.0
+	if !got && !late: return
+	REQ = -1; was := ASK; ok := got && answer(b[..],time() as int)
+	if !got: SAY = str(if was == ROLES { lang::t("Request timed out") } else { lang::t("That didn't work, try again") })
+	if was == ROLES+100 || (ok && (was == HISTORY || was == ROLES || was == DEVICES)): return
+	close()
+said() byte[>..]: v := copy(SAY); SAY.clear(); v

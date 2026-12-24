@@ -1,13 +1,15 @@
 namespace card
 use core
+use lang
+use mob_hue
 use mob_links
 use prefs
 use tstamp
 use json
 use net.sio
 use text.utf
-struct Badge { name byte[>..] = [], color int = 0 }
-struct User { id int = 0, name byte[>..] = [], handle byte[>..] = [], avatar byte[>..] = [], banner byte[>..] = [], color int = 0, online bool = false, status byte[>..] = [], note byte[>..] = [], bio byte[>..] = [], joined byte[>..] = [], roles Badge[>..] = [], previous byte[>..] = [], shape byte[>..] = [], sites links::Item[>..] = [] }
+struct Badge { name byte[>..] = [], color int = 0, second int = 0 }
+struct User { id int = 0, name byte[>..] = [], handle byte[>..] = [], avatar byte[>..] = [], banner byte[>..] = [], color int = 0, online bool = false, status byte[>..] = [], note byte[>..] = [], bio byte[>..] = [], joined byte[>..] = [], roles Badge[>..] = [], previous byte[>..] = [], shape byte[>..] = [], sites links::Item[>..] = [], top int = -1, low int = -1 }
 struct Nick { id int = 0, value byte[>..] = [] }
 BASE byte[>..] ~= []
 UID ~= 0
@@ -23,6 +25,9 @@ REQ ~= -1
 QUERY ~= true
 SENT ~= 0.0
 PRIV ~= false
+KICKS ~= false
+BANS ~= false
+MUTES ~= false
 ROLES ~= false
 DEVICES ~= false
 matches(s core::Srv&) bool: UID == s.uid && BASE[..] == s.base[..]
@@ -67,25 +72,28 @@ decode(p const byte[:], id int) User:
 	u.handle = core::gs(d,n,"username"); u.name = core::first(core::gs(d,n,"displayName"),copy(u.handle),str("Member"))
 	u.sites = links::read(d,json::member(d,n,"profileLinks")); u.shape = core::gs(d,n,"avatarShape"); u.avatar = local(core::gs(d,n,"avatar")[..]); u.banner = local(core::gs(d,n,"banner")[..]); color := core::gs(d,n,"bannerColor"); u.color = if color.len == 7 && color[0] == '#' { core::hexc(color[..]) } else { name_color(u.handle[..]) }
 	u.online = core::gb(d,n,"online"); u.status = core::gs(d,n,"status"); u.note = core::gs(d,n,"statusText"); u.bio = core::gs(d,n,"bio")
+	q := json::member(d,n,"profileTheme"); u.top = hue::parse(core::gs(d,q,"top")[..]); u.low = hue::parse(core::gs(d,q,"bottom")[..])
+	if u.top < 0 || u.low < 0: u.top = -1; u.low = -1
 	at := core::iso(core::gs(d,n,"createdAt")[..])
 	if at > 0: u.joined = lang::f("Joined %1$s",tstamp::longdate(at+utc_offset(at))[..])
 	k ~= core::kids(d,json::member(d,n,"roles"))
 	while k >= 0:
 		name := core::gs(d,k,"name")
-		if name.len > 0: u.roles.push(Badge{name,core::hexc(core::gs(d,k,"color")[..])})
+		if name.len > 0: u.roles.push(Badge{name,core::hexc(core::gs(d,k,"color")[..]),max(0,hue::parse(core::gs(d,k,"color2")[..]))})
 		k = d.nodes[k].next
 	k = core::kids(d,json::member(d,n,"pastNames"))
 	while k >= 0:
 		old,ok := json::as_string(d,k)
 		if ok && old.len > 0:
-			if u.previous.len > 0: u.previous.append(", ")
+			if u.previous.len > 0: u.previous.push('\n')
 			u.previous.append(old)
 		k = d.nodes[k].next
 	u
 begin(s core::Srv&, id int):
 	account(s); TARGET = id; INFO = User{}; EDIT = 0; BLOCKED = -1; REQ = -1; MORE = false; SENT = clock()
 	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
-	PRIV = s.is_admin && id > 0 && id != s.uid
+	other := id > 0 && id != s.uid; KICKS = other && core::grants(d,r,"kick_user"); BANS = other && core::grants(d,r,"ban_user"); MUTES = other && core::grants(d,r,"mute_user")
+	PRIV = KICKS || BANS || MUTES || (other && (s.is_admin || core::grants(d,r,"manage_roles") || core::grants(d,r,"manage_server")))
 	ROLES = PRIV && (core::grants(d,r,"promote_user") || core::grants(d,r,"manage_roles"))
 	DEVICES = PRIV && core::in_list(d,r,"features","member_sessions") && core::grants(d,r,"ban_user")
 	if s.ss.len == 0 || s.st != core::S_LIVE || id <= 0: return
@@ -117,5 +125,5 @@ pump(s core::Srv&, id int) bool:
 		if s.ss.len == 0 || clock()-SENT > 7.0: REQ = -1; BLOCKED = -1
 		else if net::sio_ack(s.ss[0],REQ,b):
 			REQ = -1; BLOCKED = blocked(b[..],id,QUERY)
-			if !QUERY: core::note(s,if BLOCKED < 0 { "Could not change block status" } else if BLOCKED == 1 { lang::f("%1$s blocked",INFO.name[..])[..] } else { lang::f("%1$s unblocked",INFO.name[..])[..] })
+			if !QUERY: core::note(s,if BLOCKED < 0 { lang::t("Could not update block") } else if BLOCKED == 1 { lang::f("%1$s blocked",INFO.name[..])[..] } else { lang::f("%1$s unblocked",INFO.name[..])[..] })
 	true

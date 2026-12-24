@@ -1,0 +1,25 @@
+# Changelog
+
+## 9.5.0
+
+First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.3.
+
+### New
+
+- Host a Haven server from an Android phone and share it with friends.
+- Server switching opens through a hexagon gate.
+- Reply with a GIF or a sticker in channels, direct messages and threads.
+
+### Rebuilt
+
+- Select and copy text in messages and message boxes, with multi-line editing everywhere.
+- Forums, polls, threads, GIF, sticker, status and support sheets.
+- Calls: video stage, fullscreen, ringing, silence choices, audio output and picture in picture.
+- Member cards with banners, profile themes and role colors. Moderators get reasons, durations, history, notes, roles and devices.
+- Banner color and profile theme editors with a color picker and avatar colors.
+- 115 languages and a mirrored layout for right-to-left ones.
+- Every script and emoji, with skin tones and flags.
+
+### Protected
+
+- Encrypted file saving, private photo viewing and sign-out of other devices.

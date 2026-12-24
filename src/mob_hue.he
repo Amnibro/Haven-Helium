@@ -1,0 +1,104 @@
+namespace hue
+use math
+struct V3 { x real = 0.0, y real = 0.0, z real = 0.0 }
+struct Glass { dark bool = false, alpha real = 0.25 }
+STOPS := 9
+PI2 := 6.283185307179586
+KEY_T ~= -1
+KEY_B ~= -1
+FADE u32[>..] ~= []
+CARD u32[>..] ~= []
+GLASS ~= Glass{}
+digit(c byte) int: if c >= '0' && c <= '9' { (c-'0') as int } else if c >= 'a' && c <= 'f' { (c-'a') as int+10 } else if c >= 'A' && c <= 'F' { (c-'A') as int+10 } else { -1 }
+parse(v const byte[:]) int:
+	if v.len != 7 || v[0] != '#': return -1
+	n ~= 0
+	for i 1..7:
+		d := digit(v[i])
+		if d < 0: return -1
+		n = n*16+d
+	n
+hex(c int) byte[>..]:
+	marks := "0123456789abcdef"; o byte[>..] ~= []; o.push('#')
+	for i 6: o.push(marks[(c >> (20-i*4)) & 15])
+	o
+solid(c int) u32: (0xFF000000 as u32) | ((c & 0xFFFFFF) as u32)
+unit(c u32) V3: V3{((c >> 16) & 255) as real/255.0,((c >> 8) & 255) as real/255.0,(c & 255) as real/255.0}
+byte_of(v real) int: clamp(floor(v*255.0+0.5) as int,0,255)
+pack(v V3) u32: solid((byte_of(v.x) << 16) | (byte_of(v.y) << 8) | byte_of(v.z))
+shade(c int) int: v := unit(solid(c)); (pack(V3{v.x*0.35,v.y*0.35,v.z*0.35}) & 0xFFFFFF) as int
+lin(c real) real: if c <= 0.04045 { c/12.92 } else { pow((c+0.055)/1.055,2.4) }
+curve(c real) real: clamp(if c <= 0.0031308 { 12.92*c } else { 1.055*pow(c,1.0/2.4)-0.055 },0.0,1.0)
+root(c real) real: if c <= 0.0 { 0.0 } else { pow(c,1.0/3.0) }
+oklab(c u32) V3:
+	v := unit(c); r := lin(v.x); g := lin(v.y); b := lin(v.z)
+	l := root(0.4122214708*r+0.5363325363*g+0.0514459929*b); m := root(0.2119034982*r+0.6806995451*g+0.1073969566*b); s := root(0.0883024619*r+0.2817188376*g+0.6299787005*b)
+	V3{0.2104542553*l+0.7936177850*m-0.0040720468*s,1.9779984951*l-2.4285922050*m+0.4505937099*s,0.0259040371*l+0.7827717662*m-0.8086757660*s}
+srgb(k real, a real, b real) V3:
+	x := k+0.3963377774*a+0.2158037573*b; y := k-0.1055613458*a-0.0638541728*b; z := k-0.0894841775*a-1.2914855480*b
+	l := x*x*x; m := y*y*y; s := z*z*z
+	V3{curve(4.0767416621*l-3.3077115913*m+0.2309699292*s),curve(-1.2684380046*l+2.6097574011*m-0.3413193965*s),curve(-0.0041960863*l-0.7034186147*m+1.7076956610*s)}
+at(top u32, bottom u32, t real) V3:
+	a := oklab(top); b := oklab(bottom); ca := sqrt(a.y*a.y+a.z*a.z); cb := sqrt(b.y*b.y+b.z*b.z); k := a.x+(b.x-a.x)*t
+	if min(ca,cb) < 0.04: return srgb(k,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t)
+	ha := atan2(a.z,a.y); dh ~= atan2(b.z,b.y)-ha
+	if dh > PI2*0.5: dh -= PI2
+	if dh < -PI2*0.5: dh += PI2
+	c := ca+(cb-ca)*t; h := ha+dh*t
+	srgb(k,c*cos(h),c*sin(h))
+fade(top int, bottom int) u32[>..]:
+	o u32[>..] ~= []
+	for i STOPS: o.push(if i == 0 { solid(top) } else if i == STOPS-1 { solid(bottom) } else { pack(at(solid(top),solid(bottom),i as real/(STOPS-1) as real)) })
+	o
+light(v V3) real: 0.2126*lin(v.x)+0.7152*lin(v.y)+0.0722*lin(v.z)
+over(v V3, tint real, a real) V3: V3{v.x*(1.0-a)+tint*a,v.y*(1.0-a)+tint*a,v.z*(1.0-a)+tint*a}
+need(list const V3[:], tint real) int:
+	ink := 1.0-tint
+	for s 90:
+		good ~= true
+		for v list:
+			y := light(over(v,tint,s as real/100.0))
+			if (max(ink,y)+0.05)/(min(ink,y)+0.05) < 4.5: good = false; break
+		if good: return s
+	90
+glass(stops const u32[:]) Glass:
+	list V3[>..] ~= []
+	for i stops.len-1:
+		a := unit(stops[i]); b := unit(stops[i+1])
+		for k 4: f := k as real/4.0; list.push(V3{a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f,a.z+(b.z-a.z)*f})
+	list.push(unit(stops[stops.len-1]))
+	black := need(list[..],0.0); white := need(list[..],1.0)
+	Glass{white < black,max(0.25,min(black,white) as real/100.0)}
+tune(top int, bottom int):
+	if KEY_T == top && KEY_B == bottom: return
+	KEY_T = top; KEY_B = bottom; FADE = fade(top,bottom); GLASS = glass(FADE[..]); CARD.clear()
+	for i FADE.len: CARD.push(pack(over(unit(FADE[i]),if GLASS.dark { 1.0 } else { 0.0 },GLASS.alpha)))
+ink() u32: if GLASS.dark { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }
+to_hsv(c int) V3:
+	v := unit(solid(c)); hi := max(v.x,max(v.y,v.z)); lo := min(v.x,min(v.y,v.z)); d := hi-lo
+	h real := if d <= 0.0 { 0.0 } else if hi == v.x { (v.y-v.z)/d } else if hi == v.y { (v.z-v.x)/d+2.0 } else { (v.x-v.y)/d+4.0 }
+	V3{(if h < 0.0 { h+6.0 } else { h })*60.0,if hi <= 0.0 { 0.0 } else { d/hi },hi}
+from_hsv(h real, s real, v real) int:
+	t := (if h >= 360.0 { 0.0 } else { max(h,0.0) })/60.0; i := floor(t) as int; f := t-i as real
+	p := v*(1.0-s); q := v*(1.0-s*f); u := v*(1.0-s*(1.0-f))
+	o := if i == 0 { V3{v,u,p} } else if i == 1 { V3{q,v,p} } else if i == 2 { V3{p,v,u} } else if i == 3 { V3{p,q,v} } else if i == 4 { V3{u,p,v} } else { V3{v,p,q} }
+	(pack(o) & 0xFFFFFF) as int
+struct Bin { n int = 0, r int = 0, g int = 0, b int = 0 }
+mean(b Bin&) int: n := b.n as real; (pack(V3{b.r as real/n/255.0,b.g as real/n/255.0,b.b as real/n/255.0}) & 0xFFFFFF) as int
+avatar(pixels const u32[:]) int, int:
+	slot int[512] ~= []; bins Bin[>..] ~= []; total ~= 0
+	for i 512: slot[i] = -1
+	for p pixels:
+		if (p >> 24) < 128: continue
+		r := ((p >> 16) & 255) as int; g := ((p >> 8) & 255) as int; b := (p & 255) as int; k := ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5)
+		if slot[k] < 0: slot[k] = bins.len; bins.push(Bin{})
+		j := slot[k]; bins[j].n += 1; bins[j].r += r; bins[j].g += g; bins[j].b += b; total += 1
+	top ~= -1
+	for i bins.len: if top < 0 || bins[i].n > bins[top].n: top = i
+	if top < 0: return -1,-1
+	mr := bins[top].r as real/bins[top].n as real; mg := bins[top].g as real/bins[top].n as real; mb := bins[top].b as real/bins[top].n as real; low ~= -1
+	for i bins.len:
+		n := bins[i].n as real; dr := bins[i].r as real/n-mr; dg := bins[i].g as real/n-mg; db := bins[i].b as real/n-mb
+		if n >= total as real*0.04 && sqrt(dr*dr+dg*dg+db*db) > 90.0 && (low < 0 || bins[i].n > bins[low].n): low = i
+	a := mean(bins[top]); z := if low < 0 { shade(a) } else { mean(bins[low]) }
+	return a,z

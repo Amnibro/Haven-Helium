@@ -1,0 +1,107 @@
+into mob_tint.he
+lang he
+namespace tint
+use std, json, net.sio, net.http
+
+```he
+use core
+use lang
+use mob_hue
+use mob_images
+use mob_profile
+use sec_vault
+BASE byte[>..] ~= []
+UID ~= 0
+REV ~= -1
+ON ~= false
+BANNER byte[>..] ~= []
+FACE byte[>..] ~= []
+NAME byte[>..] ~= []
+PICKED ~= -1
+FACECOL ~= -1
+TOP ~= -1
+LOW ~= -1
+LOGIN ~= 0
+SIDE ~= 0
+OWN ~= false
+TWO ~= false
+A ~= 0
+B ~= 0
+H real ~= 0.0
+S real ~= 0.0
+V real ~= 0.0
+DRAG ~= 0
+NOTE ~= 0
+TICKET ~= 0
+SCROLL ~= 0
+DROP net::Http[>..] ~= []
+DROPUID ~= 0
+refresh(s core::Srv&):
+	if UID == s.uid && REV == s.rev && BASE[..] == s.base[..]: return
+	UID = s.uid; REV = s.rev; BASE = copy(s.base)
+	d json::Doc ~= json::Doc{}; n,e := json::parse(s.info[..],d); k := json::member(d,n,"profileTheme")
+	ON = k >= 0; BANNER = card::local(core::gs(d,n,"banner")[..]); FACE = core::gs(d,n,"avatar"); NAME = core::first(core::gs(d,n,"displayName"),core::gs(d,n,"username"),copy(s.me))
+	PICKED = hue::parse(core::gs(d,n,"bannerColor")[..]); FACECOL = hue::parse(core::gs(d,n,"avatarColor")[..]); LOGIN = card::name_color(core::first(core::gs(d,n,"username"),copy(s.me),str(""))[..])
+	TOP = hue::parse(core::gs(d,k,"top")[..]); LOW = hue::parse(core::gs(d,k,"bottom")[..])
+	if TOP < 0 || LOW < 0: TOP = -1; LOW = -1
+shown(pick int) int: if pick >= 0 { pick } else if FACECOL >= 0 && FACE.len > 0 { FACECOL } else { LOGIN }
+visible(i int) bool: i < 48 || i > 50 || ON
+summary(i int) byte[>..]:
+	if i == 48: return str(if BANNER.len > 0 { lang::t("Change ›") } else { lang::t("Not set") })
+	if i == 49: return str(if PICKED >= 0 { lang::t("Your own color") } else { lang::t("Following your avatar") })
+	str(if TOP >= 0 { "" } else { lang::t("No theme") })
+remove(s core::Srv&) bool:
+	if DROP.len > 0 || !live(s): return false
+	DROPUID = s.uid; DROP.push(sec_vault::http_open("POST",str(s.base,"/api/remove-banner")[..],str("Authorization: Bearer ",s.token,"\r\nContent-Type: application/json\r\n")[..],"{}")); true
+removed(s core::Srv&) bool:
+	if DROP.len == 0 || net::http_pump(DROP[0]) == net::HTTP_PENDING: return false
+	ok := DROP[0].status == 200; DROP.clear()
+	if ok && s.uid == DROPUID: core::patch(s,"banner","null")
+	core::note(s,if ok { lang::t("Banner removed") } else { lang::t("That didn't work, try again") }); true
+color() int: hue::from_hsv(H,S,V)
+set(c int): v := hue::to_hsv(c); H = v.x; S = v.y; V = v.z
+side(k int): SIDE = k; DRAG = 0; set(if k == 1 { A } else { B })
+begin(i int):
+	DRAG = 0; SIDE = 0; NOTE = 0; SCROLL = 0
+	if i == 49: OWN = PICKED >= 0; set(shown(PICKED)); return
+	TWO = TOP >= 0; A = if TWO { TOP } else { shown(PICKED) }; B = if TWO { LOW } else { hue::shade(A) }
+own(on bool):
+	OWN = on
+	if !on: set(shown(-1))
+use_pair(a int, b int): A = a; B = b; TWO = true; NOTE = 0
+drag(part int, fx real, fy real):
+	if part == 2: H = clamp(fx,0.0,1.0)*360.0; H = min(H,359.99)
+	else: S = clamp(fx,0.0,1.0); V = 1.0-clamp(fy,0.0,1.0)
+	OWN = true
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+save_color(s core::Srv&) bool:
+	c := if OWN { color() } else { -1 }
+	if c == PICKED: return true
+	if !live(s): return false
+	raw := if c >= 0 { core::jq(hue::hex(c)[..]) } else { str("null") }
+	net::sio_emit(s.ss[0],"set-banner-color",str("{\"color\":",raw,"}")[..]); core::patch(s,"bannerColor",raw[..]); true
+save_theme(s core::Srv&) bool:
+	a := if TWO { A } else { -1 }; b := if TWO { B } else { -1 }
+	if a == TOP && b == LOW: return true
+	if !live(s): return false
+	body := if TWO { str("{\"top\":",core::jq(hue::hex(a)[..]),",\"bottom\":",core::jq(hue::hex(b)[..]),"}") } else { str("{\"top\":null,\"bottom\":null}") }
+	net::sio_emit(s.ss[0],"set-profile-theme",body[..]); core::patch(s,"profileTheme",if TWO { body[..] } else { "null" }); true
+note() const byte[:]: if NOTE == 1 { lang::t("Upload an avatar first, then its colors can be used here") } else if NOTE == 2 { lang::t("Couldn’t read colors from your avatar. Pick them with the swatches instead") } else if TWO { lang::t("Your profile card fades between these colors") } else { lang::t("Pick Two colors, or use your avatar’s colors") }
+shrink(px const byte[:], w int, h int, n int) u32[>..]:
+	o u32[>..] ~= []
+	for y n:
+		for x n:
+			x0 := x*w/n; x1 := max(x0+1,(x+1)*w/n); y0 := y*h/n; y1 := max(y0+1,(y+1)*h/n); r ~= 0; g ~= 0; b ~= 0; a ~= 0
+			for j y0..y1:
+				for i x0..x1: at := (j*w+i)*4; al := px[at+3] as int; r += px[at] as int*al; g += px[at+1] as int*al; b += px[at+2] as int*al; a += al
+			cells := (x1-x0)*(y1-y0); m := max(a,1)
+			o.push(((a/cells) as u32 << 24) | ((r/m) as u32 << 16) | ((g/m) as u32 << 8) | ((b/m) as u32))
+	o
+read(data const byte[:]) bool:
+	TICKET = 0; NOTE = 2; px byte[>..] ~= []; sz int[>..] ~= []
+	if !images::dec_pic(data,px,sz): return false
+	if sz.len < 2 || sz[0] <= 0 || sz[1] <= 0 || px.len < sz[0]*sz[1]*4: return false
+	dots := shrink(px[..],sz[0],sz[1],48); a,b := hue::avatar(dots[..])
+	if a < 0: return false
+	use_pair(a,b); true
+```
