@@ -1887,7 +1887,6 @@ TWO := 2
 HOLDPW := 3
 EDITSRV := 4
 PICTURE := 5
-HUMAN := 6
 LEAVESRV := 7
 SIGNOUT := 8
 MARKS u32[10] := [0x41 as u32, 0x41 as u32, 0x45 as u32, 0x45 as u32, 0x48 as u32, 0x48 as u32, 0x4E as u32, 0x4E as u32, 0x56 as u32, 0x56 as u32]
@@ -1952,6 +1951,9 @@ langs_dialog(c ui::Context, m Mob&, f ui::Rect):
 	pop_clip(c,f)
 	if dialog_close(c,m,r,"") == 2 || tapped(f) && !inside(mpos(),r): FRONT.ask = 0
 	if pick >= 0: FRONT.ask = 0; speak_in(m,pick)
+human_ask():
+	t := mob_look::theme(); shade := door::shade(t.bg_secondary)
+	write_file_atomic(str(dir(),"/captcha-req")[..],str(FRONT.from,"/\n",FRONT.site,"\n",if t.light { "light" } else { "dark" },"\n",lang::t("Confirm you're human"),"\n",lang::t("Cancel"),"\n",lang::t("This server asks new members to pass a quick check."),"\n",shade,"\n",door::shade(t.accent),"\n",door::human(FRONT.site[..],t.light,shade[..]))[..])
 sign_drop(m Mob&): FRONT.ask = 0; m.busy = 0; m.err.clear(); if m.at >= 0 && m.at < SERVERS.len { SERVERS[m.at].chal.clear(); SERVERS[m.at].hold.clear() }
 sign_out(m Mob&, all bool):
 	FRONT.ask = 0; settings::OPEN = false; m.dleft = false; m.shkind = 0; m.sh_p = 0.0; m.restored = false
@@ -1961,8 +1963,8 @@ sign_out(m Mob&, all bool):
 front_dialog(c ui::Context, m Mob&, f ui::Rect):
 	if FRONT.ask == LANGS: langs_dialog(c,m,f); return
 	t := mob_look::theme(); k := FRONT.ask; iw := min(497.0,f.w-28.0)-40.0; lh := 21.0*FS; fh := ui::font_height(m.f_r)+27.0
-	title := if k == TWO { "Two-Factor Authentication" } else if k == HOLDPW { "Choose a new password" } else if k == EDITSRV { "Edit server" } else if k == PICTURE { "Profile Picture (optional)" } else if k == LEAVESRV { "Disconnect from this server?" } else if k == SIGNOUT { "Log Out" } else { "Confirm you're human" }
-	body := if k == TWO { str(lang::t("Enter your TOTP code from your authenticator app")) } else if k == HOLDPW { str(lang::t("An admin reset your password. Enter a new one to continue.")) } else if k == EDITSRV { if FRONT.who >= 0 && FRONT.who < SERVERS.len { str("URL: ",SERVERS[FRONT.who].base[..]) } else { str("") } } else if k == PICTURE { str(lang::t("Add a picture so people can spot you.")) } else if k == LEAVESRV { str("") } else if k == SIGNOUT { str(lang::t("Are you sure?")) } else { str(lang::t("This server asks new members to pass a quick check.")) }
+	title := if k == TWO { "Two-Factor Authentication" } else if k == HOLDPW { "Choose a new password" } else if k == EDITSRV { "Edit server" } else if k == PICTURE { "Profile Picture (optional)" } else if k == LEAVESRV { "Disconnect from this server?" } else { "Log Out" }
+	body := if k == TWO { str(lang::t("Enter your TOTP code from your authenticator app")) } else if k == HOLDPW { str(lang::t("An admin reset your password. Enter a new one to continue.")) } else if k == EDITSRV { if FRONT.who >= 0 && FRONT.who < SERVERS.len { str("URL: ",SERVERS[FRONT.who].base[..]) } else { str("") } } else if k == PICTURE { str(lang::t("Add a picture so people can spot you.")) } else if k == LEAVESRV { str("") } else { str(lang::t("Are you sure?")) }
 	n := if k == TWO || k == HOLDPW { 1 } else if k == EDITSRV { 2 } else { 0 }; th := draw_wrap(c,m.f_r,body[..],0.0,0.0,iw,lh,0,0,false)+12.0; bad := if k == PICTURE || k == EDITSRV || k == LEAVESRV || k == SIGNOUT || m.err.len == 0 { 0.0 as f32 } else { draw_wrap(c,m.f_sm,m.err[..],0.0,0.0,iw,18.0*FS,0,0,false)+8.0 }
 	r := dialog_box(c,m,f,lang::t(title),54.0+th+n as f32*(fh+9.0)+bad+70.0); y ~= r.y+54.0; go ~= false
 	draw_wrap(c,m.f_r,body[..],r.x+20.0,y,iw,lh,t.bg_tertiary,t.text_secondary); y += th
@@ -1975,7 +1977,7 @@ front_dialog(c ui::Context, m Mob&, f ui::Rect):
 		field_box(c,m,f.x,f.y,r.x+20.0,y,iw,fh,FRONT.ib[..],FRONT.il,lang::t("Custom icon URL (optional)"),7,false,10.0); y += fh+9.0
 	LINED = false
 	if bad > 0.0: draw_wrap(c,m.f_sm,m.err[..],r.x+20.0,y,iw,18.0*FS,t.bg_tertiary,t.danger)
-	yes := if k == TWO { "Verify" } else if k == HOLDPW { "Continue" } else if k == EDITSRV { "Save" } else if k == PICTURE { "Choose picture" } else if k == LEAVESRV { "Disconnect" } else if k == SIGNOUT { "Log Out" } else { "Continue" }
+	yes := if k == TWO { "Verify" } else if k == HOLDPW { "Continue" } else if k == EDITSRV { "Save" } else if k == PICTURE { "Choose picture" } else if k == LEAVESRV { "Disconnect" } else { "Log Out" }
 	hit := dialog_done(c,m,r,lang::t(yes),k == LEAVESRV || k == SIGNOUT,if k == PICTURE { lang::t("Not now") } else { "" })
 	if k == EDITSRV && FRONT.who >= 0 && FRONT.who < SERVERS.len:
 		if hbtn(c,m,ui::rect(r.x+7.0,r.y+r.h-56.0,ui::text_width(m.f_sb,lang::t("Remove"))+28.0,44.0),lang::t("Remove"),t.bg_tertiary,t.danger,7.0,true):
@@ -1994,7 +1996,6 @@ front_dialog(c ui::Context, m Mob&, f ui::Rect):
 		sync_smeta(m); name := str(trim(bstr(FRONT.nb[..],FRONT.nl))); icon := str(trim(bstr(FRONT.ib[..],FRONT.il))); door::own(SERVERS[FRONT.who].base[..],name[..],icon[..]); SERVERS[FRONT.who].alias = copy(name); m.s_icon[FRONT.who] = copy(icon); m.s_htry[FRONT.who] = 0; save_srv(m); return
 	if k == PICTURE: FRONT.ask = 0; pick_file(m,1); return
 	if k == LEAVESRV || k == SIGNOUT: sign_out(m,k == SIGNOUT); return
-	if k == HUMAN: write_file_atomic(str(dir(),"/captcha-req")[..],str(FRONT.from,"\n",FRONT.site,"\n",if t.light { "light" } else { "dark" },"\n",lang::t("Confirm you're human"),"\n",lang::t("Cancel"))[..]); FRONT.ask = 0; return
 	if m.at < 0 || m.at >= SERVERS.len: FRONT.ask = 0; return
 	base := copy(SERVERS[m.at].base); code := str(trim(bstr(m.totp[..],m.tl))); word := str(bstr(m.pass[..],m.pl))
 	if k == TWO && code.len < 6: m.err = str(lang::t("Enter a 6-digit code")); return
@@ -2090,7 +2091,7 @@ front_info(m Mob&):
 		else if FRONT.req[0].status == 200:
 			d json::Doc ~= json::Doc{}; root, e := json::parse(FRONT.req[0].body[..],d)
 			if root >= 0 && FRONT.leg == 1: FRONT.title = core::gs(d,root,"mobile_login_title")
-			if root >= 0 && FRONT.leg == 2 && core::gb(d,root,"captchaEnabled"): FRONT.site = core::gs(d,root,"turnstileSiteKey")
+			if root >= 0 && FRONT.leg == 2 && core::gb(d,root,"captchaEnabled"): FRONT.site = door::clean(core::gs(d,root,"turnstileSiteKey")[..],"_-",128)
 		FRONT.req.clear()
 	if FRONT.leg < 2: FRONT.req.push(sec_vault::http_open("GET",str(base,if FRONT.leg == 0 { "/api/public-config" } else { "/api/auth/registration-info" })[..],"","")); FRONT.leg += 1
 front_tick(m Mob&):
@@ -2208,7 +2209,7 @@ login_submit(m Mob&):
 	if sec_vault::STRICT_HTTPS && !sec_vault::url_allowed(base[..]): m.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return
 	if trim(u[..]).len == 0 || p.len == 0: m.err = str(lang::t("Enter username and password")); return
 	if m.reg && trim(u[..]).len < 3: m.err = str(lang::t("Username must be at least 3 characters")); return
-	if m.reg && FRONT.site.len > 0 && FRONT.proof.len == 0 && IS_MOB: m.err.clear(); FRONT.ask = HUMAN; return
+	if m.reg && FRONT.site.len > 0 && FRONT.proof.len == 0 && IS_MOB: m.err.clear(); human_ask(); return
 	k := ensure_srv(m, base[..]); m.at = k; SERVERS[k].chal.clear(); SERVERS[k].hold.clear()
 	if IS_MOB: write_file_atomic(str(dir(), "/af-commit")[..], "1")
 	m.err.clear(); m.busy = 1; FRONT.say = str(if m.reg { "Creating account…" } else { "Logging in…" }); code := str(trim(bstr(m.regtok[..],m.rtl)))
@@ -5407,7 +5408,7 @@ about_device() byte[>..]:
 	size := str("Screen: ",(PANEW*CUR_SC) as int,"x",(PANEH*CUR_SC) as int," px, ",(CUR_SC*160.0) as int," dpi, ",min(PANEW,PANEH) as int," dp wide"); ram := (meminfo("MemTotal:") as f32/976562.5+0.5) as int
 	if !ANDROID: return str(fact_lines("device"),if FACTS.len > 0 && find(FACTS[..],"device:") >= 0 { "\n" } else { "" },size,"\nLanguage: ",if lang::CODE.len > 0 { lang::CODE[..] } else { lang::SYSTEM[..] })
 	list := shell(["getprop"])
-	str("Maker: ",props(list,"ro.product.manufacturer"),"\nModel: ",props(list,"ro.product.model")," (",props(list,"ro.product.device"),")\nAndroid: ",props(list,"ro.build.version.release")," (API ",props(list,"ro.build.version.sdk"),")\nSecurity patch: ",props(list,"ro.build.version.security_patch"),"\nBuild: ",props(list,"ro.build.fingerprint"),"\nROM: ",props(list,"ro.build.display.id"),"\nCPU: ",props(list,"ro.product.cpu.abilist"),"\nRAM: about ",ram," GB\n",size,"\nLanguage: ",if lang::CODE.len > 0 { lang::CODE[..] } else { lang::SYSTEM[..] },"\n",fact_lines("device"))
+	str("Maker: ",props(list,"ro.product.manufacturer"),"\nModel: ",props(list,"ro.product.model")," (",props(list,"ro.product.device"),")\nAndroid: ",props(list,"ro.build.version.release")," (API ",props(list,"ro.build.version.sdk"),")\nSecurity patch: ",props(list,"ro.build.version.security_patch"),"\nBuild: ",props(list,"ro.build.fingerprint"),"\nROM: ",props(list,"ro.build.display.id"),"\nCPU: ",props(list,"ro.product.cpu.abilist"),"\nRAM: about ",ram," GB",fact("ram"),"\n",size,"\nLanguage: ",if lang::CODE.len > 0 { lang::CODE[..] } else { lang::SYSTEM[..] },"\n",fact_lines("device"))
 version_line() byte[>..]: code := fact("code"); str(core::VERSION,if code.len > 0 { str(" (",code,")") } else { str("") })
 about_app() byte[>..]:
 	up := ((clock()-BORN)/60.0) as! int; low := meminfo("MemAvailable:")

@@ -107,7 +107,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
 | `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | Not available |
 | `info-req` / `info-res` | Bidirectional | Network, device, installer and push facts for reports and the connection check | The same facts from iOS |
-| `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up | The same page in a web view |
+| `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up: address, key, light or dark, texts, colors and the page | The same page in a web view |
 | `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
 | `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
 | `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
@@ -124,7 +124,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `mob_look` | `core`, `prefs`, `sec_vault` | Themes, fonts, density, corner radii, layout and appearance settings |
 | Shell | `mob_fx`, `mob_icons` | `mob_look` | Theme effects, icon glyphs |
 | Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req` |
-| Shell | `lang` | — | 113 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
+| Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
 | Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |

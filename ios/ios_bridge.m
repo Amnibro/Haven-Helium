@@ -3,12 +3,17 @@
 #import <ImageIO/ImageIO.h>
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <CFNetwork/CFNetwork.h>
 #import <LocalAuthentication/LocalAuthentication.h>
+#import <Network/Network.h>
 #import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <Security/Security.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
+#import <WebKit/WebKit.h>
+#import <sys/sysctl.h>
+#import <sys/utsname.h>
 #import <stdint.h>
 #import <stdbool.h>
 #import <stdlib.h>
@@ -73,6 +78,124 @@ static bool hv_drop_watch(void *ud, void *evp) {
 @property (nonatomic, assign) BOOL pickDone;
 @end
 static HvBridge *g_bridge = nil;
+static UIColor *hv_color(NSString *s) {
+	unsigned v = 0;
+	[[NSScanner scannerWithString:[s stringByReplacingOccurrencesOfString:@"#" withString:@""]] scanHexInt:&v];
+	return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1.0];
+}
+@interface HvHuman : UIViewController <WKUIDelegate, UIAdaptivePresentationControllerDelegate>
+@property (nonatomic, copy) NSArray<NSString *> *asked;
+@property (nonatomic, assign) BOOL answered;
+@end
+@implementation HvHuman
+- (void)answer:(NSString *)t {
+	if (self.answered) return;
+	self.answered = YES;
+	hv_write_str(@"captcha-res", t);
+	[self.navigationController dismissViewControllerAnimated:YES completion:nil];
+}
+- (void)leave { [self answer:@""]; }
+- (void)presentationControllerDidDismiss:(UIPresentationController *)c { (void)c; [self answer:@""]; }
+- (void)webView:(WKWebView *)w runJavaScriptTextInputPanelWithPrompt:(NSString *)p defaultText:(NSString *)t initiatedByFrame:(WKFrameInfo *)f completionHandler:(void (^)(NSString *))done {
+	(void)w; (void)f;
+	done(nil);
+	if ([p isEqualToString:@"haven-captcha"] && t.length > 0) [self answer:t];
+}
+- (void)viewDidLoad {
+	[super viewDidLoad];
+	self.view.backgroundColor = hv_color(self.asked[6]);
+	self.overrideUserInterfaceStyle = [self.asked[2] isEqualToString:@"light"] ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+	self.title = self.asked[3];
+	self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:self.asked[4] style:UIBarButtonItemStylePlain target:self action:@selector(leave)];
+	self.navigationItem.leftBarButtonItem.tintColor = hv_color(self.asked[7]);
+	UILabel *note = [[UILabel alloc] init];
+	note.text = self.asked[5];
+	note.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+	note.textColor = UIColor.secondaryLabelColor;
+	note.textAlignment = NSTextAlignmentCenter;
+	note.numberOfLines = 0;
+	WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:[[WKWebViewConfiguration alloc] init]];
+	web.opaque = NO;
+	web.backgroundColor = UIColor.clearColor;
+	web.scrollView.scrollEnabled = NO;
+	web.UIDelegate = self;
+	UIStackView *rows = [[UIStackView alloc] initWithArrangedSubviews:@[note, web]];
+	rows.axis = UILayoutConstraintAxisVertical;
+	rows.spacing = 14.0;
+	rows.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:rows];
+	UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+	[NSLayoutConstraint activateConstraints:@[[rows.topAnchor constraintEqualToAnchor:safe.topAnchor constant:21.0], [rows.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:21.0], [rows.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-21.0], [web.heightAnchor constraintEqualToConstant:107.0]]];
+	[web loadHTMLString:self.asked[8] baseURL:[NSURL URLWithString:self.asked[0]]];
+}
+@end
+static NSString *hv_yes(BOOL v) { return v ? @"true" : @"false"; }
+static NSString *hv_sysctl(const char *name) {
+	size_t n = 0;
+	if (sysctlbyname(name, NULL, &n, NULL, 0) != 0 || n == 0) return @"";
+	NSMutableData *d = [NSMutableData dataWithLength:n + 1];
+	return sysctlbyname(name, d.mutableBytes, &n, NULL, 0) == 0 ? [NSString stringWithUTF8String:d.bytes] ?: @"" : @"";
+}
+static NSString *hv_proxy(NSDictionary *d) {
+	return [d[@"ProxyAutoConfigEnable"] intValue] == 1 ? [NSString stringWithFormat:@"auto-config %@", d[@"ProxyAutoConfigURLString"] ?: @"?"] : [d[@"ProxyAutoDiscoveryEnable"] intValue] == 1 ? @"automatic (WPAD)" : [d[@"HTTPEnable"] intValue] == 1 ? [NSString stringWithFormat:@"%@:%@", d[@"HTTPProxy"] ?: @"?", d[@"HTTPPort"] ?: @0] : [d[@"HTTPSEnable"] intValue] == 1 ? [NSString stringWithFormat:@"%@:%@", d[@"HTTPSProxy"] ?: @"?", d[@"HTTPSPort"] ?: @0] : @"";
+}
+static void hv_facts(void) {
+	NSMutableArray<NSString *> *o = [NSMutableArray array];
+	NSDictionary *info = NSBundle.mainBundle.infoDictionary, *env = NSProcessInfo.processInfo.environment;
+	UIDevice *dev = UIDevice.currentDevice;
+	NSString *sim = env[@"SIMULATOR_MODEL_IDENTIFIER"];
+	struct utsname sys;
+	uname(&sys);
+	NSString *model = sim ?: [NSString stringWithUTF8String:sys.machine] ?: @"iPhone";
+	NSDictionary *ps = CFBridgingRelease(CFNetworkCopySystemProxySettings());
+	BOOL tunnel = NO;
+	for (NSString *k in [ps[@"__SCOPED__"] allKeys]) for (NSString *m in @[@"tap", @"tun", @"utun", @"ppp", @"ipsec"]) if ([k.lowercaseString hasPrefix:m]) tunnel = YES;
+	[o addObject:@"os=iOS"];
+	[o addObject:[NSString stringWithFormat:@"code=%@", info[@"CFBundleVersion"] ?: @""]];
+	[o addObject:[NSString stringWithFormat:@"install=%@", [NSBundle.mainBundle.appStoreReceiptURL.lastPathComponent isEqualToString:@"sandboxReceipt"] ? @"testflight" : @"appstore"]];
+	[o addObject:[NSString stringWithFormat:@"vpn=%@", hv_yes(tunnel)]];
+	[o addObject:[NSString stringWithFormat:@"proxy=%@", hv_proxy(ps)]];
+	[o addObject:@"device:Maker: Apple"];
+	[o addObject:[NSString stringWithFormat:@"device:Model: %@ (%@)", model, dev.model]];
+	[o addObject:[NSString stringWithFormat:@"device:OS: %@ %@ (%@)", dev.systemName, dev.systemVersion, hv_sysctl("kern.osversion")]];
+	[o addObject:[NSString stringWithFormat:@"device:CPU: arm64, %lu cores", (unsigned long)NSProcessInfo.processInfo.processorCount]];
+	[o addObject:[NSString stringWithFormat:@"device:RAM: about %.0f GB", NSProcessInfo.processInfo.physicalMemory / 1073741824.0]];
+	[o addObject:[NSString stringWithFormat:@"device:WebView: system WebKit (%@ %@)", dev.systemName, dev.systemVersion]];
+	if (sim) [o addObject:@"device:Simulator: yes"];
+	NSInteger bg = UIApplication.sharedApplication.backgroundRefreshStatus;
+	[o addObject:[NSString stringWithFormat:@"settings:Background App Refresh: %@", bg == UIBackgroundRefreshStatusAvailable ? @"on" : bg == UIBackgroundRefreshStatusDenied ? @"off" : @"restricted"]];
+	[o addObject:[NSString stringWithFormat:@"settings:Low Power Mode: %@", NSProcessInfo.processInfo.lowPowerModeEnabled ? @"on" : @"off"]];
+	dispatch_queue_t q = dispatch_queue_create("haven.facts", DISPATCH_QUEUE_SERIAL);
+	nw_path_monitor_t mon = nw_path_monitor_create();
+	__block BOOL once = NO;
+	nw_path_monitor_set_queue(mon, q);
+	nw_path_monitor_set_update_handler(mon, ^(nw_path_t p) {
+		if (once) return;
+		once = YES;
+		nw_path_status_t st = nw_path_get_status(p);
+		BOOL off = st == nw_path_status_unsatisfied || st == nw_path_status_invalid;
+		BOOL wifi = nw_path_uses_interface_type(p, nw_interface_type_wifi);
+		NSMutableArray<NSString *> *ways = [NSMutableArray array];
+		nw_path_enumerate_interfaces(p, ^bool(nw_interface_t it) { [ways addObject:[NSString stringWithUTF8String:nw_interface_get_name(it)] ?: @"?"]; return true; });
+		[o addObject:[NSString stringWithFormat:@"net=%@", off ? @"none" : wifi ? @"Wi-Fi" : nw_path_uses_interface_type(p, nw_interface_type_cellular) ? @"mobile data" : nw_path_uses_interface_type(p, nw_interface_type_wired) ? @"Ethernet" : @"network"]];
+		[o addObject:[NSString stringWithFormat:@"validated=%@", hv_yes(st == nw_path_status_satisfied)]];
+		[o addObject:[NSString stringWithFormat:@"v4=%@", hv_yes(nw_path_has_ipv4(p))]];
+		[o addObject:[NSString stringWithFormat:@"v6=%@", hv_yes(nw_path_has_ipv6(p))]];
+		[o addObject:[NSString stringWithFormat:@"saver=%@", hv_yes(nw_path_is_constrained(p))]];
+		[o addObject:[NSString stringWithFormat:@"metered=%@", hv_yes(nw_path_is_expensive(p))]];
+		[o addObject:[NSString stringWithFormat:@"link=interfaces %@ dns=%@", [ways componentsJoinedByString:@", "], hv_yes(nw_path_has_dns(p))]];
+		nw_path_monitor_cancel(mon);
+		void (^done)(BOOL) = ^(BOOL portal) { [o addObject:[NSString stringWithFormat:@"captive=%@", hv_yes(portal)]]; hv_write_str(@"info-res", [o componentsJoinedByString:@"\n"]); };
+		if (off) { done(NO); return; }
+		NSURLSessionConfiguration *cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+		cfg.timeoutIntervalForRequest = 3.0;
+		cfg.timeoutIntervalForResource = 3.0;
+		NSURLSession *s = [NSURLSession sessionWithConfiguration:cfg];
+		[[s dataTaskWithURL:[NSURL URLWithString:@"http://captive.apple.com/hotspot-detect.html"] completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) { (void)r; NSString *body = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil; dispatch_async(q, ^{ done(!e && ![body ?: @"" containsString:@"Success"]); }); }] resume];
+		[s finishTasksAndInvalidate];
+	});
+	nw_path_monitor_start(mon);
+}
 @implementation HvBridge
 - (void)finishPick:(NSString *)lines {
 	if (self.pickDone) return;
@@ -379,6 +502,31 @@ void ios_bridge_poll(void) {
 			} else { hv_write_str(@"auth-res", @"ok"); }
 		});
 	}
+	NSString *inp = [g_bdir stringByAppendingPathComponent:@"info-req"];
+	if ([fm fileExistsAtPath:inp]) {
+		[fm removeItemAtPath:inp error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{ hv_facts(); });
+	}
+	NSString *pnp = [g_bdir stringByAppendingPathComponent:@"panel-req"];
+	if ([fm fileExistsAtPath:pnp]) {
+		[fm removeItemAtPath:pnp error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil]; });
+	}
+	NSString *cap = [g_bdir stringByAppendingPathComponent:@"captcha-req"];
+	if ([fm fileExistsAtPath:cap]) {
+		NSArray<NSString *> *ask = [[NSString stringWithContentsOfFile:cap encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"];
+		[fm removeItemAtPath:cap error:nil];
+		dispatch_async(dispatch_get_main_queue(), ^{
+			UIViewController *vc = hv_top_vc();
+			if (!vc || ask.count < 9) { hv_write_str(@"captcha-res", @""); return; }
+			HvHuman *h = [[HvHuman alloc] init];
+			h.asked = ask;
+			UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:h];
+			nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent];
+			nav.presentationController.delegate = h;
+			[vc presentViewController:nav animated:YES completion:nil];
+		});
+	}
 	NSString *clp = [g_bdir stringByAppendingPathComponent:@"clip-img-req"];
 	if ([fm fileExistsAtPath:clp]) {
 		[fm removeItemAtPath:clp error:nil];
@@ -396,7 +544,7 @@ void ios_bridge_poll(void) {
 			hv_write_str(@"pick.ok", @"1");
 		});
 	}
-	for (NSString *req in @[@"save-img-req", @"copy-img-req"]) {
+	for (NSString *req in @[@"save-img-req", @"copy-img-req", @"file-req"]) {
 		NSString *sip = [g_bdir stringByAppendingPathComponent:req];
 		if (![fm fileExistsAtPath:sip]) continue;
 		NSString *spec = [[NSString stringWithContentsOfFile:sip encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];

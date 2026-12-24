@@ -16,7 +16,7 @@ INFO := 4
 NAMES := ["Network","DNS on this network","DNS via encrypted lookup","Secure connection (TLS)","Haven server","Plain HTTP (port 80)","Mobile data comparison"]
 TAGS := ["RUN","OK","WARN","FAIL","INFO"]
 GLYPHS := ["…","✓","!","✕","i"]
-struct Facts { live bool = true, kind byte[>..] = [], vpn bool = false, cell bool = false, valid bool = true, captive bool = false, v4 bool = false, v6 bool = false, dns byte[>..] = [], secure byte[>..] = [], proxy byte[>..] = [], more byte[>..] = [] }
+struct Facts { live bool = true, kind byte[>..] = [], vpn bool = false, cell bool = false, valid bool = true, captive bool = false, v4 bool = false, v6 bool = false, dns byte[>..] = [], secure byte[>..] = [], proxy byte[>..] = [], more byte[>..] = [], os byte[>..] = [], saver bool = false, metered bool = false }
 struct Ask { gen int = 0, kind int = 0, url byte[>..] = [], pin byte[>..] = [], facts Facts = Facts{} }
 struct Try { ip byte[>..] = [], local bool = false, ok bool = false, tcp bool = false, plain bool = false, line byte[>..] = [], untrusted bool = false, changed bool = false }
 struct Found { host byte[>..] = [], port int = 0, literal bool = false, bad bool = false, sys int = 0, doh int = -1, tries Try[>..] = [], good bool = false }
@@ -158,8 +158,10 @@ diagnose(a Ask&):
 	if n.dns.len > 0: net_text.append("\nDNS servers: "); net_text.append(n.dns[..])
 	if n.secure.len > 0: net_text.append("\nPrivate DNS: "); net_text.append(n.secure[..])
 	if n.proxy.len > 0: net_text.append("\nProxy set on this network: "); net_text.append(n.proxy[..])
+	if n.saver: net_text.append("\nLow Data Mode is on")
+	if n.metered: net_text.append("\nMetered connection (mobile data or a hotspot)")
 	if n.captive: net_text.append("\nThis network wants you to sign in first (captive portal)")
-	if n.live && !n.valid && !n.captive: net_text.append("\nThe phone couldn't confirm this network has working internet")
+	if n.live && !n.valid && !n.captive: net_text.append("\n"); net_text.append(if n.os.len > 0 { n.os[..] } else { "Android" }); net_text.append(" couldn't confirm this network has working internet")
 	tell(g,0,if !n.live { FAIL } else if n.captive || n.proxy.len > 0 || !n.valid { WARN } else { OK },net_text[..],trace)
 	if !n.live:
 		for i 1..NAMES.len: tell(g,i,INFO,"Skipped: no network",trace)
@@ -234,6 +236,9 @@ facts(raw_lines const byte[:]) Facts:
 		else if k == "v6": f.v6 = yes
 		else if k == "dns": f.dns = str(v)
 		else if k == "pdns": f.secure = str(v)
+		else if k == "os": f.os = str(v)
+		else if k == "saver": f.saver = yes
+		else if k == "metered": f.metered = yes
 		else if k == "proxy": f.proxy = str(v)
 		else if k == "caps" || k == "link": f.more.append(l); f.more.push('\n')
 	f

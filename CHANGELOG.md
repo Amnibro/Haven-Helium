@@ -22,10 +22,10 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - What's New popup after a server update, with a choice of which updates show it.
 - Connect and Login pages with saved servers, address suggestions, terms, language choice, two-factor, forced password changes and guided tours.
 - Log Out signs out of every server and keeps themes and settings.
-- Report a Bug, Debug recording and Connection check pages.
+- Report a Bug, Debug recording and Connection check pages. Reports and checks include the real network, installer and power settings of the phone.
 - A certificate the phone cannot verify opens a prompt with its details. A server renewing its certificate keeps working.
 - Code in messages uses a monospace font.
-- 115 languages and a mirrored layout for right-to-left ones.
+- 112 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.
 
 ### Protected
