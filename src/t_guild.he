@@ -1,0 +1,16 @@
+use mob_guild
+use core
+use json
+verify(ok bool, what const byte[:]): if !ok { print("FAIL ",what,"\n"); exit(1) }
+main():
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,"[{\"id\":7,\"title\":\"Cup\",\"description\":\"\",\"entrants\":[\"Ann\",\"Bo\",\"Cy\"],\"champion\":null,\"createdBy\":3,\"rounds\":[[{\"round\":0,\"slot\":0,\"sides\":[0,-1],\"winner\":0,\"note\":\"\",\"bye\":true},{\"round\":0,\"slot\":1,\"sides\":[1,2],\"winner\":1,\"note\":\"2-1\",\"bye\":false}],[{\"round\":1,\"slot\":0,\"sides\":[0,2],\"winner\":null,\"note\":\"\",\"bye\":false}]]}]")
+	b := guild::trophy(d,r); verify(b.names.len == 3 && b.rounds == 2 && b.games.len == 3 && b.champ == guild::TBD,"bracket shape")
+	verify(b.games[0].b == -1 && b.games[1].win == 1 && b.games[2].win == -1 && b.games[2].a == 0,"bracket sides")
+	verify(guild::standing(b)[..] == "1 of 2 matches played" && guild::side(b.names,-1)[..] == "Bye" && guild::side(b.names,guild::TBD)[..] == "TBD" && guild::side(b.names,2)[..] == "Cy","bracket words")
+	verify(guild::stage(1,2)[..] == "Final" && guild::stage(0,2)[..] == "Semifinals" && guild::stage(0,3)[..] == "Quarterfinals" && guild::stage(1,5)[..] == "Round 2","round names")
+	names := guild::entrants("  Ann \n\nBo\n"); verify(names.len == 2 && names[0][..] == "Ann" && guild::trouble(names).len == 0,"entrant list"); one := guild::entrants("Ann"); verify(guild::trouble(one)[..] == "List at least 2 entrants","too few")
+	guild::KIND = guild::BRACKET; guild::OPEN = 7; guild::CUPS.push(copy(b)); guild::start(false); verify(guild::locked() && guild::LIST[..guild::LL] == "Ann\nBo\nCy","results lock the size")
+	guild::shuffle(); after := guild::entrants(guild::LIST[..guild::LL]); verify(after.len == 3,"shuffle keeps everyone")
+	verify(guild::ago(1000,1030)[..] == "just now" && guild::ago(1000,1000+7200)[..] == "2 hours ago" && guild::ago(1000,1000+100000)[..] == "Yesterday","ages")
+	guild::MODS = false; guild::POSTS = true; guild::KIND = guild::DOCS; verify(guild::edits(2,3,true) && !guild::edits(2,3,false) && guild::owns(3,3) && !guild::owns(2,3),"who may edit")
+	print("PASS guild\n")

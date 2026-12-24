@@ -49,7 +49,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `FriendsActivity.kt` | `affc20ecc904` | Partial | `mob_main.friends_page` · open from You or DMs, profile, chat, removal with confirmation |
 | `FriendsManager.kt` | `6dd90b2f7d0d` | Partial | `mob_friends`, `core`, `t_friends` · account-scoped roster and cached labels, request permitted server members |
 | `GamesActivity.kt` | `15473b7cfe0b` | Open | — |
-| `GuildPageActivity.kt` | `f8d8a85b086f` | Open | — |
+| `GuildPageActivity.kt` | `f8d8a85b086f` | Done | `mob_guild`, `guild_page` in `mob_main` |
 | `HavenActivity.kt` | `6189e541c831` | Open | — |
 | `HavenApplication.kt` | `aad17fee1af8` | Open | — |
 | `HavenGlideModule.kt` | `9d82ed623c17` | Open | — |
@@ -123,7 +123,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/AmniUi.kt` | `d3229362bffa` | Partial | `mob_main` · grouped You tiles and Focus sheets. Typography and spacing still differ |
 | `main/AmniviewController.kt` | `c9958cf07cd1` | Partial | `mob_main`, `mob_settings`, `mob_share` and `mob_activity` cover Focus rail, header, tabs, channel sheet, attachment tray, server picker, DMs, Activity and You destinations. Multi-pane thread placement and gesture details remain. |
 | `main/AppUpdateController.kt` | `a8a1c4b16646` | Open | — |
-| `main/CalendarController.kt` | `8b1f674c373e` | Open | — |
+| `main/CalendarController.kt` | `8b1f674c373e` | Done | `mob_cal`, `cal_page`, `cal_sheet`, `cal_dialog` in `mob_main` |
 | `main/CallRingController.kt` | `d4fb495c08bd` | Open | — |
 | `main/ChannelActions.kt` | `3f0886081f6b` | Done | `mob_actions`, `mob_chan`, `mob_group`, `channel_menu` and `chan_dialog` · menu order and permissions, every dialog, notification pickers, merge, members, group invites. |
 | `main/ChannelManager.kt` | `9bf5cd49bde3` | Done | `mob_chan` layout rows · tested in `t_chan` |
@@ -280,7 +280,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/BotPartsRules.kt` | `58bdae1a635f` | Partial | `mob_bots` · rules covered by `t_bots`. Sealed clicks and forms compile without a live encrypted bot test |
 | `rules/BuiltinEmoji.kt` | `d906870061ae` | Partial | `mob_emojis`, `app/fonts` · seven picture glyphs. |
 | `rules/BurnTimer.kt` | `769c3f32cbdc` | Open | — |
-| `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
+| `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Done | `mob_cal`, `t_cal` |
 | `rules/Captcha.kt` | `96f1e844090e` | Partial | `front_dialog` · human check needs a device check |
 | `rules/ChannelDefaultNotify.kt` | `18a5e3de1157` | Partial | `t_menus` · received channel defaults, preference precedence, explicit personal override and admin-only payload for regular channels. |
 | `rules/ChannelDelivery.kt` | `fd97c7c2599d` | Partial | `delivery.Watch`, `core.check_delivery`, `t_delivery` · channel, visibility, traffic, retry and call guards |
@@ -298,7 +298,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/ForumOrder.kt` | `5f9ca4241fa0` | Open | — |
 | `rules/GifSearch.kt` | `b3cd961f8f0f` | Open | — |
 | `rules/GroupKeyRules.kt` | `770c7e230644` | Open | — |
-| `rules/GuildPages.kt` | `60cc2350e8ea` | Open | — |
+| `rules/GuildPages.kt` | `60cc2350e8ea` | Done | `mob_guild`, `t_guild` |
 | `rules/HavenLinks.kt` | `9fa629377855` | Done | `mob_links` `target` |
 | `rules/HideMedia.kt` | `32cf6699714c` | Open | — |
 | `rules/LinkRules.kt` | `5a312f9cf274` | Open | — |

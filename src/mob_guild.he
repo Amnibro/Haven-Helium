@@ -1,0 +1,260 @@
+namespace guild
+use core
+use lang
+use tstamp
+use mob_move
+use mob_report
+use json
+use crypto.rand
+use net.sio
+PAGE := 82
+BRACKET := 3
+DOCS := 4
+OVERVIEW := 5
+LOAD := 1
+OPENED := 2
+SAVED := 3
+GONE := 4
+SCORED := 5
+DISCARD := 1
+REMOVE := 2
+CLASH := 3
+TBD := -9
+struct Line { title byte[>..] = [], sub byte[>..] = [], code byte[>..] = [], id int = 0, kind int = 0 }
+struct Doc { id int = 0, title byte[>..] = [], body byte[>..] = [], by int = 0, who byte[>..] = [], at int = 0, words int = 0, shared bool = false, version int = 0 }
+struct Game { round int = 0, slot int = 0, a int = -9, b int = -9, win int = -1, note byte[>..] = [], bye bool = false }
+struct Cup { id int = 0, title byte[>..] = [], text byte[>..] = [], names byte[>..][>..] = [], games Game[>..] = [], rounds int = 0, champ int = -9, by int = 0, who byte[>..] = [] }
+struct Ask { ack int = -1, op int = 0, seq int = 0, at real = 0.0 }
+ON ~= false
+CODE byte[>..] ~= []
+NAME byte[>..] ~= []
+BASE byte[>..] ~= []
+KIND ~= 0
+STATE ~= 0
+WHY byte[>..] ~= []
+LINES Line[>..] ~= []
+PAPERS Doc[>..] ~= []
+CUPS Cup[>..] ~= []
+ONE ~= Doc{}
+OPEN ~= 0
+READY ~= false
+EDIT ~= false
+FRESH ~= false
+WAIT ~= false
+POSTS ~= false
+MODS ~= false
+CONFIRM ~= 0
+MATCH ~= Game{}
+PICK ~= false
+SEQ ~= 0
+UP ~= false
+TOP ~= false
+SIDE ~= 0
+VERSION ~= 0
+SHARED ~= false
+TITLE byte[407] ~= [0;407]
+TL ~= 0
+TEXT byte[200007] ~= [0;200007]
+XL ~= 0
+LIST byte[17007] ~= [0;17007]
+LL ~= 0
+NOTE byte[247] ~= [0;247]
+NL ~= 0
+ASKS Ask[>..] ~= []
+SAID byte[>..][>..] ~= []
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+say(v const byte[:]): if v.len > 0 { SAID.push(str(v)) }
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+page(mode int) bool: mode == BRACKET || mode == DOCS || mode == OVERVIEW
+ask(s core::Srv&, op int, ev const byte[:], body const byte[:]):
+	ack := if live(s) { net::sio_call(s.ss[0],ev,body) } else { -1 }
+	ASKS.push(Ask{ack:ack,op:op,seq:SEQ,at:if ack < 0 { -99.0 } else { clock() }})
+load(s core::Srv&):
+	SEQ += 1
+	if KIND == DOCS && OPEN > 0: ask(s,OPENED,"doc-get",str("{\"id\":",OPEN,"}")[..])
+	else: ask(s,LOAD,if KIND == OVERVIEW { "overview-data" } else if KIND == DOCS { "doc-list" } else { "bracket-list" },core::arg(CODE[..],"")[..])
+join(s core::Srv&): UP = live(s); if UP { net::sio_emit(s.ss[0],"enter-channel",core::arg(CODE[..],"")[..]) }
+show(s core::Srv&, code const byte[:], name const byte[:], mode int):
+	ON = true; CODE = str(code); NAME = str(name); BASE = copy(s.base); KIND = mode; STATE = 0; WHY.clear(); LINES.clear(); PAPERS.clear(); CUPS.clear(); ONE = Doc{}; OPEN = 0; READY = false; EDIT = false; WAIT = false; POSTS = false; MODS = false; CONFIRM = 0; PICK = false; TOP = true; SIDE = 0; ASKS.clear(); join(s); load(s)
+leave(): ON = false; EDIT = false; CONFIRM = 0; PICK = false; ASKS.clear(); CODE.clear()
+follow(s core::Srv&):
+	if ON && BASE[..] != s.base[..]: leave()
+	if !ON || live(s) == UP: return
+	join(s)
+	if UP && !EDIT: load(s)
+cup() int:
+	for i CUPS.len: if CUPS[i].id == OPEN && OPEN > 0: return i
+	-1
+back(s core::Srv&) bool:
+	if PICK: PICK = false; return true
+	if CONFIRM != 0: CONFIRM = 0; return true
+	if EDIT: CONFIRM = DISCARD; return true
+	if OPEN > 0: OPEN = 0; READY = false; TOP = true; load(s); return true
+	leave(); false
+open(s core::Srv&, id int): OPEN = id; READY = false; SIDE = 0; if KIND == DOCS { load(s) } else { TOP = true }
+owns(by int, me int) bool: MODS || (KIND == BRACKET || POSTS) && by == me
+edits(by int, me int, open bool) bool: MODS || POSTS && (open || by == me)
+fill(buf byte[:], n int&, v const byte[:]):
+	n = min(v.len,buf.len-1)
+	while n < v.len && n > 0 && v[n] & 192 == 128: n -= 1
+	for i n: buf[i] = v[i]
+lines(names byte[>..][>..]&) byte[>..]:
+	o byte[>..] ~= []
+	for i names.len:
+		if i > 0: o.push('\n')
+		o.append(names[i][..])
+	o
+entrants(raw const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for v split(raw,'\n'):
+		w := trim(v)
+		if w.len > 0: o.push(str(w))
+	o
+units(v const byte[:]) int:
+	n ~= 0
+	for b v: n += if b >= 240 { 2 } else if b & 192 == 128 { 0 } else { 1 }
+	n
+trouble(names byte[>..][>..]&) byte[>..]:
+	if names.len < 2: return str(lang::t("List at least 2 entrants"))
+	if names.len > 64: return str(lang::t("A bracket can have up to 64 entrants"))
+	for v names: if units(v[..]) > 60: return str(lang::t("Entrant names can be up to 60 characters"))
+	str("")
+start(fresh bool):
+	EDIT = true; FRESH = fresh; WAIT = false; TOP = true; TL = 0; XL = 0; LL = 0; VERSION = 0; SHARED = false
+	if fresh: return
+	if KIND == DOCS: fill(TITLE[..],TL,ONE.title[..]); fill(TEXT[..],XL,ONE.body[..]); VERSION = ONE.version; SHARED = ONE.shared; return
+	k := cup()
+	if k < 0: EDIT = false; return
+	names := lines(CUPS[k].names); fill(TITLE[..],TL,CUPS[k].title[..]); fill(TEXT[..],XL,CUPS[k].text[..]); fill(LIST[..],LL,names[..])
+locked() bool:
+	k := if FRESH { -1 } else { cup() }
+	if k < 0: return false
+	for g CUPS[k].games: if !g.bye && g.win >= 0: return true
+	false
+shuffle():
+	names ~= entrants(LIST[..LL]); r := crypto::random_bytes(names.len*2+2)
+	for i names.len:
+		j := i+((r[i*2] as int)*256+(r[i*2+1] as int))%(names.len-i); held := copy(names[i]); names[i] = copy(names[j]); names[j] = held
+	o := lines(names); fill(LIST[..],LL,o[..])
+save(s core::Srv&):
+	if WAIT: return
+	t := trim(TITLE[..TL])
+	if KIND == DOCS:
+		if t.len == 0: say(lang::t("Give the document a title")); return
+		WAIT = true; body := str("{\"title\":",core::jq(t),",\"body\":",core::jq(TEXT[..XL]),",\"shared\":",SHARED,if FRESH { str(",\"code\":",core::jq(CODE[..])) } else { str(",\"id\":",OPEN,",\"version\":",VERSION) },"}")
+		ask(s,SAVED,if FRESH { "doc-create" } else { "doc-update" },body[..]); return
+	names := entrants(LIST[..LL]); bad := if t.len == 0 { str(lang::t("Give the bracket a name")) } else { trouble(names) }
+	if bad.len > 0: say(bad[..]); return
+	list byte[>..] ~= []
+	for i names.len:
+		if i > 0: list.push(',')
+		q := core::jq(names[i][..]); list.append(q[..])
+	WAIT = true; body := str("{\"title\":",core::jq(t),",\"description\":",core::jq(trim(TEXT[..XL])),",\"entrants\":[",list,"]",if FRESH { str(",\"code\":",core::jq(CODE[..])) } else { str(",\"id\":",OPEN) },"}")
+	ask(s,SAVED,if FRESH { "bracket-create" } else { "bracket-update" },body[..])
+agree(s core::Srv&):
+	k := CONFIRM; CONFIRM = 0
+	if k == DISCARD: EDIT = false; TOP = true; load(s)
+	else if k == REMOVE: ask(s,GONE,if KIND == DOCS { "doc-delete" } else { "bracket-delete" },str("{\"id\":",OPEN,"}")[..])
+	else if k == CLASH: save(s)
+score(s core::Srv&, win int):
+	note := report::cut(trim(NOTE[..NL]),60); PICK = false
+	ask(s,SCORED,"bracket-result",str("{\"id\":",OPEN,",\"round\":",MATCH.round,",\"slot\":",MATCH.slot,",\"winner\":",if win < 0 { str("null") } else { str(win) },",\"note\":",core::jq(note[..]),"}")[..])
+choose(g Game&): MATCH = copy(g); PICK = true; fill(NOTE[..],NL,g.note[..])
+stage(round int, rounds int) byte[>..]: left := rounds-round; if left == 1 { str(lang::t("Final")) } else if left == 2 { str(lang::t("Semifinals")) } else if left == 3 { str(lang::t("Quarterfinals")) } else { lang::f("Round %1$s",str(round+1)[..]) }
+side(names byte[>..][>..]&, k int) byte[>..]: if k == TBD || k >= names.len { str(lang::t("TBD")) } else if k < 0 { str(lang::t("Bye")) } else { copy(names[k]) }
+standing(b Cup&) byte[>..]:
+	if b.champ != TBD: v := side(b.names,b.champ); return lang::f("Champion: %1$s",v[..])
+	done ~= 0; all ~= 0
+	for g b.games:
+		if !g.bye: all += 1
+		if !g.bye && g.win >= 0: done += 1
+	lang::f("%1$d of %2$d matches played",str(done)[..],str(all)[..])
+ago(at int, now int) byte[>..]:
+	v := max(0,now-at)
+	if at <= 0: return str("")
+	if v < 60: return str(lang::t("just now"))
+	if v < 3600: return transfer::told(v/60,"1 minute ago","%1$d minutes ago")
+	if v < 86400: return transfer::told(v/3600,"1 hour ago","%1$d hours ago")
+	if v < 604800: return if v < 172800 { str(lang::t("Yesterday")) } else { transfer::told(v/86400,"1 day ago","%1$d days ago") }
+	tstamp::shape(tstamp::localsecs(at),'d')
+dots(parts byte[>..][>..]&) byte[>..]:
+	o byte[>..] ~= []
+	for v parts:
+		if v.len == 0: continue
+		if o.len > 0: o.append(" · ")
+		o.append(v[..])
+	o
+when(raw const byte[:], whole bool) byte[>..]:
+	at := tstamp::parse_iso(raw)
+	if at < 0: return str("")
+	ls := if whole { at } else { tstamp::localsecs(at) }; str(tstamp::shape(ls,'w'),if whole { str("") } else { str(", ",tstamp::clock(ls,false)) })
+about(d Doc&) byte[>..]:
+	past := ago(d.at,time() as int); parts byte[>..][>..] ~= []
+	parts.push(if d.who.len > 0 { lang::f("By %1$s",d.who[..]) } else { str("") }); parts.push(if past.len > 0 { lang::f("Edited %1$s",past[..]) } else { str("") }); parts.push(transfer::told(d.words,"%d word","%d words")); parts.push(str(if d.shared { lang::t("Anyone can edit") } else { "" })); dots(parts)
+paper(d json::Doc&, n int) Doc: Doc{id:core::gi(d,n,"id"),title:core::gs(d,n,"title"),body:core::gs(d,n,"body"),by:core::gi(d,n,"createdBy"),who:core::gs(d,n,"creatorName"),at:tstamp::parse_iso(core::gs(d,n,"updatedAt")[..]),words:core::gi(d,n,"words"),shared:core::flagged(d,n,"shared"),version:core::gi(d,n,"version")}
+spot(d json::Doc&, n int) int: v, ok := json::as_i64(d,n); if ok { max(v,-1) } else { TBD }
+trophy(d json::Doc&, n int) Cup:
+	o ~= Cup{id:core::gi(d,n,"id"),title:core::gs(d,n,"title"),text:core::gs(d,n,"description"),champ:spot(d,json::member(d,n,"champion")),by:core::gi(d,n,"createdBy"),who:core::gs(d,n,"creatorName")}; k ~= core::kids(d,json::member(d,n,"entrants"))
+	while k >= 0: v, ok := json::as_string(d,k); o.names.push(str(if ok { v } else { "" })); k = d.nodes[k].next
+	r ~= core::kids(d,json::member(d,n,"rounds"))
+	while r >= 0:
+		j ~= core::kids(d,r)
+		while j >= 0:
+			sides := json::member(d,j,"sides"); w, won := json::as_i64(d,json::member(d,j,"winner"))
+			o.games.push(Game{round:o.rounds,slot:core::gi(d,j,"slot"),a:spot(d,json::element(d,sides,0)),b:spot(d,json::element(d,sides,1)),win:if won { w } else { -1 },note:core::gs(d,j,"note"),bye:core::flagged(d,j,"bye")}); j = d.nodes[j].next
+		o.rounds += 1; r = d.nodes[r].next
+	o
+tell(d json::Doc&, r int):
+	LINES.clear(); now := time() as int
+	for part 3:
+		LINES.push(Line{title:str(lang::t(["Upcoming events","Latest announcements","Forum activity"][part])),kind:1}); k ~= core::kids(d,json::member(d,r,["events","announcements","topics"][part]))
+		if k < 0: LINES.push(Line{title:str(lang::t(["No events coming up.","No announcements yet.","No forum topics yet."][part])),kind:2})
+		while k >= 0:
+			parts byte[>..][>..] ~= []; place := core::gs(d,k,"channelName"); tag := if place.len > 0 { str("#",place) } else { str("") }; title ~= core::gs(d,k,if part == 1 { "excerpt" } else { "title" })
+			if part == 0: a := core::gs(d,k,"startsAt"); parts.push(when(a[..],core::flagged(d,k,"allDay"))); parts.push(core::gs(d,k,"location")); parts.push(tag)
+			else if part == 1: a := core::gs(d,k,"createdAt"); parts.push(core::gs(d,k,"author")); parts.push(tag); parts.push(ago(tstamp::parse_iso(a[..]),now))
+			else:
+				if trim(title[..]).len == 0: title = core::gs(d,k,"excerpt")
+				if core::flagged(d,k,"closed"): title = str("🔒 ",title)
+				a := core::gs(d,k,"activityAt"); past := ago(tstamp::parse_iso(a[..]),now); parts.push(tag); parts.push(transfer::told(core::gi(d,k,"replies"),"1 reply","%1$d replies")); parts.push(lang::f("active %1$s",past[..]))
+			LINES.push(Line{title:title,sub:dots(parts),code:core::gs(d,k,"channelCode"),id:if part == 0 { 0 } else { core::gi(d,k,"id") },kind:if part == 1 { 4 } else { 3 }}); k = d.nodes[k].next
+settle(s core::Srv&, a Ask, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := core::gs(d,r,"error"); ok := core::flagged(d,r,"ok"); why := if err.len > 0 { copy(err) } else { str(lang::t(if core::flagged(d,r,"blocked") { "That was blocked by this server's word filter." } else { "No response from the server. Check your connection and try again." })) }
+	if a.op == LOAD || a.op == OPENED:
+		if a.seq != SEQ || EDIT: return
+		if !ok && a.op == OPENED: say(why[..]); OPEN = 0; READY = false; load(s); return
+		STATE = if ok { 1 } else { 2 }; WHY = copy(why)
+		if !ok: return
+		if a.op == OPENED: ONE = paper(d,json::member(d,r,"doc")); TOP = TOP || !READY; READY = true; return
+		if KIND == OVERVIEW: tell(d,r); return
+		POSTS = core::flagged(d,r,"canPost"); MODS = core::flagged(d,r,"canModerate"); k ~= core::kids(d,json::member(d,r,if KIND == DOCS { "docs" } else { "brackets" })); PAPERS.clear(); CUPS.clear()
+		while k >= 0:
+			if KIND == DOCS: PAPERS.push(paper(d,k)) else: CUPS.push(trophy(d,k))
+			k = d.nodes[k].next
+		if KIND == BRACKET && OPEN > 0 && cup() < 0: OPEN = 0; TOP = true
+		return
+	if a.op == SAVED:
+		WAIT = false
+		if !EDIT: return
+		if core::flagged(d,r,"conflict"): v := core::gi(d,json::member(d,r,"doc"),"version"); VERSION = if v > 0 { v } else { VERSION }; CONFIRM = CLASH; return
+		if !ok: say(why[..]); return
+		EDIT = false; TOP = true
+		if FRESH: OPEN = core::gi(d,json::member(d,r,if KIND == DOCS { "doc" } else { "bracket" }),"id"); READY = false
+		load(s); return
+	if !ok: say(why[..]); return
+	if a.op == GONE: OPEN = 0; READY = false; TOP = true
+	load(s)
+news(s core::Srv&, name const byte[:], body const byte[:]):
+	if !ON || EDIT || BASE[..] != s.base[..] || !(starts_with(name,"doc-") || starts_with(name,"bracket-")): return
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,body)
+	if core::gs(d,r,"channelCode")[..] == CODE[..]: load(s)
+pump(s core::Srv&):
+	if ASKS.len == 0 || BASE[..] != s.base[..]: return
+	i ~= 0
+	while i < ASKS.len:
+		b byte[>..] ~= []; got := ASKS[i].ack >= 0 && s.ss.len > 0 && net::sio_ack(s.ss[0],ASKS[i].ack,b)
+		if got || clock()-ASKS[i].at > 10.0 || !live(s): a := copy(ASKS[i]); remove_at(ASKS,i); settle(s,a,if got { b[..] } else { "" })
+		else: i += 1
+note() byte[>..]: if STATE == 0 { str(lang::t("Loading…")) } else if STATE == 2 { copy(WHY) } else if KIND == DOCS && PAPERS.len == 0 { str(lang::t(if POSTS { "No documents here yet. Start one with New." } else { "No documents here yet." })) } else if KIND == BRACKET && CUPS.len == 0 { str(lang::t(if POSTS { "No brackets yet. Start one with New." } else { "No brackets yet." })) } else { str("") }

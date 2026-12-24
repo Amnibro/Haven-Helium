@@ -10,6 +10,9 @@ extern "libc.so.6?" {
 ZONE byte[>..] ~= []
 H24 ~= false
 PICKED ~= false
+WORDS byte[>..][>..] ~= []
+PLAIN := ["MMMM yyyy","EEE, MMM d","EEEE, MMMM d","MMM d","EEEE, MMMM d, yyyy","EEE, MMM d, yyyy","MMMM d, yyyy","MMM d, yyyy"]
+SHAPES := "ywaslWDm"
 cz(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	o.append(s)
@@ -53,18 +56,43 @@ civil(ls int) Ymd:
 	mp := (5 * doy + 2) / 153
 	m := if mp < 10 { mp + 3 } else { mp - 9 }
 	Ymd{y: yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m: m, d: doy - (153 * mp + 2) / 5 + 1}
-month(m int, full bool) byte[>..]:
-	if full { str(["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1]) } else { str(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]) }
-weekday(ls int) byte[>..]: str(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][((floordiv(ls, 86400) + 4) % 7 + 7) % 7])
+speak(raw const byte[:]):
+	w byte[>..][>..] ~= []
+	for line split(raw,'\n'): w.push(str(line))
+	if raw.len == 0: WORDS.clear()
+	else if w.len >= 61 && w[0].len == 1 && w[0][0] >= '0' && w[0][0] < '7': WORDS = w
+named(k int, plain const byte[:]) byte[>..]: if k < WORDS.len && WORDS[k].len > 0 { copy(WORDS[k]) } else { str(plain) }
+week0() int: if WORDS.len > 0 { (WORDS[0][0]-'0') as int } else { 0 }
+dow(ls int) int: ((floordiv(ls, 86400) + 4) % 7 + 7) % 7
+month(m int, full bool, alone bool = false) byte[>..]:
+	if full: return named((if alone { 27 } else { 3 })+m-1,["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m - 1])
+	named(15+m-1,["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1])
+brief(k int) byte[>..]: named(46+k,["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][k])
+shape(ls int, kind byte) byte[>..]:
+	k := max(0,find(SHAPES,[kind])); pat := named(53+k,PLAIN[k]); c := civil(ls); o byte[>..] ~= []; i ~= 0
+	while i < pat.len:
+		ch := pat[i]
+		if ch == '\'':
+			i += 1
+			if i < pat.len && pat[i] == '\'': o.push('\''); i += 1; continue
+			while i < pat.len && pat[i] != '\'': o.push(pat[i]); i += 1
+			i += 1; continue
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'): o.push(ch); i += 1; continue
+		n ~= 0
+		while i < pat.len && pat[i] == ch: n += 1; i += 1
+		if ch == 'M' || ch == 'L': o.append(if n > 2 { month(c.m,n > 3,ch == 'L') } else if n == 2 { two(c.m) } else { str(c.m) })
+		else if ch == 'd': o.append(if n == 2 { two(c.d) } else { str(c.d) })
+		else if ch == 'E' || ch == 'c': o.append(if n > 3 { weekday(ls) } else { brief(dow(ls)) })
+		else if ch == 'y' || ch == 'u': o.append(if n == 2 { two(c.y%100) } else { str(c.y) })
+	o
+weekday(ls int) byte[>..]: named(39+dow(ls),["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][dow(ls)])
 clock(ls int, secs bool) byte[>..]:
 	m := ((ls % 86400) + 86400) % 86400
 	h := m / 3600
 	tail := if secs { str(":", two(m % 60)[..]) } else { str("") }
 	if H24: return str(two(h)[..], ":", two(m / 60 % 60)[..], tail[..])
-	str(if h % 12 == 0 { 12 } else { h % 12 }, ":", two(m / 60 % 60)[..], tail[..], if h < 12 { " AM" } else { " PM" })
-longdate(ls int) byte[>..]:
-	c := civil(ls)
-	str(month(c.m, true)[..], " ", c.d, ", ", c.y)
+	str(if h % 12 == 0 { 12 } else { h % 12 }, ":", two(m / 60 % 60)[..], tail[..], " ", if h < 12 { named(1,"AM") } else { named(2,"PM") })
+longdate(ls int) byte[>..]: shape(ls,'D')
 rnd(a int, b int) int: floordiv(2 * a + b, 2 * b)
 plural(n int, unit const byte[:]) byte[>..]:
 	a := if n < 0 { 0 - n } else { n }
@@ -94,8 +122,8 @@ text(secs int, style byte) byte[>..]:
 	if style == 'T': return clock(ls, true)
 	if style == 'd': return str(c.m, "/", c.d, "/", two(c.y % 100)[..])
 	if style == 'D': return longdate(ls)
-	if style == 'F': return str(weekday(ls)[..], ", ", longdate(ls)[..], " at ", clock(ls, false)[..])
-	str(longdate(ls)[..], " at ", clock(ls, false)[..])
+	if style == 'F': return str(shape(ls,'l'), if WORDS.len > 0 { ", " } else { " at " }, clock(ls, false)[..])
+	str(longdate(ls)[..], if WORDS.len > 0 { ", " } else { " at " }, clock(ls, false)[..])
 iso(secs int) byte[>..]:
 	c := civil(secs)
 	m := ((secs % 86400) + 86400) % 86400
@@ -113,8 +141,8 @@ days(y int, m int, d int) int:
 	era * 146097 + doe - 719468
 wall(y int, m int, d int, h int, mi int, s int) int:
 	naive := days(y, m, d) * 86400 + h * 3600 + mi * 60 + s
-	inst ~= naive - utc_offset(naive)
-	inst = naive - utc_offset(inst)
+	inst ~= naive - offset(naive)
+	inst = naive - offset(inst)
 	inst
 parse_iso(s const byte[:]) int:
 	if s.len < 19: return -1

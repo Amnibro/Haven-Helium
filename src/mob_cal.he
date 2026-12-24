@@ -1,0 +1,222 @@
+namespace cal
+use core
+use lang
+use tstamp
+use json
+use net.sio
+DETAIL := 80
+EDITOR := 81
+DAY := 20
+CLOCK := 21
+LOAD := 1
+ONE := 2
+RSVP := 3
+DROP := 4
+SAVE := 5
+MAXCHIPS := 3
+STATUSES := ["going","maybe","declined"]
+COLORS := ["","#5865f2","#3ba55d","#faa61a","#ed4245","#eb459e","#9b59b6","#1abc9c"]
+struct Ev { id int = 0, title byte[>..] = [], details byte[>..] = [], place byte[>..] = [], starts byte[>..] = [], ends byte[>..] = [], whole bool = false, color byte[>..] = [], by int = 0, who byte[>..] = [], going int = 0, maybe int = 0, mine byte[>..] = [], from int = 0, till int = 0 }
+struct Guest { id int = 0, name byte[>..] = [], status byte[>..] = [] }
+struct Cell { key byte[>..] = [], day int = 0, inside bool = false, from int = 0, till int = 0, list int[>..] = [] }
+struct Ask { ack int = -1, op int = 0, id int = 0, seq int = 0, at real = 0.0 }
+struct Form { on bool = false, id int = 0, title byte[211] = [0;211], tl int = 0, place byte[411] = [0;411], pl int = 0, text byte[4011] = [0;4011], xl int = 0, whole bool = false, sd byte[>..] = [], ed byte[>..] = [], sm int = 0, em int = 0, color byte[>..] = [], bad byte[>..] = [], wait bool = false, sc int = 0, tall f32 = 0.0, fresh bool = false }
+CODE byte[>..] ~= []
+BASE byte[>..] ~= []
+UID ~= 0
+YEAR ~= 0
+MONTH ~= 0
+EVS Ev[>..] ~= []
+CELLS Cell[>..] ~= []
+AGENDA Cell[>..] ~= []
+POSTS ~= false
+MODS ~= false
+STATE ~= 0
+WHY byte[>..] ~= []
+SEQ ~= 0
+ASKS Ask[>..] ~= []
+UP ~= false
+LOOK ~= 0
+PEOPLE Guest[>..] ~= []
+FORM ~= Form{}
+PICKING ~= 0
+KILL ~= 0
+SC ~= 0
+TALL f32 ~= 0.0
+SAID byte[>..][>..] ~= []
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+say(v const byte[:]): if v.len > 0 { SAID.push(str(v)) }
+said() byte[>..]:
+	if SAID.len == 0: return str("")
+	v := copy(SAID[0]); remove_at(SAID,0); v
+label(v const byte[:]) const byte[:]: if v == "going" { lang::t("Going") } else if v == "maybe" { lang::t("Maybe") } else { lang::t("Can't go") }
+key(y int, m int, d int) byte[>..]: str(if y < 1000 { "0" } else { "" },if y < 100 { "0" } else { "" },if y < 10 { "0" } else { "" },y,"-",tstamp::two(m),"-",tstamp::two(d))
+split_key(k const byte[:]) tstamp::Ymd:
+	if k.len < 10 || k[4] != '-' || k[7] != '-': return tstamp::Ymd{}
+	y,a := parse_int(k[0..4]); m,b := parse_int(k[5..7]); d,c := parse_int(k[8..10])
+	if !a || !b || !c || m < 1 || m > 12 || d < 1: return tstamp::Ymd{}
+	v := tstamp::civil(tstamp::days(y,m,d)*86400)
+	if v.m == m && v.d == d { v } else { tstamp::Ymd{} }
+now_day() tstamp::Ymd: tstamp::civil(tstamp::localsecs(time() as int))
+at_day(k const byte[:], mins int) int: v := split_key(k); if v.m == 0 { 0 } else { tstamp::wall(v.y,v.m,v.d,mins/60,mins%60,0) }
+key_of(secs int) byte[>..]: v := tstamp::civil(tstamp::localsecs(secs)); key(v.y,v.m,v.d)
+minute_of(secs int) int: v := tstamp::localsecs(secs); (v-tstamp::floordiv(v,86400)*86400)/60
+later(a const byte[:], b const byte[:]) byte[>..]: if b.len == 0 || less(b,a) { str(a) } else { str(b) }
+less(a const byte[:], b const byte[:]) bool:
+	for i min(a.len,b.len): if a[i] != b[i]: return a[i] < b[i]
+	a.len < b.len
+event(d json::Doc&, n int) Ev:
+	a := core::gs(d,n,"startsAt"); b := core::gs(d,n,"endsAt"); from := tstamp::parse_iso(a[..]); till := tstamp::parse_iso(b[..])
+	Ev{id:core::gi(d,n,"id"),title:core::gs(d,n,"title"),details:core::gs(d,n,"description"),place:core::gs(d,n,"location"),starts:a,ends:b,whole:core::flagged(d,n,"allDay"),color:core::gs(d,n,"color"),by:core::gi(d,n,"createdBy"),who:core::gs(d,n,"creatorName"),going:core::gi(d,n,"going"),maybe:core::gi(d,n,"maybe"),mine:core::gs(d,n,"mine"),from:from,till:till}
+day_of(v const byte[:]) byte[>..]: str(v[0..min(v.len,10)])
+on_day(e Ev&, c Cell&) bool:
+	if e.whole: a := day_of(e.starts[..]); b := day_of(e.ends[..]); return !less(c.key[..],a[..]) && !less(b[..],c.key[..])
+	e.from < c.till && (e.till > c.from || e.from >= c.from)
+before(a Ev&, b Ev&) bool: if a.whole != b.whole { a.whole } else if a.starts[..] != b.starts[..] { less(a.starts[..],b.starts[..]) } else { a.id < b.id }
+grid():
+	CELLS.clear(); AGENDA.clear()
+	if MONTH == 0: return
+	first := tstamp::days(YEAR,MONTH,1); next := if MONTH == 12 { tstamp::days(YEAR+1,1,1) } else { tstamp::days(YEAR,MONTH+1,1) }
+	lead := ((tstamp::dow(first*86400)-tstamp::week0())%7+7)%7; many := ((lead+next-first-1)/7+1)*7; order int[>..] ~= []
+	for i EVS.len: order.push(i)
+	sort(order[..]) { a,b => before(EVS[a],EVS[b]) }
+	for i many:
+		z := first-lead+i; v := tstamp::civil(z*86400); w := tstamp::civil((z+1)*86400)
+		c Cell ~= Cell{key:key(v.y,v.m,v.d),day:v.d,inside:v.y == YEAR && v.m == MONTH,from:tstamp::wall(v.y,v.m,v.d,0,0,0),till:tstamp::wall(w.y,w.m,w.d,0,0,0)}
+		for j order: if on_day(EVS[j],c) { c.list.push(j) }
+		CELLS.push(c)
+	for i CELLS.len:
+		if !CELLS[i].inside || CELLS[i].list.len == 0: continue
+		c Cell ~= Cell{key:copy(CELLS[i].key),day:CELLS[i].day,inside:true,from:CELLS[i].from,till:CELLS[i].till}
+		for j CELLS[i].list:
+			seen ~= false
+			if i > 0 && CELLS[i-1].inside:
+				for q CELLS[i-1].list: if q == j { seen = true }
+			if !seen: c.list.push(j)
+		if c.list.len > 0: AGENDA.push(c)
+spot(id int) int:
+	for i EVS.len: if EVS[i].id == id: return i
+	-1
+merge(e Ev&, keep bool):
+	k := spot(e.id); one ~= copy(e)
+	if k >= 0:
+		if keep: one.mine = copy(EVS[k].mine)
+		EVS[k] = one
+	else: EVS.push(one)
+	grid()
+drop(id int):
+	k := spot(id)
+	if k >= 0: remove_at(EVS,k)
+	if LOOK == id: LOOK = 0
+	grid()
+ask(s core::Srv&, op int, id int, ev const byte[:], body const byte[:]):
+	ack := if live(s) { net::sio_call(s.ss[0],ev,body) } else { -1 }
+	ASKS.push(Ask{ack:ack,op:op,id:id,seq:SEQ,at:if ack < 0 { -99.0 } else { clock() }})
+load(s core::Srv&):
+	grid(); SEQ += 1; STATE = 0
+	ask(s,LOAD,0,"calendar-events",str("{\"code\":",core::jq(CODE[..]),",\"from\":\"",tstamp::iso(CELLS[0].from),"\",\"to\":\"",tstamp::iso(CELLS[CELLS.len-1].till),"\"}")[..])
+today(): v := now_day(); YEAR = v.y; MONTH = v.m
+go(s core::Srv&, by int): n := YEAR*12+MONTH-1+by; YEAR = tstamp::floordiv(n,12); MONTH = n-YEAR*12+1; SC = 0; load(s)
+show(s core::Srv&, code const byte[:]):
+	on := live(s)
+	if CODE[..] == code && BASE[..] == s.base[..] && UID == s.uid:
+		if on && !UP: UP = true; load(s)
+		else: UP = on
+		return
+	CODE = str(code); BASE = copy(s.base); UID = s.uid; UP = on; EVS.clear(); ASKS.clear(); POSTS = false; MODS = false; LOOK = 0; KILL = 0; SC = 0; FORM.on = false; today(); load(s)
+leave(): CODE.clear(); EVS.clear(); ASKS.clear(); LOOK = 0; KILL = 0; FORM.on = false; PICKING = 0
+look(s core::Srv&, id int): LOOK = id; PEOPLE.clear(); fetch(s)
+fetch(s core::Srv&): if LOOK > 0 { ask(s,ONE,LOOK,"calendar-event",str("{\"id\":",LOOK,"}")[..]) }
+answer(s core::Srv&, pick const byte[:]):
+	k := spot(LOOK)
+	if k < 0: return
+	ask(s,RSVP,LOOK,"calendar-rsvp",str("{\"id\":",LOOK,",\"status\":",if EVS[k].mine[..] == pick { str("null") } else { core::jq(pick) },"}")[..])
+kill(s core::Srv&): id := KILL; KILL = 0; ask(s,DROP,id,"calendar-delete",str("{\"id\":",id,"}")[..])
+may_edit(e Ev&, me int) bool: MODS || e.by == me && POSTS
+may_drop(e Ev&, me int) bool: MODS || e.by == me
+fill(buf byte[:], n int&, v const byte[:]):
+	n = min(v.len,buf.len-1)
+	while n < v.len && n > 0 && v[n] & 192 == 128: n -= 1
+	for i n: buf[i] = v[i]
+edit(id int, day const byte[:]):
+	h := minute_of(time() as int)/60; FORM = Form{on:true,id:id,sm:(h+1)%24*60,em:(h+2)%24*60,fresh:true}
+	k := if id > 0 { spot(id) } else { -1 }
+	if k < 0: v := now_day(); FORM.sd = if day.len > 0 { str(day) } else { key(v.y,v.m,v.d) }; FORM.ed = copy(FORM.sd); return
+	let e .= EVS[k]
+	fill(FORM.title[..],FORM.tl,e.title[..]); fill(FORM.place[..],FORM.pl,e.place[..]); fill(FORM.text[..],FORM.xl,e.details[..]); FORM.whole = e.whole; FORM.color = copy(e.color)
+	if e.whole: FORM.sd = day_of(e.starts[..]); FORM.ed = day_of(e.ends[..]); FORM.em = FORM.sm
+	else: FORM.sd = key_of(e.from); FORM.ed = key_of(e.till); FORM.sm = minute_of(e.from); FORM.em = minute_of(e.till)
+moment(which int) int: if which == 1 { at_day(FORM.sd[..],720) } else if which == 2 { at_day(FORM.sd[..],FORM.sm) } else if which == 3 { at_day(FORM.ed[..],720) } else { at_day(FORM.ed[..],FORM.em) }
+picked(secs int):
+	w := PICKING; PICKING = 0
+	if secs <= 0 || !FORM.on: return
+	if w == 1: FORM.sd = key_of(secs); FORM.ed = later(FORM.sd[..],FORM.ed[..])
+	else if w == 3: k := key_of(secs); FORM.ed = later(FORM.sd[..],k[..])
+	else if w == 2: FORM.sm = minute_of(secs)
+	else if w == 4: FORM.em = minute_of(secs)
+stamp(day const byte[:], mins int) byte[>..]: if FORM.whole { str(day) } else { tstamp::iso(at_day(day,mins)) }
+save(s core::Srv&):
+	if FORM.wait: return
+	t := trim(FORM.title[..FORM.tl]); FORM.bad.clear()
+	if t.len == 0: FORM.bad = str(lang::t("Give the event a title")); return
+	if split_key(FORM.sd[..]).m == 0: FORM.bad = str(lang::t("Pick a date")); return
+	end := later(FORM.sd[..],FORM.ed[..]); FORM.wait = true
+	body := str("{\"title\":",core::jq(t),",\"allDay\":",FORM.whole,",\"startsAt\":\"",stamp(FORM.sd[..],FORM.sm),"\",\"endsAt\":\"",stamp(end[..],FORM.em),"\",\"location\":",core::jq(trim(FORM.place[..FORM.pl])),",\"description\":",core::jq(trim(FORM.text[..FORM.xl])),",\"color\":",if FORM.color.len == 0 { str("null") } else { core::jq(FORM.color[..]) },if FORM.id > 0 { str(",\"id\":",FORM.id) } else { str(",\"code\":",core::jq(CODE[..])) },"}")
+	ask(s,SAVE,FORM.id,if FORM.id > 0 { "calendar-update" } else { "calendar-create" },body[..])
+placed(s core::Srv&, e Ev&):
+	d := if e.whole { split_key(day_of(e.starts[..])[..]) } else { split_key(key_of(e.from)[..]) }
+	merge(e,false)
+	if d.m > 0 && (d.y != YEAR || d.m != MONTH): YEAR = d.y; MONTH = d.m; SC = 0; load(s)
+settle(s core::Srv&, a Ask, raw const byte[:]):
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw); err := core::gs(d,r,"error"); blocked := core::flagged(d,r,"blocked"); en := json::member(d,r,"event"); got := core::obj(d,en); lost := lang::t("Could not save that. Try again")
+	if a.op == LOAD:
+		if a.seq != SEQ: return
+		STATE = if r < 0 || err.len > 0 || blocked { 2 } else { 1 }; WHY = err
+		if STATE == 2: return
+		EVS.clear(); POSTS = core::flagged(d,r,"canPost"); MODS = core::flagged(d,r,"canModerate"); k ~= core::kids(d,json::member(d,r,"events"))
+		while k >= 0: e := event(d,k); if e.id > 0 { EVS.push(e) } k = d.nodes[k].next
+		grid(); return
+	if a.op == ONE:
+		if r < 0 || err.len > 0 || a.id != LOOK: return
+		PEOPLE.clear(); k ~= core::kids(d,json::member(d,r,"attendees"))
+		while k >= 0: PEOPLE.push(Guest{id:core::gi(d,k,"userId"),name:core::gs(d,k,"name"),status:core::gs(d,k,"status")}); k = d.nodes[k].next
+		if got: e := event(d,en); merge(e,false)
+		return
+	if a.op == SAVE:
+		FORM.wait = false
+		if !FORM.on || blocked: return
+		if !got: FORM.bad = if err.len > 0 { err } else { str(lost) }; return
+		e := event(d,en); FORM.on = false; placed(s,e); return
+	if r < 0 || err.len > 0: say(if err.len > 0 { err[..] } else { lost }); return
+	if a.op == DROP: drop(a.id); return
+	if got: e := event(d,en); merge(e,false); fetch(s)
+news(s core::Srv&, name const byte[:], body const byte[:]):
+	if CODE.len == 0 || BASE[..] != s.base[..]: return
+	d json::Doc ~= json::Doc{}; r := core::reply_root(d,body)
+	if core::gs(d,r,"channelCode")[..] != CODE[..]: return
+	en := json::member(d,r,"event"); id := if core::obj(d,en) { core::gi(d,en,"id") } else { core::gi(d,r,"id") }
+	if name == "calendar-removed": drop(id); return
+	if core::obj(d,en): e := event(d,en); merge(e,true)
+	if LOOK == id: fetch(s)
+pump(s core::Srv&):
+	if ASKS.len == 0 || BASE[..] != s.base[..]: return
+	i ~= 0
+	while i < ASKS.len:
+		b byte[>..] ~= []; got := ASKS[i].ack >= 0 && s.ss.len > 0 && net::sio_ack(s.ss[0],ASKS[i].ack,b)
+		if got || clock()-ASKS[i].at > 10.0 || !live(s): a := copy(ASKS[i]); remove_at(ASKS,i); settle(s,a,if got { b[..] } else { "" })
+		else: i += 1
+span(e Ev&, long bool) byte[>..]:
+	if e.whole:
+		a := split_key(day_of(e.starts[..])[..]); b := split_key(day_of(e.ends[..])[..]); la := tstamp::days(a.y,max(a.m,1),max(a.d,1))*86400; lb := tstamp::days(b.y,max(b.m,1),max(b.d,1))*86400; kind byte := if long { 'l' } else { 's' }
+		one := tstamp::shape(la,kind); return str(one,if la != lb { str(" – ",tstamp::shape(lb,kind)) } else { str("") }," · ",lang::t("All day"))
+	la := tstamp::localsecs(e.from); lb := tstamp::localsecs(e.till); same := tstamp::floordiv(la,86400) == tstamp::floordiv(lb,86400); ca := tstamp::clock(la,false); cb := tstamp::clock(lb,false); hours := if e.from == e.till { copy(ca) } else { str(ca," – ",cb) }
+	if same: return if long { str(tstamp::shape(la,'l'),", ",hours) } else { hours }
+	kind byte := if long { 'l' } else { 's' }; str(tstamp::shape(la,kind),", ",ca," – ",tstamp::shape(lb,kind),", ",cb)
+names(status const byte[:]) byte[>..], int:
+	o byte[>..] ~= []; n ~= 0
+	for i PEOPLE.len:
+		if PEOPLE[i].status[..] != status: continue
+		if n > 0: o.append(", ")
+		o.append(PEOPLE[i].name[..]); n += 1
+	return o, n
+note() byte[>..]: if STATE == 0 { str(lang::t("Loading events…")) } else if STATE == 2 { if WHY.len > 0 { copy(WHY) } else { str(lang::t("Could not load the calendar")) } } else if AGENDA.len == 0 { str(lang::t(if POSTS { "No events this month. Pick a day to add one." } else { "No events this month." })) } else { str("") }

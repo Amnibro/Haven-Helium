@@ -531,14 +531,26 @@ static void hv_play(NSString *u) {
 	pc.allowsPictureInPicturePlayback = YES;
 	[vc presentViewController:pc animated:YES completion:^{ [pc.player play]; }];
 }
+static void hv_dates(NSString *tag) {
+	NSLocale *here = NSLocale.currentLocale, *there = [NSLocale localeWithLocaleIdentifier:tag], *use = [here.languageCode isEqualToString:there.languageCode] ? here : there;
+	NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+	cal.locale = use;
+	NSDateFormatter *f = [[NSDateFormatter alloc] init];
+	f.locale = use;
+	f.calendar = cal;
+	NSMutableArray<NSString *> *o = [NSMutableArray arrayWithObjects:tag, [NSString stringWithFormat:@"%d", (int)cal.firstWeekday - 1], f.AMSymbol ?: @"", f.PMSymbol ?: @"", nil];
+	for (NSArray<NSString *> *part in @[f.monthSymbols, f.shortMonthSymbols, f.standaloneMonthSymbols, f.weekdaySymbols, f.shortWeekdaySymbols]) [o addObjectsFromArray:part];
+	for (NSString *form in @[@"yMMMM", @"EEEMMMd", @"EEEEMMMMd", @"MMMd", @"EEEEMMMMdy", @"EEEMMMdy", @"MMMMdy", @"MMMdy"]) [o addObject:[NSDateFormatter dateFormatFromTemplate:form options:0 locale:use] ?: @""];
+	hv_write_str(@"dates-res", [o componentsJoinedByString:@"\n"]);
+}
 static void hv_pick_day(NSString *ask) {
-	BOOL day = [ask hasPrefix:@"d"];
-	double ms = (day ? [ask substringFromIndex:1] : ask).doubleValue;
+	BOOL day = [ask hasPrefix:@"d"], hour = [ask hasPrefix:@"t"];
+	double ms = (day || hour ? [ask substringFromIndex:1] : ask).doubleValue;
 	UIViewController *vc = hv_top_vc();
 	if (!vc) { hv_write_str(@"datetime-res", @"0"); return; }
 	UIDatePicker *dial = [[UIDatePicker alloc] init];
-	dial.datePickerMode = day ? UIDatePickerModeDate : UIDatePickerModeDateAndTime;
-	dial.preferredDatePickerStyle = UIDatePickerStyleInline;
+	dial.datePickerMode = hour ? UIDatePickerModeTime : day ? UIDatePickerModeDate : UIDatePickerModeDateAndTime;
+	dial.preferredDatePickerStyle = hour ? UIDatePickerStyleWheels : UIDatePickerStyleInline;
 	dial.date = [NSDate dateWithTimeIntervalSince1970:ms / 1000.0];
 	UIViewController *page = [[UIViewController alloc] init];
 	page.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -653,6 +665,8 @@ void ios_bridge_poll(void) {
 	});
 	NSString *say = hv_word_req(@"share-req");
 	if (say.length > 0) hv_ui(^{ hv_hand_over(@[say], nil); });
+	NSString *speech = hv_word_req(@"dates-req");
+	if (speech.length > 0) hv_dates(speech);
 	NSString *day = hv_word_req(@"datetime-req");
 	if (day.length > 0) hv_ui(^{ hv_pick_day(day); });
 	NSString *beta = hv_word_req(@"update-req");

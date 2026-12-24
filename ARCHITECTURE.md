@@ -83,11 +83,13 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
 | `glyph-req` | Core → OS | Draws letters the app fonts lack with the system text engine | CoreText |
 | `perm-res` / `screen-res` / `image-res` | OS → Core | Results for permission, screen share and picture saving | Results for picture saving |
-| `ring-req` | Core → OS | Ringtone and vibration for incoming calls | Not available |
-| `audio-req` / `audio-res` | Bidirectional | Lists and selects the call audio output | Not available |
+| `ring-req` | Core → OS | Ringtone and vibration for incoming calls | Ringtone while the app is open |
+| `audio-req` / `audio-res` | Bidirectional | Lists and selects the call audio output | `AVAudioSession` routes |
 | `pipok-req` | Core → OS | Allows picture in picture during a video call | Not available |
 | `copy-img-req` | Core → OS | Copies a picture to the clipboard | `UIPasteboard` |
-| `datetime-req` / `datetime-res` | Bidirectional | System date and time pickers | Not available |
+| `datetime-req` / `datetime-res` | Bidirectional | System date and time pickers. A `d` prefix asks for the date only, `t` for the time only | `UIDatePicker` page |
+| `dates-req` / `dates-res` | Bidirectional | Month and weekday names, AM and PM, first weekday and date patterns for a language tag from `DateFormatSymbols`. Kept in `dates.txt` for the next start | The same words from `NSDateFormatter` |
+| `note-act` / `note-act-res` | Bidirectional | Handled inside `Notices` | Reply, mark read and silence from a notification |
 | `shield-req` | Core → OS | Blocks screenshots with `FLAG_SECURE` | Not available |
 | `haptic-req` | Core → OS | `performHapticFeedback(LONG_PRESS)` | `UIImpactFeedbackGenerator(Medium)` |
 | `emoji-req` / `emoji-cache/*.rgba` | Bidirectional | Background `Canvas+Paint` color emoji rasterizer (`32×32 RGBA`) | `kqueue` angel rendering `AppleColorEmoji` via CoreText |
@@ -107,17 +109,17 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `back-grab` / `back-press` / `bg-task` | Bidirectional | `OnBackInvokedCallback` (API 33+) + `dispatchKeyEvent` → pop overlay or `moveTaskToBack` | Native iOS edge swipe gestures |
 | `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
 | `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
-| `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | Not available |
+| `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | `UIActivityViewController` |
 | `info-req` / `info-res` | Bidirectional | Network, device, installer and push facts for reports and the connection check | The same facts from iOS |
 | `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up: address, key, light or dark, texts, colors and the page | The same page in a web view |
 | `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
 | `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
 | `incoming-link.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links | `openURLContexts` |
 | `incoming-share.txt` | OS → Core | `ACTION_SEND` and `ACTION_SEND_MULTIPLE` through `ShareReader`: `share`, skipped count, file count, private copies, then text. 10 files, 100 MB each | `text` or `file` from `SDL_EVENT_DROP_FILE` |
-| `seen-req` | Core → OS | Clears the notifications of a channel that was read | Not available yet |
-| `update-req` | Core → OS | `check`, `start`, `restart` or `store`, handled by `Updates` with the Play in-app update library | Not available yet |
+| `seen-req` | Core → OS | Clears the notifications of a channel that was read | Removes delivered notifications of that channel |
+| `update-req` | Core → OS | `check`, `start`, `restart` or `store`, handled by `Updates` with the Play in-app update library | Checks `testflight.json` for a newer beta and opens its link |
 | `update-state` | OS → Core | Version code, priority and `available`, `downloaded`, `failed`, `blocked` or `none` | Not available yet |
-| `notice-words.txt` | Core → OS | Translated channel names and button labels for `Notices` | Not available yet |
+| `notice-words.txt` | Core → OS | Translated channel names and button labels for `Notices` | Notification button labels |
 | `notice-denied` | OS → Core | Notification permission was refused | Not used |
 
 ## 4. Module Map (`src/`)
@@ -150,6 +152,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_inbox` | `core`, `mob_actions` | Content shared from other apps, held 10 minutes until a channel is picked |
 | Chat | `mob_bots` | `core`, `mob_look` | Bot card model and rules: parts, widgets, answers, sealed payloads. `core` holds waiting clicks and forms (`Tap`, `bot_click`, `bot_form`, `bot_send`), `mob_main` draws cards (`bot_parts`), the menu (77) and the form (79) |
 | Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
+| Channels | `mob_cal` | `core`, `tstamp`, `lang` | Calendar channels: month grid, day bars, agenda, event sheet and form, answers, live changes. `cal_page` in `mob_main` draws |
+| Channels | `mob_guild` | `core`, `tstamp`, `lang` | Overview, document and bracket channels as pages over the current channel: loading, editing with a newer-version check, seeding, results. `guild_page` in `mob_main` draws |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |

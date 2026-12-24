@@ -499,8 +499,20 @@ styled(n Pen&, p Page&, t const byte[:], tags const Tag[:]):
 		else if s.len > 0 && s[0] == '>': inline(n,p,b,s[(if starts(s,"> ") { 2 } else { 1 })..],Q,-1,tags)
 		else: inline(n,p,b,line,0,-1,tags)
 		flush(n,p)
+PLAIN ~= false
+bare(n Pen&, p Page&, t const byte[:]):
+	for line split(t,'\n'):
+		i ~= 0; a ~= 0
+		while i < line.len:
+			j := if line[i] == 'h' { address(line,i) } else { -1 }
+			if j > i: put(n,p,line[a..i],0,-1); p.acts.push(Act{LINK,str(line[i..j])}); put(n,p,line[i..j],L,p.acts.len-1); i = j; a = i; continue
+			g := emoji(line,i,line.len)
+			if g > 0: put(n,p,line[a..i],0,-1); put(n,p,line[i..i+g],E,-1); i += g; a = i; continue
+			i += clen(line[i])
+		put(n,p,line[min(a,line.len)..],0,-1); flush(n,p)
 layout(f Fonts&, t const byte[:], w f32, cap f32, mul f32, tags const Tag[:], copied const byte[:]) Page:
 	p ~= Page{mul:mul}; n ~= Pen{f:f,w:w,cap:cap,lh:LH*mul,copy:str(copied)}; i ~= 0; a ~= 0; open ~= false; after ~= false
+	if PLAIN: bare(n,p,t); p.h = max(n.y,LH*mul); return p
 	while i <= t.len:
 		line := line_at(t,i); k := if open || i >= t.len { 0 } else { media(t,line) }; g ~= if open || k != 0 || i >= t.len { Table{} } else { table(t,i) }
 		if k != 0 || g.n > 0 || i+line.len >= t.len:
