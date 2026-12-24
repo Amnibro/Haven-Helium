@@ -61,7 +61,7 @@ The phone server covers accounts, invites, channels, direct messages, files, sea
 Haven-Helium/
 ├── src/                  # Shared Helium (.he) and Gold (.gold) modules and tests
 ├── app/
-│   ├── fonts/            # Archivo, Atkinson Hyperlegible, DejaVuSans, Haven icon TTFs + licenses
+│   ├── fonts/            # Archivo, Atkinson Hyperlegible, DejaVuSans, DejaVuSansMono, Haven icon TTFs + licenses
 │   └── certs/            # Bundled root CA bundle
 ├── android/              # Android Gradle wrapper, Helium Android bindings, 8 adaptive launcher icons, 16 KB build.sh
 ├── ios/                  # XcodeGen project.yml, ios_main.c, ios_bridge.m, build.sh

@@ -29,15 +29,15 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `AppLockActivity.kt` | `6f5d92bf8f2b` | Partial | `android/bridge/android`, `mob_extra` · secure system credential prompt, cancel, retry and closed gate. Fingerprint hardware and older API fallback untested. |
 | `AvatarShaper.kt` | `3848e0f7325a` | Partial | `mob_images`, `mob_main`, `t_images` · per-person shapes, photo crop, alpha edges and fallback geometry |
 | `BotScriptEngine.kt` | `ab6c1f04b555` | Open | — |
-| `BugReport.kt` | `f87efac8bbf6` | Open | — |
+| `BugReport.kt` | `f87efac8bbf6` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `ChannelMuteStore.kt` | `d430d8363f01` | Partial | `core`, `mob_actions` and `t_menus` cover channel defaults, timed mute, personal levels and server mute with DM exemption. Background push needs comparison. |
 | `ChannelPrefsSync.kt` | `8aa500bdf67b` | Partial | `core` · explicit member choices from all and muted arrays, union on reconnect and updates per channel. Test changes on another signed-in client separately. |
 | `ClipboardImages.kt` | `39ad02dd3871` | Partial | Android bridge accepts image MIME or an image suffix before a query, deduplicates URIs and restores missing image extensions. Keyboard and long-press paste used the disposable emulator clipboard. |
 | `ConnectActivity.kt` | `8bf1aa08cc04` | Open | — |
 | `DataControls.kt` | `bbce03c75a6c` | Partial | `mob_data`, `core`, `mob_profile` · permissions, age, blocked senders and account events. Verify export to Downloads separately |
 | `DataListActivity.kt` | `b1d44c8f9486` | Partial | `mob_data` and `mob_main` · session and blocked lists, refresh and sign-out confirmation. No real session revocation or unblock performed |
-| `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Open | — |
-| `DebugReport.kt` | `5f62b2cba95b` | Open | — |
+| `DebugRecordingActivity.kt` | `6a5c1bb7240a` | Partial | `record_page`, `mob_log`, `t_log` · phone facts need a device check |
+| `DebugReport.kt` | `5f62b2cba95b` | Partial | `mob_report`, `mob_log` · phone facts need a device check |
 | `DmPinList.kt` | `081be0e52b08` | Partial | `mob_actions` reads account sort, pins and manual order. Local categories and folded state are scoped by server and user. |
 | `E2EKeyStatusDialog.kt` | `70b122e7db9c` | Open | — |
 | `EasyBot.kt` | `fd236562269e` | Open | — |
@@ -59,8 +59,8 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `LoginActivity.kt` | `e1a0954a44c4` | Open | — |
 | `MainActivity.kt` | `98c225510161` | Partial | `mob_main` · navigation, touch routing, modal input and back behavior. Activity lifecycle remains open |
 | `MyFirebaseMessagingService.kt` | `c7d65f265eb5` | Open | — |
-| `NetCheck.kt` | `4dc1813bf393` | Open | — |
-| `NetworkDiagnosticsActivity.kt` | `db3aef3adf17` | Open | — |
+| `NetCheck.kt` | `4dc1813bf393` | Partial | `mob_check`, `t_check` · phone facts need a device check |
+| `NetworkDiagnosticsActivity.kt` | `db3aef3adf17` | Partial | `check_page`, `mob_check` · phone facts need a device check |
 | `NicknameStore.kt` | `958fb1607682` | Partial | `mob_profile` · set, clear, account isolation and forty grapheme limit |
 | `NotificationPoster.kt` | `865fdc67f302` | Open | — |
 | `PostActivityInterstitial.kt` | `fa35f647e4da` | Open | — |
@@ -68,9 +68,9 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ProfileLooksUi.kt` | `0426eedab3cf` | Partial | `mob_settings` · name color role list, automatic choice, errors. No live profile change. Banner and links dialogs remain open |
 | `QuickReactions.kt` | `33db899f75ba` | Partial | `mob_actions` · usage rank, manual picks, reset and custom emoji. Favorite precedence and editor interactions still differ |
 | `ReplyReceiver.kt` | `98563b415c0e` | Open | — |
-| `ReportBugActivity.kt` | `cbff902fee6c` | Open | — |
-| `ReportClient.kt` | `9c9645d96648` | Open | — |
-| `ReportEnvelope.kt` | `14e8778da7c2` | Open | — |
+| `ReportBugActivity.kt` | `cbff902fee6c` | Partial | `report_page`, `mob_report` · phone facts need a device check |
+| `ReportClient.kt` | `9c9645d96648` | Partial | `mob_report`, `t_report` · phone facts need a device check |
+| `ReportEnvelope.kt` | `14e8778da7c2` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `SearchActivity.kt` | `bbe4d7592feb` | Partial | `lookup_page`, `core.search_response` · scopes, chips, sorting, paging, retry, jump and private search. Video stills, rich cards and tag links need review |
 | `SearchCache.kt` | `d53d25143324` | Partial | `core.search` and `lookup_source` · device-local DM filtering, recent authors and channel roster. Opening a new private search reads the currently loaded messages |
 | `ServerLinks.kt` | `0b2c78ea1c4f` | Open | — |

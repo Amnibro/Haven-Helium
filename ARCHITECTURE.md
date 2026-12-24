@@ -106,6 +106,9 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
 | `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
 | `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | Not available |
+| `info-req` / `info-res` | Bidirectional | Network, device, installer and push facts for reports and the connection check | The same facts from iOS |
+| `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
+| `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
 | `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
 
 ## 4. Module Map (`src/`)
@@ -136,6 +139,9 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
 | Settings | `mob_board` | `core`, `mob_ask` | Rows, sliders and GIF key field of the Server Settings page |
 | Settings | `mob_news` | `core`, `prefs`, `sec_vault` | Release notes: version rules, Markdown, word layout and the popup after a server update |
+| Settings | `mob_log` | `prefs` | Debug recording: areas, ring of lines, automatic stop, saved recordings |
+| Settings | `mob_report` | `core`, `mob_log`, `sec_vault` | Anonymous bug reports: editable sections, encryption to the report server, sent list with replies |
+| Settings | `mob_check` | `net`, `sec_vault` | Connection check: DNS, TCP, TLS and Haven health for each address, plain-language verdict |
 | Look | `mob_hue`, `mob_tint` | `mob_look`, `mob_images` | Color math for profile fades and avatar colors, banner color and profile theme editing |
 | Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |
 | Media | `emo`, `gif`, `mob_emojis`, `mob_emojidata` | — | Emoji atlas, animation, picker data |
@@ -149,6 +155,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Hosting | `host_*` | each other | Phone server, a separate program built from `host_main` |
 
 `t_*.gold` are standalone tests. Each one builds alone and prints a PASS line per check.
+
+Pages: `kit_page`, `kit_card`, `kit_row`, `kit_toggle`, `kit_field` and `kit_button` in `mob_main` lay out full-screen pages from top to bottom. `report_page`, `record_page` and `check_page` use them. `mono_view` shows logs.
 
 Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message into a `Topic`, `mob_main` draws `topic_card` or `topic_tile` and opens the topic as a thread. `topic_dialog` creates and edits topics.
 
@@ -172,6 +180,6 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
-| `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, and `haven_icons_{native,line,glyphs}.ttf` |
+| `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, DejaVuSansMono for code, and `haven_icons_{native,line,glyphs}.ttf` |
 | `emoji-cache/` | Raw RGBA | On-demand OS-rendered `32×32` color emoji bitmaps |
 | `haven-host/` | SQLite + files | Phone server: `haven.db`, `uploads/`, `key`, `tunnel.json`, `status.json` for the app and `on` while hosting is enabled |

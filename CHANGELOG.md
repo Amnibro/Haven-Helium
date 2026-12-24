@@ -19,6 +19,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Banner color and profile theme editors with a color picker and avatar colors.
 - Server Settings page, two-factor setup with a QR code, recovery codes, data export and account deletion.
 - What's New popup after a server update, with a choice of which updates show it.
+- Report a Bug, Debug recording and Connection check pages.
+- Code in messages uses a monospace font.
 - 115 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.
 
