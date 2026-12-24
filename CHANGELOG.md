@@ -10,6 +10,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Host a Haven server from an Android phone and share it with friends.
 - A hosted server sends browser notifications, sealed for each device, and honors mutes, mentions and Do Not Disturb.
 - Personas work on a hosted server.
+- Invite friends sits at the top of your own server in both layouts.
 - Server switching opens through a hexagon gate.
 - Reply with a GIF or a sticker in channels, direct messages and threads.
 - Burn-after-read messages stay covered until you tap them, then count down and disappear.
