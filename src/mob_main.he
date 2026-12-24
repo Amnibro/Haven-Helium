@@ -46,6 +46,7 @@ use mob_easybot
 use mob_forum
 use mob_utils
 use mob_games
+use mob_webgame
 use mob_play
 use mob_cookie
 use mob_shippy
@@ -1834,8 +1835,21 @@ games_tend(m Mob&):
 		else if IS_MOB: write_file_atomic(str(dir(),"/share-req")[..],one.data[..])
 		else: toast(m,one.title[..])
 	play::WANTS.clear(); play::flush()
+games_clear(m Mob&) bool: m.shkind == 0 && !call_busy() && !front_up(m) && !trust_up() && !news::OPEN && ask::KIND == 0 && chan::KIND == 0 && !m.ex.locked && !over_pop() && POP.grab < 0.0
+games_tick(m Mob&, foc bool):
+	if m.at >= SERVERS.len || m.at < 0: return
+	let s .= SERVERS[m.at]
+	if games::OPEN: webgame::probe(s.base[..],s.token[..])
+	if games::PAGE.len > 0 && webgame::BASE[..] != s.base[..]: games::stop()
+	screen := gfx::texture_info(gfx::screen()); up := games::OPEN && games::PAGE.len > 0
+	if foc || !up: webgame::place(dir()[..],if up { games::PAGE[..] } else { "" },s.token[..],games::AREA,screen.width as f32/CUR_SC,screen.height as f32/CUR_SC,up && m.mode == 2 && games_clear(m))
+	for one webgame::scores(dir()[..]):
+		play::report(one.game[..],one.score)
+		if one.game[..] == "flappy" && one.score > play::num("shippy_best"): play::keep("shippy_best",one.score)
+	want := if up && foc { games::arcade_id(games::PAGE[..]) } else { "" }
+	if want != games::SENT[..] && live_io(s): games::SENT = str(want); net::sio_emit(s.ss[0],"set-game-activity",str("{\"game\":\"",want,"\"}")[..])
 games_draw(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, r ui::Rect):
-	clear := m.shkind == 0 && !call_busy() && !front_up(m) && !trust_up() && !news::OPEN && ask::KIND == 0 && chan::KIND == 0 && !m.ex.locked && !over_pop() && POP.grab < 0.0; asked := cookie::B.ask == 1; was := TAP_OK; live := clear && !asked
+	clear := games_clear(m); asked := cookie::B.ask == 1; was := TAP_OK; live := clear && !asked
 	if HIGHS != s.rev: HIGHS = s.rev; games_tops(s)
 	play::frame(c,play::Fonts{m.f_r,m.f_sb,m.f_lr,m.f_lg,FS},mpos(),m.dt_ms,live); games::frame(r); TAP_OK = live
 	for box utils::BOXES:
@@ -8600,7 +8614,7 @@ main():
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m)
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
-	ANDROID = gfx::platform()[..] == "Android"; APPLE = gfx::platform()[..] == "iOS"
+	ANDROID = gfx::platform()[..] == "Android"; webgame::STRICT = ANDROID; APPLE = gfx::platform()[..] == "iOS"
 	if ANDROID || APPLE: core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/",core::VERSION,"\r\n")
 	if IS_MOB: hosting::begin(dir()[..])
 	BORN = clock(); dbg::begin(dir()[..],ANDROID); report::begin(dir()[..],if APPLE { "ios" } else { "android" })
@@ -8656,6 +8670,7 @@ main():
 			if m.ex.locked:
 				if gfx::WIN != 0: s_tstop(gfx::WIN)
 				if privacy::STAGE > 0 || privacy::PROMPT: settings::choose(-1)
+		if m.last_foc && !foc && games::OPEN: games::keep(); play::flush(true)
 		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; if foc && SERVERS[m.at].err[..] == trust::UNTRUSTED { back := copy(SERVERS[m.at].base); trust_retry(m,back[..],false) }; core::focus(SERVERS[m.at], foc && !m.ex.locked)
 		scope_media(m)
 		if PHOTOBACK > 0 && m.shkind != 19: back := PHOTOBACK; PHOTOBACK = 0; ALBUM = viewer::Album{}; if m.shkind == 0 { m.shkind = back; m.sh_vis = back; m.sh_p = 1.0 }
@@ -8708,7 +8723,7 @@ main():
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
 		if attention || arrived || rev != seen_rev: awake = now + (if media && !attention { 0.027 } else { 0.35 })
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
-		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || games::GAME.len > 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= 0.031 || CLOCKS && now-drawn >= 0.25 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
+		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || games::GAME.len > 0 && games::PAGE.len == 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= 0.031 || CLOCKS && now-drawn >= 0.25 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
 		if live && SERVERS[m.at].token.len > 0 && now >= NEXTSAVE: NEXTSAVE = now+2.0; save_srv(m)
 		if (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"): sleep_ms(if media { 7 } else { 31 }); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
@@ -8746,7 +8761,7 @@ main():
 		if gfx::mouse_released(1): m.mdrag = 0
 		if m.srv_shift != 0: move_server(m,m.srv_act,m.srv_act+m.srv_shift); m.srv_shift = 0
 		if !m.dleft || m.shkind > 0 || m.srv_edit >= 0 && !DID_DRAG && gfx::mouse_released(1): m.srv_edit = -1
-		warp_tick(m,dt)
+		warp_tick(m,dt); games_tick(m,foc)
 		if m.remove_server >= 0:
 			si := m.remove_server; m.remove_server = -1
 			remove_saved(m,si,true)

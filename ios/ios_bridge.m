@@ -1,4 +1,5 @@
 #import "ios_bridge.h"
+#import <AudioToolbox/AudioToolbox.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <AVKit/AVKit.h>
@@ -135,6 +136,63 @@ static void hv_script(NSArray<NSString *> *ask) {
 	g_bot.accessibilityElementsHidden = YES;
 	[hv_top_vc().view.window addSubview:g_bot];
 	[g_bot loadHTMLString:ask[2] baseURL:[NSURL URLWithString:@"https://havenbot.local/"]];
+}
+@interface HvPage : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
+@end
+static HvPage *g_keeper;
+static WKWebView *g_page;
+static void hv_page_shut(void) {
+	[g_page.configuration.userContentController removeScriptMessageHandlerForName:@"havenArcade"];
+	[g_page stopLoading];
+	[g_page removeFromSuperview];
+	g_page = nil;
+}
+@implementation HvPage
+- (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
+	NSDictionary *said = [m.body isKindOfClass:NSDictionary.class] ? m.body : nil;
+	NSString *game = [said[@"game"] isKindOfClass:NSString.class] ? said[@"game"] : nil;
+	FILE *f = game.length > 0 && [said[@"score"] isKindOfClass:NSNumber.class] ? fopen([g_bdir stringByAppendingPathComponent:@"page-res"].fileSystemRepresentation, "a") : NULL;
+	if (f) { fprintf(f, "%s %lld\n", game.UTF8String, [said[@"score"] longLongValue]); fclose(f); }
+}
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+	NSURL *to = a.request.URL;
+	BOOL web = [to.scheme isEqualToString:@"http"] || [to.scheme isEqualToString:@"https"];
+	BOOL away = web && w.URL.host.length > 0 && (!a.targetFrame || a.targetFrame.isMainFrame) && !([to.host isEqualToString:w.URL.host] && (to.port ?: @0).intValue == (w.URL.port ?: @0).intValue);
+	if (away) [UIApplication.sharedApplication openURL:to options:@{} completionHandler:nil];
+	decide(away ? WKNavigationActionPolicyCancel : WKNavigationActionPolicyAllow);
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)w {
+	[w reload];
+}
+@end
+static void hv_page(NSArray<NSString *> *ask) {
+	BOOL open = [ask[0] isEqualToString:@"open"];
+	if (![ask[0] isEqualToString:@"move"]) hv_page_shut();
+	UIView *under = hv_top_vc().view;
+	NSURL *url = open && ask.count > 7 ? [NSURL URLWithString:ask[1]] : nil;
+	if (url && under) {
+		g_keeper = g_keeper ?: [[HvPage alloc] init];
+		WKWebViewConfiguration *set = [[WKWebViewConfiguration alloc] init];
+		set.allowsInlineMediaPlayback = YES;
+		set.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+		[set.userContentController addScriptMessageHandler:g_keeper name:@"havenArcade"];
+		g_page = [[WKWebView alloc] initWithFrame:CGRectZero configuration:set];
+		g_page.navigationDelegate = g_keeper;
+		g_page.UIDelegate = g_keeper;
+		g_page.opaque = NO;
+		g_page.backgroundColor = hv_color(ask[7]);
+		g_page.scrollView.backgroundColor = hv_color(ask[7]);
+		g_page.scrollView.bounces = NO;
+		g_page.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+		[under addSubview:g_page];
+		[g_page loadRequest:[NSURLRequest requestWithURL:url]];
+	}
+	if (!g_page || ask.count < 6) return;
+	CGSize all = g_page.superview.bounds.size;
+	CGFloat x = ask[2].doubleValue / 10000.0 * all.width, y = ask[3].doubleValue / 10000.0 * all.height;
+	CGRect at = CGRectMake(x, y, ask[4].doubleValue / 10000.0 * all.width - x, ask[5].doubleValue / 10000.0 * all.height - y);
+	g_page.hidden = at.size.width < 1.0 || at.size.height < 1.0;
+	if (!g_page.hidden) g_page.frame = at;
 }
 @interface HvHuman : UIViewController <WKUIDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, copy) NSArray<NSString *> *asked;
@@ -687,6 +745,9 @@ void ios_bridge_poll(void) {
 	if (marks.length > 0) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ hv_glyphs(marks, root); });
 	NSString *signs = hv_take(@"glyph-req"), *done = [g_bdir stringByAppendingPathComponent:@"glyph-out"];
 	if (signs.length > 0) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ hv_letters(signs, done); });
+	NSArray<NSString *> *page = [hv_take(@"page-req") componentsSeparatedByString:@"\n"];
+	if (page.count > 0) hv_ui(^{ hv_page(page); });
+	if (hv_take(@"tone-req")) AudioServicesPlayAlertSound(1007);
 	NSString *link = hv_word_req(@"open-url");
 	if ([link hasPrefix:@"http://"] || [link hasPrefix:@"https://"] || [link hasPrefix:@"otpauth://"]) hv_ui(^{
 		NSURL *url = [NSURL URLWithString:link];

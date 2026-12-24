@@ -83,6 +83,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
 | `glyph-req` | Core → OS | Draws letters the app fonts lack with the system text engine | CoreText |
 | `script-req` | Core → OS | Runs EasyBot code in a hidden web page. Three lines: `fresh` or `keep`, the call and the page. The page answers through `prompt('haven-bot', …)` into `script-res` | WKWebView |
+| `page-req` | Core → OS | Shows a server game page inside the app. `open`, `move` or `close`, the address, left, top, right and bottom in ten-thousandths of the window, a size mark and the background color. A zero box hides the page and pauses it. Scores come back as `game score` lines in `page-res` | WKWebView |
+| `tone-req` | Core → OS | Plays the notification sound once when a timer ends | System alert sound |
 | `perm-res` / `screen-res` / `image-res` | OS → Core | Results for permission, screen share and picture saving | Results for picture saving |
 | `ring-req` | Core → OS | Ringtone and vibration for incoming calls | Ringtone while the app is open |
 | `audio-req` / `audio-res` | Bidirectional | Lists and selects the call audio output | `AVAudioSession` routes |
@@ -175,6 +177,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Media | `mob_location` | `vfmt` | Removes location data, reads photo rotation |
 | Extras | `mob_extra` | `mob_look` | Link guard, GIFs, stickers, UnifiedPush |
 | Extras | `mob_games` | `mob_play`, every game module | Games hub: list, records, page frame, opening, saving and closing a game |
+| Extras | `mob_webgame` | `mob_trust`, `sec_vault` | Finds the arcade and town pages of a server, places them and reads their scores. Hidden for servers with a hand-accepted certificate and for plain HTTP on Android |
 | Extras | `mob_play`, `mob_sparks` | `mob_look`, `mob_ink` | Kit for games and utilities: saved values, touch, text, buttons, chips, confirm box. Sparks, damage numbers, beams and shake |
 | Games | `mob_cookie`, `mob_shippy`, `mob_blast`, `mob_snake`, `mob_twenty`, `mob_tetris`, `mob_mines`, `mob_hexes`, `mob_four`, `mob_checkers`, `mob_sudoku`, `mob_chess`, `mob_sol`, `mob_gems`, `mob_idle`, `mob_geo` | `mob_play` | One file per game, each with `open`, `save` and `frame(area)` |
 | Extras | `mob_utils` | `mob_play` | Calculator, stopwatch, timer, notes, scribble pad |

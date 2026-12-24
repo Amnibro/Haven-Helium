@@ -23,6 +23,7 @@ use mob_four
 use mob_checkers
 use mob_sudoku
 use mob_utils
+use mob_webgame
 use lang
 struct Row { id byte[>..] = [], emoji byte[>..] = [], label byte[>..] = [], blurb byte[>..] = [] }
 struct Top { name byte[>..] = [], score int = 0 }
@@ -36,9 +37,8 @@ LAST real ~= -9.0
 LEFT ~= false
 ROWS Row[>..] ~= []
 TOPS Top[>..] ~= []
-ARCADE ~= false
-TOWN ~= false
 PAGE byte[>..] ~= []
+AREA ~= ui::rect(0.0, 0.0, 0.0, 0.0)
 SENT byte[>..] ~= []
 STATE ~= 0
 GO real ~= 0.0
@@ -56,17 +56,17 @@ fill():
 	ROWS.clear()
 	if TAB == 1: gather(tools()); return
 	gather("cookie_clicker|🍪|Cookie Clicker|Bake cookies, build an empire\nreaction_race|⚡|Reaction Race|Test your reflexes\nshippy|🚢|Shippy Container|Dodge containers, chase high score!")
-	if ARCADE: gather("pool|🎱|Pool|Eight-ball against a friend or the computer\nminigolf|⛳|Minigolf|Nine holes from meadow to volcano")
-	if TOWN: gather("willowmere|🌳|Birch|A lakeside town you play with everyone on this server")
+	if webgame::ARCADE: gather("pool|🎱|Pool|Eight-ball against a friend or the computer\nminigolf|⛳|Minigolf|Nine holes from meadow to volcano")
+	if webgame::TOWN: gather("willowmere|🌳|Birch|A lakeside town you play with everyone on this server")
 	gather(listing())
-show(tab int): OPEN = true; TAB = tab; POS = 0; GAME.clear(); LEFT = false; LAST = -9.0; cookie::load()
-web(id const byte[:]) bool: (id == "pool" || id == "minigolf" || id == "shippy") && ARCADE || id == "willowmere" && TOWN
+show(tab int): OPEN = true; TAB = tab; POS = 0; GAME.clear(); PAGE.clear(); LEFT = false; LAST = -9.0; cookie::load()
+web(id const byte[:]) bool: (id == "pool" || id == "minigolf" || id == "shippy") && webgame::ARCADE || id == "willowmere" && webgame::TOWN
 start(id const byte[:]):
 	if TAB < 2: fill()
 	for q ROWS: if q.id[..] == id: MARK = str(q.emoji[..]); NAME = str(lang::t(q.label[..]))
 	LAST = -9.0; play::GRAB = 0; play::SHEET = 0
+	GAME = str(id); PAGE.clear()
 	if web(id): PAGE = str(id); return
-	GAME = str(id)
 	if id == "cookie_clicker": cookie::open()
 	else if id == "shippy": shippy::open()
 	else if id == "color_blast": blast::open()
@@ -85,6 +85,7 @@ start(id const byte[:]):
 	else if id == "sudoku": sudoku::open()
 	else if id == "reaction_race": STATE = 0; SAID.clear(); STAR = false
 keep():
+	if PAGE.len > 0: return
 	if GAME[..] == "cookie_clicker": cookie::save()
 	else if GAME[..] == "color_blast": blast::save()
 	else if GAME[..] == "game_2048": twenty::save()
@@ -100,13 +101,14 @@ keep():
 	else if GAME[..] == "sudoku": sudoku::save()
 stop():
 	keep()
-	utils::BUSY = false; play::SHEET = 0; GAME.clear(); play::flush(true)
+	utils::BUSY = false; play::SHEET = 0; GAME.clear(); PAGE.clear(); play::flush(true)
 close(): stop(); OPEN = false
 back(quiet bool = false):
 	if play::SHEET != 0: play::raise(0); return
-	if !quiet && clock() - LAST >= 2.0: LAST = clock(); play::tell(lang::t(if GAME.len > 0 { "Press back again to exit game" } else { "Press back again to exit" })); return
+	if !quiet && clock() - LAST >= 2.0: LAST = clock(); if PAGE.len == 0 { play::tell(lang::t(if GAME.len > 0 { "Press back again to exit game" } else { "Press back again to exit" })) }; return
 	LAST = -9.0; if GAME.len > 0 { stop() } else { close() }
 label() byte[>..]:
+	if PAGE.len > 0: return str("")
 	if GAME[..] == "cookie_clicker": return cookie::label()
 	if GAME[..] == "game_2048": return lang::f("Best: %1$s", str(play::num("g_2048_best"))[..])
 	if GAME[..] == "snake": return lang::f("Best: %1$s", str(play::num("g_snake_best"))[..])
@@ -168,9 +170,11 @@ menu(r ui::Rect):
 frame(r ui::Rect):
 	t := play::T; c := play::C; ui::fill_rect(c, r, 0.0, mob_look::col_opaque(t.bg_primary)); bar := ui::rect(r.x, r.y, r.w, 52.0); b := ui::rect(r.x + 4.0, r.y + 4.0, 44.0, 44.0); score := label(); sw := play::span(score[..], 14.0); acc := mob_look::col_opaque(mob_look::readable(t.accent, t.bg_primary))
 	if play::hold(b): ui::fill_circle(c, b, mob_look::cola(t.text_primary, 30))
-	mob_icons::draw(c, 2, r.x + 26.0, r.y + 26.0, 24.0, t.text_primary); LEFT = play::hit(b); name := if GAME.len > 0 { str(MARK[..], " ", NAME[..]) } else { str(lang::t(if TAB == 0 { "Games" } else if TAB == 1 { "Utilities" } else { "Records" })) }; room := r.w - 72.0 - sw - 16.0; w := play::span(name[..], 18.0, true); size := if w > room { 18.0 * room / w } else { 18.0 }
+	mob_icons::draw(c, 2, r.x + 26.0, r.y + 26.0, 24.0, t.text_primary); LEFT = play::hit(b); name := if PAGE.len > 0 && clock() - LAST < 2.0 { str(lang::t("Press back again to exit game")) } else if GAME.len > 0 { str(MARK[..], " ", NAME[..]) } else { str(lang::t(if TAB == 0 { "Games" } else if TAB == 1 { "Utilities" } else { "Records" })) }; room := r.w - 72.0 - sw - 16.0; w := play::span(name[..], 18.0, true); size := if w > room { 18.0 * room / w } else { 18.0 }
 	play::put(name[..], r.x + 56.0, r.y + 26.0 - play::tall(size, true) * 0.5, size, mob_look::col_opaque(t.text_primary), true); play::far(score[..], bar.x + bar.w - 16.0, r.y + 26.0 - play::tall(14.0) * 0.5, 14.0, acc); ui::fill_rect(c, ui::rect(r.x, r.y + 52.0, r.w, 1.0), 0.0, mob_look::col_opaque(t.border)); q := ui::rect(r.x, r.y + 53.0, r.w, r.h - 53.0); utils::BOXES.clear()
+	AREA = q
 	if GAME.len == 0: menu(q)
+	else if PAGE.len > 0: ui::fill_rect(c, q, 0.0, if PAGE[..] == "willowmere" { ui::rgb(11, 26, 18) } else { ui::rgb(8, 13, 20) }); play::mid(lang::t("Loading…"), q.x + q.w * 0.5, q.y + q.h * 0.5, 14.0, ui::rgba(255, 255, 255, 153))
 	else if GAME[..] == "quicknote": utils::note(q)
 	else if GAME[..] == "stopwatch": utils::watch(q)
 	else if GAME[..] == "calculator": play::level(true); utils::calculator(q); play::level(false)

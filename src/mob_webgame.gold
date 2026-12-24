@@ -1,0 +1,66 @@
+into mob_webgame.he
+lang he
+namespace webgame
+use std, math, ui, os, json, net.http
+```he
+use mob_trust
+use mob_extra
+use sec_vault
+use core
+struct Score { game byte[>..] = [], score int = 0 }
+BASE byte[>..] ~= []
+STRICT ~= false
+ARCADE ~= false
+TOWN ~= false
+LEG ~= 0
+REQ net::Http[>..] ~= []
+SHOWN byte[>..] ~= []
+SPOT byte[>..] ~= []
+CHECKED real ~= 0.0
+offered(base const byte[:]) bool:
+	host := sec_vault::url_host(base)
+	base.len > 0 && sec_vault::url_allowed(base) && (!STRICT || starts_with(base, "https://") || host[..] == "127.0.0.1" || host[..] == "localhost") && trust::slot(trust::origin_of(base)[..]) < 0
+forget(): BASE.clear(); ARCADE = false; TOWN = false; LEG = 0; REQ.clear()
+ask(verb const byte[:], path const byte[:], head const byte[:]):
+	REQ.clear(); REQ.push(sec_vault::http_open(verb, str(BASE[..], path)[..], head, "")); REQ[0].nobody = verb == "HEAD"
+probe(base const byte[:], token const byte[:]):
+	if BASE[..] != base: forget(); BASE = str(base); LEG = if offered(base) && token.len > 0 { 0 } else { 2 }
+	if REQ.len == 0 && LEG == 0: ask("HEAD", "/games/arcade/arcade.wasm", ""); return
+	if REQ.len == 0 && LEG == 1: ask("GET", "/birch/api/v1/state", str("Authorization: Bearer ", token, "\r\n")[..]); return
+	if REQ.len == 0: return
+	got := net::http_pump(REQ[0])
+	if got == net::HTTP_PENDING: return
+	fine := got == net::HTTP_DONE && REQ[0].status == 200
+	if LEG == 0: ARCADE = fine && find(lower(net::http_header(REQ[0].head[..], "content-type"))[..], "wasm") >= 0
+	else if fine:
+		d json::Doc ~= json::Doc{}; root, err := json::parse(REQ[0].body[..], d)
+		TOWN = root >= 0 && json::member(d, root, "me") >= 0
+	REQ.clear(); LEG += 1
+address(id const byte[:], token const byte[:]) byte[>..]:
+	if id == "willowmere": return str(BASE[..], "/birch/index.html?view=2d&client=mobile#token=", mob_extra::url_enc(token)[..])
+	str(BASE[..], "/games/arcade/index.html?game=", mob_extra::url_enc(id)[..])
+tint(id const byte[:]) const byte[:]: if id == "willowmere" { "#0B1A12" } else { "#080D14" }
+part(v f32, all f32) int: clamp((v / max(1.0, all) * 10000.0 + 0.5) as int, 0, 10000)
+place(dir const byte[:], id const byte[:], token const byte[:], q ui::Rect, w f32, h f32, live bool):
+	if id.len == 0:
+		if SHOWN.len > 0: SHOWN.clear(); SPOT.clear(); write_file_atomic(str(dir, "/page-req")[..], "close")
+		return
+	at := if live { str(part(q.x, w), "\n", part(q.y, h), "\n", part(q.x + q.w, w), "\n", part(q.y + q.h, h), "\n", w as int, " ", h as int) } else { str("0\n0\n0\n0\n0") }
+	if SHOWN[..] != id:
+		SHOWN = str(id); SPOT = copy(at); delete_file(str(dir, "/page-res")[..])
+		write_file_atomic(str(dir, "/page-req")[..], str("open\n", address(id, token)[..], "\n", at[..], "\n", tint(id))[..])
+	else if SPOT[..] != at[..] && !file_exists(str(dir, "/page-req")[..]):
+		SPOT = copy(at); write_file_atomic(str(dir, "/page-req")[..], str("move\n\n", at[..], "\n", tint(id))[..])
+known(game const byte[:]) bool: game == "flappy" || game == "arcade-pool" || game == "arcade-minigolf"
+scores(dir const byte[:]) Score[>..]:
+	o Score[>..] ~= []; now := clock()
+	if SHOWN.len == 0 || now - CHECKED < 0.25: return o
+	CHECKED = now; from := str(dir, "/page-res"); taken := str(dir, "/page-res.now"); b byte[>..] ~= []
+	if !rename_file(from[..], taken[..]): return o
+	if read_file(taken[..], b):
+		for ln split(b[..], '\n'):
+			f := split(trim(ln), ' ')
+			if f.len == 2: n, ok := parse_int(f[1]); if ok && n > 0 && known(f[0]) { o.push(Score{str(f[0]), n}) }
+	delete_file(taken[..])
+	o
+```
