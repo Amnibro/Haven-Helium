@@ -15,6 +15,7 @@ use host_own
 use host_forum
 use host_staff
 use host_music
+use host_push
 NOT_TOPIC := "Not a forum topic"
 NOT_NSFW := "You can't change the NSFW mark on this message"
 NO_FILE := "That message has no attachment to tag"
@@ -235,16 +236,12 @@ push_add():
 	k := nd("keys")
 	key, kok := json::as_string(RQ, json::member(RQ, k, "p256dh"))
 	seal, sok := json::as_string(RQ, json::member(RQ, k, "auth"))
-	if !kok || !sok || key.len == 0 || seal.len == 0 || key.len > 256 || seal.len > 256 || url.len > 1024 || !starts_with(url, "https://"): return
-	tail := url[8..]
-	cut ~= 0
-	while cut < tail.len && (wordc(tail[cut]) || tail[cut] == '.' || tail[cut] == '-'): cut++
-	where_ := copy(tail[..cut])
-	if cut < tail.len && tail[cut] != '/' && tail[cut] != ':' || find(where_, '.') < 1 || ip_bytes(where_).len > 0 || ends_with(where_, ".local") || ends_with(where_, ".localhost") || ends_with(where_, ".internal"): return
+	if !kok || !sok || key.len == 0 || seal.len == 0 || key.len > 256 || seal.len > 256 || !place_ok(url[..]): return
 	run(q("DELETE FROM push_subscriptions WHERE endpoint=?1 AND user_id<>?2", url[..], UID))
 	run(q("INSERT INTO push_subscriptions(user_id,endpoint,p256dh,auth) VALUES(?1,?2,?3,?4) ON CONFLICT(user_id,endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth", UID, url[..], key, seal))
 	if ps("scope") == "all" || ps("scope") == "mentions": run(q("UPDATE push_subscriptions SET scope=?3 WHERE user_id=?1 AND endpoint=?2", UID, url[..], ps("scope")))
 	run(q("DELETE FROM push_subscriptions WHERE user_id=?1 AND id NOT IN (SELECT id FROM push_subscriptions WHERE user_id=?1 ORDER BY id DESC LIMIT 10)", UID))
+	SK[ME].dev = copy(url)
 	out("push-subscribed", "");
 push_drop():
 	if ps("endpoint").len == 0: return

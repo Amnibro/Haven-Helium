@@ -14,8 +14,9 @@ use host_log
 use host_mod
 use host_chan
 use host_forum
+use host_push
 struct Ch { id int, dm bool, grp bool, enc bool, forum bool, ro bool, txt bool, media bool, react bool, slow int, own bool, code byte[>..] }
-struct Post { text byte[>..], reply int, burn int, chain bool, quiet bool, due byte[>..], thread int }
+struct Post { text byte[>..], reply int, burn int, chain bool, quiet bool, due byte[>..], thread int, mask int }
 var SLOW dictionary<uint, int>
 var SAID dictionary<uint, int>
 bit(s db::SqlStmt&, i int) bool: db::sql_col_int(s, i) != 0
@@ -49,7 +50,8 @@ SEEN := "(SELECT last_read_reply_id FROM thread_reads WHERE user_id=?1 AND threa
 VOTES := "json_patch(COALESCE((SELECT json_group_object(key,json('[]')) FROM json_each(m.poll_data,'$.options')),'{}'),COALESCE((SELECT json_group_object(o,json(l)) FROM (SELECT p.option_index o,json_group_array(json_object('user_id',CASE WHEN p.hide AND p.user_id<>?1 THEN 0 ELSE p.user_id END,'username',CASE WHEN p.hide AND p.user_id<>?1 THEN '' ELSE p.name END)) l FROM (SELECT v.option_index,v.user_id,COALESCE(x.display_name,x.username) name,COALESCE(json_extract(m.poll_data,'$.anonymous'),0) hide FROM poll_votes v JOIN users x ON x.id=v.user_id WHERE v.message_id=m.id ORDER BY v.id) p GROUP BY p.option_index)),'{}'))"
 VOTED := "(SELECT COUNT(*) FROM poll_votes v JOIN users x ON x.id=v.user_id WHERE v.message_id=m.id)"
 SRC := " FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE "
-face() byte[>..]: str(who("m", "u"), " AS username,m.user_id,CASE WHEN m.is_webhook=1 THEN m.webhook_avatar WHEN m.persona_id>0 AND m.imported_from IS NULL THEN m.persona_avatar ELSE COALESCE(m.webhook_avatar,u.avatar) END AS avatar,CASE WHEN m.is_webhook=1 THEN 'square' WHEN m.persona_id>0 AND m.imported_from IS NULL THEN 'circle' ELSE COALESCE(u.avatar_shape,'circle') END AS avatar_shape,CASE WHEN ", OWN, " THEN u.border END AS border,CASE WHEN ", OWN, " AND json_valid(u.border_transform) THEN u.border_transform END AS borderTransform$j,CASE WHEN ", OWN, " THEN COALESCE(u.animate_profile,'trigger') ELSE 'trigger' END AS animateProfile")
+MASK_SQL := "CASE WHEN m.persona_id>0 AND COALESCE(m.is_webhook,0)=0 AND m.imported_from IS NULL THEN "
+face() byte[>..]: str(who("m", "u"), " AS username,m.user_id,CASE WHEN m.is_webhook=1 THEN m.webhook_avatar WHEN m.persona_id>0 AND m.imported_from IS NULL THEN m.persona_avatar ELSE COALESCE(m.webhook_avatar,u.avatar) END AS avatar,", MASK_SQL, "m.persona_id END AS persona_id$o,", MASK_SQL, "m.persona_username END AS persona_username$o,", MASK_SQL, "m.persona_avatar END AS persona_avatar$o,", MASK_SQL, "COALESCE(u.display_name,u.username) END AS real_username$o,CASE WHEN m.is_webhook=1 THEN 'square' WHEN m.persona_id>0 AND m.imported_from IS NULL THEN 'circle' ELSE COALESCE(u.avatar_shape,'circle') END AS avatar_shape,CASE WHEN ", OWN, " THEN u.border END AS border,CASE WHEN ", OWN, " AND json_valid(u.border_transform) THEN u.border_transform END AS borderTransform$j,CASE WHEN ", OWN, " THEN COALESCE(u.animate_profile,'trigger') ELSE 'trigger' END AS animateProfile")
 context() byte[>..]: str("(SELECT json_object('id',p.id,'content',p.content,'user_id',p.user_id,'username',", who("p", "y"), ") FROM messages p LEFT JOIN users y ON y.id=p.user_id WHERE p.id=m.reply_to AND p.channel_id=m.channel_id) AS replyContext$j")
 glow_sql(id const byte[:]) byte[>..]: str("(SELECT json_object('role',r.name,'color',r.color,'color2',r.color2,'shimmer',json(CASE WHEN r.color_shimmer<>0 THEN 'true' ELSE 'false' END)) FROM message_highlights h LEFT JOIN roles r ON r.id=h.role_id WHERE h.message_id=", id, ")")
 LABELS := "(SELECT NULLIF(json_group_array(name),'[]') FROM (SELECT DISTINCT t.name,t.name_norm FROM attachment_tags a JOIN upload_tags t ON t.id=a.tag_id WHERE a.message_id=m.id ORDER BY t.name_norm)) AS attachmentTags$r,"
@@ -130,11 +132,21 @@ save_post(c Ch&, uid int, p Post&) int:
 	id := last()
 	if p.due.len > 0: run(q("UPDATE messages SET destruct_at=?2 WHERE id=?1", id, p.due[..]))
 	if p.thread > 0: run(q("UPDATE messages SET thread_id=?2 WHERE id=?1", id, p.thread))
+	if p.mask > 0: run(q("UPDATE messages SET (persona_id,persona_username,persona_avatar)=(SELECT id,name,avatar FROM user_personas WHERE id=?2) WHERE id=?1", id, p.mask))
 	id
 announce(c Ch&, id int, tts bool):
 	b ~= live_row(id, c.forum)
 	if tts && b.len > 1: b.pop(); b.append(",\"tts\":true}")
 	emit(chan_room(c.code), "new-message", str("{\"channelCode\":", qs(c.code), ",\"message\":", b, "}"))
+author_of(id int) int: if id > 0 { num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1", id)) } else { 0 }
+masked_as(p Post&):
+	low := lower(p.text)
+	s := q("SELECT id,lower(name) FROM user_personas WHERE user_id=?1 ORDER BY length(name) DESC", UID)
+	while step(s):
+		n := db::sql_col_text(s, 1).len + 2
+		if p.mask > 0 || low.len <= n + 1 || low[2..n] != db::sql_col_text(s, 1) || low[n] != ' ' && low[n] != ':': continue
+		rest_ := str(trim(p.text[n + 1..]))
+		if rest_.len > 0: p.text = copy(rest_); p.mask = db::sql_col_int(s, 0)
 send_message():
 	c0 := trim(ps("content"))
 	code := copy(trim(ps("code"))[..])
@@ -172,16 +184,18 @@ send_message():
 	if p.text.len == 0: return
 	if pi("replyTo") > 0: p.reply = num(q("SELECT id FROM messages WHERE id=?1 AND channel_id=?2 AND destruct_at IS NULL", pi("replyTo"), c.id))
 	if c.dm: p.burn = clamp(pi("burnSeconds"), 0, 300)
+	if env == 0 && starts_with(p.text, "::"): masked_as(p)
 	files := if c.dm && env > 0 { owned_files() } else { copy("[]") }
 	if forged(p.text): err("Attachments must be uploaded to this server"); return
 	id := save_post(c, UID, p)
 	if !c.dm: tag_sent(id, c.id, p.text)
 	if files.len > 2: run(q("UPDATE messages SET e2e_files=?2 WHERE id=?1", id, files[..]))
 	if c.forum: topic_save(id, c.id)
-	if pb("highlight") && !c.dm && can("highlight_messages", c.id): run(q("INSERT OR REPLACE INTO message_highlights(message_id,role_id,user_id) VALUES(?1,(SELECT r.id FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?2 AND (ur.channel_id IS NULL OR ur.channel_id=?3) ORDER BY r.level DESC LIMIT 1),?2)", id, UID, c.id))
+	if pb("highlight") && !c.dm && p.mask == 0 && can("highlight_messages", c.id): run(q("INSERT OR REPLACE INTO message_highlights(message_id,role_id,user_id) VALUES(?1,(SELECT r.id FROM roles r JOIN user_roles ur ON ur.role_id=r.id WHERE ur.user_id=?2 AND (ur.channel_id IS NULL OR ur.channel_id=?3) ORDER BY r.level DESC LIMIT 1),?2)", id, UID, c.id))
 	if pi("quoteOf") > 0: run(q("INSERT OR REPLACE INTO message_quotes(message_id,quote_of) SELECT ?1,id FROM messages WHERE id=?2 AND channel_id=?3 AND destruct_at IS NULL AND id<>?1", id, pi("quoteOf"), c.id))
 	SAID.insert(hash(str(UID, ":", c.id)[..]), now_ms())
 	announce(c, id, tts)
+	if !p.quiet: push_out(c.id, UID, (if p.mask > 0 { txt(q("SELECT persona_username FROM messages WHERE id=?1", id)) } else { copy(SK[ME].disp) })[..], if p.burn > 0 { "🔥 Sent a burn message" } else if p.due.len > 0 { "🔥 Sent a self-destructing message" } else if c.enc { "🔒 Sent an encrypted message" } else { p.text[..] }, if c.enc { "" } else { p.text[..] }, if SK[ME].noping { 0 } else { author_of(p.reply) })
 	mark_to(UID, c.id, id)
 	if c.forum: run(q("INSERT OR IGNORE INTO thread_reads(user_id,thread_id,last_read_reply_id) VALUES(?1,?2,0)", UID, id))
 	;
@@ -348,10 +362,14 @@ send_thread():
 	id := save_post(c, UID, p)
 	tag_sent(id, c.id, p.text)
 	mark_thread(UID, pid, id)
-	author := num(q("SELECT COALESCE(user_id,0) FROM messages WHERE id=?1", pid))
+	author := author_of(pid)
 	fans := nums(q("SELECT DISTINCT user_id FROM messages WHERE (id=?1 OR thread_id=?1) AND user_id IS NOT NULL AND user_id NOT IN (SELECT user_id FROM forum_topic_mutes WHERE topic_id=?1) ORDER BY user_id", pid))
 	emit(chan_room(c.code), "new-thread-message", str("{\"channelCode\":", qs(c.code), ",\"parentId\":", pid, ",\"message\":", row(q(str(reply_sql(true), "m.id=?1")[..], id)), ",\"followerIds\":", arr(fans), if first && author > 0 && author != UID { str(",\"threadStartedFor\":", author) } else { copy("") }, "}"))
 	thread_moved(c, pid)
+	started := if first && author != UID { author } else { 0 }
+	to := if SK[ME].noping { 0 } else { author_of(p.reply) }
+	if started > 0 && !p.quiet: push_out(c.id, UID, SK[ME].disp, str("Started a thread on your message: ", p.text)[..], "", started, started)
+	if to > 0 && to != UID && to != started && !p.quiet: push_out(c.id, UID, SK[ME].disp, p.text[..], p.text[..], to, to)
 	ack("{\"success\":true}")
 thread_seen(code const byte[:], pid int):
 	mark_thread(UID, pid, last_reply(pid))
@@ -408,6 +426,7 @@ poll_new():
 	id := save_post(c, UID, p)
 	run(q("UPDATE messages SET poll_data=?2 WHERE id=?1", id, str("{\"question\":", qs(ask), ",\"options\":", o, ",\"multiVote\":", if pb("multiVote") { "true" } else { "false" }, ",\"anonymous\":", if pb("anonymous") { "true" } else { "false" }, if some { str(",\"images\":", pics) } else { copy("") }, if cols > 0 { str(",\"columns\":", cols) } else { copy("") }, "}")[..]))
 	announce(c, id, false)
+	push_out(c.id, UID, SK[ME].disp, p.text[..], p.text[..])
 	mark_to(UID, c.id, id)
 poll_vote(add bool):
 	id := pi("messageId")

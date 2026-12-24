@@ -17,6 +17,9 @@ use host_on
 use host_auth
 use host_files
 use host_log
+use host_push
+use host_user
+use host_chan
 struct Fetch { conn int, kind int, until int, h net::Http }
 var FT Fetch[>..<]
 var GD json::Doc
@@ -203,6 +206,29 @@ prove(r net::HttpdReq&) bool:
 	hex_encode(o, p[..])
 	say(200, str("{\"proof\":\"", o, "\"}")[..])
 	true
+MASKS := "SELECT id,name,avatar,bio,created_at FROM user_personas WHERE "
+mask_route(r net::HttpdReq&, p const byte[:]) bool:
+	id, ok := parse_int(if p.len > 9 { p[9..] } else { "0" })
+	if !ok || (if id > 0 { r.method != "PATCH" } else { r.method != "POST" }): return !no(400, "Bad id")
+	if id > 0 && !has(q("SELECT 1 FROM user_personas WHERE id=?1 AND user_id=?2", id, UID)): return !no(404, "Persona not found")
+	new_name := nd("name") >= 0 || id == 0
+	name := squash(ps("name"))
+	if new_name:
+		if name.len == 0 || jslen(name[..]) > 32 || find(name, ":") >= 0 || find(ps("name"), "\n") >= 0: return !no(400, "Persona name must be 1-32 chars and may not contain \":\" or line breaks")
+		if id == 0 && num(q("SELECT count(*) FROM user_personas WHERE user_id=?1", UID)) >= 25: return !no(400, "Persona limit reached (25 max)")
+		if has(q("SELECT 1 FROM users WHERE username=?1 COLLATE NOCASE OR display_name=?1 COLLATE NOCASE", name[..])): return !no(400, "That name is already taken by a real user")
+		if name_refused(name[..]): return !no(400, REFUSED)
+		if has(q("SELECT 1 FROM user_personas WHERE user_id=?1 AND name=?2 COLLATE NOCASE AND id<>?3", UID, name[..], id)): return !no(400, "You already have a persona with that name")
+	if id > 0 && !new_name && nd("avatar") < 0 && nd("bio") < 0: return !no(400, "Nothing to update")
+	pic := if up_exact(ps("avatar")) { copy(ps("avatar")) } else { copy("") }
+	if id == 0: run(q("INSERT INTO user_personas(user_id,name,avatar,bio) VALUES(?1,?2,NULLIF(?3,''),NULLIF(?4,''))", UID, name[..], pic[..], jscut(ps("bio"), 190)))
+	now_ := if id > 0 { id } else { last() }
+	if id > 0:
+		old := txt(q("SELECT avatar FROM user_personas WHERE id=?1", id))
+		run(q("UPDATE user_personas SET name=CASE WHEN ?2 THEN ?3 ELSE name END,avatar=CASE WHEN ?4 THEN NULLIF(?5,'') ELSE avatar END,bio=CASE WHEN ?6 THEN NULLIF(?7,'') ELSE bio END WHERE id=?1", id, new_name, name[..], nd("avatar") >= 0, pic[..], nd("bio") >= 0, jscut(ps("bio"), 190)))
+		if nd("avatar") >= 0 && old != pic: shed(old[..])
+	say(200, str("{\"persona\":", row(q(str(MASKS, "id=?1")[..], now_)), "}")[..])
+	true
 api(r net::HttpdReq&, p const byte[:]) bool:
 	get := r.method == "GET" || r.method == "HEAD"
 	if get:
@@ -210,6 +236,7 @@ api(r net::HttpdReq&, p const byte[:]) bool:
 		if p == "version": say(200, str("{\"version\":\"", VERSION, "\"}")[..]); return true
 		if p == "public-config": public_config(); return true
 		if p == "donors": say(200, DONORS); return true
+		if p == "push/vapid-key": say(200, str("{\"publicKey\":", qs(vapid_open()), "}")[..]); return true
 		if p == "themes" || p == "plugins": say(200, "[]"); return true
 	if p == "prove" && !get: return prove(r)
 	if starts_with(p, "auth/"): auth_route(r, p[5..]); return true
@@ -229,6 +256,7 @@ api(r net::HttpdReq&, p const byte[:]) bool:
 		run(q("DELETE FROM user_personas WHERE id=?1", id))
 		say(200, "{\"ok\":true}")
 		return true
+	if starts_with(p, "personas") && !get: return mask_route(r, p)
 	if starts_with(p, "translate/") && !get: return !no(503, "Translation is not available on this server")
 	if !get: return false
 	if p == "ice-servers": say(200, "{\"iceServers\":[{\"urls\":\"stun:stun.cloudflare.com:3478\"},{\"urls\":\"stun:stun.relay.metered.ca:80\"},{\"urls\":\"stun:global.stun.twilio.com:3478\"}]}")

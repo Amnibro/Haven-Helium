@@ -1,0 +1,180 @@
+into mob_flat.he
+lang he
+```he
+namespace flat
+use std
+MASK := "▒▒▒▒▒"
+wordy(c byte) bool: c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+blank(c byte) bool: c == ' ' || c == '\t' || c == '\r' || c == '\n'
+digit(c byte) bool: c >= '0' && c <= '9'
+hexy(c byte) bool: digit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+many(s const byte[:], at int, c byte) int:
+	n ~= 0
+	while at + n < s.len && s[at + n] == c: n += 1
+	n
+next(s const byte[:], what const byte[:], at int) int: if at >= s.len { -1 } else { k := find(s[at..], what); if k < 0 { -1 } else { at + k } }
+closes(s const byte[:], from int, n int) bool:
+	i ~= from
+	while i < s.len:
+		k := many(s, i, '`')
+		if k == n: return true
+		i += max(k, 1)
+	false
+cells(line const byte[:]) byte[>..][>..]:
+	out byte[>..][>..] ~= []; cur byte[>..] ~= []
+	s := trim(line)
+	i ~= 0; code ~= 0; pipes ~= 0; tail ~= false
+	while i < s.len && s != "|":
+		tail = false
+		if s[i] == '\\' && i + 1 < s.len:
+			if s[i + 1] != '|': cur.push(s[i])
+			cur.push(s[i + 1]); i += 2
+		else if s[i] == '`':
+			n := many(s, i, '`')
+			code = if code == 0 { if closes(s, i + n, n) { n } else { 0 } } else if n == code { 0 } else { code }
+			cur.append(s[i..i + n]); i += n
+		else if s[i] == '|' && code == 0:
+			if i > 0: out.push(str(trim(cur[..])))
+			cur.clear(); pipes += 1; i += 1; tail = true
+		else: cur.push(s[i]); i += 1
+	if pipes == 0: out.clear()
+	else if !tail: out.push(str(trim(cur[..])))
+	out
+rule(line const byte[:]) int:
+	c := cells(line)
+	for x c:
+		a := if x.len > 0 && x[0] == ':' { 1 } else { 0 }
+		n := many(x[..], a, '-')
+		if n == 0 || a + n + (if a + n < x.len && x[a + n] == ':' { 1 } else { 0 }) != x.len: return 0
+	c.len
+odd_fence(l const byte[:]) bool:
+	n ~= 0; i ~= 0
+	while i + 2 < l.len:
+		if starts_with(l[i..], "```") || starts_with(l[i..], "~~~"): n += 1; i += 3
+		else: i += 1
+	n % 2 == 1
+joined(c byte[>..][>..]&, wide int, bare bool) byte[>..]:
+	o byte[>..] ~= []
+	for k wide:
+		if k > 0: o.append(" · ")
+		if k < c.len: o.append(if bare { inline(c[k][..]) } else { copy(c[k]) })
+	o
+grid(ls const byte[:][:], i int, bare bool, more const byte[:], out byte[>..][>..]&) int:
+	if i + 1 >= ls.len: return 0
+	head ~= cells(ls[i])
+	if head.len == 0 || head.len > 20 || rule(ls[i + 1]) != head.len: return 0
+	j ~= i + 2
+	while j < ls.len && trim(ls[j]).len > 0 && !odd_fence(ls[j]) && cells(ls[j]).len > 0: j += 1
+	n := j - i - 2
+	if n > 200: return 0
+	out.push(joined(head, head.len, bare))
+	for k (if bare { min(n, 3) } else { n }): row ~= cells(ls[i + 2 + k]); out.push(joined(row, head.len, bare))
+	if bare && n > 3: out.push(replace(more, "%1$d", str(n - 3)[..]))
+	j
+links(s const byte[:], pic bool) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		a := if pic { if starts_with(s[i..], "![") { i + 2 } else { -1 } } else if s[i] == '[' { i + 1 } else { -1 }
+		b := if a >= 0 { next(s, "]", a) } else { -1 }
+		e := if b >= (if pic { a } else { a + 1 }) && b >= 0 && b + 1 < s.len && s[b + 1] == '(' { next(s, ")", b + 2) } else { -1 }
+		if e > b + 2: o.append(s[a..b]); i = e + 1
+		else: o.push(s[i]); i += 1
+	o
+tint_end(s const byte[:], i int, mix bool) int:
+	if !starts_with(s[i..], "c#"): return -1
+	j ~= i + 2
+	if !mix:
+		while j < s.len && j < i + 8 && hexy(s[j]): j += 1
+		return if j == i + 8 { j } else { -1 }
+	if j >= s.len || s[j] != '(': return -1
+	j += 1
+	for k 3:
+		while j < s.len && blank(s[j]): j += 1
+		n ~= 0
+		while j < s.len && n < 3 && digit(s[j]): j += 1; n += 1
+		while j < s.len && blank(s[j]): j += 1
+		if n == 0 || j >= s.len || s[j] != (if k < 2 { ',' as byte } else { ')' as byte }): return -1
+		j += 1
+	j
+tints(s const byte[:], mix bool) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		a := tint_end(s, i, mix); e := if a >= 0 { next(s, "#c", a + 1) } else { -1 }
+		if e >= 0: o.append(s[a..e]); i = e + 2
+		else: o.push(s[i]); i += 1
+	o
+pairs(s const byte[:], hide bool) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		e ~= -1; w ~= 2
+		for m ["**", "__", "~~", "==", "||", "`"]: if e < 0 && (!hide || m == "||") && starts_with(s[i..], m) { w = m.len; e = next(s, m, i + w + 1) }
+		if e >= 0: o.append(if hide { MASK } else { s[i + w..e] }); i = e + w
+		else: o.push(s[i]); i += 1
+	o
+slants(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		e ~= -1
+		if s[i] == '*' && (i == 0 || !wordy(s[i - 1]) && s[i - 1] != '*') && i + 1 < s.len && !blank(s[i + 1]):
+			k ~= i + 2
+			while k < s.len && e < 0:
+				if s[k] == '*' && !blank(s[k - 1]) && (k + 1 >= s.len || s[k + 1] != '*'): e = k
+				k += 1
+		if e >= 0: o.append(s[i + 1..e]); i = e + 1
+		else: o.push(s[i]); i += 1
+	o
+faces(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		a := if starts_with(s[i..], "<a:") { i + 3 } else if starts_with(s[i..], "<:") { i + 2 } else { -1 }
+		b ~= a; e ~= -1
+		if a >= 0:
+			while b < s.len && wordy(s[b]): b += 1
+			if b - a >= 2 && b - a <= 32 && b < s.len && s[b] == ':':
+				k ~= b + 1
+				while k < s.len && digit(s[k]): k += 1
+				if k - b > 15 && k - b < 27 && k < s.len && s[k] == '>': e = k
+		if e >= 0: o.push(':'); o.append(s[a..b]); o.push(':'); i = e + 1
+		else: o.push(s[i]); i += 1
+	o
+inline(s const byte[:]) byte[>..]:
+	a := pairs(s, true); b := links(a[..], true); c := tints(b[..], false); d := tints(c[..], true); e := links(d[..], false); f := pairs(e[..], false); g := slants(f[..]); h := faces(g[..])
+	str(trim(h[..]))
+lead(l const byte[:]) const byte[:]:
+	i ~= 0
+	while i < l.len && blank(l[i]): i += 1
+	n := many(l, i, '#'); k ~= if n >= 1 && n <= 6 { i + n } else if starts_with(l[i..], "-#") { i + 2 } else { -1 }
+	if k >= 0 && k < l.len && blank(l[k]):
+		while k < l.len && blank(l[k]): k += 1
+		return l[k..]
+	if i >= l.len || l[i] != '>': return l
+	while i < l.len && l[i] == '>': i += if i + 1 < l.len && blank(l[i + 1]) { 2 } else { 1 }
+	l[i..]
+unfence(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		e ~= -1
+		if starts_with(s[i..], "```"):
+			k ~= i + 3
+			while k < s.len && s[k] != '`' && s[k] != '\n': k += 1
+			if k > i + 3 && k < s.len && starts_with(s[k..], "```"): e = k
+		if e >= 0: o.append(s[i + 3..e]); i = e + 3
+		else: o.push(s[i]); i += 1
+	o
+lines(text const byte[:], bare bool, more const byte[:] = "") byte[>..][>..]:
+	t := replace(text, "\r\n", "\n"); u := if bare { unfence(t[..]) } else { copy(t) }; ls := split(u[..], "\n"); out byte[>..][>..] ~= []
+	grids := find(u, "|") >= 0 && find(u, "-") >= 0; shut ~= false; code ~= false; i ~= 0
+	while i < ls.len:
+		j := if grids && !shut { grid(ls[..], i, bare, more, out) } else { 0 }
+		if j > 0: i = j; continue
+		if odd_fence(ls[i]): shut = !shut
+		s := trim(ls[i])
+		if bare && (starts_with(s, "```") || starts_with(s, "~~~")): code = !code
+		else if bare && !code: x := inline(lead(ls[i])); if x.len > 0 { out.push(x) }
+		else if !bare || s.len > 0: out.push(str(ls[i]))
+		i += 1
+	out
+glue(ls byte[>..][>..]&) byte[>..]: o byte[>..] ~= []; for x, i ls { if i > 0 { o.push('\n') } o.append(x[..]) } o
+rows(text const byte[:]) byte[>..]: if find(text, "|") < 0 || find(text, "-") < 0 { str(text) } else { ls ~= lines(text, false); glue(ls) }
+note(text const byte[:], more const byte[:] = "+%1$d more rows") byte[>..]: ls ~= lines(text, true, more); o := glue(ls); str(trim(o[..]))
+```

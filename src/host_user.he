@@ -11,6 +11,7 @@ use host_msg
 use host_voice
 use host_chan
 use host_on
+use host_push
 var STALE int[>..<]
 HEX := "'#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]'"
 jkind(s const byte[:]) byte[>..]: txt(q("SELECT CASE WHEN json_valid(?1) THEN json_type(?1) ELSE '' END", s))
@@ -286,7 +287,20 @@ push_token():
 	t := trim(ps("token"))
 	if t.len == 0 || t.len > 4096: return
 	run(q("DELETE FROM fcm_tokens WHERE token=?1 AND user_id<>?2", t, UID))
-	run(q("INSERT INTO fcm_tokens(user_id,token,scope,push_p256dh,push_auth) VALUES(?1,?2,?3,NULLIF(?4,''),NULLIF(?5,'')) ON CONFLICT(user_id,token) DO UPDATE SET scope=excluded.scope,push_p256dh=excluded.push_p256dh,push_auth=excluded.push_auth", UID, t, if ps("scope") == "mentions" { "mentions" } else { "all" }, sub(nd("pushKey"), "p256dh"), sub(nd("pushKey"), "auth")));
+	key := sub(nd("pushKey"), "p256dh")
+	auth := sub(nd("pushKey"), "auth")
+	raw := unb64u(key)
+	good := raw.len == 65 && raw[0] == 4 && unb64u(auth).len == 16
+	run(q("INSERT INTO fcm_tokens(user_id,token) VALUES(?1,?2) ON CONFLICT(user_id,token) DO NOTHING", UID, t))
+	run(q("UPDATE fcm_tokens SET push_p256dh=CASE WHEN ?3 THEN ?4 END,push_auth=CASE WHEN ?3 THEN ?5 END,scope=CASE WHEN ?6 IN ('all','mentions') THEN ?6 ELSE scope END WHERE user_id=?1 AND token=?2", UID, t, good, key, auth, ps("scope")))
+	run(q("DELETE FROM fcm_tokens WHERE user_id=?1 AND id NOT IN (SELECT id FROM fcm_tokens WHERE user_id=?1 ORDER BY id DESC LIMIT 10)", UID))
+	if has(q("SELECT 1 FROM fcm_tokens WHERE user_id=?1 AND token=?2", UID, t)): SK[ME].tok = str(t)
+push_scope():
+	if ps("scope") != "all" && ps("scope") != "mentions": return
+	run(q("UPDATE push_subscriptions SET scope=?3 WHERE user_id=?1 AND endpoint=?2", UID, ps("endpoint"), ps("scope")))
+	run(q("UPDATE fcm_tokens SET scope=?3 WHERE user_id=?1 AND token=?2", UID, trim(ps("token")), ps("scope")))
+	if has(q("SELECT 1 FROM push_subscriptions WHERE user_id=?1 AND endpoint=?2", UID, ps("endpoint"))): SK[ME].dev = copy(ps("endpoint"))
+	if has(q("SELECT 1 FROM fcm_tokens WHERE user_id=?1 AND token=?2", UID, trim(ps("token")))): SK[ME].tok = str(trim(ps("token")))
 user_event(ev const byte[:]) bool:
 	if ev == "get-user-profile": get_profile(); return true
 	if ev == "rename-user": rename(); return true
@@ -309,7 +323,7 @@ user_event(ev const byte[:]) bool:
 	if ev == "get-blocked-users": ack(str("{\"users\":", rows(q("SELECT u.id,u.username,COALESCE(u.display_name,u.username) AS displayName,NULLIF(u.avatar,'') AS avatar FROM user_blocks b JOIN users u ON u.id=b.blocked_id WHERE b.blocker_id=?1 ORDER BY b.created_at,b.blocked_id", UID)), "}")); return true
 	if ev == "search-upload-tags": ack("{\"tags\":[]}"); return true
 	if ev == "unregister-fcm-token": run(q("DELETE FROM fcm_tokens WHERE user_id=?1 AND token=?2", UID, trim(ps("token")))); return true
-	if ev == "set-push-scope": if ps("scope") == "all" || ps("scope") == "mentions" { run(q("UPDATE fcm_tokens SET scope=?3 WHERE user_id=?1 AND token=?2", UID, trim(ps("token")), ps("scope"))) }; return true
+	if ev == "set-push-scope": push_scope(); return true
 	if ev == "get-high-scores":
 		game := if isstr("game") { trim(ps("game")) } else { "flappy" }
 		out("high-scores", str("{\"game\":", qs(game), ",\"leaderboard\":", rows(q("SELECT hs.user_id,COALESCE(u.display_name,u.username) AS username,hs.score FROM high_scores hs JOIN users u ON u.id=hs.user_id WHERE hs.game=?1 AND hs.score>0 AND NOT EXISTS(SELECT 1 FROM user_preferences up WHERE up.user_id=u.id AND up.key='hide_score_badge' AND up.value='true') ORDER BY hs.score DESC LIMIT 50", game)), "}"))

@@ -1,0 +1,208 @@
+namespace host
+use std
+use os
+use json
+use crypto.hash
+use crypto.ecc
+use crypto.aead
+use crypto.rand
+use net.tcp
+use net.http
+use db.sqlite
+use host_base
+use host_io
+use host_perm
+use host_text
+use host_msg
+use mob_flat
+struct Mail { relay bool, quit bool, url byte[>..], key byte[>..], auth byte[>..], body byte[>..], tos byte[>..], room byte[>..], priv byte[>..] }
+struct Sent { relay bool, status int, url byte[>..], body byte[>..] }
+RELAY := ""
+RELAY_KEY := ""
+SENDERS := 2
+var PQ Mail[>..<]
+var CREW int[>..]
+var BUSY int
+var IDLE_AT int
+var VAP byte[>..]
+vapid() const byte[:]:
+	p := str(DIR, "/push-key")
+	if VAP.len == 0 && read_file(p[..], VAP) && VAP.len != 32: VAP.clear()
+	if VAP.len == 0: VAP = crypto::ec_generate(crypto::P256); write_file_atomic(p[..], VAP[..])
+	VAP[..]
+vapid_open() byte[>..]: k, ok := crypto::ec_public(crypto::P256, vapid()); if ok { b64u(k[..]) } else { copy("") }
+place_ok(url const byte[:]) bool:
+	if url.len > 2048 || !starts_with(url, "https://"): return false
+	tail := url[8..]
+	cut ~= 0
+	while cut < tail.len && (wordc(tail[cut]) || tail[cut] == '.' || tail[cut] == '-'): cut++
+	at := tail[..cut]
+	!(cut < tail.len && tail[cut] != '/' && tail[cut] != ':' || find(at, ".") < 1 || ip_bytes(at).len > 0 || ends_with(at, ".local") || ends_with(at, ".localhost") || ends_with(at, ".internal"))
+inner4(a const byte[:]) bool: a[0] == 0 || a[0] == 10 || a[0] == 127 || a[0] >= 224 || a[0] == 169 && a[1] == 254 || a[0] == 172 && a[1] >= 16 && a[1] < 32 || a[0] == 192 && a[1] == 168 || a[0] == 100 && a[1] >= 64 && a[1] < 128
+inner(url const byte[:]) bool:
+	u, ok := net::url_parse(url)
+	if !ok: return true
+	for a net::tcp_resolve(u.host[..], u.port):
+		if a[0] == 2 && a.len >= 16: if inner4(a[12..16]) { return true }
+		else if a.len >= 32:
+			b := a[16..32]
+			low ~= true
+			for i 10: if b[i] != 0 { low = false }
+			if b[0] >= 0xFC || low && (b[10] == 0 || inner4(b[12..16])): return true
+		else: return true
+	false
+sealed_for(text const byte[:], key const byte[:], auth const byte[:]) byte[>..]:
+	none byte[>..] ~= []
+	theirs := unb64u(key)
+	salt2 := unb64u(auth)
+	if theirs.len != 65 || theirs[0] != 4 || salt2.len != 16 || text.len > 3900: return none
+	mine := crypto::ec_generate(crypto::P256)
+	open, a := crypto::ec_public(crypto::P256, mine[..])
+	shared, b := crypto::ecdh(crypto::P256, mine[..], theirs[..])
+	if !a || !b: return none
+	info ~= copy("WebPush: info")
+	info.push(0)
+	info.append(theirs[..])
+	info.append(open[..])
+	ikm, c := crypto::hkdf(crypto::SHA256, shared[..], salt2[..], info[..], 32)
+	salt := crypto::random_bytes(16)
+	one ~= copy("Content-Encoding: aes128gcm")
+	one.push(0)
+	two ~= copy("Content-Encoding: nonce")
+	two.push(0)
+	key2, d := crypto::hkdf(crypto::SHA256, ikm[..], salt[..], one[..], 16)
+	nonce, e := crypto::hkdf(crypto::SHA256, ikm[..], salt[..], two[..], 12)
+	plain ~= copy(text)
+	plain.push(2)
+	body, f := crypto::aead_seal(crypto::AES_GCM, key2[..], nonce[..], "", plain[..])
+	if !c || !d || !e || !f: return none
+	o byte[>..] ~= []
+	o.append(salt[..])
+	for x [0, 0, 16, 0, 65]: o.push(x as! byte)
+	o.append(open[..])
+	o.append(body[..])
+	o
+pass_for(url const byte[:], priv const byte[:]) byte[>..]:
+	cut := find(url[8..], "/")
+	head := b64u("{\"typ\":\"JWT\",\"alg\":\"ES256\"}")
+	claim := b64u(str("{\"aud\":", qs(if cut < 0 { url } else { url[..cut + 8] }), ",\"exp\":", now_ms() / 1000 + 43200, ",\"sub\":\"mailto:admin@haven.local\"}")[..])
+	text := str(head, ".", claim)
+	sig, a := crypto::ecdsa_sign(crypto::P256, crypto::SHA256, priv, text[..])
+	open, b := crypto::ec_public(crypto::P256, priv)
+	if a && b { str("Authorization: vapid t=", text, ".", b64u(sig[..]), ", k=", b64u(open[..]), "\r\nTTL: 2419200\r\nContent-Encoding: aes128gcm\r\nContent-Type: application/octet-stream\r\n") } else { copy("") }
+relay_body(m Mail&) byte[>..]:
+	names byte[>..] ~= []
+	kept byte[>..] ~= []
+	for row split(m.tos[..], "\n"):
+		p := split(row, "\t")
+		if p.len < 3: continue
+		format(names, if names.len > 0 { "," } else { "" }, qs(p[0]))
+		if p[1].len == 0: continue
+		wide ~= copy(m.body)
+		while wide.len % 512 != 0: wide.push(' ')
+		s := b64u(sealed_for(wide[..], p[1], p[2])[..])
+		if s.len > 0 && s.len <= 3072: format(kept, if kept.len > 0 { "," } else { "" }, qs(p[0]), ":", qs(s))
+	str("{\"tokens\":[", names, "],\"title\":\"Haven\",\"body\":\"New message\",\"data\":{},\"sealed\":{", kept, "}}")
+hand_over(m Mail&) Sent:
+	r ~= Sent{relay: m.relay, status: 0, url: copy(m.url), body: copy("")}
+	if inner(m.url[..]): return r
+	body := if m.relay { relay_body(m) } else { sealed_for(m.body[..], m.key[..], m.auth[..]) }
+	head := if m.relay { str("Content-Type: application/json\r\nx-push-key: ", RELAY_KEY, "\r\n") } else { pass_for(m.url[..], m.priv[..]) }
+	if body.len == 0 || head.len == 0: return r
+	h := net::http_fetch("POST", m.url[..], head[..], body[..], 10000)
+	r.status = h.status
+	if m.relay && h.status == 200: r.body = copy(h.body)
+	r
+thread_fn deliver():
+	while true:
+		m ~= qget<Mail>()
+		if m.quit: return
+		qput(hand_over(m))
+queued(m Mail&):
+	for i PQ.len: if PQ[i].url == m.url && PQ[i].room == m.room && !m.relay { PQ[i].body = copy(m.body); return }
+	if PQ.len < 7000: PQ.push(copy(m))
+post_step():
+	while true:
+		r, ok := qpoll<Sent>()
+		if !ok: break
+		BUSY--
+		if !r.relay && (r.status == 404 || r.status == 410): run(q("DELETE FROM push_subscriptions WHERE endpoint=?1", r.url[..]))
+		if r.relay && r.body.len > 0: run(q("DELETE FROM fcm_tokens WHERE json_valid(?1) AND token IN (SELECT value FROM json_each(CASE WHEN json_valid(?1) THEN ?1 ELSE '{}' END,'$.failedTokens'))", r.body[..]))
+	while PQ.len > 0 && BUSY < SENDERS:
+		if CREW.len <= BUSY: CREW.push(thread_spawn(deliver))
+		m ~= copy(PQ[0])
+		PQ.remove_at(0)
+		m.priv = copy(vapid())
+		qput(m)
+		BUSY++
+		IDLE_AT = now_ms()
+	if BUSY == 0 && CREW.len > 0 && now_ms() - IDLE_AT > 70000: post_stop()
+post_stop():
+	for i CREW.len: qput(Mail{quit: true, ..})
+	for id CREW: thread_wait(id)
+	CREW.clear()
+posting() bool: BUSY > 0 || PQ.len > 0
+calls(low const byte[:], name0 const byte[:]) bool:
+	name := lower(name0)
+	if name.len == 0: return false
+	for c, i low: if c == '@' && (i == 0 || low[i - 1] != '@' && !wordc(low[i - 1])) && begins(low[i + 1..], name[..]) { return true }
+	false
+aimed(uid int, cid int, low const byte[:], reply int, roles bool) bool:
+	if reply == uid || calls(low, "everyone") || calls(low, "here"): return true
+	if find(low, "@") < 0: return false
+	for n list(q("SELECT username FROM users WHERE id=?1 UNION SELECT display_name FROM users WHERE id=?1 AND display_name IS NOT NULL UNION SELECT r.name FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ?3 AND ur.user_id=?1 AND (ur.channel_id IS NULL OR ur.channel_id=?2) AND COALESCE(r.mentionable,1)=1", uid, cid, roles)): if calls(low, n[..]) { return true }
+	false
+veiled(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	i ~= 0
+	while i < s.len:
+		w := if starts_with(s[i..], "```") || starts_with(s[i..], "||") { if s[i] == '`' { 3 } else { 2 } } else if s[i] == '`' { 1 } else { 0 }
+		from := i + w + (if w == 3 { 0 } else { 1 })
+		k := if w > 0 && from <= s.len { find(s[from..], s[i..i + w]) } else { -1 }
+		if k >= 0 && (w == 3 || find(s[i + w..from + k], "\n") < 0): o.append(if w == 2 { "▒▒▒" } else { s[i..from + k + w] }); i = from + k + w
+		else: o.push(s[i]); i++
+	o
+cipher(s const byte[:]) bool:
+	if sealed(s) > 0: return true
+	if s.len < 2 || trim(s)[..1] != "{": return false
+	n, e := json::parse(s, TD)
+	n >= 0 && e.len == 0 && json::member(TD, n, "ct") >= 0 && json::member(TD, n, "v") >= 0
+push_out(cid int, from int, who_ const byte[:], text0 const byte[:], ping const byte[:], reply int = 0, only int = 0, place const byte[:] = ""):
+	google := RELAY.len > 0 && setting("fcm_enabled") != "false"
+	if !has(q("SELECT 1 FROM push_subscriptions UNION ALL SELECT 1 FROM fcm_tokens WHERE ?1 LIMIT 1", google)): return
+	code := code_of(cid)
+	dm := is_dm(cid)
+	ids := nums(q("SELECT cm.user_id FROM channel_members cm JOIN users u ON u.id=cm.user_id WHERE cm.channel_id=?1 AND cm.user_id<>?2 AND (?3=0 OR cm.user_id=?3) AND COALESCE(u.status,'')<>'dnd' AND NOT EXISTS(SELECT 1 FROM bans WHERE user_id=cm.user_id) AND NOT EXISTS(SELECT 1 FROM user_channel_prefs WHERE user_id=cm.user_id AND channel_code=?4 AND muted=1) AND NOT EXISTS(SELECT 1 FROM user_blocks WHERE blocker_id=cm.user_id AND blocked_id=?2) AND NOT EXISTS(SELECT 1 FROM user_preferences p,json_each(CASE WHEN json_valid(p.value) THEN p.value ELSE '[]' END) j WHERE p.user_id=cm.user_id AND p.key='muted_users' AND CAST(j.value AS INTEGER)=?2) AND (EXISTS(SELECT 1 FROM push_subscriptions WHERE user_id=cm.user_id) OR ?5 AND EXISTS(SELECT 1 FROM fcm_tokens WHERE user_id=cm.user_id))", cid, from, only, code[..], google))
+	if ids.len == 0: return
+	usual := if dm { copy("") } else { txt(q("SELECT default_notify FROM channels WHERE id=?1", cid)) }
+	seen_ := lower(text0)
+	low := lower(ping)
+	flat_ ~= if cipher(text0) { copy("Sent a message") } else { flat::note(veiled(text0)[..]) }
+	if flat_.len == 0: flat_ = copy("Sent a message")
+	if jslen(flat_[..]) > 120: flat_ = str(jscut(flat_[..], 117), "...")
+	base := str("{\"title\":", qs(str(who_, " in #", if place.len > 0 { str(place) } else { txt(q("SELECT name FROM channels WHERE id=?1", cid)) })), ",\"body\":", qs(flat_), ",\"channelCode\":", qs(code), ",\"tag\":", qs(str("haven-", code)))
+	tos byte[>..] ~= []
+	for uid ids:
+		if !dm && !admin(uid) && !gate_ok(uid, cid): continue
+		mute := if dm { copy("") } else { txt(q("SELECT value FROM user_preferences WHERE user_id=?1 AND key='server_mute'", uid)) }
+		if mute == "all" || mute == "mentions" && !aimed(uid, cid, seen_[..], reply, false): continue
+		hit := dm || aimed(uid, cid, low[..], reply, true)
+		if (usual == "muted" || usual == "mentions" && !hit) && !has(q("SELECT 1 FROM user_channel_prefs WHERE user_id=?1 AND channel_code=?2", uid, code[..])): continue
+		away := txt(q("SELECT status FROM users WHERE id=?1", uid)) == "away"
+		here_ ~= false
+		for i SK.len: if SK[i].on && !SK[i].dead && SK[i].uid == uid && SK[i].focus && !away && SK[i].cur == code { here_ = true }
+		if here_: continue
+		s := q("SELECT endpoint,p256dh,auth,scope FROM push_subscriptions WHERE user_id=?1", uid)
+		while step(s):
+			m ~= Mail{url: copy(db::sql_col_text(s, 0)), key: copy(db::sql_col_text(s, 1)), auth: copy(db::sql_col_text(s, 2)), body: str(base, ",\"url\":\"/app\"}"), room: copy(code), ..}
+			if db::sql_col_text(s, 3) == "mentions" && !hit || !away && in_hand(m.url[..]): continue
+			queued(m)
+		if !google: continue
+		g := q("SELECT token,COALESCE(push_p256dh,''),COALESCE(push_auth,''),scope FROM fcm_tokens WHERE user_id=?1", uid)
+		while step(g):
+			if db::sql_col_text(g, 3) == "mentions" && !hit || !away && in_hand(db::sql_col_text(g, 0)): continue
+			format(tos, db::sql_col_text(g, 0), "\t", db::sql_col_text(g, 1), "\t", db::sql_col_text(g, 2), "\n")
+	if tos.len > 0: m := Mail{relay: true, url: copy(RELAY), body: str(base, "}"), tos: copy(tos), ..}; queued(m)
+in_hand(dev const byte[:]) bool:
+	for i SK.len: if SK[i].on && !SK[i].dead && SK[i].focus && (SK[i].dev == dev || SK[i].tok == dev) { return true }
+	false

@@ -206,6 +206,24 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 
 `android/build.sh` builds `src/host_main.he` into `libhavenhost.so` with SQLite linked in. `HostService` starts it as a child process with the app's data folder, port 3000 and its own process ID to watch. The app reads `haven-host/status.json` for the address, invite code and member counts. `mob_host.he` holds the hosting controls and `qr.he` draws the invite code. `host_tunnel.he` opens a Cloudflare quick tunnel over HTTP/2 and passes its requests to the local port. `host_link.he` writes the status file and reconnects when the network changes.
 
+`host_*` modules share `namespace host`, so every function name is unique across them:
+
+| Module | Job |
+|---|---|
+| `host_main` | Starts up, opens the database and runs one loop: requests, timers, tunnel, downloads, pushes |
+| `host_base`, `host_text` | SQL helpers, JSON output, tokens, time. Text cleaning, length limits and file links that match the original server |
+| `host_io`, `host_on` | Socket.IO connections, rooms, pings every 25 seconds, event dispatch, sessions and timers |
+| `host_api`, `host_files` | HTTP routes: health, export, personas, keys for browser pushes. Uploads, downloads, pictures and sounds |
+| `host_auth`, `host_door` | Register, log in, terms, two-factor. Invites, domain lists, appeals, blocked names |
+| `host_perm`, `host_role`, `host_staff`, `host_mod`, `host_mark` | Who may do what, role menus, kicks, bans and warnings, AutoMod, message marks and tags |
+| `host_chan`, `host_own`, `host_group`, `host_forum`, `host_plan` | Channels and direct messages, channel settings, group chats and their keys, forum topics, calendars and brackets |
+| `host_msg`, `host_find`, `host_log`, `host_set` | Messages, threads, polls. Search, moving, scheduled sends, cleanup. Log channels. Server settings |
+| `host_voice`, `host_music`, `host_user` | Calls and call signaling, shared music, profiles, encryption keys, devices |
+| `host_push` | Pushes to browsers. Text is sealed per device (RFC 8291) and signed with the server's own `push-key`. Two worker threads send, 404 and 410 drop the device, private addresses are refused. `RELAY` is empty, so nothing leaves for Android or iPhone push services |
+| `host_link`, `host_tunnel` | `status.json`, network changes, invite address, Cloudflare quick tunnel over HTTP/2 |
+
+`mob_flat` turns Markdown into one plain line for notices. The server's pushes, the app's notices, Activity and the thread list all use it.
+
 ## 5. Private Data Persistence Layout
 
 | Path | Format | Contents |
