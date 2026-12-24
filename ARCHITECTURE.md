@@ -15,7 +15,7 @@ flowchart TD
         ME["mob_extra.he\nLinkGuard, EmoteWords, GIF/Stickers, App Lock, UnifiedPush"]
         SV["sec_vault.he\nAES-256-GCM Token Vault, PBKDF2 PIN, Strict HTTPS, SPKI TOFU Pinning"]
         MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
-        MG["mob_games.he\n15 Offline Games, Web Game List + Records"]
+        MG["mob_games.he\n16 Offline Games, Web Game List + Records"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
         SH["sheet.he + defs.he\n69 Dynamic Server/Admin/Mod Panels"]
         MD["md.he + vfmt.he + emo.he + gif.he\nMessage text engine, Emoji Atlas, Animated GIF"]
