@@ -1,0 +1,21 @@
+use core
+use mob_inbox
+use os
+BAD ~= 0
+check(ok bool, name const byte[:]): print(if ok { "ok " } else { "FAIL " }, name, "\n"); if !ok { BAD += 1 }
+main() int:
+	a := mob_inbox::parse("share\n2\n2\n/a/one.png\n/a/two.pdf\nhello\nthere",7.0)
+	check(a.skipped == 2 && a.files.len == 2 && a.files[1][..] == "/a/two.pdf" && a.text[..] == "hello\nthere" && a.until == 604.0,"files, skipped count and text")
+	b := mob_inbox::parse("text\nhi",0.0); check(b.files.len == 0 && b.text[..] == "hi","plain text")
+	c := mob_inbox::parse("file\n/x/y.jpg\n",0.0); check(c.files.len == 1 && c.files[0][..] == "/x/y.jpg","single file")
+	d := mob_inbox::parse("share\nx\n9\n/a",0.0); check(d.files.len == 0 && d.text.len == 0,"damaged note ignored")
+	e := mob_inbox::parse("share\n0\n9\n/a\n",0.0); check(e.files.len == 1 && e.text.len == 0,"short list stops")
+	s core::Srv ~= core::Srv{}; s.base = str("http://x"); s.rev = 7
+	s.chans.push(core::Chan{id:1,name:str("general"),code:str("a"),pos:1}); s.chans.push(core::Chan{id:2,name:str("rules"),code:str("b"),pos:2,ro:true}); s.chans.push(core::Chan{id:3,name:str("words"),code:str("c"),pos:3,media_ok:false}); s.chans.push(core::Chan{name:str("milo"),code:str("d"),dm:true})
+	mob_inbox::HELD = a; check(mob_inbox::list(s,"Direct Messages",true),"somewhere to post")
+	check(mob_inbox::LINES.len == 5 && mob_inbox::LINES[0].k < 0 && mob_inbox::LINES[1].label[..] == "🔒 milo" && mob_inbox::LINES[1].ok,"direct messages first")
+	check(mob_inbox::LINES[2].ok && !mob_inbox::LINES[3].ok && !mob_inbox::LINES[4].ok,"read-only and text-only rooms greyed for files")
+	mob_inbox::HELD = b; mob_inbox::SEEN = -1; mob_inbox::list(s,"Direct Messages",false); check(mob_inbox::LINES[0].ok && mob_inbox::LINES[2].ok && mob_inbox::LINES[4].k == 3,"text allowed in text-only room, direct last")
+	check(mob_inbox::joined("draft \n")[..] == "draft\nhi" && mob_inbox::joined("  ")[..] == "hi","text joins the draft")
+	mob_inbox::drop(); check(!mob_inbox::waiting(),"dropped")
+	print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }

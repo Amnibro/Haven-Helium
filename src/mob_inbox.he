@@ -1,0 +1,51 @@
+namespace mob_inbox
+use core
+use mob_actions
+struct Parcel { files byte[>..][>..] = [], text byte[>..] = [], skipped int = 0, until real = 0.0 }
+HELD Parcel ~= Parcel{}
+struct Line { k int = -1, depth int = 0, label byte[>..] = [], ok bool = false }
+LINES Line[>..] ~= []
+SERVER byte[>..] ~= []
+SEEN ~= -1
+waiting() bool: HELD.files.len > 0 || HELD.text.len > 0
+drop(): HELD = Parcel{}; SEEN = -1
+parse(raw const byte[:], now real) Parcel:
+	p ~= Parcel{until:now+597.0}
+	if starts_with(raw,"text\n"): p.text = str(raw[5..raw.len]); return p
+	if starts_with(raw,"file\n"):
+		only := trim(raw[5..raw.len]); if only.len > 0 { p.files.push(str(only)) }
+		return p
+	if !starts_with(raw,"share\n"): return p
+	at ~= "share\n".len; lost ~= 0; count ~= 0
+	for step 2:
+		end := find(raw[at..raw.len],"\n"); if end < 0 { return p }
+		v, ok := parse_int(raw[at..at+end]); at += end+1
+		if !ok || v < 0: return p
+		if step == 0 { lost = v } else { count = v }
+	p.skipped = lost
+	for i count:
+		end := find(raw[at..raw.len],"\n"); if end < 0 { return p }
+		if end > 0: p.files.push(str(raw[at..at+end]))
+		at += end+1
+	p.text = str(raw[at..raw.len]); p
+allowed(s core::Srv&, k int, files bool) bool: core::can_post(s,k) && (!files || s.chans[k].media_ok || s.is_admin)
+mark(ch core::Chan&) byte[>..]: if ch.group { str("👥 ",ch.name) } else if ch.dm { str("🔒 ",ch.name) } else if ch.kind[..] == "calendar" { str("📅 ",ch.name) } else if ch.forum { str("🗂️ ",ch.name) } else { str("# ",ch.name) }
+direct(s core::Srv&, title const byte[:], files bool):
+	first ~= true
+	for i s.chans.len:
+		if !s.chans[i].dm: continue
+		if first: LINES.push(Line{label:str(title)}); first = false
+		LINES.push(Line{k:i,label:mark(s.chans[i]),ok:allowed(s,i,files)})
+list(s core::Srv&, title const byte[:], early bool) bool:
+	if SEEN != s.rev || SERVER[..] != s.base[..]:
+		SEEN = s.rev; SERVER = copy(s.base); LINES.clear(); actions::directory(s); files := HELD.files.len > 0
+		if early: direct(s,title,files)
+		for i actions::TREE.len:
+			k := actions::TREE[i].k; LINES.push(Line{k:k,depth:actions::TREE[i].depth,label:if k < 0 { copy(actions::TREE[i].label) } else { mark(s.chans[k]) },ok:k >= 0 && allowed(s,k,files)})
+		if !early: direct(s,title,files)
+	for i LINES.len: if LINES[i].ok: return true
+	false
+joined(draft const byte[:]) byte[>..]:
+	e ~= draft.len
+	while e > 0 && (draft[e-1] == ' ' || draft[e-1] == '\n'): e -= 1
+	if e == 0 { copy(HELD.text) } else if HELD.text.len == 0 { str(draft[..e]) } else { str(draft[..e],"\n",HELD.text) }

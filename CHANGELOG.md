@@ -27,6 +27,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Notifications name their type: mention, reply, thread, direct message, channel or call. Each type has its own switch, a banner inside the app and a link to the exact message.
 - Mute for a set time, update reminders and custom activity apps.
 - Push delivery through Google or a self-hosted UnifiedPush app, with a setup guide and diagnostics. Payloads unlock on the phone and follow the same mute and mention rules as the open app.
+- Reply to a message, mark it read or silence its channel from the Android notification.
+- Share text, photos, videos and files from other apps into any channel or direct message, up to 10 at a time.
+- The Android app icon follows the theme, with all 51 icons.
 - Code in messages uses a monospace font.
 - 112 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.

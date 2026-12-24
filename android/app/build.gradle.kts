@@ -1,16 +1,28 @@
+import groovy.json.JsonSlurper
 plugins { id("com.android.application") }
 val sdlJava = System.getenv("SDL_JAVA") ?: "${System.getProperty("user.home")}/.goose/pkg/github.com/aardappel/goose_gfx/v1/third_party/SDL/android-project/app/src/main/java"
+val appId = "com.havenapp.mobile"
+val google = System.getenv("HV_GOOGLE")?.let { file(it) }?.takeIf { it.isFile }?.let { JsonSlurper().parse(it) as Map<*, *> }
+val googleClient = (google?.get("client") as? List<*>)?.map { it as Map<*, *> }?.firstOrNull { ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>)["package_name"] == appId }
 android {
     namespace = "com.havenapp.helium"
     compileSdk = 36
     defaultConfig {
-        applicationId = "com.havenapp.helium"
+        applicationId = appId
         minSdk = 26
         targetSdk = 36
         versionCode = (providers.gradleProperty("hv.code").orNull ?: "90500").toInt()
         versionName = providers.gradleProperty("hv.ver").orNull ?: "9.5.0"
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "arm64-v8a").split(",") }
+        googleClient?.let { c ->
+            val project = google!!["project_info"] as Map<*, *>
+            resValue("string", "google_app_id", (c["client_info"] as Map<*, *>)["mobilesdk_app_id"].toString())
+            resValue("string", "gcm_defaultSenderId", project["project_number"].toString())
+            resValue("string", "project_id", project["project_id"].toString())
+            resValue("string", "google_api_key", ((c["api_key"] as List<*>).first() as Map<*, *>)["current_key"].toString())
+        }
     }
+    buildFeatures { resValues = true }
     sourceSets { getByName("main") { java.srcDir(sdlJava) } }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }
     packaging { jniLibs { useLegacyPackaging = true } }
@@ -33,4 +45,8 @@ val bridgeJar by tasks.registering(Jar::class) {
     archiveFileName.set("haven-android.jar")
     from(emitBridge)
 }
-dependencies { implementation(files(bridgeJar)) }
+dependencies {
+    implementation(files(bridgeJar))
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
+    implementation("com.google.android.play:app-update:2.1.0")
+}

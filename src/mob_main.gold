@@ -60,6 +60,7 @@ use mob_host
 use mob_door
 use mob_notice
 use mob_push
+use mob_inbox
 use mob_demo
 use mob_servers
 use json
@@ -314,7 +315,7 @@ setbuf(buf byte[:], len int&, s const byte[:]):
 	if n < buf.len: buf[n] = 0
 	len = n
 bstr(buf const byte[:], len int) const byte[:]: buf[0..clamp(len, 0, buf.len)]
-toast(m Mob&, txt const byte[:]): m.note = str(txt); m.noted = clock() + 3.0
+toast(m Mob&, txt const byte[:]): m.note = str(txt); m.noted = clock() + max(3.0,min(7.0,txt.len as real*0.055))
 toast_now(m Mob&) const byte[:]: if m.note.len > 0 && clock() < m.noted { m.note[..] } else if SERVERS.len > 0 && m.at < SERVERS.len && SERVERS[m.at].note.len > 0 { SERVERS[m.at].note[..] } else { "" }
 sync_smeta(m Mob&):
 	while m.s_icon.len < SERVERS.len: m.s_icon.push(str(""))
@@ -395,7 +396,7 @@ chatdraft(m Mob&):
 		THREADCARET = -1; NESTED = false; THREADBURN = false; LASTTHREAD = -1
 		out := str(bstr(m.tdraft[..], m.tdl))
 		draft := exchange(m, THREADKEY[..], thread[..], out[..]); setbuf(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
-	if key[..] == m.draftkey[..]: return
+	if key[..] == m.draftkey[..]: owed(m); return
 	if m.draftkey.len > 0:
 		old := copy(m.draftkey); out := if m.edit == 0 { str(bstr(m.draft[..], m.dl)) } else { str("") }
 		draft := exchange(m, old[..], key[..], out[..]); setbuf(m.draft, m.dl, draft[..])
@@ -641,7 +642,7 @@ poll_links(m Mob&):
 	if read_file(lkp[..], lk):
 		delete_file(lkp[..]); raw := trim(lk[..])
 		if starts_with(raw, "haven://channel/") && raw.len > 16:
-			spot := raw[16..raw.len]; room := notice::room(spot); visit(notice::part(spot,"server")[..],room[..],notice::number(spot,"thread"),notice::number(spot,"message"),notice::number(spot,"call") > 0)
+			spot := raw[16..raw.len]; room := notice::room(spot); visit(notice::part(spot,"server")[..],room[..],notice::number(spot,"thread"),notice::number(spot,"message"),notice::number(spot,"call") > 0); said := push::unb64u(notice::part(spot,"draft")[..]); GOING.words = str(trim(said[..]))
 		else:
 			u := norm_url(raw)
 			if u.len > 0:
@@ -653,10 +654,41 @@ poll_links(m Mob&):
 					o := origin(u[..])
 					if o.len > 0: login_reset(m, o[..]); m.mode = 1
 	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
-	if read_file(shp[..], sh) && m.mode == 2 && SERVERS.len > 0:
-		delete_file(shp[..])
-		if starts_with(sh[..], "text\n"): setbuf(m.draft, m.dl, sh[5..sh.len]); m.at_chat = true
-		else if starts_with(sh[..], "file\n") && sh.len > 5: attach(m, trim(sh[5..sh.len]))
+	if read_file(shp[..], sh):
+		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; lost := mob_inbox::HELD.skipped
+		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 100 MB).",str(lost)[..])[..])
+		signed := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0
+		if mob_inbox::waiting() && !signed: toast(m,lang::t("Sign in to Haven, then share again"))
+	offer_share(m)
+INBOX := 67
+offer_share(m Mob&):
+	if !mob_inbox::waiting() || m.shkind == INBOX: return
+	if clock() > mob_inbox::HELD.until: mob_inbox::drop(); return
+	if m.mode != 2 || m.ex.locked || WARP.on || front_up(m) || news::OPEN || ask::KIND != 0 || trust_up() || call_busy() || m.at < 0 || m.at >= SERVERS.len || SERVERS[m.at].chans.len == 0 || !live_io(SERVERS[m.at]): return
+	if !mob_inbox::list(SERVERS[m.at],lang::t("Direct Messages"),mob_look::LOOK.dms_first): mob_inbox::drop(); toast(m,lang::t("No channels you can post to on this server")); return
+	settings::OPEN = false; m.tools = false; m.sh.def = -1; open_sheet(m,INBOX)
+inbox_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	if !mob_inbox::waiting(): m.shkind = 0; return
+	mob_inbox::list(s,lang::t("Direct Messages"),mob_look::LOOK.dms_first); t := mob_look::theme(); bg u32 := t.bg_tertiary; full ~= 0.0 as f32; fh := ui::font_height(m.f_r)
+	for i mob_inbox::LINES.len: full += if mob_inbox::LINES[i].k < 0 { 37.0 as f32 } else { 48.0 as f32 }
+	h := min(full,max(96.0,f.h-207.0)); r := dialog_box(c,m,f,lang::t("Post to which channel?"),54.0+h+70.0); area := ui::rect(r.x,r.y+54.0,r.w,h)
+	drag_scroll(m,717,area,m.ssc,max(0,ceil(full-h) as int)); push_clip(c,area); y ~= area.y-m.ssc as f32; pick ~= -1
+	for i mob_inbox::LINES.len:
+		let q .= mob_inbox::LINES[i]; step := if q.k < 0 { 37.0 as f32 } else { 48.0 as f32 }; row := ui::rect(r.x,y,r.w,step); y += step
+		if y < area.y || row.y > area.y+h: continue
+		inset := 20.0+min(r.w*0.4,17.0*q.depth as f32)
+		if q.k < 0: label_at(c,m.f_xs,ui::rect(r.x+inset,row.y+14.0,r.w-inset-14.0,18.0),upper_ascii(q.label[..])[..],bg,t.text_muted); continue
+		draw_line_emoji(c,m,m.f_r,q.label[..],r.x+inset,row.y+(48.0-fh)*0.5,r.w-inset-14.0,fh+3.0,bg,if q.ok { t.text_primary } else { t.text_muted })
+		if q.ok && tapped(row): pick = q.k
+	pop_clip(c,f); stop := ui::text_width(m.f_r,lang::t("Cancel"))+35.0
+	if hbtn(c,m,ui::rect(r.x+r.w-stop-14.0,r.y+r.h-56.0,stop,44.0),lang::t("Cancel"),bg,t.accent,7.0,true) || tapped(f) && !inside(mpos(),r): mob_inbox::drop(); m.shkind = 0; return
+	if pick < 0: return
+	code := copy(s.chans[pick].code); m.shkind = 0; land(m,s,activity::CHANNEL,code[..],0,0,"",false); chatdraft(m)
+	if s.cur[..] != code[..]: return
+	words := mob_inbox::joined(m.draft[..m.dl]); setbuf(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; list byte[>..] ~= []
+	for one mob_inbox::HELD.files: list.append(one[..]); list.push('\n')
+	mob_inbox::drop(); if list.len > 0 { stage_files(m,list[..],0,false) }
+	m.at_chat = true; toast(m,lang::t("Shared content ready to send"))
 open_url_now(m Mob&, fu const byte[:]):
 	if IS_MOB: write_file_atomic(str(dir(), "/open-url")[..], fu); return
 	if os_kind() == 1: proc::spawn(["open", fu], "")
@@ -1923,10 +1955,12 @@ flat_btn(t mob_look::Pal&) u32: if mob_look::contrast(t.bg_tertiary,t.bg_primary
 draw_toast(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); tn := toast_now(m)
 	if tn.len == 0: return
-	tw := min(w - 32.0, ui::text_width(m.f_sm, tn) + 28.0); tr := ui::rect(x + (w - tw) * 0.5, if FRONT.tour != 0 || FRONT.ask != 0 { y + 70.0 } else { y + h - 102.0 }, tw, 30.0)
+	full := ui::text_width(m.f_sm, tn) + 28.0; tw := min(w - 32.0, full); lh := ui::font_height(m.f_sm) + 3.0; long := full > tw; th := if long { draw_wrap(c, m.f_sm, tn, 0.0, 0.0, tw - 28.0, lh, 0, 0, false) + 15.0 } else { 30.0 as f32 }
+	tr := ui::rect(x + (w - tw) * 0.5, if FRONT.tour != 0 || FRONT.ask != 0 { y + 70.0 } else { y + h - 72.0 - th }, tw, th)
 	ui::fill_rect(c, tr, 15.0, mob_look::col_opaque(t.bg_active))
 	ui::stroke_rect(c, tr, 15.0, 1.0, mob_look::col_opaque(t.border_light))
-	ui::draw_text(c, ui::rect(tr.x + 14.0, tr.y + 7.0, tw - 20.0, 18.0), tn, m.f_sm, mob_look::col_opaque(t.bg_active), mob_look::col_opaque(t.text_primary))
+	if long: draw_wrap(c, m.f_sm, tn, tr.x + 14.0, tr.y + 7.0, tw - 28.0, lh, t.bg_active, t.text_primary)
+	else: ui::draw_text(c, ui::rect(tr.x + 14.0, tr.y + 7.0, tw - 20.0, 18.0), tn, m.f_sm, mob_look::col_opaque(t.bg_active), mob_look::col_opaque(t.text_primary))
 	if gfx::mouse_released(1) && inside(mpos(), tr):
 		m.note.clear(); m.noted = 0.0
 		if m.at >= 0 && m.at < SERVERS.len: SERVERS[m.at].note.clear()
@@ -2139,8 +2173,9 @@ front_tick(m Mob&):
 	base := copy(SERVERS[m.at].base)
 	if demo::mine(base[..]): return
 	if (!door::AUTO || door::LAST[..] != base[..]) && SERVERS[m.at].remember: door::AUTO = true; door::remember(base[..])
-	if front_up(m) || news::OPEN || ask::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright: return
+	if mob_inbox::waiting() || front_up(m) || news::OPEN || ask::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright: return
 	if FRONT.fresh: FRONT.fresh = false; FRONT.ask = PICTURE; return
+	if IS_MOB && push::permit(): return
 	asks := envs("HN_ASK"); clean := IS_MOB || asks.len > 0; ms := notice::now_ms()
 	if clean && !notice::CHOSEN && !door::PENDING: if notice::LAST <= 0 { notice::LAST = ms }; notice::save(); FRONT.ask = REMIND; return
 	if clean && NEWER.state[..] == "available" && notice::due(NEWER.code,NEWER.rank >= 4,ms): FRONT.ask = UPDATE; return
@@ -4489,8 +4524,18 @@ focus_read(m Mob&, s core::Srv&, i int, jump bool, ring bool):
 		else if kind == activity::CHANNEL || notice::direct(kind): channel_pick(m,s,k,0)
 		return
 	land(m,s,kind,code[..],id,root,name[..],ring)
-struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0 }
+struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0, words byte[>..] = [] }
 GOING Visit ~= Visit{}
+OWED Visit ~= Visit{}
+owed(m Mob&):
+	if OWED.words.len == 0: return
+	if clock() > OWED.until: OWED = Visit{}; return
+	if SERVERS[m.at].cur[..] != OWED.code[..]: return
+	if OWED.root > 0:
+		if SERVERS[m.at].sparent != OWED.root || SERVERS[m.at].smode != 3: return
+		setbuf(m.tdraft,m.tdl,OWED.words[..]); THREADCARET = m.tdl
+	else: setbuf(m.draft,m.dl,OWED.words[..]); m.prev_dl = m.dl; CARET = m.dl; m.at_chat = true
+	OWED = Visit{}
 visit(base const byte[:], code const byte[:], root int, id int, ring bool): GOING = Visit{base:str(base),code:str(code),root:root,id:id,ring:ring,until:clock()+47.0}
 visit_tick(m Mob&):
 	if GOING.code.len == 0: return
@@ -4504,6 +4549,7 @@ visit_tick(m Mob&):
 	if m.ex.locked || !live_io(SERVERS[i]) || core::find_chan(SERVERS[i],GOING.code[..]) < 0: return
 	settings::OPEN = false; m.shkind = 0; m.tools = false; m.sh.def = -1; way := copy(GOING); GOING = Visit{}
 	land(m,SERVERS[i],if way.root > 0 { activity::THREAD } else if way.ring { activity::CALL } else { activity::CHANNEL },way.code[..],way.id,way.root,"",way.ring)
+	if way.words.len > 0: OWED = way; OWED.until = clock()+17.0
 struct Pop { on bool = false, base byte[>..] = [], note notice::Note = notice::Note{}, born real = 0.0, gone real = 0.0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, grab f32 = -1.0 }
 POP Pop ~= Pop{}
 over_pop() bool: POP.on && POP.gone == 0.0 && inside(mpos(),ui::rect(POP.x,POP.y,POP.w,POP.h))
@@ -4514,7 +4560,9 @@ push_leave(i int): push::forget(SERVERS[i].base[..]); push_send(); push::flush()
 push_step(m Mob&):
 	now := clock()
 	if now < push::LOOK || demo_run(): return
-	push::LOOK = now+1.4; push::refresh(); push::listen()
+	push::LOOK = now+1.4; push::refresh(); push::listen(); notice::terms()
+	mum := push::silenced(notice::now_ms())
+	if mum > 0: toast(m,if mum == 1 { "Haven notifications are disabled in Android settings." } else if mum == 2 { "Haven message notifications are disabled for the Android channel." } else { "Android notification permission was denied, so Haven cannot show message alerts." })
 	for i SERVERS.len:
 		if SERVERS[i].uid <= 0 || SERVERS[i].token.len == 0 || !live_io(SERVERS[i]) || SERVERS[i].chans.len == 0 || demo::mine(SERVERS[i].base[..]): continue
 		scope := min(1,core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]))
@@ -4525,6 +4573,13 @@ push_step(m Mob&):
 		push::snapshot(SERVERS[i].base[..],r); push::settle(SERVERS[i].base[..],SERVERS[i].ss[0].sid[..],scope)
 		if i == m.at && ASKED[..] != SERVERS[i].base[..]: ASKED = copy(SERVERS[i].base); push::learn(SERVERS[i].base[..],SERVERS[i].token[..])
 	push::DIRTY = false; push_send(); push::flush()
+	worn()
+WORN byte[>..] ~= []
+worn():
+	if !IS_MOB || WORN[..] == mob_look::LOOK.theme[..]: return
+	WORN = copy(mob_look::LOOK.theme); o byte[>..] ~= []
+	for part split(WORN[..],'_'): if part.len > 0: o.append(upper_ascii(part[..1])[..]); o.append(part[1..])
+	write_file_atomic(str(dir(),"/icon-want.txt")[..],o[..])
 ASKED byte[>..] ~= []
 demo_run() bool: envs("HN_DEMO")[..] == "1"
 notes_step(m Mob&, foc bool) bool:
@@ -7043,6 +7098,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 17: focus_servers(c,m,frame); return
 	if kind == 49 || kind == 22: server_options(c,m,frame,kind == 49); return
 	if kind == 43: move_dialog(c,m,SERVERS[active],transfer::P,frame,wx,wy); return
+	if kind == INBOX: inbox_dialog(c,m,SERVERS[active],frame); return
 	if kind == 8: channel_form(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 7: lookup_page(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 3: pin_sheet(c,m,SERVERS[active],frame); return
@@ -7217,12 +7273,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		sy0 += 48.0
 		if switch_row(c, m, ui::rect(px, sy0, pw, 42.0), "Skip Startup & Switch Animations", "", mob_look::LOOK.skip_anims) && !m.tdrag: mob_look::LOOK.skip_anims = !mob_look::LOOK.skip_anims; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
 		sy0 += 48.0
-		if menu_row(c, m, ui::rect(px, sy0, pw, 44.0), 65, "Launcher Icon Style", mob_look::LOOK.launcher_icon[..], t.accent, t.text_primary) && !m.tdrag:
-			ics := ["haven", "matrix", "ffx", "tron", "nord", "braid", "gospel", "midnight"]; ii ~= 0
-			for k 8: if mob_look::LOOK.launcher_icon[..] == ics[k]: ii = (k + 1) % 8; break
-			mob_look::LOOK.launcher_icon = str(ics[ii]); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
-			if IS_MOB: write_file_atomic(str(dir(), "/icon-req")[..], ics[ii]); toast(m, str("Launcher icon: ", ics[ii])[..])
-		sy0 += 50.0
 		if switch_row(c, m, ui::rect(px, sy0, pw, 42.0), "App Lock (PIN & Biometrics)", str("Lock after ", mob_look::LOOK.lock_after, "s")[..], mob_look::LOOK.app_lock) && !m.tdrag:
 			mob_look::LOOK.app_lock = !mob_look::LOOK.app_lock; if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }
 		sy0 += 48.0

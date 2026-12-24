@@ -53,6 +53,8 @@ flowchart TD
 
 ### Android component build
 The application has two Helium entry points. The NDK builds the shared UI from `src/mob_main.he`. On the build machine, Gradle uses `HCN` to compile `android/bridge/android.he` into a host executable. That program writes JVM class files for the components declared in the manifest and their callback types. Gradle packages those files into `haven-android.jar` and D8 converts them to DEX. SDLActivity and SDLSurface come from the external SDL dependency.
+
+The bridge writes `HavenActivity`, `Notices` (channels, wording, posting), `NoticeWork`, `NoticeReply` (inline reply, mark read, mute), `ShareReader`, `UnifiedPushReceiver`, `PushService` and `PushToken` (Firebase), plus the hosting and call services. The application ID is `com.havenapp.mobile` and the class namespace is `com.havenapp.helium`. Set `HV_GOOGLE` to the path of `google-services.json` to include the Firebase settings. A build without it uses UnifiedPush.
 Edit the component definitions in `android/bridge/android.gold` and run `gold build android.gold` in that directory. The class writer resolves Android and JDK type names, method descriptors, field references, branches, and exception tables. Verify changes on Android because a successful host build alone cannot validate framework method signatures.
 ## 2. Runtime Data, Crypto & Platform Bridge Flow
 
@@ -98,7 +100,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `voice-svc` | Core → OS | Starts/stops `VoiceKeepAliveService` (`FOREGROUND_SERVICE_MICROPHONE` + WakeLock) | Handled via iOS audio session |
 | `scr-req` → `shot.jpg` | Bidirectional | `VoiceKeepAliveService` (`mediaProjection`) + `MediaProjectionManager` + `ImageReader` → JPEG stream for `cam.he` | Desktop/Android VP8 capture path |
 | `auth-req` / `auth-res` | Bidirectional | `KeyguardManager.createConfirmDeviceCredentialIntent` → `ok`/`cancel` | `LAContext` (`LAPolicyDeviceOwnerAuthentication` Face ID / Touch ID / Passcode) → `ok`/`cancel` |
-| `icon-req` | Core → OS | Toggles `8` `<activity-alias>` components (`DONT_KILL_APP`, `HavenActivity` stays enabled) | `UIApplication.setAlternateIconName` |
+| `icon-want.txt` | Core → OS | Icon name for the current theme. `onStop` enables the matching `com.havenapp.mobile.icons.Icon*` alias and disables the others | Not used |
 | `up-req` / `up-endpoint.txt` / `up-status.txt` | Bidirectional | Zero-Google `UnifiedPushReceiver` saves endpoint only (no JWT on disk); Helium `mob_extra::up_sync` registers `/api/push/unifiedpush` from RAM | Local `UNUserNotificationCenter` |
 | `notify-req` | Core → OS | `NotificationManager` (`NotificationChannel("haven_msg")`) | `UNUserNotificationCenter` local notification |
 | `af-state.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` credential bridge | Hidden `UITextField` (`username` / `password` contentType) |
@@ -110,7 +112,11 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up: address, key, light or dark, texts, colors and the page | The same page in a web view |
 | `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
 | `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
-| `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
+| `incoming-link.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links | `openURLContexts` |
+| `incoming-share.txt` | OS → Core | `ACTION_SEND` and `ACTION_SEND_MULTIPLE` through `ShareReader`: `share`, skipped count, file count, private copies, then text. 10 files, 100 MB each | `text` or `file` from `SDL_EVENT_DROP_FILE` |
+| `seen-req` | Core → OS | Clears the notifications of a channel that was read | Not available yet |
+| `notice-words.txt` | Core → OS | Translated channel names and button labels for `Notices` | Not available yet |
+| `notice-denied` | OS → Core | Notification permission was refused | Not used |
 
 ## 4. Module Map (`src/`)
 
@@ -138,6 +144,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_threads`, `mob_activity` | `core` | Thread index, activity inbox. A call is listed once it is missed |
 | Chat | `mob_notice` | `mob_activity`, `mob_push`, `core` | Notification wording, icons, links, timed mute, reminders and custom activity list, saved in `notice.txt` |
 | Chat | `mob_push` | `mob_main`, `mob_settings`, `host_main` | Push keys, payload unlock, per-server registration, mute and mention rules for a closed app, inline reply. `libhavenhost.so` runs `push::serve` when `HAVEN_PUSH` is set. State: `push.txt`, `push-room-*`, `push-seen.txt`, `push-facts.txt`, requests in `push-req` |
+| Chat | `mob_inbox` | `core`, `mob_actions` | Content shared from other apps, held 10 minutes until a channel is picked |
 | Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |

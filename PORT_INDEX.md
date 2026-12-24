@@ -53,7 +53,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `HavenActivity.kt` | `6189e541c831` | Open | — |
 | `HavenApplication.kt` | `aad17fee1af8` | Open | — |
 | `HavenGlideModule.kt` | `9d82ed623c17` | Open | — |
-| `IconSwitcher.kt` | `ae2ff3476cb5` | Open | — |
+| `IconSwitcher.kt` | `ae2ff3476cb5` | Partial | `android/bridge` `icons` and `mob_main.worn` · icon follows the theme when the app closes. Needs a device check. |
 | `ImageViewerActivity.kt` | `2abfd1a73408` | Partial | `mob_viewer`, `mob_images`, `mob_main` and the Android provider implement zoom, pan, gallery navigation, protected media and original-byte export. Compared the same 3 photos on the emulator. Verify physical pinch and older file formats. |
 | `LinkGuard.kt` | `8dc744dcdc13` | Open | — |
 | `LoginActivity.kt` | `e1a0954a44c4` | Partial | `draw_login`, `front_info`, `t_door` · human check needs a device check |
@@ -62,7 +62,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `NetCheck.kt` | `4dc1813bf393` | Partial | `mob_check`, `t_check` · phone facts need a device check |
 | `NetworkDiagnosticsActivity.kt` | `db3aef3adf17` | Partial | `check_page`, `mob_check` · phone facts need a device check |
 | `NicknameStore.kt` | `958fb1607682` | Partial | `mob_profile` · set, clear, account isolation and forty grapheme limit |
-| `NotificationPoster.kt` | `865fdc67f302` | Open | — |
+| `NotificationPoster.kt` | `865fdc67f302` | Partial | `mob_notice` and bridge `Notices`, `NoticeReply` · types, inline reply, mark read. Needs a device check. |
 | `PostActivityInterstitial.kt` | `fa35f647e4da` | Open | — |
 | `ProfileLinksUi.kt` | `26a43a39d38e` | Open | — |
 | `ProfileLooksUi.kt` | `0426eedab3cf` | Partial | `mob_settings` · name color role list, automatic choice, errors. No live profile change. Banner and links dialogs remain open |
@@ -77,7 +77,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ServerRegistry.kt` | `29328cf2e033` | Open | — |
 | `ServerSettingsActivity.kt` | `9a51b24d1172` | Partial | `mob_board`, `mob_ask`, `board_page` · every row, slider, cleanup, server code, GIF key and admin transfer. Channel types are still open |
 | `SettingsActivity.kt` | `e17c07bf4449` | Partial | `mob_settings`, `mob_look`, `prefs` · pickers, jumping between sections and saving preferences. Some destinations still use older forms |
-| `ShareActivity.kt` | `6a4bfe4c5dfe` | Open | — |
+| `ShareActivity.kt` | `6a4bfe4c5dfe` | Partial | `mob_inbox`, `mob_main.inbox_dialog` and bridge `ShareReader` · `t_inbox`. Needs a device check. |
 | `ShippyContainerView.kt` | `da61050f5de9` | Open | — |
 | `SkipAnims.kt` | `fddfe1746763` | Open | — |
 | `SplashActivity.kt` | `e3ba5b32c87d` | Open | — |
@@ -309,7 +309,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/MessageContent.kt` | `aaed731172cf` | Partial | `mob_compose.preview`, `t_compose` · spoilers, files, photos and protected file labels. |
 | `rules/MoveTree.kt` | `f473970c014f` | Partial | `mob_actions` and `t_move` · category and subtag visibility, order, search and collapse. |
 | `rules/NotifyKind.kt` | `ea7de55812c8` | Partial | `mob_activity.kind` and `core` classify direct messages, replies, mentions, threads, channels and missed calls. Device push remains open. |
-| `rules/NotifyRules.kt` | `e158b680915d` | Open | — |
+| `rules/NotifyRules.kt` | `e158b680915d` | Partial | `core.notification` and `mob_push` · `t_push`, `t_notice`. |
 | `rules/Presence.kt` | `aee9980177f5` | Partial | `mob_compose.presence`, `t_compose` · offline, invisible and active colors. |
 | `rules/ProfileLinks.kt` | `39754557ebcb` | Open | — |
 | `rules/ProfileLook.kt` | `51c8981b7671` | Partial | `mob_profile.name_color` · matched all five original name-palette fixtures, including a surrogate pair. `mob_hue` and `mob_tint` cover fades, readable ink, avatar colors and both editors (`t_hue`, `t_mod`) |
