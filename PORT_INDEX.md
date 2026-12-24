@@ -75,7 +75,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `SearchCache.kt` | `d53d25143324` | Partial | `core.search` and `lookup_source` · device-local DM filtering, recent authors and channel roster. Opening a new private search reads the currently loaded messages |
 | `ServerLinks.kt` | `0b2c78ea1c4f` | Open | — |
 | `ServerRegistry.kt` | `29328cf2e033` | Open | — |
-| `ServerSettingsActivity.kt` | `9a51b24d1172` | Open | — |
+| `ServerSettingsActivity.kt` | `9a51b24d1172` | Partial | `mob_board`, `mob_ask`, `board_page` · every row, slider, cleanup, server code, GIF key and admin transfer. Channel types are still open |
 | `SettingsActivity.kt` | `e17c07bf4449` | Partial | `mob_settings`, `mob_look`, `prefs` · pickers, jumping between sections and saving preferences. Some destinations still use older forms |
 | `ShareActivity.kt` | `6a4bfe4c5dfe` | Open | — |
 | `ShippyContainerView.kt` | `da61050f5de9` | Open | — |
@@ -162,7 +162,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `main/UiHost.kt` | `218f6fef89d9` | Open | — |
 | `main/UploadController.kt` | `9b58d024989a` | Partial | `mob_main`, `android/bridge/android`, `core`, `t_share`, `t_location` · camera, multi-file, document selection, spoiler and destination staging, location cleanup and preflight. Check E2E transcoding, tags and keyboard content. |
 | `main/VoiceVideoController.kt` | `96cbc07358b0` | Open | — |
-| `main/WhatsNewUi.kt` | `f036637d74cb` | Open | — |
+| `main/WhatsNewUi.kt` | `f036637d74cb` | Done | `mob_news`, `news_dialog` |
 | `model/Models.kt` | `038e0e22dd00` | Open | — |
 | `network/AuthStore.kt` | `2e3f631b900b` | Open | — |
 | `network/AuthedMedia.kt` | `2a789b5c2f47` | Open | — |
@@ -335,4 +335,4 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/UploadBlocklist.kt` | `e5ff73c10fb1` | Partial | `mob_blocklist`, `t_location` · normalized extension lists and suffix handling. `core` applies server exclusions before transport. Check the admin editor. |
 | `rules/VideoStart.kt` | `f8a981a47a93` | Partial | `delivery.video_start`, `core.call_video`, `t_delivery` · quoting, absent, empty and overlong stream IDs. Peer playback needs separate verification |
 | `rules/WelcomeLine.kt` | `ba1660def1ae` | Open | — |
-| `rules/WhatsNew.kt` | `8b3497f28857` | Open | — |
+| `rules/WhatsNew.kt` | `8b3497f28857` | Done | `mob_news`, tested by `t_news` |

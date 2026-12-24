@@ -1,0 +1,159 @@
+into mob_news.he
+lang he
+namespace news
+use std, json, net.http, ui
+
+```he
+use core
+use prefs
+use sec_vault
+HEADING := 0
+BULLET := 1
+PLAIN := 2
+struct Span { text byte[>..] = [], bold bool = false, code bool = false }
+struct Block { kind int = 0, spans Span[>..] = [] }
+struct Release { version byte[>..] = [], date byte[>..] = [], blocks Block[>..] = [] }
+struct Piece { text byte[>..] = [], x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, face int = 0, faint bool = false }
+CHOICES := ["all","minor","major","off"]
+OPEN ~= false
+CURRENT byte[>..] ~= []
+RELEASES Release[>..] ~= []
+PIECES Piece[>..] ~= []
+TALL f32 ~= 0.0
+WIDTH f32 ~= -1.0
+SCROLL ~= 0
+WEB net::Http[>..] ~= []
+QUIET ~= false
+SENT real ~= 0.0
+MARKED byte[>..] ~= []
+SAY ~= false
+pref(v const byte[:]) int:
+	for i CHOICES.len: if CHOICES[i] == v: return i
+	1
+parts(v const byte[:]) int: 3-pref(v)
+split_version(v const byte[:], o byte[>..][>..]&) bool:
+	o.clear(); p ~= 0
+	for i 3:
+		a := p
+		while p < v.len && v[p] >= '0' && v[p] <= '9': p += 1
+		if p == a: return false
+		o.push(str(v[a..p]))
+		if i < 2:
+			if p >= v.len || v[p] != '.': return false
+			p += 1
+	o.push(str(v[p..])); true
+level(from const byte[:], to const byte[:]) int:
+	a byte[>..][>..] ~= []; b byte[>..][>..] ~= []; f := if from.len > 0 && from[0] == 'v' { 1 } else { 0 }; g := if to.len > 0 && to[0] == 'v' { 1 } else { 0 }
+	if from == to || !split_version(from[f..],a) || !split_version(to[g..],b): return -1
+	if (a[3].len > 0 && a[3][0] != '-') || (b[3].len > 0 && b[3][0] != '-'): return -1
+	for i 3:
+		x, p := parse_int(a[i][..]); y, q := parse_int(b[i][..])
+		if x != y: return if x < y { i } else { -1 }
+	if a[3].len > 0 { 2 } else { -1 }
+due(seen const byte[:], version const byte[:], choice const byte[:]) bool:
+	at := level(seen,version)
+	seen.len > 0 && at >= 0 && at < parts(choice)
+spans(s const byte[:]) Span[>..]:
+	o Span[>..] ~= []; at ~= 0; p ~= 0
+	while p < s.len:
+		bold := p+1 < s.len && s[p] == '*' && s[p+1] == '*'; n := if bold { 2 } else { 1 }
+		if bold || s[p] == '`':
+			e := find(s[p+n..],if bold { "*" } else { "`" })
+			if e > 0 && (!bold || (p+n+e+1 < s.len && s[p+n+e+1] == '*')):
+				if p > at: o.push(Span{text: str(s[at..p])})
+				o.push(Span{text: str(s[p+n..p+n+e]), bold: bold, code: !bold}); p += e+n*2; at = p; continue
+		p += 1
+	if at < s.len: o.push(Span{text: str(s[at..])})
+	return o
+blocks(md const byte[:]) Block[>..]:
+	o Block[>..] ~= []
+	for raw split(md,'\n'):
+		line := trim(raw); n ~= 0
+		if line.len == 0: continue
+		while n < line.len && line[n] == '#': n += 1
+		if (line[0] == '-' || line[0] == '*') && line.len > 1 && line[1] == ' ': o.push(Block{kind: BULLET, spans: spans(trim(line[2..]))})
+		else if n >= 3 && n < 7 && n < line.len && line[n] == ' ': o.push(Block{kind: HEADING, spans: spans(trim(line[n..]))})
+		else: o.push(Block{kind: PLAIN, spans: spans(line)})
+	return o
+dated(v const byte[:]) bool: low := lower(v); trim(v).len > 0 && find(low[..],"unreleased") < 0
+decode(b const byte[:]) bool:
+	RELEASES.clear(); CURRENT.clear(); PIECES.clear(); WIDTH = -1.0
+	d json::Doc ~= json::Doc{}; r,e := json::parse(b,d)
+	if r < 0 || e.len > 0 || !core::obj(d,r): return false
+	CURRENT = core::gs(d,r,"current"); j ~= core::kids(d,json::member(d,r,"sections"))
+	while j >= 0:
+		v := core::gs(d,j,"version"); body := core::gs(d,j,"body")
+		if v.len > 0: RELEASES.push(Release{version: v, date: core::gs(d,j,"date"), blocks: blocks(body[..])})
+		j = d.nodes[j].next
+	RELEASES.len > 0
+version(s core::Srv&) byte[>..]:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
+	if r < 0 { str("") } else { core::gs(d,r,"version") }
+clean(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for ch v: if o.len < 40 && ((ch >= '0' && ch <= '9') || ((ch | 32) >= 'a' && (ch | 32) <= 'z') || ch == '.' || ch == '-'): o.push(ch)
+	return o
+fetch(s core::Srv&, since const byte[:]):
+	WEB.clear(); QUIET = since.len > 0; SENT = clock(); SAY = false
+	WEB.push(sec_vault::http_open("GET",str(s.base,"/api/changelog?since=",clean(since))[..],str("Authorization: Bearer ",s.token,"\r\n")[..],""))
+watch(s core::Srv&, choice const byte[:]):
+	mark := str(s.base,"|",s.uid,"|",s.state_rev)
+	if s.uid <= 0 || s.info.len == 0 || mark[..] == MARKED[..]: return
+	MARKED = mark; now := version(s)
+	if now.len == 0: return
+	seen := prefs::get(s,"mob.seen_version","")
+	if seen[..] == now[..]: return
+	prefs::set(s,"mob.seen_version",now[..])
+	if due(seen[..],now[..],choice): fetch(s,seen[..])
+pump() bool:
+	if WEB.len == 0: return false
+	if net::http_pump(WEB[0]) == net::HTTP_PENDING:
+		if clock()-SENT < 17.0: return false
+		WEB.clear(); SAY = !QUIET; return true
+	good := WEB[0].status == 200 && decode(WEB[0].body[..])
+	WEB.clear(); OPEN = good; SCROLL = 0; SAY = !good && !QUIET; true
+close(): OPEN = false; RELEASES.clear(); PIECES.clear(); WIDTH = -1.0; SCROLL = 0
+all() byte[>..]:
+	o byte[>..] ~= []
+	for i RELEASES.len:
+		if i > 0: o.append("\n\n")
+		o.push('v'); o.append(RELEASES[i].version[..])
+		if dated(RELEASES[i].date[..]): o.append("  "); o.append(RELEASES[i].date[..])
+		for b RELEASES[i].blocks:
+			o.append(if b.kind == HEADING { "\n\n" } else if b.kind == BULLET { "\n• " } else { "\n" })
+			for x b.spans: o.append(x.text[..])
+	return o
+flow(x0 f32, y f32, w f32, lh f32, face int, faint bool, list const Span[:], fonts const ui::Font[:]) f32:
+	x ~= x0; cy ~= y; fresh ~= true
+	for sp list:
+		k := if sp.code { 4 } else if sp.bold && face == 0 { 1 } else { face }; gap := ui::text_width(fonts[k]," "); p ~= 0
+		while p < sp.text.len:
+			a := p
+			while p < sp.text.len && sp.text[p] == ' ': p += 1
+			if p > a && !fresh: x += gap
+			b := p
+			while p < sp.text.len && sp.text[p] != ' ': p += 1
+			if p == b: break
+			tw := ui::text_width(fonts[k],sp.text[b..p])
+			if x+tw > x0+w && !fresh: x = x0; cy += lh
+			PIECES.push(Piece{text: str(sp.text[b..p]), x: x, y: cy, w: tw, face: k, faint: faint}); x += tw; fresh = false
+	cy+lh
+layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
+	if w == WIDTH: return
+	WIDTH = w; PIECES.clear(); y f32 ~= 0.0; lh := 20.0*fs; indent := ui::text_width(fonts[0],"• ")
+	for i RELEASES.len:
+		if i > 0: y += lh
+		title := str("v",RELEASES[i].version); tw := ui::text_width(fonts[2],title[..])
+		PIECES.push(Piece{text: title, x: 0.0, y: y, w: tw, face: 2})
+		if dated(RELEASES[i].date[..]): PIECES.push(Piece{text: copy(RELEASES[i].date), x: tw+9.0, y: y+3.0*fs, w: ui::text_width(fonts[3],RELEASES[i].date[..]), face: 5, faint: true})
+		y += 24.0*fs
+		for b RELEASES[i].blocks:
+			if b.kind == HEADING:
+				up Span[>..] ~= []
+				for x b.spans: up.push(Span{text: upper(x.text[..])})
+				y = flow(0.0,y+lh*0.7,w,18.0*fs,3,true,up[..],fonts)
+			else if b.kind == BULLET:
+				PIECES.push(Piece{text: str("•"), x: 0.0, y: y, w: indent, face: 0}); y = flow(indent,y,w-indent,lh,0,false,b.spans[..],fonts)
+			else: y = flow(0.0,y,w,lh,0,false,b.spans[..],fonts)
+	tail Span[>..] ~= []; tail.push(Span{text: str(hint)}); y = flow(0.0,y+14.0,w,17.0*fs,5,true,tail[..],fonts); TALL = y
+```

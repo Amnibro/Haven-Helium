@@ -1,0 +1,222 @@
+namespace ask
+use core
+use lang
+use sec_vault
+use qr
+use json
+use net.sio
+use net.http
+EDIT := 1
+NUMBER := 2
+CODE := 3
+SWEEP := 4
+HAND := 5
+TWO_ON := 7
+TWO_OFF := 8
+LEAVE := 9
+GONE := 10
+EXPORT := 11
+CODES := 12
+SHOW := 13
+STATUS := 21
+COUNT := 22
+SETUP := 23
+VERIFY := 24
+DISABLE := 25
+MAKE := 27
+PULL := 28
+KEPT := 29
+KIND ~= 0
+KEY byte[>..] ~= []
+TITLE byte[>..] ~= []
+A byte[511] ~= [0;511]
+AL ~= 0
+B byte[511] ~= [0;511]
+BL ~= 0
+TICK ~= false
+BAD byte[>..] ~= []
+SAY byte[>..] ~= []
+SECRET byte[>..] ~= []
+URI byte[>..] ~= []
+MARK qr::Code ~= qr::Code{}
+LIST byte[>..][>..] ~= []
+OP ~= 0
+REQ ~= -1
+WEB net::Http[>..] ~= []
+SENT real ~= 0.0
+BASE byte[>..] ~= []
+UID ~= 0
+TV ~= 0
+TWO ~= -1
+LEFT ~= -1
+KNOWN byte[>..] ~= []
+PRESERVED ~= 0
+FILE byte[>..] ~= []
+NAME byte[>..] ~= []
+DONE ~= false
+wipe():
+	for i A.len: A[i] = 0
+	for i B.len: B[i] = 0
+	AL = 0; BL = 0
+close(): wipe(); KIND = 0; KEY.clear(); TITLE.clear(); BAD.clear(); TICK = false; SECRET.clear(); URI.clear(); LIST.clear(); MARK = qr::Code{}
+put(v const byte[:]):
+	AL = min(v.len,A.len-1)
+	for i AL: A[i] = v[i]
+owned(s core::Srv&) bool: BASE[..] == s.base[..] && UID == s.uid
+live(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
+hold(s core::Srv&, op int): OP = op; SENT = clock(); BASE = copy(s.base); UID = s.uid; TV = s.tv; BAD.clear()
+call(s core::Srv&, op int, ev const byte[:], body const byte[:]) bool:
+	if !live(s) || OP != 0: BAD = str(lang::t("No response from the server. Check your connection and try again.")); return false
+	hold(s,op); REQ = net::sio_call(s.ss[0],ev,body)
+	if REQ < 0: OP = 0
+	OP != 0
+web(s core::Srv&, op int, path const byte[:], body const byte[:]) bool:
+	if s.token.len == 0 || OP != 0: return false
+	hold(s,op); WEB.clear()
+	WEB.push(sec_vault::http_open(if body.len > 0 { "POST" } else { "GET" },str(s.base,"/api/",path)[..],str("Authorization: Bearer ",s.token,"\r\n",if body.len > 0 { "Content-Type: application/json\r\n" } else { "" })[..],body))
+	true
+begin(kind int): close(); KIND = kind
+edit(key const byte[:], title const byte[:], value const byte[:], number bool = false): begin(if number { NUMBER } else { EDIT }); KEY = str(key); TITLE = str(title); put(value)
+days(s core::Srv&) int:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(s.settings[..],d)
+	if r < 0: return 0
+	n ~= core::gi(d,r,"message_log_days")
+	if n == 0: raw := core::gs(d,r,"message_log_days"); v,ok := parse_int(raw[..]); n = if ok { v as int } else { 0 }
+	if n >= 1 && n <= 90 { n } else { 0 }
+open(s core::Srv&, kind int):
+	begin(kind); PRESERVED = 0
+	if kind == TWO_ON: web(s,SETUP,"auth/totp/setup","{}")
+	if kind == CODES: LEFT = -1; web(s,COUNT,"auth/recovery-codes/status","")
+	if kind == LEAVE && days(s) > 0: call(s,KEPT,"get-my-preserved-count","{}")
+look(s core::Srv&):
+	if OP != 0 || s.token.len == 0: return
+	here := str(s.base,"|",s.uid)
+	if KNOWN[..] != here[..]: KNOWN = here; TWO = -1; web(s,STATUS,"auth/totp/status","")
+	return
+notice(s core::Srv&) byte[>..]:
+	n := days(s); if n == 0: return str("")
+	str("\n\nYour account is deleted right away. Messages you deleted or edited are kept for moderators for up to ",n," days, unless a moderator marks one to preserve, then deleted automatically.",if PRESERVED > 0 { str(" You have ",PRESERVED," preserved messages.") } else { str("") })
+title() byte[>..]:
+	if KIND == EDIT || KIND == NUMBER: return copy(TITLE)
+	str(if KIND == CODE { lang::t("Server Invite Code") } else if KIND == SWEEP { lang::t("Run Cleanup") } else if KIND == HAND { lang::t("Transfer Admin") } else if KIND == TWO_ON { lang::t("Setup TOTP") } else if KIND == TWO_OFF { lang::t("Disable TOTP") } else if KIND == LEAVE || KIND == GONE { lang::t("Delete my account") } else if KIND == EXPORT { lang::t("Export my data") } else if KIND == CODES { lang::t("Recovery codes") } else { TITLE[..] })
+message(s core::Srv&) byte[>..]:
+	if KIND == EDIT && KEY[..] == "blocked_upload_extensions": return str(lang::t("Files of these types can't be uploaded, by anyone. Separate them with commas. Common risky ones: exe, msi, bat, cmd, com, scr, ps1, vbs, dll, jar. Leave empty to allow every type."))
+	if KIND == SWEEP: return str(lang::t("This will delete old messages based on your cleanup settings. Continue?"))
+	if KIND == HAND: return str(lang::t("This will transfer admin rights to another user. You will lose admin access. This cannot be undone."))
+	if KIND == TWO_ON: return str(if SECRET.len == 0 { if BAD.len > 0 { "" } else { lang::t("Loading...") } } else { lang::t("Tap 'Open in Authenticator' to add it directly, or scan the QR from another device, or copy the secret. Then enter the 6-digit code:") })
+	if KIND == TWO_OFF: return str(lang::t("Enter password to disable 2FA"))
+	if KIND == LEAVE: return str(lang::t("Permanently delete your account on this server. This cannot be undone."),notice(s))
+	if KIND == GONE: return str(lang::t("Are you ABSOLUTELY sure? Your account will be gone forever."))
+	if KIND == EXPORT: return str(lang::t("Your profile, settings, channels, blocked users and every message you posted, as a JSON file. Encrypted DMs are included as they are stored on the server (still encrypted)."))
+	if KIND == CODES: return str("A recovery code signs you in if you forget your password. Making a new set turns off the old one.",if LEFT > 0 { str("\n\nUnused codes: ",LEFT) } else if LEFT == 0 { str("\n\nYou have no codes yet.") } else { str("") })
+	if KIND == SHOW: return str("Save these somewhere safe. Each one works once and they won't be shown again.")
+	str("")
+accept() byte[>..]: str(if KIND == EDIT || KIND == NUMBER { lang::t("Save") } else if KIND == SWEEP { lang::t("Run") } else if KIND == HAND { lang::t("Transfer") } else if KIND == TWO_ON { lang::t("Verify") } else if KIND == TWO_OFF { lang::t("Disable") } else if KIND == LEAVE || KIND == GONE { lang::t("Delete") } else if KIND == EXPORT { lang::t("Download my data") } else if KIND == CODES { "Make new codes" } else if KIND == SHOW { lang::t("Copy") } else { "" })
+alarm() bool: KIND == HAND || KIND == LEAVE || KIND == GONE || KIND == TWO_OFF
+fields() int: if KIND == HAND || (KIND == TWO_ON && SECRET.len > 0) { 2 } else if KIND == EDIT || KIND == NUMBER || KIND == TWO_OFF || KIND == LEAVE || KIND == CODES { 1 } else { 0 }
+secret(k int) bool: if k == 1 { true } else { KIND == TWO_OFF || KIND == LEAVE || KIND == CODES }
+hint(k int) byte[>..]: str(if KIND == TWO_ON { if k == 0 { lang::t("Enter TOTP code") } else { lang::t("Enter your password") } } else if KIND == HAND { if k == 0 { lang::t("Username") } else { lang::t("Your password") } } else if secret(k) { lang::t("Enter your password") } else if KEY[..] == "blocked_upload_extensions" { "exe, bat, dll" } else { TITLE[..] })
+types(raw const byte[:]) byte[>..], bool:
+	o byte[>..] ~= []; w byte[>..] ~= []; n ~= 0
+	for i raw.len+1:
+		ch := if i < raw.len { raw[i] } else { ',' }
+		if ch != ',' && ch != ';' && ch != ' ' && ch != '\n' && ch != '\t': w.push(if ch >= 'A' && ch <= 'Z' { ch+32 } else { ch }); continue
+		at ~= 0
+		while at < w.len && (w[at] == '*' || w[at] == '.'): at += 1
+		e := copy(w[at..]); w.clear()
+		if e.len == 0: continue
+		if e.len > 15: return o,false
+		for x e: if !((x >= 'a' && x <= 'z') || (x >= '0' && x <= '9')): return o,false
+		if find(str(",",o,",")[..],str(",",e,",")[..]) >= 0: continue
+		if o.len > 0: o.push(',')
+		o.append(e[..]); n += 1
+	return o,n <= 100
+spaced(raw const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for ch raw: if ch == ',' { o.append(", ") } else if ch != ' ' { o.push(ch) }
+	o
+setting(s core::Srv&, key const byte[:], v const byte[:]) bool:
+	if !live(s): SAY = str(lang::t("No response from the server. Check your connection and try again.")); return false
+	net::sio_emit(s.ss[0],"update-server-setting",str("{\"key\":",core::jq(key),",\"value\":",v,"}")[..])
+pass(k const byte[:], v const byte[:]) byte[>..]: str("{\"",k,"\":",core::jq(v),"}")
+submit(s core::Srv&):
+	if OP != 0 || KIND == 0: return
+	text := str(trim(A[..AL]))
+	if KIND == EDIT && KEY[..] == "blocked_upload_extensions":
+		v,ok := types(text[..])
+		if !ok: BAD = str(lang::t("Blocked file types: list types like exe, bat, dll (letters and digits, up to 100).")); return
+		if setting(s,KEY[..],core::jq(v[..])[..]): close()
+		return
+	if KIND == EDIT: if text.len == 0 || setting(s,KEY[..],core::jq(text[..])[..]) { close() } return
+	if KIND == NUMBER: 
+		v,ok := parse_int(text[..]); n := if ok && v > 0 { v as int } else { 0 }
+		if setting(s,KEY[..],str(n)[..]): close()
+		return
+	if KIND == SWEEP:
+		if live(s): net::sio_emit(s.ss[0],"run-cleanup-now",""); SAY = str(lang::t("Cleanup started"))
+		close(); return
+	if KIND == HAND:
+		if text.len == 0 || BL == 0: BAD = str(if text.len == 0 { "Enter a username" } else { lang::t("Enter your password") }); return
+		call(s,HAND,"transfer-admin",str("{\"username\":",core::jq(text[..]),",\"password\":",core::jq(B[..BL]),"}")[..]); return
+	if KIND == TWO_ON:
+		if SECRET.len == 0: web(s,SETUP,"auth/totp/setup","{}"); return
+		if text.len == 0 || BL == 0: BAD = str(if text.len == 0 { lang::t("Enter TOTP code") } else { lang::t("Enter your password") }); return
+		web(s,VERIFY,"auth/totp/verify-setup",str("{\"code\":",core::jq(text[..]),",\"password\":",core::jq(B[..BL]),"}")[..]); return
+	if KIND == TWO_OFF || KIND == LEAVE || KIND == CODES:
+		if AL == 0: BAD = str(lang::t("Password is required")); return
+	if KIND == TWO_OFF: web(s,DISABLE,"auth/totp/disable",pass("password",A[..AL])[..])
+	if KIND == CODES: web(s,MAKE,"auth/recovery-codes/generate",pass("password",A[..AL])[..])
+	if KIND == LEAVE: KIND = GONE; BAD.clear(); return
+	if KIND == GONE: call(s,GONE,"self-delete-account",str("{\"password\":",core::jq(A[..AL]),",\"scrubMessages\":",TICK,"}")[..])
+	if KIND == EXPORT: if web(s,PULL,"me/export","") { SAY = str(lang::t("Preparing your data…")); KIND = 0 }
+codes(d json::Doc&, r int, key const byte[:]):
+	LIST.clear(); k ~= core::kids(d,json::member(d,r,key))
+	while k >= 0: LIST.push(json::as_string(d,k)); k = d.nodes[k].next
+all() byte[>..]:
+	o byte[>..] ~= []
+	for i LIST.len: if i > 0 { o.push('\n') } o.append(LIST[i][..])
+	o
+show(title const byte[:]): keep := copy(LIST); begin(SHOW); TITLE = str(title); LIST = keep
+filename(head const byte[:], who const byte[:]) byte[>..]:
+	n := str(net::http_header(head,"content-disposition")); at := find(n[..],"filename="); o byte[>..] ~= []
+	if at >= 0:
+		for ch n[at+9..]: if ch == ';' { break } else if ch == '/' { o.clear() } else if ch != '"' { o.push(ch) }
+	if !ends_with(o[..],".json"): o = str("haven-export-",who,".json")
+	for i o.len: ch := o[i]; if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-') { o[i] = '_' }
+	o
+settle(s core::Srv&, op int, status int, head const byte[:], raw const byte[:]):
+	if op == PULL:
+		if status == 200 && raw.len > 0: FILE = str(raw); NAME = filename(head,s.me[..]); return
+	d json::Doc ~= json::Doc{}; r := if status > 0 { q,e := json::parse(raw,d); q } else { core::reply_root(d,raw) }
+	err := if r >= 0 { core::gs(d,r,"error") } else { str("") }; good := r >= 0 && err.len == 0 && (status == 0 || status == 200)
+	why := if err.len > 0 { copy(err) } else { str(if status == 429 { lang::t("Too many TOTP requests. Wait ~60s and try again.") } else { lang::t("No response from the server. Check your connection and try again.") }) }
+	if op == PULL: SAY = lang::f("Export failed: %1$s",why[..]); return
+	if op == STATUS: TWO = if !good { -1 } else if core::gb(d,r,"enabled") { 1 } else { 0 }; return
+	if op == KEPT: PRESERVED = if good { core::gi(d,r,"count") } else { 0 }; return
+	if !good: BAD = why; return
+	if op == COUNT: LEFT = core::gi(d,r,"count"); return
+	if op == SETUP: SECRET = core::gs(d,r,"base32Secret"); URI = core::first(core::gs(d,r,"otpauthUri"),core::gs(d,r,"otpauthUrl"),str("")); MARK = if URI.len > 0 { qr::encode(URI[..]) } else { qr::Code{} }; return
+	if op == DISABLE: TWO = 0; SAY = str(lang::t("TOTP disabled")); close(); return
+	if op == HAND: SAY = core::first(core::gs(d,r,"message"),str("Admin transferred"),str("")); close(); return
+	if op == GONE: SAY = str(lang::t("Your account was deleted")); DONE = true; close(); return
+	if op == MAKE: codes(d,r,"codes"); show(lang::t("Recovery codes")); return
+	if op == VERIFY:
+		fresh := core::gs(d,r,"token"); TWO = 1; SAY = str(lang::t("TOTP enabled!"))
+		if fresh.len > 0: s.token = fresh; s.tv += 1
+		codes(d,r,"backupCodes")
+		if LIST.len > 0: show("Backup codes")
+		else: close()
+pump(servers core::Srv[>..]&) bool:
+	if OP == 0: return false
+	k ~= -1
+	for i servers.len: if owned(servers[i]) { k = i }
+	op := OP
+	if k < 0: OP = 0; REQ = -1; WEB.clear(); close(); return true
+	if WEB.len > 0:
+		if net::http_pump(WEB[0]) == net::HTTP_PENDING: return false
+		OP = 0; code := if WEB[0].status > 0 { WEB[0].status } else { -1 }; head := copy(WEB[0].head); body := copy(WEB[0].body); WEB.clear()
+		settle(servers[k],op,if code < 0 { 599 } else { code },head[..],body[..]); return true
+	b byte[>..] ~= []; got := servers[k].ss.len > 0 && net::sio_ack(servers[k].ss[0],REQ,b)
+	if !got && servers[k].ss.len > 0 && clock()-SENT < (if op == GONE { 37.0 } else { 9.0 }): return false
+	OP = 0; REQ = -1; settle(servers[k],op,if got { 0 } else { 599 },"",b[..]); true
+said() byte[>..]: v := copy(SAY); SAY.clear(); v

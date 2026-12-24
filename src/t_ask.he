@@ -1,0 +1,40 @@
+use core
+use lang
+use mob_ask
+use mob_board
+use json
+use net.sio
+use net.http
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+row(key const byte[:]) int:
+	for i board::ROWS.len: if board::ROWS[i].key[..] == key: return i
+	return -1
+main():
+	v,ok := ask::types(" *.EXE, bat;dll  .exe\n"); check(ok && v[..] == "exe,bat,dll","types are cleaned")
+	e,fine := ask::types(""); check(fine && e.len == 0,"an empty list is allowed")
+	x,no := ask::types("exe, b@t"); check(!no,"odd types are refused")
+	check(ask::spaced("exe,bat")[..] == "exe, bat","types are spaced out")
+	s core::Srv ~= core::Srv{}; s.base = str("http://a"); s.uid = 7; s.token = str("old"); s.settings = str("{\"server_name\":\"Tea\",\"server_code\":\"\",\"blocked_upload_extensions\":\"exe,bat\",\"server_banner\":\"/uploads/b.png\",\"banner_default_height\":\"200\",\"automod_ai_enabled\":\"false\",\"gif_search_available\":\"true\",\"cleanup_enabled\":\"true\",\"cleanup_max_age_days\":\"30\",\"message_log_days\":\"14\"}")
+	board::build(s,true)
+	check(board::ROWS[row("server_name")].value[..] == "Tea" && board::ROWS[row("server_code")].value[..] == "None","name and code")
+	check(board::ROWS[row("blocked_upload_extensions")].value[..] == "exe, bat","blocked types row")
+	check(board::ROWS[row("banner_default_height")].at == 200 && board::ROWS[row("banner_default_offset")].at == 0,"banner sliders")
+	check(row("automod_ai_enabled") >= 0 && row("member_list_needs_permission") < 0,"rows follow the server's keys")
+	check(board::ROWS[row("cleanup_enabled")].on && board::ROWS[row("cleanup_max_age_days")].value[..] == "30 days" && board::ROWS[row("cleanup_max_size_mb")].value[..] == "—","cleanup rows")
+	board::press(s,row("server_name")); check(ask::KIND == ask::EDIT && ask::A[..ask::AL] == "Tea" && ask::fields() == 1,"editing starts from the current name")
+	board::press(s,row("server_code")); check(ask::KIND == ask::CODE && !ask::TICK && ask::AL == 0,"no code yet")
+	board::press(s,row("transfer_admin")); check(ask::KIND == ask::HAND && ask::fields() == 2 && ask::secret(1) && !ask::secret(0),"transfer asks for a name and a password")
+	ask::submit(s); check(ask::OP == 0 && ask::BAD.len > 0,"transfer needs both")
+	check(ask::days(s) == 14 && find(ask::notice(s)[..],"14 days") > 0,"retention notice")
+	ask::begin(ask::TWO_ON); ask::settle(s,ask::SETUP,200,"","{\"base32Secret\":\"ABCD\",\"otpauthUri\":\"otpauth://totp/Haven:a?secret=ABCD\"}")
+	check(ask::SECRET[..] == "ABCD" && ask::MARK.size > 0 && ask::fields() == 2,"two-factor setup shows a code")
+	ask::settle(s,ask::VERIFY,401,"","{\"error\":\"Incorrect password\"}"); check(ask::BAD[..] == "Incorrect password" && ask::KIND == ask::TWO_ON,"errors stay in the dialog")
+	was := s.tv; ask::settle(s,ask::VERIFY,200,"","{\"success\":true,\"token\":\"new\",\"backupCodes\":[\"aa\",\"bb\"]}")
+	check(s.token[..] == "new" && s.tv == was+1 && ask::KIND == ask::SHOW && ask::all()[..] == "aa\nbb" && ask::TWO == 1,"backup codes appear and the new sign-in is kept")
+	ask::begin(ask::LEAVE); ask::put("secrets"); ask::submit(s); check(ask::KIND == ask::GONE && ask::AL == 7,"deleting asks twice")
+	ask::settle(s,ask::GONE,0,"","[{\"error\":\"Incorrect password\"}]"); check(!ask::DONE && ask::BAD[..] == "Incorrect password","a wrong password keeps the account")
+	ask::settle(s,ask::GONE,0,"","[{\"success\":true}]"); check(ask::DONE && ask::KIND == 0 && ask::AL == 0 && ask::A[0] == 0,"password is wiped")
+	n := ask::filename("HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"haven export.json\"\r\n","amber"); check(n[..] == "haven_export.json","export name")
+	m := ask::filename("HTTP/1.1 200 OK\r\n","amber"); check(m[..] == "haven-export-amber.json","fallback export name")
+	print("ask ok")

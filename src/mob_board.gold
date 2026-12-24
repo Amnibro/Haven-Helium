@@ -1,0 +1,95 @@
+into mob_board.he
+lang he
+namespace board
+use std, json, net.sio
+
+```he
+use core
+use lang
+use mob_ask
+PAGE := 71
+HEAD := 1
+LINE := 2
+NOTE := 3
+RULE := 4
+SLIDE := 5
+KEYBOX := 7
+struct Row { kind int = 0, key byte[>..] = [], title byte[>..] = [], value byte[>..] = [], alarm bool = false, on bool = false, at int = 0, lo int = 0, hi int = 0, step int = 1 }
+ROWS Row[>..] ~= []
+GEN ~= -1
+FOR byte[>..] ~= []
+SECRET byte[111] ~= [0;111]
+SL ~= 0
+GRIP ~= -1
+SAVING byte[>..] ~= []
+WANT ~= 0
+SINCE real ~= 0.0
+reset(): GEN = -1; SL = 0; GRIP = -1; SAVING.clear()
+has(d json::Doc&, r int, k const byte[:]) bool: json::member(d,r,k) >= 0
+text(d json::Doc&, r int, k const byte[:]) byte[>..]: n := json::member(d,r,k); if n < 0 || json::kind(d,n) == json::K_NULL { str("") } else if json::kind(d,n) == json::K_STR { core::gs(d,r,k) } else { core::node(d,n) }
+number(d json::Doc&, r int, k const byte[:], fallback int = 0) int: raw := text(d,r,k); v,ok := parse_int(raw[..]); if ok { v as int } else { fallback }
+flag(d json::Doc&, r int, k const byte[:]) bool: v := text(d,r,k); v[..] == "true" || v[..] == "True" || v[..] == "TRUE" || v[..] == "1"
+head(x const byte[:]): ROWS.push(Row{kind:HEAD,title:str(x)})
+line(key const byte[:], title const byte[:], value byte[>..], alarm bool = false, on bool = false): ROWS.push(Row{kind:LINE,key:str(key),title:str(title),value:value,alarm:alarm,on:on})
+note(x const byte[:]): ROWS.push(Row{kind:NOTE,title:str(x)})
+rule(): ROWS.push(Row{kind:RULE})
+switch_line(d json::Doc&, r int, key const byte[:], title const byte[:]): on := flag(d,r,key); line(key,title,str(if on { lang::t("ON") } else { lang::t("OFF") }),false,on)
+flagged(d json::Doc&, r int, key const byte[:], group const byte[:], title const byte[:], hint const byte[:]):
+	if !has(d,r,key): return
+	head(group); switch_line(d,r,key,title); note(hint); rule()
+slide(d json::Doc&, r int, key const byte[:], title const byte[:], lo int, hi int, step int, fallback int):
+	mine := SAVING[..] == key
+	v := clamp(if mine { WANT } else { number(d,r,key,fallback) },lo,hi)
+	ROWS.push(Row{kind:SLIDE,key:str(key),title:str(title),at:v,lo:lo,hi:hi,step:step})
+shown(row Row&) byte[>..]: str(row.at,if row.hi == 100 { "%" } else { " px" })
+build(s core::Srv&, manage bool):
+	here := str(s.base,"|",s.uid)
+	if GEN == s.setgen && FOR[..] == here[..]: return
+	if GRIP >= 0 && FOR[..] == here[..]: return
+	if FOR[..] != here[..]: SL = 0; SAVING.clear()
+	GEN = s.setgen; FOR = here; ROWS.clear(); d json::Doc ~= json::Doc{}; r,e := json::parse(s.settings[..],d)
+	if r < 0: note(lang::t("Loading...")); return
+	if SAVING.len > 0 && number(d,r,SAVING[..],-1) == WANT: SAVING.clear(); ask::SAY = str(lang::t("Banner default saved"))
+	name := text(d,r,"server_name"); code := text(d,r,"server_code"); none := str(lang::t("None"))
+	head("Server"); line("server_name",lang::t("Server Name"),core::first(copy(name),str("HAVEN"),str(""))); line("server_code",lang::t("Server Code"),core::first(copy(code),copy(none),str("")))
+	if has(d,r,"blocked_upload_extensions"): line("blocked_upload_extensions",lang::t("Blocked file types"),core::first(ask::spaced(text(d,r,"blocked_upload_extensions")[..]),copy(none),str("")))
+	rule()
+	if text(d,r,"server_banner").len > 0:
+		head(lang::t("Server banner")); slide(d,r,"banner_default_height",lang::t("Default height"),80,400,10,180); slide(d,r,"banner_default_offset",lang::t("Default vertical offset"),0,100,1,0)
+		note(lang::t("Everyone on the web and desktop apps sees the banner at this height and offset unless they pick their own under Settings > Banner Display.")); rule()
+	flagged(d,r,"member_list_needs_permission",lang::t("Members"),lang::t("Only people with \"View Channel Members\" see other members"),lang::t("Off: the permission only decides who can open a channel's Members window. On: people whose roles lack it also see only themselves in the member list and the @ list, and cannot start a new DM with a member. Use it to keep new arrivals from looking through your members until you give them a role. Check that your regular member role has the permission before turning this on."))
+	flagged(d,r,"automod_ai_enabled",lang::t("AI link checks (experimental)"),lang::t("Let the AutoMod Quarantine plugin use this server"),lang::t("Experimental. Off by default. Turns on the server side of the AutoMod Quarantine plugin: checking links with an AI model running on this server (set up with scripts/setup-automod-ai.sh), and passing moderators' requests on to cloud AI services that refuse browsers. Only the link is ever sent to an AI, never the message. Members still choose whether to turn the plugin on, in Plugins & Themes on the web and desktop apps."))
+	if manage:
+		head(lang::t("GIF Search")); note(lang::t("GIF search is powered by GIPHY and needs a free API key: sign in at developers.giphy.com, click Create an App, choose API, and copy the key."))
+		if has(d,r,"gif_search_available"): ROWS.push(Row{kind:NOTE,title:str(if flag(d,r,"gif_search_available") { lang::t("GIF search is on.") } else { lang::t("No key yet, so members don't see the GIF button.") }),on:true})
+		ROWS.push(Row{kind:KEYBOX}); rule()
+	age := number(d,r,"cleanup_max_age_days"); size := number(d,r,"cleanup_max_size_mb")
+	head(lang::t("Cleanup")); switch_line(d,r,"cleanup_enabled",lang::t("Auto-Cleanup"))
+	line("cleanup_max_age_days",lang::t("Max Age (days)"),if age > 0 { str(age," days") } else { str("—") },false); ROWS[ROWS.len-1].at = age
+	line("cleanup_max_size_mb",lang::t("Max Size (MB)"),if size > 0 { str(size," MB") } else { str("—") },false); ROWS[ROWS.len-1].at = size
+	line("run_cleanup",lang::t("Run Cleanup Now"),str(lang::t("Run Now ›"))); rule()
+	head(lang::t("Danger Zone")); line("transfer_admin",lang::t("Transfer Admin"),str(lang::t("Transfer ›")),true)
+press(s core::Srv&, i int):
+	if i < 0 || i >= ROWS.len || ROWS[i].kind != LINE: return
+	k := copy(ROWS[i].key); name := copy(ROWS[i].title); v := copy(ROWS[i].value); set := v[..] != lang::t("None")
+	if k[..] == "server_code": ask::begin(ask::CODE); ask::TICK = set; ask::put(if set { v[..] } else { "" })
+	else if k[..] == "cleanup_max_age_days" || k[..] == "cleanup_max_size_mb": ask::edit(k[..],name[..],str(ROWS[i].at)[..],true)
+	else if k[..] == "run_cleanup": ask::begin(ask::SWEEP)
+	else if k[..] == "transfer_admin": ask::begin(ask::HAND)
+	else if k[..] == "server_name" || k[..] == "blocked_upload_extensions": ask::edit(k[..],name[..],if set { v[..] } else { "" })
+	else if ask::setting(s,k[..],if ROWS[i].on { "false" } else { "true" }): ROWS[i].on = !ROWS[i].on; ROWS[i].value = str(if ROWS[i].on { lang::t("ON") } else { lang::t("OFF") })
+drop(s core::Srv&, i int):
+	if i < 0 || i >= ROWS.len: return
+	if ask::setting(s,ROWS[i].key[..],str(ROWS[i].at)[..]): SAVING = copy(ROWS[i].key); WANT = ROWS[i].at; SINCE = clock()
+wait():
+	if SAVING.len > 0 && clock()-SINCE > 5.0: SAVING.clear(); GEN = -1; ask::SAY = str(lang::t("The server did not save this. It may need an update."))
+giphy(s core::Srv&, clear bool):
+	key := str(trim(SECRET[..SL]))
+	if !clear && key.len == 0: return
+	bad ~= !clear && (key.len < 10 || key.len > 100)
+	for ch key: if ch <= 32 || ch > 126 { bad = true }
+	if bad && !clear: ask::SAY = str(lang::t("That doesn't look like a GIPHY API key (10 to 100 characters).")); return
+	if !ask::setting(s,"giphy_api_key",if clear { "\"\"" } else { core::jq(key[..])[..] }): return
+	for i SECRET.len: SECRET[i] = 0
+	SL = 0; ask::SAY = str(if clear { lang::t("GIF key removed") } else { lang::t("GIF key saved") })
+```

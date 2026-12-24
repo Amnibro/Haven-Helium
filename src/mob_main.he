@@ -7,6 +7,10 @@ use mob_search
 use mob_activity
 use mob_profile
 use mob_mod
+use mob_ask
+use mob_board
+use mob_news
+use qr
 use mob_tint
 use mob_hue
 use mob_friends
@@ -789,12 +793,32 @@ pump_file(m Mob&):
 	if !SAVING.busy || SAVING.ticket > 0: return
 	SAVING.ticket = grab(m,SAVING.line[..],true,false,0,images::RAW)
 	if SAVING.ticket < 0: SAVING = Keep{}; toast(m,lang::t("Decryption failed"))
+ask_tick(m Mob&):
+	if m.at >= 0 && m.at < SERVERS.len && m.mode == 2 && m.restored:
+		news::watch(SERVERS[m.at],mob_look::LOOK.whats_new[..])
+		if settings::OPEN:
+			ask::look(SERVERS[m.at]); v := news::version(SERVERS[m.at]); shown := if v.len > 0 { str("v",v) } else { str("") }
+			if settings::ROWS.len > 34 && settings::ROWS[34].title[..] != shown[..]: settings::ROWS[34].title = shown; settings::WIDTH = 0.0
+	if news::pump() && news::SAY: toast(m,lang::t("The release notes aren't available on this server."))
+	if ask::pump(SERVERS) && ask::OP == 0: save_srv(m); settings::WIDTH = 0.0
+	if ask::FILE.len > 0: raw := copy(ask::FILE); name := copy(ask::NAME); ask::FILE.clear(); hand_out(m,"application/json",name[..],raw[..])
+	if ask::DONE:
+		ask::DONE = false
+		if m.at >= 0 && m.at < SERVERS.len && ask::owned(SERVERS[m.at]): settings::OPEN = false; m.shkind = 0; core::leave(SERVERS[m.at]); login_reset(m,SERVERS[m.at].base[..]); m.mode = 1; m.restored = false
+		else: for i SERVERS.len: if ask::owned(SERVERS[i]) { core::leave(SERVERS[i]) }
+		save_srv(m)
+	line := ask::said(); if line.len > 0: toast(m,line[..])
+	if LINKED > 0.0 && clock()-LINKED > 1.0:
+		LINKED = 0.0; missed byte[>..] ~= []
+		if read_file(str(dir(),"/open-fail")[..],missed) && missed.len > 0: delete_file(str(dir(),"/open-fail")[..]); toast(m,lang::t("No authenticator app installed. Use Copy Secret and paste it into Google Authenticator / Authy / 1Password."))
 finish_file(m Mob&, data const byte[:]):
 	card := core::card_of(SAVING.line[..]); SAVING.ticket = 0; SAVING.busy = false
 	if data.len == 0: toast(m,lang::t("Decryption failed")); return
 	name byte[>..] ~= []
 	for ch card.name: name.push(if ch < 32 || find("\\/:*?\"<>|",[ch]) >= 0 { '_' } else { ch })
 	mime := if card.mime.len > 0 && find(card.mime[..],"\n") < 0 { str(card.mime) } else { str("application/octet-stream") }
+	hand_out(m,mime[..],name[..],data)
+hand_out(m Mob&, mime const byte[:], name const byte[:], data const byte[:]):
 	delete_file(str(dir(),"/image-res")[..])
 	if !write_file_atomic(str(dir(),"/image-out")[..],data) || !write_file_atomic(str(dir(),"/save-img-req")[..],str(mime,"\n",name)[..]): toast(m,lang::t("Save failed")); return
 	EXPORTING = clock()+37.0
@@ -1215,6 +1239,7 @@ open_sheet(m Mob&, k int):
 	if k == 6: EMSEL = emojis::Picker{reaction:m.msgid > 0}
 	if k == 51 || k == 53: PICKNEW = true
 	if k == 13: forum::survey()
+	if k == board::PAGE: board::reset(); if m.at < SERVERS.len && ask::live(SERVERS[m.at]) { net::sio_emit(SERVERS[m.at].ss[0],"get-server-settings","") }
 	actions::SLOT = -1
 	GLIDE = flow::Motion{}
 	if k == 15: access::SLIDER = -1; access::ABOUT = false
@@ -1593,6 +1618,8 @@ voice_only(m Mob&, code const byte[:]):
 back_action(m Mob&) bool:
 	if m.ex.locked: return false
 	if ring_server() >= 0: return true
+	if ask::KIND != 0: ask::close(); return true
+	if news::OPEN: news::close(); return true
 	if STAGE.pick > 0: STAGE.pick = 0; return true
 	if STAGE.more: STAGE.more = false; return true
 	if STAGE.full: end_full(m); return true
@@ -1717,21 +1744,21 @@ host_tick(m Mob&, now real) bool:
 	if hosting::JOIN.len > 0 && m.mode == 2 && m.at < SERVERS.len && SERVERS[m.at].st == core::S_LIVE && SERVERS[m.at].base == hosting::JOIN: hosting::leave(); woke = true
 	woke
 center(c ui::Context, f ui::Font, s const byte[:], x f32, y f32, w f32, h f32, bg u32, fg u32): label_at(c, f, ui::rect(x, y, w, h), s, bg, fg, 1)
-draw_code(c ui::Context, x f32, y f32, side f32):
-	n := hosting::CODE.size; if n <= 0: return
+draw_code(c ui::Context, code const qr::Code&, x f32, y f32, side f32):
+	n := code.size; if n <= 0: return
 	ui::fill_rect(c, ui::rect(x, y, side, side), 14.0, ui::rgb(255, 255, 255))
 	u := floor(side / (n + 7) as f32); ox := x + (side - u * n as f32) * 0.5; oy := y + (side - u * n as f32) * 0.5
 	for r n:
 		k ~= 0
 		while k < n:
 			from := k
-			while k < n && hosting::CODE.dark[r * n + k] != 0: k++
+			while k < n && code.dark[r * n + k] != 0: k++
 			if k > from: ui::fill_rect(c, ui::rect(ox + u * from as f32, oy + u * r as f32, u * (k - from) as f32, u), 0.0, ui::rgb(0, 0, 0))
 			k++
 		k = 0
 		while k < n:
 			from := k
-			while k < n && hosting::CODE.dark[k * n + r] != 0: k++
+			while k < n && code.dark[k * n + r] != 0: k++
 			if k > from + 1: ui::fill_rect(c, ui::rect(ox + u * r as f32, oy + u * from as f32, u, u * (k - from) as f32), 0.0, ui::rgb(0, 0, 0))
 			k++
 host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
@@ -1770,7 +1797,7 @@ host_page(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 		center(c, m.f_lg, hosting::NAME[..], x, y, cw, 31.0*FS, bg, t.text_primary); y += 34.0*FS
 		center(c, m.f_r, str("On · ", hosting::MEMBERS, if hosting::MEMBERS == 1 { " member · " } else { " members · " }, hosting::ONLINE, " online")[..], x, y, cw, lh, bg, t.success); y += lh+14.0
 		if hosting::CODE.size > 0:
-			side := min(cw, 280.0); draw_code(c, x+(cw-side)*0.5, y, side); y += side+14.0
+			side := min(cw, 280.0); draw_code(c, hosting::CODE, x+(cw-side)*0.5, y, side); y += side+14.0
 			center(c, m.f_r, "Friends scan this to join", x, y, cw, lh, bg, t.text_primary); y += lh+2.0
 			center(c, m.f_sm, if hosting::AWAY { "Works from anywhere" } else if hosting::WANTS { "Works on your Wi-Fi now. Anywhere is on its way." } else { "Works on the same Wi-Fi" }, x, y, cw, 17.0*FS, bg, t.text_muted); y += 17.0*FS+16.0
 			if hbtn(c, m, ui::rect(x, y, cw, 54.0), if hosting::AWAY { "Send an invite" } else { "Send a Wi-Fi invite" }, t.accent, on, 12.0, true): if ANDROID { hosting::share() } else { gfx::set_clipboard(hosting::link()[..]); toast(m, "Invite copied") }
@@ -3760,7 +3787,7 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 		if tapped(asr):
 			m.dleft = false
 			if j == 0: host_open(m)
-			else: sheet::open(m.sh, s, "Server settings", "")
+			else: open_sheet(m,board::PAGE)
 		top_c += 36.0
 	fh_foot := 100.0; fy := y + h - fh_foot
 	draw_chan_tree(c, m, s, dx, top_c, dw, max(40.0, fy - top_c), true, x, y, w, h)
@@ -4205,7 +4232,7 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		cy ~= top_l - m.hsc as f32; maxy ~= 0.0
 		lift := live_row(c, m, s, x, cy, w, ww >= 600.0, ui::rect(x, top_l, w, lh)); cy += lift; maxy += lift
 		if m.admin_mode && actions::administrator(s):
-			if menu_row(c,m,ui::rect(x+12.0,cy,w-24.0,44.0),23,lang::t("Server Settings"),"",t.accent,t.text_primary): sheet::open(m.sh,s,"Server settings","")
+			if menu_row(c,m,ui::rect(x+12.0,cy,w-24.0,44.0),23,lang::t("Server Settings"),"",t.accent,t.text_primary): open_sheet(m,board::PAGE)
 			cy += 48.0; maxy += 48.0
 		fresh ~= 0
 		for i s.feed.rows.len: if s.feed.rows[i].following && s.feed.rows[i].unread > 0: fresh += 1
@@ -4292,7 +4319,7 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 				else if j < 8: jump_settings(m,sections[j])
 				else if j < 13: amni_tool(m,j-4)
 				else if j == 13: flip_admin(m,s)
-				else if j == 14: sheet::open(m.sh,s,"Server settings","")
+				else if j == 14: open_sheet(m,board::PAGE)
 				else if j == 15: m.tools = true
 				else: open_sheet(m,8)
 			if col == 3 || j+1 == ends[g]: yy += 82.0
@@ -4402,6 +4429,11 @@ settings_do(c ui::Context, m Mob&, i int):
 	if settings::count(i) > 0: settings::choose(i); return
 	if i == 10: open_sheet(m,31); return
 	if i == 57: toast(m, if SERVERS[m.at].keys.on { "Encryption keys unlocked" } else { "Sign in with a password to unlock keys" }); return
+	kind := if i == 56 { if ask::TWO < 0 { 0 } else if ask::TWO == 1 { ask::TWO_OFF } else { ask::TWO_ON } } else if i == 62 { ask::LEAVE } else if i == 65 { ask::EXPORT } else if i == 78 { ask::CODES } else { 0 }
+	if i == 56 && kind == 0: ask::KNOWN.clear(); ask::look(SERVERS[m.at]); toast(m,lang::t("Loading...")); return
+	if kind > 0: ASKSC = 0; ask::open(SERVERS[m.at],kind); return
+	if i == 72: open_sheet(m,board::PAGE); return
+	if i == 37: news::fetch(SERVERS[m.at],""); return
 	route := settings::ROWS[i].route
 	if route < 0:
 		titles := ["My profile",lang::t("Change password"),"Two-step sign-in","Devices and data","Blocked people",lang::t("Server settings"),"Changelog","Recovery codes"]
@@ -4755,7 +4787,16 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 		if dot: ui::fill_circle(c,ui::rect(x+w-rw-24.0,ty+1.0,18.0,18.0),mob_look::col_opaque(if i == 49 { hue::solid(tint::shown(tint::PICKED)) } else { t.accent }))
 		label_at(c,m.f_sm,ui::rect(x+w-rw,ty,w-(w-rw),20.0*FS),v[..],bg,if !avail { t.text_muted } else if i == 4 || i == 16 || i == 11 { t.text_secondary } else { t.accent },2)
 		lw -= rw + (if dot { 34.0 } else { 8.0 })
-	if !settings::notice(i): label_at(c,m.f_r,ui::rect(x,ty,lw,20.0*FS),settings::ROWS[i].title[..],bg,fg)
+	if i == 34:
+		bits byte[>..][>..] ~= []; v := copy(settings::ROWS[i].title); on := news::parts(mob_look::LOOK.whats_new[..]); xx ~= x
+		if v.len > 1 && news::split_version(v[1..],bits):
+			for j 4:
+				part := if j == 0 { str("v",bits[0]) } else if j < 3 { str(".",bits[j]) } else { copy(bits[3]) }; bw := ui::text_width(m.f_tb,part[..]); skip := if j < 3 { ui::text_width(m.f_tb,part[..1]) } else { 0.0 }
+				label_at(c,m.f_tb,ui::rect(xx,ty,bw+4.0,22.0*FS),part[..],bg,if j == 3 { t.text_muted } else { t.text_primary })
+				if j < on: ui::fill_rect(c,ui::rect(xx+skip,ty+20.0*FS,bw-skip,2.0),0.0,mob_look::col_opaque(t.accent))
+				xx += bw
+		else: label_at(c,m.f_tb,ui::rect(x,ty,lw,22.0*FS),v[..],bg,fg)
+	else if !settings::notice(i): label_at(c,m.f_r,ui::rect(x,ty,lw,20.0*FS),settings::ROWS[i].title[..],bg,fg)
 	for j hint:
 		yy := ty + (if settings::notice(i) { 0.0 } else { 19.0 }) + j as f32 * 14.0
 		label_at(c,m.f_sm,ui::rect(x,yy,w,14.0*FS),settings::ROWS[i].lines[j][..],bg,t.text_muted)
@@ -4876,6 +4917,112 @@ theme_gallery(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		if n % cols != 0: yy += ch
 		if pass == 0: settings_scroll(m,91,area,m.asc,max(0,(yy+24.0-y-h) as int))
 	pop_clip(c,frame)
+ASKSC ~= 0
+LINKED real ~= 0.0
+ASKFH ~= 0.0
+BOARDTALL ~= 0.0
+ask_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); k := ask::KIND; lh := 21.0*FS; iw := min(497.0,f.w-28.0)-40.0; title := ask::title(); fh := ui::font_height(m.f_r)+27.0
+	if k == ask::CODE:
+		names := if ask::TICK { [lang::t("Copy Code"),lang::t("Regenerate"),lang::t("Clear Code")] } else { [lang::t("Generate Code"),"",""] }; n := if ask::TICK { 3 } else { 1 }
+		r := dialog_box(c,m,f,title[..],54.0+n as f32*52.0+70.0)
+		for i n:
+			row := ui::rect(r.x+7.0,r.y+54.0+i as f32*52.0,r.w-14.0,50.0)
+			if hbtn(c,m,row,names[i],t.bg_tertiary,if i == 2 { t.danger } else { t.text_primary },9.0,false):
+				if ask::TICK && i == 0: gfx::set_clipboard(ask::A[..ask::AL]); toast(m,lang::t("Copied"))
+				else if ask::live(s): net::sio_emit(s.ss[0],if i == 2 { "clear-server-code" } else { "generate-server-code" },"")
+				ask::close(); return
+		if dialog_close(c,m,r,"") == 2: ask::close()
+		return
+	text := ask::message(s); label := ask::accept(); th := if text.len > 0 { draw_wrap(c,m.f_r,text[..],0.0,0.0,iw,lh,0,0,false)+12.0 } else { 0.0 }
+	nf := ask::fields(); qr f32 := if k == ask::TWO_ON && ask::MARK.size > 0 { min(iw,227.0) } else { 0.0 }; links := k == ask::TWO_ON && ask::SECRET.len > 0
+	sh := if links { draw_wrap(c,m.f_sm,ask::SECRET[..],0.0,0.0,iw,18.0*FS,0,0,false)+10.0 } else { 0.0 }
+	bh := if ask::BAD.len > 0 { draw_wrap(c,m.f_sm,ask::BAD[..],0.0,0.0,iw,18.0*FS,0,0,false)+8.0 } else { 0.0 }
+	hint := if k == ask::LEAVE { str(lang::t("If unchecked, your messages stay and show as [Deleted User].")) } else { str("") }
+	hh := if hint.len > 0 { 44.0+draw_wrap(c,m.f_sm,hint[..],0.0,0.0,iw-30.0,18.0*FS,0,0,false)+10.0 } else { 0.0 }
+	lines := ask::LIST.len as f32*27.0*FS; tall := th+qr+(if qr > 0.0 { 14.0 } else { 0.0 })+sh+(if links { 52.0 } else { 0.0 })+nf as f32*(fh+7.0)+hh+bh+lines
+	box := min(tall+128.0,f.h-14.0); r := dialog_box(c,m,f,title[..],box); area := ui::rect(r.x+7.0,r.y+50.0,r.w-14.0,box-114.0); most := max(0,(tall-area.h+4.0) as int)
+	if f.h < ASKFH-70.0: ASKSC = most
+	ASKFH = f.h; drag_scroll(m,711,area,ASKSC,most); push_clip(c,area); hits := TAP_OK; TAP_OK = hits && inside(mpos(),area); x := r.x+20.0; y ~= area.y+4.0-ASKSC as f32; LINED = true
+	if th > 0.0: draw_wrap(c,m.f_r,text[..],x,y,iw,lh,t.bg_tertiary,t.text_secondary); y += th
+	if qr > 0.0: draw_code(c,ask::MARK,x+(iw-qr)*0.5,y,qr); y += qr+14.0
+	if links:
+		draw_wrap(c,m.f_sm,ask::SECRET[..],x,y,iw,18.0*FS,t.bg_tertiary,t.text_primary); y += sh; half := (iw-7.0)*0.5
+		if obtn(c,m,ui::rect(x,y,half,44.0),lang::t("Open in Authenticator"),t.accent,t.border,9.0): open_url_now(m,ask::URI[..]); LINKED = clock()
+		if obtn(c,m,ui::rect(x+half+7.0,y,half,44.0),lang::t("Copy Secret"),t.accent,t.border,9.0): gfx::set_clipboard(ask::SECRET[..]); toast(m,lang::t("Secret copied. Paste into your authenticator app."))
+		y += 52.0
+	for i ask::LIST.len: center(c,m.f_tb,ask::LIST[i][..],x,y,iw,24.0*FS,t.bg_tertiary,t.text_primary); y += 27.0*FS
+	go ~= false
+	for i nf:
+		tip := ask::hint(i); hide := ask::secret(i); im := if hide { 4 } else if k == ask::NUMBER || k == ask::TWO_ON { 6 } else { 0 }
+		ev := if i == 0 { field_box(c,m,wx,wy,x,y,iw,fh,ask::A[..],ask::AL,tip[..],im,true,0.0) } else { field_box(c,m,wx,wy,x,y,iw,fh,ask::B[..],ask::BL,tip[..],im,true,0.0) }
+		if ev & ui::EDIT_COMMITTED != 0 && i+1 == nf: go = true
+		y += fh+7.0
+	if hh > 0.0:
+		if tick(c,m,ui::rect(x,y,iw,44.0),lang::t("Also delete all my messages"),ask::TICK,t.bg_tertiary): ask::TICK = !ask::TICK
+		draw_wrap(c,m.f_sm,hint[..],x+30.0,y+42.0,iw-30.0,18.0*FS,t.bg_tertiary,t.text_muted); y += hh
+	if bh > 0.0: draw_wrap(c,m.f_sm,ask::BAD[..],x,y+4.0,iw,18.0*FS,t.bg_tertiary,t.danger)
+	LINED = false; TAP_OK = hits; pop_clip(c,f)
+	if k == ask::SHOW:
+		p := dialog_close(c,m,r,label[..])
+		if p == 3: v := ask::all(); gfx::set_clipboard(v[..]); toast(m,lang::t("Copied"))
+		if p == 2: ask::close()
+		return
+	busy := ask::OP != 0 && ask::OP != ask::STATUS && ask::OP != ask::KEPT; p := dialog_done(c,m,r,if busy { lang::t("Loading...") } else { label[..] },ask::alarm())
+	if p == 1: ask::close(); ASKSC = 0; return
+	if (p == 2 || go) && !busy: ask::submit(s)
+news_dialog(c ui::Context, m Mob&, f ui::Rect):
+	t := mob_look::theme(); fonts := [m.f_r,m.f_sb,m.f_tb,m.f_xs,m.f_m,m.f_sm]; iw := min(497.0,f.w-28.0)-40.0
+	news::layout(iw,FS,fonts[..],lang::t("Settings > What's New picks which updates show this."))
+	title := str("🆕 ",lang::f("What's new in Haven %1$s",str("v",news::CURRENT)[..])); box := min(news::TALL+128.0,f.h-54.0); r := dialog_box(c,m,f,title[..],box); area := ui::rect(r.x+7.0,r.y+54.0,r.w-14.0,box-118.0)
+	drag_scroll(m,712,area,news::SCROLL,max(0,(news::TALL-area.h+8.0) as int)); push_clip(c,area); x := r.x+20.0; y := area.y+4.0-news::SCROLL as f32
+	for p news::PIECES:
+		if y+p.y > area.y+area.h || y+p.y+27.0*FS < area.y: continue
+		if p.face == 4: ui::fill_rect(c,ui::rect(x+p.x-2.0,y+p.y+1.0,p.w+4.0,18.0*FS),4.0,mob_look::col_opaque(t.bg_primary))
+		label_at(c,fonts[p.face],ui::rect(x+p.x,y+p.y,p.w+4.0,20.0*FS),p.text[..],if p.face == 4 { t.bg_primary } else { t.bg_tertiary },if p.faint { t.text_muted } else { t.text_primary })
+	pop_clip(c,f); k := dialog_close(c,m,r,lang::t("Copy"))
+	if k == 3: v := news::all(); gfx::set_clipboard(v[..]); toast(m,lang::t("Copied"))
+	if k == 2: news::close()
+board_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
+	t := mob_look::theme(); bg u32 := t.bg_primary; bar := mob_look::tap(max(52.0 as f32,FS*23.0+12.0)); cy := f.y+bar*0.5
+	board::build(s,s.is_admin || s.can_manage); board::wait()
+	ui::fill_rect(c,f,0.0,mob_look::col_opaque(bg)); ui::fill_rect(c,ui::rect(f.x,f.y+bar,f.w,1.0),0.0,mob_look::col_opaque(t.border))
+	if ibtn_clear(c,ui::rect(f.x+4.0,cy-22.0,44.0,44.0),2,21.0,t.text_secondary): m.shkind = 0; return
+	label_at(c,m.f_hd,ui::rect(f.x+56.0,cy-11.0*FS,f.w-70.0,23.0*FS),lang::t("Server Settings"),bg,t.text_primary)
+	area := ui::rect(f.x,f.y+bar+1.0,f.w,f.h-bar-1.0); cw := min(f.w-32.0,719.0); x := f.x+(f.w-cw)*0.5
+	if board::GRIP < 0: drag_scroll(m,board::PAGE,area,m.ssc,max(0,(BOARDTALL-area.h) as int))
+	hits := TAP_OK; TAP_OK = hits && inside(mpos(),area); push_clip(c,area); top := area.y+16.0-m.ssc as f32; y ~= top; mp := mpos()
+	for i board::ROWS.len:
+		kind := board::ROWS[i].kind; title := copy(board::ROWS[i].title)
+		if kind == board::HEAD: big := upper_ascii(title[..]); label_at(c,m.f_xs,ui::rect(x,y+16.0,cw,17.0*FS),big[..],bg,t.text_muted); y += 24.0+16.0*FS
+		else if kind == board::RULE: ui::fill_rect(c,ui::rect(x,y+4.0,cw,1.0),0.0,mob_look::col_opaque(t.border)); y += 9.0
+		else if kind == board::NOTE:
+			face := if board::ROWS[i].on { m.f_xs } else { m.f_sm }; ink u32 := if board::ROWS[i].on { t.text_secondary } else { t.text_muted }
+			y += draw_wrap(c,face,title[..],x,y+(if board::ROWS[i].on { 7.0 } else { 0.0 }),cw,17.0*FS,bg,ink)+(if board::ROWS[i].on { 14.0 } else { 7.0 })
+		else if kind == board::SLIDE:
+			v := board::shown(board::ROWS[i]); label_at(c,m.f_r,ui::rect(x,y+7.0,cw-91.0,20.0*FS),title[..],bg,t.text_primary); label_at(c,m.f_sm,ui::rect(x+cw-84.0,y+8.0,84.0,18.0*FS),v[..],bg,t.accent,2); y += 9.0+20.0*FS
+			track := ui::rect(x,y,cw,48.0); lo := board::ROWS[i].lo; hi := board::ROWS[i].hi; step := board::ROWS[i].step; room := cw-22.0
+			if TAP_OK && gfx::mouse_pressed(1) && inside(mp,track) && ask::KIND == 0: board::GRIP = i; m.mdrag = 0
+			if board::GRIP == i:
+				part := clamp((mp.x-x-11.0)/room,0.0,1.0); board::ROWS[i].at = clamp(lo+floor(part*((hi-lo)/step) as f32+0.5) as int*step,lo,hi)
+				if !gfx::mouse_down(1): board::GRIP = -1; board::drop(s,i)
+			at := x+11.0+room*((board::ROWS[i].at-lo) as f32/(hi-lo) as f32)
+			ui::fill_rect(c,ui::rect(x+11.0,y+22.0,room,4.0),2.0,mob_look::col_opaque(t.bg_tertiary)); ui::fill_rect(c,ui::rect(x+11.0,y+22.0,max(at-x-11.0,1.0),4.0),2.0,mob_look::col_opaque(t.accent)); ui::fill_circle(c,ui::rect(at-9.0,y+15.0,18.0,18.0),mob_look::col_opaque(t.accent)); y += 48.0
+		else if kind == board::KEYBOX:
+			save := lang::t("Save"); gone := lang::t("Remove"); sw := ui::text_width(m.f_sb,save)+30.0; gw := ui::text_width(m.f_sb,gone)+30.0; fw := cw-sw-gw-14.0
+			ev := field_box(c,m,wx,wy,x,y+8.0,fw,44.0,board::SECRET[..],board::SL,lang::t("Paste your API key…"),4,true,7.0)
+			if hbtn(c,m,ui::rect(x+fw+7.0,y+8.0,sw,44.0),save,t.accent,mob_look::on_accent(t),7.0,true) || ev & ui::EDIT_COMMITTED != 0: board::giphy(s,false)
+			if hbtn(c,m,ui::rect(x+fw+sw+14.0,y+8.0,gw,44.0),gone,t.bg_tertiary,t.text_secondary,7.0,true): board::giphy(s,true)
+			y += 59.0
+		else:
+			v := copy(board::ROWS[i].value); vw := min(ui::text_width(m.f_sm,v[..])+3.0,cw*0.6-16.0); lw := cw-vw-16.0; lt := draw_wrap(c,m.f_r,title[..],0.0,0.0,lw,20.0*FS,0,0,false); vt := draw_wrap(c,m.f_sm,v[..],0.0,0.0,vw,18.0*FS,0,0,false); rh := max(max(lt,vt)+14.0,mob_look::tap(44.0)); row := ui::rect(x-9.0,y,cw+18.0,rh)
+			rb u32 := if TAP_OK && inside(mp,row) && gfx::mouse_down(1) && !m.tdrag { t.bg_hover } else { bg }
+			if rb != bg: ui::fill_rect(c,row,mob_look::rad(9.0),mob_look::col_opaque(rb))
+			ink u32 := if board::ROWS[i].alarm { t.danger } else { t.accent }
+			draw_wrap(c,m.f_r,title[..],x,y+(rh-lt)*0.5,lw,20.0*FS,rb,t.text_primary); draw_wrap(c,m.f_sm,v[..],x+cw-vw,y+(rh-vt)*0.5+1.0,vw,18.0*FS,rb,ink)
+			if tapped(row): board::press(s,i); ASKSC = 0
+			y += rh
+	pop_clip(c,f); TAP_OK = hits; BOARDTALL = y-top+32.0
 settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	if !identity::same(s) || identity::MODE >= 0 && settings::PICK != identity::MODE: identity::load(s)
 	revision := privacy::REV; privacy::pump(s)
@@ -4925,7 +5072,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	for j settings::NAV.len:
 		if settings::NAV[j] < 0.0 || by+settings::ENDS[j] < area.y || by+settings::NAV[j] > y+h: continue
 		top := by+settings::NAV[j]; card := ui::rect(ax,top+25.0,aw,by+settings::ENDS[j]-top-25.0)
-		label_at(c,m.f_sm,ui::rect(ax+6.0,top,aw-12.0,17.0),upper(settings::heading(j))[..],t.bg_primary,t.text_muted)
+		if j < 9: label_at(c,m.f_sm,ui::rect(ax+6.0,top,aw-12.0,17.0),upper(settings::heading(j))[..],t.bg_primary,t.text_muted)
 		ui::fill_rect(c,card,14.0,mob_look::col_opaque(t.bg_secondary))
 		ui::stroke_rect(c,card,14.0,1.0,mob_look::col_opaque(t.border))
 	for i settings::ROWS.len:
@@ -5948,6 +6095,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	frame := ui::rect(x,y,w,h)
 	if kind == 24: link_dialog(c,m,frame); return
 	if kind == hosting::PAGE: host_page(c,m,frame,wx,wy); return
+	if kind == board::PAGE: board_page(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 15: access_page(c,m,frame); return
 	if kind == 17: focus_servers(c,m,frame); return
 	if kind == 49 || kind == 22: server_options(c,m,frame,kind == 49); return
@@ -6250,7 +6398,9 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		ack := transfer::poll(SERVERS[active],transfer::P)
 		if ack.len > 0: toast(m,ack[..])
 	if m.pending_chan.len > 0: target := copy(m.pending_chan); m.pending_chan.clear(); enter_chan(m, target[..]); voice_only(m, target[..])
-	if m.sh_p > 0.01: TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !m.tools && m.sh.def < 0; draw_sheet(c, m, x, y, x, y, w, h); LINED = false
+	if m.sh_p > 0.01: TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !m.tools && m.sh.def < 0 && ask::KIND == 0 && !news::OPEN; draw_sheet(c, m, x, y, x, y, w, h); LINED = false
+	if ask::KIND != 0: TAP_OK = true; ask_dialog(c,m,SERVERS[active],ui::rect(x,y,w,h),x,y)
+	else if news::OPEN && ring_server() < 0: TAP_OK = true; news_dialog(c,m,ui::rect(x,y,w,h))
 	if NESTED && m.shkind == 0: thread_back(m)
 	if m.gm.active >= 0: mob_games::draw(c, m.gm, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, m.dt_ms, dir()[..], CUR_SC)
 	else if m.ut.active >= 0: mob_utils::draw(c, m.ut, x, y, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, dir()[..], CUR_SC)
@@ -6414,6 +6564,7 @@ main():
 		if PHOTOBACK > 0 && m.shkind != 19: back := PHOTOBACK; PHOTOBACK = 0; ALBUM = viewer::Album{}; if m.shkind == 0 { m.shkind = back; m.sh_vis = back; m.sh_p = 1.0 }
 		if envs("HN_DEMO")[..] != "1":
 			if privacy::signed_out(SERVERS): save_srv(m)
+			ask_tick(m)
 			if m.at >= 0 && m.at < SERVERS.len: tint::removed(SERVERS[m.at]); warden_tick(m,SERVERS[m.at])
 			for i SERVERS.len:
 				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
@@ -6486,7 +6637,7 @@ main():
 		sx := sa.x as f32 / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := max(120.0, sa.w as f32 / sc - kb)
 		bg := mob_look::theme().bg_primary
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
-		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || call_busy() || (WARP.on && WARP.t < 0.65))
+		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),m.tools || m.sh.def >= 0 || m.gm.active >= 0 || m.ut.active >= 0 || ask::KIND != 0 || news::OPEN || call_busy() || (WARP.on && WARP.t < 0.65))
 		if gfx::mouse_pressed(1): m.ime_hit = false
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
 		input_frame(c)

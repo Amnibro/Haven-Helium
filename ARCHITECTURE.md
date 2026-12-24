@@ -133,6 +133,9 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
+| Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
+| Settings | `mob_board` | `core`, `mob_ask` | Rows, sliders and GIF key field of the Server Settings page |
+| Settings | `mob_news` | `core`, `prefs`, `sec_vault` | Release notes: version rules, Markdown, word layout and the popup after a server update |
 | Look | `mob_hue`, `mob_tint` | `mob_look`, `mob_images` | Color math for profile fades and avatar colors, banner color and profile theme editing |
 | Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |
 | Media | `emo`, `gif`, `mob_emojis`, `mob_emojidata` | — | Emoji atlas, animation, picker data |

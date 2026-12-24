@@ -17,6 +17,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Calls: video stage, fullscreen, ringing, silence choices, audio output and picture in picture.
 - Member cards with banners, profile themes and role colors. Moderators get reasons, durations, history, notes, roles and devices.
 - Banner color and profile theme editors with a color picker and avatar colors.
+- Server Settings page, two-factor setup with a QR code, recovery codes, data export and account deletion.
+- What's New popup after a server update, with a choice of which updates show it.
 - 115 languages and a mirrored layout for right-to-left ones.
 - Every script and emoji, with skin tones and flags.
 

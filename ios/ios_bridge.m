@@ -464,7 +464,7 @@ void ios_bridge_poll(void) {
 	if ([fm fileExistsAtPath:oup]) {
 		NSString *u = [[NSString stringWithContentsOfFile:oup encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 		[fm removeItemAtPath:oup error:nil];
-		if ([u hasPrefix:@"http://"] || [u hasPrefix:@"https://"]) {
+		if ([u hasPrefix:@"http://"] || [u hasPrefix:@"https://"] || [u hasPrefix:@"otpauth://"]) {
 			dispatch_async(dispatch_get_main_queue(), ^{
 				NSURL *url = [NSURL URLWithString:u];
 				if (url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
