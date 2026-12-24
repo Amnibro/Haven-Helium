@@ -228,7 +228,7 @@ void hv_alerts_poll(void) {
 	if ([ask hasPrefix:@"permit"]) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound completionHandler:^(BOOL yes, NSError *e) {
 		(void)e;
 		if (!yes) hv_write_str(@"notice-denied", @"1");
-		hv_push_facts();
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ hv_push_facts(); });
 		if (yes) hv_ui(^{ [UIApplication.sharedApplication registerForRemoteNotifications]; });
 	}];
 }

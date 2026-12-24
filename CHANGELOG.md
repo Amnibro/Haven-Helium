@@ -15,6 +15,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Servers hosted on a phone support topic co-hosts, warn when two people edit the same topic, and can sign people out after a set time away.
 - Voice messages: tap the microphone when the message box is empty, watch the level while you talk, then send or throw it away. They work in threads too. Audio plays inside the message with seeking and three speeds.
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
+- Dialogs, sheets and drawers reach the top and bottom edges of the screen.
 - Report a message from its menu. Moderators get a notice, a list to resolve or dismiss, and a jump to the message. Admins can write a community policy.
 - Moderators who are not admins can open the moderation tools their role allows.
 - Encryption keys belong to the account they were made for. Signing in as someone else on the same server never uses them.
