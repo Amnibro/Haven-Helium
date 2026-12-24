@@ -17,11 +17,10 @@ flowchart TD
         MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
         MG["mob_games.he\n16 Offline Games, Web Game List + Records"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
-        SH["sheet.he + defs.he\n69 Dynamic Server/Admin/Mod Panels"]
         MD["md.he + vfmt.he + emo.he + gif.he\nMessage text engine, Emoji Atlas, Animated GIF"]
         E2E["e2e.he + grp.he + dsa.he\nX25519 + ML-KEM + ML-DSA + Group Epochs"]
         RTC["rtc.he + dtls.he + vpx.he + cam.he + gnm.he + snd.he\nNative Opus / SpeexDSP / VP8 / DTLS WebRTC"]
-        MM --> ML & MI & MF & MX & ME & SV & MU & MG & CR & SH & MD
+        MM --> ML & MI & MF & MX & ME & SV & MU & MG & CR & MD
         CR --> SV & E2E & RTC
     end
 
@@ -139,7 +138,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req`. Desktop builds read system fonts on a background thread |
 | Shell | `say`, `wide` in `mob_main` | `md`, `emo` | The one text painter and its measure. Both split out emoji and draw them from the color atlas `EM`, so labels, menus and messages match |
 | Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
-| Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls |
+| Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls. Covers and burn timers (`reveal`, `expire`) and role menus (`role_pick`, `role_step`) live here and `mob_main` draws them |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
 | Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |
 | Session | `delivery` | — | Send queue, retry and duplicate protection |
@@ -182,7 +181,6 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Games | `mob_cookie`, `mob_shippy`, `mob_blast`, `mob_snake`, `mob_twenty`, `mob_tetris`, `mob_mines`, `mob_hexes`, `mob_four`, `mob_checkers`, `mob_sudoku`, `mob_chess`, `mob_sol`, `mob_gems`, `mob_idle`, `mob_geo` | `mob_play` | One file per game, each with `open`, `save` and `frame(area)` |
 | Extras | `mob_utils` | `mob_play` | Calculator, stopwatch, timer, notes, scribble pad |
 | Look | `mob_ink` | `emo`, `lang` | Text painter for every label: all scripts, right-to-left, emoji in the line |
-| Admin | `sheet`, `defs` | `core`, `mob_entry` | Server, role and moderation panels from one table |
 | Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share |
 | Calls | `snd` | `rtc` | Notification sounds |
 | Crypto | `e2e`, `grp`, `dsa` | — | X25519 with ML-KEM for DMs, group epochs, ML-DSA signatures |

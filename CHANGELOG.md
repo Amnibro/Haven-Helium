@@ -10,6 +10,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Host a Haven server from an Android phone and share it with friends.
 - Server switching opens through a hexagon gate.
 - Reply with a GIF or a sticker in channels, direct messages and threads.
+- Burn-after-read messages stay covered until you tap them, then count down and disappear.
+- Self-destructing messages show the time they have left.
+- Role menus: tap a role to take it or drop it, hold it to see who picked it.
 
 ### Rebuilt
 
