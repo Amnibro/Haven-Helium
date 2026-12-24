@@ -12,7 +12,7 @@ use mob_look
 use mob_icons
 use sec_vault
 struct BotRule { trig byte[>..] = [], rep byte[>..] = [], on bool = true, cd int = 5, last real = 0.0 }
-struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [], up_sent byte[>..] = [], up_req net::Http[>..] = [] }
+struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, g_seen byte[>..] = [], g_due real = 0.0, s_pk byte[>..][>..] = [], s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [], up_sent byte[>..] = [], up_req net::Http[>..] = [] }
 init(e Extra&, dir const byte[:]):
 	e.b_tr.resize(96, 0); e.b_rp.resize(256, 0); e.g_q.resize(96, 0);
 	load_trust(e, dir); load_bots(e, dir); load_up(e, dir)
@@ -110,14 +110,14 @@ sticker_fetch(e Extra&, s core::Srv&):
 	e.s_req.clear(); e.s_req.push(sec_vault::http_open("GET", str(s.base, "/api/stickers")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); e.s_ld = true
 media_pump(e Extra&):
 	if e.g_req.len > 0 && net::http_pump(e.g_req[0]) != net::HTTP_PENDING:
-		st := e.g_req[0].status; bd := str(e.g_req[0].body[..]); e.g_req.clear(); e.g_ld = false
+		st := e.g_req[0].status; bd := str(e.g_req[0].body[..]); e.g_req.clear(); e.g_ld = false; e.g_urls.clear(); e.g_prev.clear(); e.g_lbl.clear()
 		if st == 200:
 			d json::Doc ~= json::Doc{}; r, er := json::parse(bd[..], d)
 			arr := if r >= 0 && json::kind(d, r) == json::K_ARR { r } else { json::member(d, r, "results") }
-			e.g_urls.clear(); e.g_prev.clear(); e.g_lbl.clear(); c ~= core::kids(d, arr)
+			c ~= core::kids(d, arr)
 			while c >= 0 && e.g_urls.len < 20:
-				u := core::first(core::gs(d, c, "url"), core::gs(d, c, "gif"), core::gs(d, c, "media_url"))
-				pv := core::first(core::gs(d, c, "preview"), core::gs(d, c, "tinygif"), u)
+				u := core::first(core::gs(d, c, "full"), core::gs(d, c, "tiny"), core::gs(d, c, "url"))
+				pv := core::first(core::gs(d, c, "tiny"), u, "")
 				if u.len > 0: e.g_urls.push(u); e.g_prev.push(pv); e.g_lbl.push(core::first(core::gs(d, c, "title"), str("GIF"), str("")))
 				c = d.nodes[c].next
 	if e.s_req.len > 0 && net::http_pump(e.s_req[0]) != net::HTTP_PENDING:
@@ -125,10 +125,10 @@ media_pump(e Extra&):
 		if st == 200:
 			d json::Doc ~= json::Doc{}; r, er := json::parse(bd[..], d)
 			arr := if r >= 0 && json::kind(d, r) == json::K_ARR { r } else { json::member(d, r, "stickers") }
-			e.s_nm.clear(); e.s_url.clear(); c ~= core::kids(d, arr)
-			while c >= 0 && e.s_nm.len < 40:
+			e.s_nm.clear(); e.s_url.clear(); e.s_pk.clear(); c ~= core::kids(d, arr)
+			while c >= 0 && e.s_nm.len < 700:
 				nm := core::gs(d, c, "name"); u := core::first(core::gs(d, c, "url"), core::gs(d, c, "image"), core::gs(d, c, "path"))
-				if nm.len > 0 && u.len > 0: e.s_nm.push(nm); e.s_url.push(u)
+				if nm.len > 0 && u.len > 0: e.s_nm.push(nm); e.s_url.push(u); e.s_pk.push(core::gs(d, c, "pack_name"))
 				c = d.nodes[c].next
 is_video_url(u const byte[:]) bool:
 	core::media_kind(u) == 2

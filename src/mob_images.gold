@@ -5,6 +5,7 @@ use std, os, ffi, math, binary, net.http, net.tls, gfx.codec_png, gfx.codec_jpeg
 ```he
 use emo
 use gif
+use mob_svg
 use sec_vault
 use core
 use mob_location
@@ -18,6 +19,7 @@ struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byt
 struct Picture { path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
 TILE := 7
 RAW := 8
+FLAT := 9
 WORKER ~= -1
 ACTIVE ~= 0
 COUNTER ~= 0
@@ -36,13 +38,14 @@ png(b const byte[:], px byte[>..]&) int, int, bool:
 	png_free(ptr)
 	if !ok: px.clear()
 	return w,h,ok
-dec_pic(b const byte[:], px byte[>..]&, sz int[>..]&) bool:
+dec_pic(b const byte[:], px byte[>..]&, sz int[>..]&, least int = 0) bool:
 	sz.clear(); px.clear()
 	if b.len < 12: return false
 	if (b[0] as int) == 137: w, h, ok := png(b, px); sz.push(w); sz.push(h); return ok
 	if (b[0] as int) == 255: w, h, ok := codec_jpeg::decode(b, px); sz.push(w); sz.push(h); return ok
 	if b[0] == 'R': w, h, ok := codec_webp::decode(b, px); sz.push(w); sz.push(h); return ok
 	if b[0] == 'G': w, h, ok := gif::decode(b, px); sz.push(w); sz.push(h); return ok
+	if svg::is(b): w, h, ok := svg::decode(b,px,least); sz.push(w); sz.push(h); return ok
 	false
 avatar_kind(shape const byte[:]) int:
 	if shape == "hexagon" || shape == "hex" { 2 } else if shape == "rounded" || shape == "square" { 1 } else if shape == "triangle" { 4 } else if shape == "diamond" { 3 } else if shape == "squircle" { 5 } else { 0 }
@@ -135,7 +138,7 @@ process(job Task&) Picture:
 		job.data = decoded
 	if job.shape == RAW: img.source = job.data; return img
 	src byte[>..] ~= []; sz int[>..] ~= []
-	if !dec_pic(job.data[..],src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
+	if !dec_pic(job.data[..],src,sz,if job.full { 1024 } else if job.small { 512 } else { 0 }) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
 	if job.small && job.shape >= 100 && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
 	if job.small && sz[0] != sz[1]: crop(src,sz[0],sz[1]); sz[0] = min(sz[0],sz[1]); sz[1] = sz[0]
 	edge := if job.shape >= 1000 { 512.0 } else if job.shape >= 100 { 256.0 } else if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else { job.box.h as f32 }

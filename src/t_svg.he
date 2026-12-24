@@ -1,0 +1,19 @@
+use mob_images
+use mob_svg
+use os
+FAILS ~= 0
+check(ok bool, name const byte[:]):
+	print(if ok { "ok   " } else { "FAIL " },name)
+	if !ok: FAILS += 1
+dot(px const byte[:], w int, x int, y int, k int) int: px[(y*w+x)*4+k] as int
+main():
+	px byte[>..] ~= []; sz int[>..] ~= []
+	check(images::dec_pic("<?xml version=\"1.0\"?><!-- a > b --><svg viewBox=\"0 0 20 10\" width=\"40\" height='20'><rect width=\"10\" height=\"10\" fill=\"#f00\"/><g fill=\"rgb(0,128,255)\" opacity=\".5\"><rect x=\"10\" width=\"10\" height=\"10\"/></g></svg>",px,sz) && sz[0] == 40 && sz[1] == 20,"size comes from the picture")
+	check(dot(px[..],40,5,5,0) == 255 && dot(px[..],40,5,5,1) == 0 && dot(px[..],40,5,5,3) == 255,"solid color")
+	check(dot(px[..],40,30,10,2) == 255 && abs(dot(px[..],40,30,10,3)-128) < 2,"half see-through color keeps its brightness")
+	check(images::dec_pic("<svg viewBox=\"0 0 10 10\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"white\"/><stop offset=\"1\" stop-color=\"black\"/></linearGradient><circle id=\"c\" cx=\"5\" cy=\"5\" r=\"4\"/></defs><use xlink:href=\"#c\" fill=\"url(#g)\"/></svg>",px,sz,100) && sz[0] >= 100,"small drawings grow on request")
+	w := sz[0]; check(dot(px[..],w,w/5,w/2,0) > 170 && dot(px[..],w,w*4/5,w/2,0) < 85 && dot(px[..],w,2,2,3) == 0,"gradient through a reused shape")
+	check(!images::dec_pic("<html><body>not a drawing</body></html>",px,sz),"a web page is refused")
+	check(images::dec_pic("<svg><g><path d=\"M0 0L",px,sz),"a cut-off drawing does not crash")
+	check(images::dec_pic("<svg width=\"999999\" height=\"999999\"><rect width=\"9\" height=\"9\"/></svg>",px,sz) && sz[0] <= 1024,"huge sizes are capped")
+	if FAILS > 0: exit(1)
