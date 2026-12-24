@@ -1,0 +1,216 @@
+into mob_forum.he
+lang he
+namespace forum
+use std, json, math, ui
+
+```he
+use core
+use mob_compose
+use mob_look
+use md
+use prefs
+struct Tag { name byte[>..] = [], emoji byte[>..] = [] }
+struct Topic { id int = 0, user byte[>..] = [], title byte[>..] = [], snippet byte[>..] = [], tags byte[>..] = [], glyph byte[>..] = [], letter bool = false, pic byte[>..] = [], art int = 0, closed bool = false, pinned bool = false, kept bool = false, n int = 0, made int = 0, at int = 0, h f32 = 0.0 }
+struct Board { owner byte[>..] = [], gallery bool = false, sc int = 0, tagx int = 0, rev int = -1, rows Topic[>..] = [], tags Tag[>..] = [], width f32 = 0.0, fit int = -1 }
+struct Form { id int = 0, title byte[>..] = [], tl int = 0, body byte[>..] = [], bl int = 0, picks byte[>..][>..] = [], x int = 0, focus bool = false }
+struct Poll { q byte[>..] = [], ql int = 0, o byte[>..] = [], ol int = 0, many bool = false, anon bool = false, focus bool = false }
+BOARD Board ~= Board{}
+FORM Form ~= Form{}
+POLL Poll ~= Poll{}
+clip(s const byte[:], n int) const byte[:]:
+	i ~= 0; k ~= 0
+	while i < s.len && k < n:
+		i += 1; k += 1
+		while i < s.len && s[i] & 192 == 128: i += 1
+	s[..i]
+tags_of(js const byte[:]) Tag[>..]:
+	o Tag[>..] ~= []; d json::Doc ~= json::Doc{}; r,e := json::parse(js,d)
+	if r < 0: return o
+	n := json::member(d,r,"forum_tags"); raw := if n >= 0 && json::kind(d,n) == json::K_STR { core::gs(d,r,"forum_tags") } else { core::node(d,n) }
+	t json::Doc ~= json::Doc{}; a,bad := json::parse(raw[..],t); c ~= core::kids(t,a)
+	while c >= 0:
+		name := if json::kind(t,c) == json::K_STR { v,ok := json::as_string(t,c); str(v) } else { core::gs(t,c,"name") }
+		if name.len > 0: o.push(Tag{name:name,emoji:core::gs(t,c,"emoji")})
+		c = t.nodes[c].next
+	o
+label(t Tag&) byte[>..]: if trim(t.emoji[..]).len > 0 { str(t.emoji," ",t.name) } else { copy(t.name) }
+shown(tags const Tag[:], name const byte[:]) byte[>..]:
+	low := lower(name)
+	for t tags: if lower(t.name[..])[..] == low[..] && trim(t.emoji[..]).len > 0: return str(t.emoji," ",name)
+	str("#",name)
+names(js const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []; d json::Doc ~= json::Doc{}; r,e := json::parse(js,d)
+	if r < 0: return o
+	n := json::member(d,r,"tags"); raw := if n >= 0 && json::kind(d,n) == json::K_STR { core::gs(d,r,"tags") } else { core::node(d,n) }
+	t json::Doc ~= json::Doc{}; a,bad := json::parse(raw[..],t); c ~= core::kids(t,a)
+	while c >= 0:
+		v,ok := json::as_string(t,c)
+		if ok && v.len > 0: o.push(str(v))
+		c = t.nodes[c].next
+	o
+bare(v const byte[:]) const byte[:]: if starts_with(v,"spoiler-img:") { v[12..] } else { v }
+plain(v const byte[:]) bool:
+	for c v: if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '/'): return false
+	true
+picture_line(v const byte[:]) bool: u := bare(v); starts_with(u,"/uploads/") && plain(u) && core::media_kind(lower(u)[..]) == 1
+media_line(v const byte[:]) bool: picture_line(v) || starts_with(bare(v),"e2e-img:image/") || starts_with(v,"e2e-file:{") || (starts_with(v,"[file:") && find(v,"](/uploads/") > 0)
+image_text(v const byte[:]) bool:
+	u := bare(trim(v)); low := lower(u)
+	find(u,"\n") < 0 && (picture_line(u) || starts_with(u,"e2e-img:") || (starts_with(low[..],"http") && find(u," ") < 0 && (core::media_kind(low[..]) == 1 || find(low[..],".giphy.com/") > 0)))
+lines(body const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []; whole := image_text(body)
+	for raw split(body,'\n'):
+		l := trim(raw)
+		if l.len == 0 || (whole && starts_with(bare(l),"http")) || starts_with(l,"[file:") || media_line(l): continue
+		o.push(str(l))
+	o
+heading(title const byte[:], body const byte[:]) byte[>..]:
+	if trim(title).len > 0: return str(clip(title,120))
+	ls := lines(body); media ~= image_text(body)
+	for raw split(body,'\n'): if media_line(trim(raw)) { media = true }
+	v ~= compose::masked(if ls.len > 0 { ls[0][..] } else if media && find(body,"[file:") < 0 && find(body,"e2e-file:") < 0 { "Image" } else { body })
+	if ls.len == 0 && (find(body,"[file:") >= 0 || find(body,"e2e-file:") >= 0): v = compose::preview(body)
+	u ~= v[..]
+	if starts_with(u,"# "): u = u[2..]
+	if starts_with(u,"**"): u = u[2..]
+	if ends_with(u,"**"): u = u[..u.len-2]
+	str(clip(u,120))
+excerpt(title const byte[:], body const byte[:]) byte[>..]:
+	ls := lines(body); o byte[>..] ~= []; skip := if trim(title).len == 0 { 1 } else { 0 }
+	for i ls.len:
+		if i < skip: continue
+		if o.len > 0: o.push(' ')
+		o.append(ls[i][..])
+	str(clip(compose::masked(o[..])[..],240))
+photo(body const byte[:]) byte[>..]:
+	v := trim(body)
+	if image_text(v) && bare(v).len == v.len && !starts_with(v,"e2e-img:"): return str(v)
+	for raw split(body,'\n'):
+		l := trim(raw)
+		if picture_line(l) && bare(l).len == l.len: return str(l)
+	str("")
+hashed(title const byte[:]) int:
+	h ~= 17; i ~= 0
+	while i < title.len:
+		c := md::cpat(title,i,title.len) as int
+		if c > 65535: h = (h*31+55296+((c-65536) >> 10)) & 0xffffffff; h = (h*31+56320+((c-65536) & 1023)) & 0xffffffff
+		else: h = (h*31+c) & 0xffffffff
+		i += 1
+		while i < title.len && title[i] & 192 == 128: i += 1
+	h & 0x7fffffff
+symbol(s const byte[:]) byte[>..]:
+	for i s.len:
+		if s[i] & 192 == 128: continue
+		n := md::emoji(s,i,s.len)
+		if n > 0: return str(s[i..i+n])
+	str("")
+glyph(tags byte[>..][>..]&, title const byte[:]) byte[>..], bool:
+	if tags.len > 0:
+		first := symbol(tags[0][..])
+		if first.len > 0: return first,false
+	icon := symbol(title)
+	if icon.len > 0: return icon,false
+	i ~= 0
+	while i < title.len:
+		c := title[i]; z ~= i+1
+		while z < title.len && title[z] & 192 == 128: z += 1
+		if c >= 'a' && c <= 'z': up byte[>..] ~= []; up.push((c-32) as! byte); return up,true
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c >= 195 && c != 226): return str(title[i..z]),true
+		i = z
+	return str("⬡"),false
+hues(art int, light bool, accent u32, card u32) u32, u32:
+	hue := (art%360) as f32
+	c1 := mob_look::mix(mob_look::hsv(hue,if light { 0.35 } else { 0.55 },if light { 0.92 } else { 0.42 }),accent,0.15); c2 := mob_look::mix(mob_look::hsv((hue+48.0)%360.0,if light { 0.25 } else { 0.6 },if light { 0.98 } else { 0.2 }),card,0.3); return c1,c2
+way(art int) int: (art/360)%8
+along(dir int, x f32, y f32) f32:
+	if dir == 0 { y } else if dir == 1 { (1.0-x+y)*0.5 } else if dir == 2 { 1.0-x } else if dir == 3 { 1.0-(x+y)*0.5 } else if dir == 4 { 1.0-y } else if dir == 5 { (x+1.0-y)*0.5 } else if dir == 6 { x } else { (x+y)*0.5 }
+blend(a ui::Color, b ui::Color, t f32) ui::Color: ui::rgba((a.r as f32+(b.r as f32-a.r as f32)*t+0.5) as int,(a.g as f32+(b.g as f32-a.g as f32)*t+0.5) as int,(a.b as f32+(b.b as f32-a.b as f32)*t+0.5) as int,(a.a as f32+(b.a as f32-a.a as f32)*t+0.5) as int)
+raster(w int, h int, rad f32, a ui::Color, b ui::Color, dir int, top bool) byte[>..]:
+	o byte[>..] ~= []; o.resize(w*h*4,0); k := min(rad,min(w,h) as f32*0.5)
+	for y h:
+		fy := y as f32+0.5; qy := max(if top { k-fy } else { 0.0 },fy-(h as f32-k),0.0)
+		for x w:
+			fx := x as f32+0.5; qx := max(k-fx,fx-(w as f32-k),0.0); v := blend(a,b,along(dir,fx/(w as f32),fy/(h as f32))); at := (y*w+x)*4
+			ink := if qx > 0.0 && qy > 0.0 { clamp(k-sqrt(qx*qx+qy*qy)+0.5,0.0,1.0) } else { 1.0 }
+			o[at] = v.r; o[at+1] = v.g; o[at+2] = v.b; o[at+3] = (v.a as f32*ink+0.5) as int as! byte
+	o
+topic(ms core::Msg&, tags const Tag[:]) Topic:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.js[..],d); th json::Doc ~= json::Doc{}; q,bad := json::parse(ms.thr[..],th)
+	title := core::gs(d,r,"title"); body := if r >= 0 { core::gs(d,r,"content") } else { copy(ms.text) }
+	v ~= Topic{id:ms.id,user:copy(ms.user),title:heading(title[..],body[..]),snippet:excerpt(title[..],body[..]),pic:photo(body[..]),closed:r >= 0 && core::flagged(d,r,"closed"),pinned:ms.pinned,kept:ms.arch,n:ms.tc,made:ms.at,at:ms.at}
+	if q >= 0: v.at = max(v.at,core::iso(core::first(core::gs(th,q,"lastReplyAt"),core::gs(th,q,"last_reply_at"),str(""))[..]))
+	picked := names(ms.js[..])
+	for i picked.len:
+		if i > 0: v.tags.append("  ")
+		v.tags.append(shown(tags,picked[i][..])[..])
+	v.art = hashed(v.title[..]); g,l := glyph(picked,v.title[..]); v.glyph = g; v.letter = l; v
+before(a Topic&, b Topic&, created bool) bool:
+	if a.pinned != b.pinned: return a.pinned
+	x := if created { a.made } else { a.at }; y := if created { b.made } else { b.at }
+	if x != y { x > y } else { a.id > b.id }
+build(s core::Srv&):
+	BOARD.rows.clear(); BOARD.rev = s.rev; BOARD.width = 0.0
+	k := core::find_chan(s,s.cur[..]); BOARD.tags = if k >= 0 { tags_of(s.chans[k].js[..]) } else { tags_of("") }
+	for i s.msgs.len:
+		if s.msgs[i].id <= 0: continue
+		v := topic(s.msgs[i],BOARD.tags[..]); BOARD.rows.push(v); j ~= BOARD.rows.len-1
+		while j > 0 && before(v,BOARD.rows[j-1],s.fnew): BOARD.rows[j] = BOARD.rows[j-1]; j -= 1
+		BOARD.rows[j] = v
+sync(s core::Srv&):
+	owner := core::destination(s)
+	if owner[..] != BOARD.owner[..]:
+		BOARD = Board{owner:owner,gallery:prefs::get(s,"forum_gallery","0")[..] == "1"}
+		created := prefs::get(s,"forum_sort","active")[..] == "created"
+		if created != s.fnew: s.fnew = created; core::present(s)
+	if BOARD.rev != s.rev: build(s)
+gallery(s core::Srv&, on bool): BOARD.gallery = on; BOARD.sc = 0; BOARD.width = 0.0; prefs::set(s,"forum_gallery",if on { "1" } else { "0" })
+sort(s core::Srv&): s.fnew = !s.fnew; BOARD.sc = 0; prefs::set(s,"forum_sort",if s.fnew { "created" } else { "active" }); core::present(s)
+filter(s core::Srv&, name const byte[:]):
+	BOARD.sc = 0
+	if name.len == 0: s.fpick.clear()
+	else if !toggle(s.fpick,name,99): return
+	core::present(s)
+toggle(list byte[>..][>..]&, name const byte[:], most int) bool:
+	for i list.len: if list[i][..] == name { remove_at(list,i); return true }
+	if list.len >= most: return false
+	list.push(str(name)); true
+has(list byte[>..][>..]&, name const byte[:]) bool:
+	for v list: if v[..] == name: return true
+	false
+count(s core::Srv&) byte[>..]: str(BOARD.rows.len," topics",if s.fpick.len == 0 { "" } else { ", " },if s.fpick.len == 0 { str("") } else { str(s.fpick.len," tag filter",if s.fpick.len == 1 { "" } else { "s" }) })
+ago(at int, now int) byte[>..]:
+	if at <= 0: return str("")
+	v := max(0,now-at)
+	if v < 60 { str("just now") } else if v < 3600 { str(v/60,"m ago") } else if v < 86400 { str(v/3600,"h ago") } else if v < 2592000 { str(v/86400,"d ago") } else { str(v/2592000,"mo ago") }
+replies(n int) byte[>..]: if n == 0 { str("Reply to this topic") } else { str("💬 ",n,if n == 1 { " reply" } else { " replies" }) }
+badges(t Topic&) byte[>..]: str(if t.pinned { "📌 " } else { "" },if t.closed { "✔ " } else { "" },if t.kept { "🛡️ " } else { "" })
+load(buf byte[>..]&, n int&, room int, v const byte[:]):
+	buf.clear(); buf.resize(room,0); n = min(v.len,room-1)
+	while n < v.len && n > 0 && v[n] & 192 == 128: n -= 1
+	for i n: buf[i] = v[i]
+fresh(body const byte[:]):
+	FORM = Form{focus:true}; first ~= str(""); n ~= 0
+	for raw split(body,'\n'):
+		if trim(raw).len == 0: continue
+		if n == 0: l := trim(raw); first = str(clip(if starts_with(l,"# ") { l[2..] } else { l },120))
+		n += 1
+	load(FORM.title,FORM.tl,487,if n > 1 { first[..] } else { "" }); load(FORM.body,FORM.bl,16385,body)
+revise(ms core::Msg&):
+	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.js[..],d)
+	FORM = Form{id:ms.id,picks:names(ms.js[..]),focus:true}; load(FORM.title,FORM.tl,487,core::gs(d,r,"title")[..]); load(FORM.body,FORM.bl,1,"")
+list(tags byte[>..][>..]&) byte[>..]:
+	o byte[>..] ~= []; o.push('[')
+	for i tags.len: o.append(str(if i > 0 { "," } else { "" },core::jq(tags[i][..]))[..])
+	o.push(']'); o
+extra(title const byte[:], tags byte[>..][>..]&) byte[>..]: str(if title.len > 0 { str(",\"title\":",core::jq(title)) } else { str("") },if tags.len > 0 { str(",\"tags\":",list(tags)) } else { str("") })
+meta(id int, title const byte[:], tags byte[>..][>..]&, closed int = -1) byte[>..]: str("{\"messageId\":",id,",\"title\":",if title.len > 0 { core::jq(title) } else { str("null") },",\"tags\":",list(tags),if closed < 0 { "" } else if closed > 0 { ",\"closed\":true" } else { ",\"closed\":false" },"}")
+shut(s core::Srv&, ms core::Msg&, on bool):
+	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.js[..],d); tags := names(ms.js[..])
+	core::fire(s,"set-topic-meta",meta(ms.id,core::gs(d,r,"title")[..],tags,if on { 1 } else { 0 })[..])
+survey(): POLL = Poll{focus:true}; load(POLL.q,POLL.ql,1025,""); load(POLL.o,POLL.ol,8193,"")
+options() byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for raw split(POLL.o[..POLL.ol],'\n'): if trim(raw).len > 0 { o.push(str(trim(raw))) }
+	o
+flaw(q const byte[:], n int) const byte[:]: if q.len == 0 { "Enter a question" } else if n < 2 { "Add at least 2 options (one per line)" } else if n > 20 { "Maximum 20 options allowed" } else { "" }
+```

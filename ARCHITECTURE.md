@@ -6,8 +6,8 @@ This document maps the complete source structure, compilation pipeline, runtime 
 
 ```mermaid
 flowchart TD
-    subgraph Core["Self-Contained Helium Core (src/ · 29 modules)"]
-        MM["mob_main.he\nUI, Gestures, Forum, Navigation, 28 Sheets"]
+    subgraph Core["Self-Contained Helium Core (src/)"]
+        MM["mob_main.he\nUI, Gestures, Forum, Navigation, Sheets"]
         ML["mob_look.he\n51 Themes, Density, Scale, 41 Prefs"]
         MI["mob_icons.he\n68 Vector TTF Glyphs + Hex-H"]
         MF["mob_fx.he\nTheme Ambient & Particle FX"]
@@ -79,6 +79,14 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | File | Direction | Android (`android/bridge/android.gold` + Services) | iOS (`ios_bridge.m` / `ios_main.c`) |
 |---|---|---|---|
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
+| `glyph-req` | Core → OS | Draws letters the app fonts lack with the system text engine | CoreText |
+| `perm-res` / `screen-res` / `image-res` | OS → Core | Results for permission, screen share and picture saving | Results for picture saving |
+| `ring-req` | Core → OS | Ringtone and vibration for incoming calls | Not available |
+| `audio-req` / `audio-res` | Bidirectional | Lists and selects the call audio output | Not available |
+| `pipok-req` | Core → OS | Allows picture in picture during a video call | Not available |
+| `copy-img-req` | Core → OS | Copies a picture to the clipboard | `UIPasteboard` |
+| `datetime-req` / `datetime-res` | Bidirectional | System date and time pickers | Not available |
+| `shield-req` | Core → OS | Blocks screenshots with `FLAG_SECURE` | Not available |
 | `haptic-req` | Core → OS | `performHapticFeedback(LONG_PRESS)` | `UIImpactFeedbackGenerator(Medium)` |
 | `emoji-req` / `emoji-cache/*.rgba` | Bidirectional | Background `Canvas+Paint` color emoji rasterizer (`32×32 RGBA`) | `kqueue` angel rendering `AppleColorEmoji` via CoreText |
 | `pick-req` / `pick` + `pick.ok` | Bidirectional | `ACTION_OPEN_DOCUMENT` single/multi-file picker | ActionSheet → `PHPickerViewController` + `UIDocumentPickerViewController` |
@@ -100,38 +108,44 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | Not available |
 | `incoming-link.txt` / `incoming-share.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links & `ACTION_SEND` shared text/files | `SDL_EVENT_DROP_FILE` / `openURLContexts` |
 
-## 4. Transitive Helium Module Map (`src/` · `29` Modules)
+## 4. Module Map (`src/`)
 
-| Module | Lines | Dependencies | Responsibility |
-|---|---:|---|---|
-| `mob_main.he` | 2,824 | `core`, `mob_look`, `mob_icons`, `mob_fx`, `mob_xlat`, `mob_extra`, `mob_utils`, `mob_games`, `sec_vault`, `prefs`, `md`, `emo`, `sheet`, `defs`, `snd`, `lang`, `langs`, `gif` | Main frame loop, responsive layouts (`Original` / `Amniview` / `3-Pane`), Forum view, touch/hold/swipe gestures, `28` modal sheets, encrypted server storage, Friends persistence, media/emoji caches |
-| `core.he` | 1,469 | `lang`, `prefs`, `sec_vault`, `vfmt`, `e2e`, `grp`, `dsa`, `rtc` | Multi-server state, Socket.IO (`52` emitted events), `6`-mode REST auth, channels, messages, threads, pins, polls, uploads, receipts, music |
-| `vfmt.he` | 702 | `core`, `tstamp`, `lang` | Rich text formatting, embeds, timestamps |
-| `rtc.he` | 585 | `dtls`, `vpx`, `cam`, `gnm` | Native WebRTC signaling, ICE/SRTP, Opus/SpeexDSP/VP8 media engine |
-| `mob_games.he` | 581 | `mob_look`, `json`, `os`, `ui`, `gfx`, `math` | All `13` playable offline mini-games (`2048` through `Tower Defense`) + `game_scores.json` |
-| `defs.he` | 330 | — | Declarative catalog for all `69` Server, Member, Moderation, Role, Channel, Content, Account & Integration panels |
-| `sheet.he` | 303 | `lang`, `core` | Generic responsive table/form/action renderer for `defs.he` |
-| `gnm.he` | 268 | — | ICE / STUN / TURN NAT traversal |
-| `mob_extra.he` | 217 | `core`, `mob_look`, `mob_icons`, `sec_vault`, `json`, `os`, `ui`, `gfx`, `math`, `net.http` | LinkGuard, EmoteWords, EasyBot script engine, GIF/Sticker API clients, NSFW/video helpers, in-RAM UnifiedPush sync, PBKDF2 App Lock PIN/biometrics UI |
-| `sec_vault.he` | 211 | `os`, `ffi`, `json`, `base64`, `crypto.hash`, `crypto.aead`, `crypto.rand`, `net.tls`, `net.http`, `net.sio` | Hardware-backed AES-256-GCM JWT vault (one-shot pipe FD / `HN_VAULT_KEY` + `unsetenv`), salted PBKDF2-HMAC-SHA256 PINs, strict HTTPS + LAN-only cleartext enforcement, per-host TOFU/SPKI certificate pinning |
-| `mob_utils.he` | 187 | `mob_look`, `mob_icons`, `json`, `os`, `ui`, `gfx`, `math`, `gfx.codec_png` | Calculator, Quick Notes (`quick_notes.json`), Scribblepad with RGBA→PNG export & upload, Stopwatch & Countdown Timer |
-| `dsa.he` | 181 | — | Post-quantum ML-DSA signatures |
-| `dtls.he` | 171 | — | DTLS 1.2 & SRTP key exchange |
-| `mob_look.he` | 167 | `prefs`, `core`, `ui`, `sec_vault`, `math` | `51` theme presets, animated `RGB`, Braid corners, accent override, contrast boost, `41` persisted `mob.*` preferences |
-| `mob_fx.he` | 156 | `mob_look` | Procedural theme effects (Christmas snow/lights, FFX pyreflies, embers, matrix rain, ambient glow) |
-| `tstamp.he` | 132 | — | Timestamp & `<t:...>` tag rendering |
-| `md.he` | 121 | `core` | Markdown span parser & wrapped line layout |
-| `e2e.he` | 107 | — | Hybrid X25519 + ML-KEM DM encryption & key backup |
-| `grp.he` | 107 | `e2e`, `dsa` | Private group epoch ratcheting & key rewrapping |
-| `mob_xlat.he` | 108 | `core`, `prefs`, `sec_vault` | Server `/api/translate` queue, cache, and per-message Original/Translated toggle |
-| `cam.he` | 79 | — | Video frame capture abstraction (desktop camera/screen + Android `MediaProjection` `shot.jpg` bridge) |
-| `vpx.he` | 73 | — | VP8 video codec bindings |
-| `emo.he` | 72 | — | Dynamic RGBA color emoji texture atlas |
-| `gif.he` | 62 | — | Inline animated GIF decoder |
-| `mob_icons.he` | 54 | `mob_look` | `68`-icon table mapping to official Haven PUA TTF glyphs (`0xE000..0xE0C7`) + `ic_haven_menu` Hexagon-H vector |
-| `prefs.he` | 37 | `core` | Key-value preference persistence |
-| `snd.he` | 25 | `rtc` | Notification audio chimes |
-| `lang.he` / `langs.he` | 24 | — | Localized UI strings (`en`, `de`, `es`, `fr`, `pl`, `pt`, `ru`, `uk`) |
+`mob_main` owns the frame loop and draws every screen. The `mob_*` modules hold the rules and state it draws. `core` owns servers and events and never draws.
+
+| Area | Module | Uses | Responsibility |
+|---|---|---|---|
+| Shell | `mob_main` | all app modules | Frame loop, gestures, `Original`, `Amniview` and `3-Pane` layouts, server switch gate, drawer, chat list, composer, sheets, dialogs, picture cache |
+| Shell | `mob_flow` | — | Wrapping and scrolling math |
+| Shell | `mob_entry` | `mob_flow` | Text fields: selection handles, copy and paste bar, Return behavior, emoji inside text |
+| Shell | `mob_look` | `core`, `prefs`, `sec_vault` | Themes, fonts, density, corner radii, layout and appearance settings |
+| Shell | `mob_fx`, `mob_icons` | `mob_look` | Theme effects, icon glyphs |
+| Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req` |
+| Shell | `lang` | — | 113 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
+| Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls |
+| Session | `delivery` | — | Send queue, retry and duplicate protection |
+| Session | `prefs`, `mob_settings`, `mob_data` | `core`, `sec_vault` | Per-account preferences, settings pages, storage and account data |
+| Session | `mob_servers`, `mob_identity` | `core`, `e2e` | Saved servers, account sync, profile links |
+| Session | `mob_lock`, `mob_access`, `sec_vault` | `mob_look` | App lock, contrast rules, token vault, certificate pinning |
+| Chat | `vfmt`, `md`, `tstamp`, `mob_links` | `core`, `lang` | Message formatting, wrapped spans, timestamps, link rules |
+| Chat | `mob_compose`, `mob_match`, `mob_share` | `core` | Composer rules, mention and emoji matching, attachments, scheduling |
+| Chat | `mob_actions`, `mob_move`, `mob_search`, `mob_xlat` | `core`, `vfmt` | Message menu, channel tools, moving messages, search, translation |
+| Chat | `mob_threads`, `mob_activity` | `core` | Thread index, activity inbox. A call is listed once it is missed |
+| Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
+| Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
+| Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |
+| Media | `emo`, `gif`, `mob_emojis`, `mob_emojidata` | — | Emoji atlas, animation, picker data |
+| Media | `mob_location` | `vfmt` | Removes location data, reads photo rotation |
+| Extras | `mob_extra`, `mob_games`, `mob_utils` | `mob_look` | Link guard, EasyBot, GIFs, stickers, UnifiedPush, games, calculator, notes, scribble pad, timers |
+| Admin | `sheet`, `defs` | `core`, `mob_entry` | Server, role and moderation panels from one table |
+| Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share |
+| Calls | `snd` | `rtc` | Notification sounds |
+| Crypto | `e2e`, `grp`, `dsa` | — | X25519 with ML-KEM for DMs, group epochs, ML-DSA signatures |
+| Hosting | `mob_host`, `qr` | `core` | Hosting controls and invite code in the app |
+| Hosting | `host_*` | each other | Phone server, a separate program built from `host_main` |
+
+`t_*.gold` are standalone tests. Each one builds alone and prints a PASS line per check.
+
+Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message into a `Topic`, `mob_main` draws `topic_card` or `topic_tile` and opens the topic as a thread. `topic_dialog` creates and edits topics.
 
 ### Phone server
 

@@ -55,13 +55,20 @@ avatar_kind(shape const byte[:]) int:
 wire(kind int) const byte[:]:
 	names := ["circle","rounded","hex","diamond","triangle","squircle"]
 	names[clamp(kind,0,5)]
+corner(kind int, r f32) f32: if kind >= 100 { r*2.0*((kind%1000-100) as f32)*0.001 } else { r*(if kind == 5 { 0.56 } else if kind == TILE { 0.3125 } else { 0.4 }) }
+fitted(rad f32, side f32, big bool) int: 100+(rad*1000.0/max(1.0,side)+0.5) as int+(if big { 1000 } else { 0 })
+frame(px byte[>..]&, w int, h int, edge int, kind int, out byte[>..]&):
+	crop(px,w,h); n := min(w,h)
+	if n != edge: emo::shrink(px[..],n,n,edge,edge,out)
+	else: out = px
+	mask_avatar(out,edge,edge,kind)
 edge_distance(x f32, y f32, r f32, kind int) f32:
 	dx := abs(x); dy := abs(y)
 	if kind == 0: return sqrt(dx*dx+dy*dy)-r
 	if kind == 2: return max(dx,dx*0.5+dy*0.8660254)-r*0.8660254
 	if kind == 3: return (dx+dy-r)*0.70710678
 	if kind == 4: return max(y-r,(2.0*dx-y-r)*0.447213595)
-	rad := r*(if kind == 5 { 0.56 } else if kind == TILE { 0.3125 } else { 0.4 })
+	rad := corner(kind,r)
 	w := max(0.0,dx-r+rad); h := max(0.0,dy-r+rad)
 	sqrt(w*w+h*h)-rad
 mask_avatar(px byte[>..]&, w int, h int, kind int):
@@ -135,8 +142,9 @@ process(job Task&) Picture:
 	if job.shape == RAW: img.source = job.data; return img
 	src byte[>..] ~= []; sz int[>..] ~= []
 	if !dec_pic(job.data[..],src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
+	if job.small && job.shape >= 100 && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
 	if job.small && sz[0] != sz[1]: crop(src,sz[0],sz[1]); sz[0] = min(sz[0],sz[1]); sz[1] = sz[0]
-	edge := if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else { job.box.h as f32 }
+	edge := if job.shape >= 1000 { 512.0 } else if job.shape >= 100 { 256.0 } else if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else { job.box.h as f32 }
 	bw := if ori > 4 { ah } else { aw }; bh := if ori > 4 { aw } else { ah }
 	f := min(1.0,min(bw/sz[0] as f32,bh/sz[1] as f32))
 	img.w = max(1,(sz[0] as f32*f) as int); img.h = max(1,(sz[1] as f32*f) as int)

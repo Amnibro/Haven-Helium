@@ -1,0 +1,42 @@
+into t_forum.he
+lang he
+use std, os, json
+
+```he
+use mob_forum
+use core
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+note(js const byte[:], id int, at int) core::Msg:
+	d json::Doc ~= json::Doc{}; r,e := json::parse(js,d); title := core::gs(d,r,"title"); body := core::gs(d,r,"content")
+	core::Msg{js:str(js),id:id,user:str("amber"),text:if title.len > 0 { str("**",title,"**\n",body) } else { copy(body) },at:at,topic:title.len > 0}
+change(ms core::Msg&, js const byte[:]): d json::Doc ~= json::Doc{}; r,e := json::parse(js,d); core::retopic(ms,d,r)
+main():
+	a ~= note("{\"id\":1,\"title\":\"Noodle night\",\"content\":\"Best bowls\\nNear the harbor\",\"tags\":[\"Food\"],\"closed\":0}",1,100)
+	check(core::body_of(a)[..] == "Best bowls\nNear the harbor","body without its title")
+	forum::revise(a)
+	check(forum::FORM.title[..forum::FORM.tl] == "Noodle night" && forum::FORM.picks.len == 1,"edit form keeps the title and tags")
+	change(a,"{\"channelCode\":\"x\",\"messageId\":1,\"title\":\"(late) Noodle night\",\"tags\":[\"Food\",\"Beach\"],\"closed\":false,\"nsfw\":false}")
+	check(a.topic && a.text[..] == "**(late) Noodle night**\nBest bowls\nNear the harbor","new title shows")
+	d json::Doc ~= json::Doc{}; r,e := json::parse(a.js[..],d)
+	check(r >= 0 && core::gs(d,r,"title")[..] == "(late) Noodle night" && forum::names(a.js[..]).len == 2,"new title is kept for the next change")
+	change(a,"{\"messageId\":1,\"title\":null,\"tags\":[],\"closed\":true}")
+	check(!a.topic && a.text[..] == "Best bowls\nNear the harbor" && forum::names(a.js[..]).len == 0,"title and tags can be removed")
+	tags := forum::tags_of("{\"forum_tags\":\"[{\\\"name\\\":\\\"Food\\\",\\\"emoji\\\":\\\"🍜\\\"},\\\"packing\\\"]\"}")
+	check(tags.len == 2 && forum::shown(tags[..],"food")[..] == "🍜 food" && forum::shown(tags[..],"packing")[..] == "#packing","tag names")
+	b := forum::topic(note("{\"id\":2,\"content\":\"# Weekend plan\\nCold mornings\\nwarm coffee\"}",2,200),tags[..])
+	check(b.title[..] == "Weekend plan" && b.snippet[..] == "Cold mornings warm coffee" && b.letter && b.glyph[..] == "W","first line names an untitled topic")
+	check(forum::heading("","/uploads/a-1.png")[..] == "Image" && forum::photo("/uploads/a-1.png")[..] == "/uploads/a-1.png" && forum::photo("spoiler-img:/uploads/a-1.png").len == 0,"picture topics")
+	none byte[>..][>..] ~= []; mark,letter := forum::glyph(none,"(late) night"); check(letter && mark[..] == "L","letter art")
+	check(forum::ago(0,9).len == 0 && forum::ago(10,40)[..] == "just now" && forum::ago(0+1,7201)[..] == "2h ago" && forum::ago(1,86401*31)[..] == "1mo ago","ages")
+	list byte[>..][>..] ~= []
+	for name ["a","b","c","d","e"]: check(forum::toggle(list,name,5),"tag picked")
+	check(!forum::toggle(list,"f",5) && forum::toggle(list,"a",5) && list.len == 4,"five tags at most")
+	check(forum::extra("Plan \"A\"",list)[..] == ",\"title\":\"Plan \\\"A\\\"\",\"tags\":[\"b\",\"c\",\"d\",\"e\"]","topic fields")
+	forum::fresh("# First line\nSecond line")
+	check(forum::FORM.title[..forum::FORM.tl] == "First line" && forum::FORM.body[..forum::FORM.bl] == "# First line\nSecond line","draft becomes a topic")
+	forum::fresh("Only line")
+	check(forum::FORM.tl == 0,"one line stays in the body")
+	check(forum::flaw("",0) == "Enter a question" && forum::flaw("q",1).len > 0 && forum::flaw("q",20).len == 0 && forum::flaw("q",21).len > 0,"poll limits")
+	print("forum ok\n")
+```
