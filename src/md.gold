@@ -39,7 +39,7 @@ WHO := 2
 ROOM := 3
 COPY := 4
 names byte[>..] ~= []
-LH := 21.0
+LH f32 ~= 21.0
 struct Fonts { r ui::Font = ui::Font{0}, b ui::Font = ui::Font{0}, i ui::Font = ui::Font{0}, m ui::Font = ui::Font{0}, x ui::Font = ui::Font{0}, h1 ui::Font = ui::Font{0}, h2 ui::Font = ui::Font{0}, h3 ui::Font = ui::Font{0}, sub ui::Font = ui::Font{0}, cap ui::Font = ui::Font{0}, cr ui::Font = ui::Font{0}, cb ui::Font = ui::Font{0}, px f32 = 14.0 }
 struct Tag { kind byte = 0, key byte[>..] = [], shown byte[>..] = [], val byte[>..] = [], id int = 0, h f32 = 0.0 }
 struct Act { kind int = 0, val byte[>..] = [], label byte[>..] = [], id int = 0 }
@@ -49,7 +49,7 @@ struct Grid { y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, seen f32 = 0.0, sc int = 0,
 struct Page { live bool = false, fr Frag[>..] = [], text byte[>..] = [], acts Act[>..] = [], bands Band[>..] = [], grids Grid[>..] = [], h f32 = 0.0, wide f32 = 0.0, mul f32 = 0.0 }
 struct Run { a int = 0, b int = 0, st int = 0, act int = -1, ink u32 = 0 }
 struct Bits { work byte[>..] = [], lang byte[>..][>..] = [], code byte[>..][>..] = [], veil byte[>..][>..] = [], sums byte[>..][>..] = [], terms byte[>..][>..] = [] }
-struct Pen { f Fonts = Fonts{}, w f32 = 0.0, cap f32 = 0.0, lh f32 = 0.0, y f32 = 0.0, from int = 0, ink u32 = 0, brk bool = false, copy byte[>..] = [], runs Run[>..] = [] }
+struct Pen { f Fonts = Fonts{}, w f32 = 0.0, cap f32 = 0.0, lh f32 = 0.0, y f32 = 0.0, from int = 0, ink u32 = 0, brk bool = false, copy byte[>..] = [], runs Run[>..] = [], turn int[>..] = [] }
 struct Table { n int = 0, next int = 0, al int[>..] = [], cells byte[>..][>..] = [] }
 scale(st int) f32: if st & H1 != 0 { 1.5 } else if st & H2 != 0 { 1.25 } else if st & H3 != 0 { 1.1 } else if st & SUB != 0 { 0.75 } else if st & CAP != 0 { 0.85 } else if st & CELL != 0 { 0.93 } else { 1.0 }
 pick(f Fonts&, st int) ui::Font: if st & CAP != 0 { f.cap } else if st & X != 0 { f.x } else if st & (C | K) != 0 { f.m } else if st & H1 != 0 { f.h1 } else if st & H2 != 0 { f.h2 } else if st & H3 != 0 { f.h3 } else if st & SUB != 0 { f.sub } else if st & CELL != 0 { if st & (HEAD | B | M | R | CHIP) != 0 { f.cb } else { f.cr } } else if st & (B | M | R | CHIP) != 0 { f.b } else if st & (I | Q) != 0 { f.i } else { f.r }
@@ -321,7 +321,7 @@ seat(n Pen&, p Page&, slab bool, flip bool):
 		let z .= p.fr[from+i]; own := n.lh*scale(z.st)
 		if z.st & E != 0: fh := ui::font_height(pick(n.f,z.st & ~(E | U))); z.y = n.y+lift+(if z.st & U != 0 { fh-z.h } else { (fh-z.h)*0.5 })
 		else: z.y = n.y+lift+(tall-own)*0.7; z.h = own
-		if flip: z.x = n.w-z.x-z.w
+		if flip: z.x = n.w-z.x-z.w; n.turn.push(from+i)
 	tall += lift; last := p.bands.len-1
 	if slab && last >= 0 && abs(p.bands[last].y+p.bands[last].h-n.y) < 0.5: p.bands[last].h += tall; p.bands[last].w = max(p.bands[last].w,right)
 	else if slab: p.bands.push(Band{n.y,tall,right})
@@ -510,6 +510,14 @@ bare(n Pen&, p Page&, t const byte[:]):
 			if g > 0: put(n,p,line[a..i],0,-1); put(n,p,line[i..i+g],E,-1); i += g; a = i; continue
 			i += clen(line[i])
 		put(n,p,line[min(a,line.len)..],0,-1); flush(n,p)
+lane(v const int[:], k int) bool:
+	for q v: if q == k { return true }
+	false
+tight(n Pen&, p Page&):
+	if n.turn.len == 0 || n.w > 9999.0: return
+	wide ~= 0.0 as f32
+	for z, i p.fr: turned := lane(n.turn,i); wide = max(wide,if turned { n.w-z.x } else if z.st == P || z.st == F { n.w } else { z.x+z.w })
+	if wide < n.w: for i n.turn: p.fr[i].x -= n.w-wide
 layout(f Fonts&, t const byte[:], w f32, cap f32, mul f32, tags const Tag[:], copied const byte[:]) Page:
 	p ~= Page{mul:mul}; n ~= Pen{f:f,w:w,cap:cap,lh:LH*mul,copy:str(copied)}; i ~= 0; a ~= 0; open ~= false; after ~= false
 	if PLAIN: bare(n,p,t); p.h = max(n.y,LH*mul); return p
@@ -528,5 +536,5 @@ layout(f Fonts&, t const byte[:], w f32, cap f32, mul f32, tags const Tag[:], co
 		if g.n > 0: grid(n,p,g,tags); i = g.next; a = i; after = true; continue
 		if bars(line)%2 == 1: open = !open
 		i += line.len+1
-	p.h = max(n.y,LH*mul); p.live = tags.len > 0; p
+	tight(n,p); p.h = max(n.y,LH*mul); p.live = tags.len > 0; p
 ```

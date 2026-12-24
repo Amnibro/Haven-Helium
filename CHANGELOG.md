@@ -59,6 +59,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 ### Rebuilt
 
+- The message list matches the original line for line: the phone's own system font, spacing, dividers, grouping, role colored names, official posts, reply previews, reaction and thread chips, joined bubbles and avatar link lines.
+- Highlighted staff posts keep their text readable in every theme.
 - Select and copy text in messages and message boxes, with multi-line editing everywhere.
 - Forums, polls, threads, GIF, sticker, status and support sheets.
 - Calendar channels with a month grid, agenda, colored events, answers and live updates.
@@ -98,6 +100,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 ### Fixed
 
+- Update reminders you put off before upgrading stay put off.
+- Role pickers no longer repeat their buttons as reactions.
 - Changing your password keeps you signed in on that phone.
 
 ### Protected

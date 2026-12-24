@@ -137,6 +137,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `mob_fx`, `mob_icons` | `mob_look` | Theme effects, icon glyphs |
 | Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req`. Desktop builds read system fonts on a background thread |
 | Shell | `say`, `wide` in `mob_main` | `md`, `emo` | The one text painter and its measure. Both split out emoji and draw them from the color atlas `EM`, so labels, menus and messages match |
+| Shell | `plain_faces` in `mob_main` | `text/still` | Original layout and 3-Pane use the system font of the phone. `still::face` cuts five fixed weights out of its variable font once and keeps them as `face-*.ttf`. Focus uses Archivo and the readable option uses Atkinson. `EM` and `md::LH` carry the line height of the chosen font |
+| Shell | Message rows in `mob_main` | `mob_look`, `core` | `row_flags` decides divider, date line, break line and group end. `fold_of` turns them into spacing. `msg_height` and `msg_row` both read `fold_of`, so measuring and drawing always agree. `band_ink` colors official posts, `bubble` draws joined bubbles, `spine_of` fades avatar link lines |
 | Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls. Covers and burn timers (`reveal`, `expire`) and role menus (`role_pick`, `role_step`) live here and `mob_main` draws them |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
@@ -208,7 +210,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 
 ### Phone server
 
-`android/build.sh` builds `src/host_main.he` into `libhavenhost.so` with SQLite linked in. `HostService` starts it as a child process with the app's data folder, port 3000 and its own process ID to watch. The app reads `haven-host/status.json` for the address, invite code and member counts. `mob_host.he` holds the hosting controls and `qr.he` draws the invite code. `host_tunnel.he` opens a Cloudflare quick tunnel over HTTP/2 and passes its requests to the local port. `host_link.he` writes the status file and reconnects when the network changes.
+`ABIS` picks the processor types for `android/build.sh` (default `arm64-v8a x86_64`). Mirrored screens and full-height sheets both draw through `ui::edges`. `android/build.sh` builds `src/host_main.he` into `libhavenhost.so` with SQLite linked in. `HostService` starts it as a child process with the app's data folder, port 3000 and its own process ID to watch. The app reads `haven-host/status.json` for the address, invite code and member counts. `mob_host.he` holds the hosting controls and `qr.he` draws the invite code. `host_tunnel.he` opens a Cloudflare quick tunnel over HTTP/2 and passes its requests to the local port. `host_link.he` writes the status file and reconnects when the network changes.
 
 `host_*` modules share `namespace host`, so every function name is unique across them:
 
@@ -234,6 +236,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 |---|---|---|
 | `servers.json` | JSON Array | Saved servers: `url`, `name`, `icon` (auto-fetched via `/api/health`), AES-256-GCM encrypted `token` (`enc1:...`), `vols` |
 | `door.txt` | Key-Value | Terms accepted, last and past addresses, stay logged in, automatic connect, tutorial progress, custom server names and icons |
+| `face-*.ttf`, `face.txt` | TrueType, Text | Fixed weights cut from the system font and the version they came from |
 | `vault.key` | Binary (`0600`, Android) | `AndroidKeyStore` AES-256-GCM wrapped 32-byte vault master key (iOS stores the master key directly in hardware Keychain) |
 | `cert_pins.json` | JSON Object | Per-host SPKI SHA-256 TLS certificate pins (`TOFU`, enforced before any HTTP/Socket.IO data) |
 | `friends.json` | Legacy JSON array | Retained locally. The client now reads the account's `friends` preference for each server and combines the IDs with live member status. |
