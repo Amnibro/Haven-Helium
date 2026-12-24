@@ -1,0 +1,49 @@
+use core
+use mob_demo
+use json
+use net.sio
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+	print("PASS ",name)
+turn(s core::Srv&, n int = 7):
+	for _ n: core::pump(s)
+main():
+	s ~= core::Srv{base: str(demo::BASE), token: str("demo"), uid: 1}
+	turn(s)
+	check(s.st == core::S_LIVE && s.me[..] == demo::ME && s.uid == 1, "demo signs in without a network")
+	check(s.chans.len == 5 && s.chans[0].name[..] == "general" && s.chans[4].dm && s.chans[4].peer == 2 && s.chans[4].unread == 1, "five demo channels")
+	check(s.cur[..] == "ch-general" && s.msgs.len == 7 && s.msgs[0].user[..] == "Haven Bot" && s.msgs[0].at > time() as int - 420, "history is recent")
+	check(s.msgs[0].re.len == 2 && s.msgs[0].re[0].n == 3 && !s.msgs[0].re[0].mine, "seeded reactions")
+	check(s.users.len == 6 && s.users[0].on && s.users[5].bot, "people online")
+	check(s.chans[3].vc == 2, "two people in voice")
+	core::say(s, "hello demo", 0); turn(s)
+	id := s.msgs[s.msgs.len - 1].id
+	check(s.msgs.len == 8 && s.msgs[7].text[..] == "hello demo" && s.msgs[7].uid == 1, "message appears")
+	core::react(s, id, "🔥", true); turn(s)
+	check(s.msgs[7].re.len == 1 && s.msgs[7].re[0].mine, "reaction added")
+	core::react(s, id, "🔥", false); turn(s)
+	check(s.msgs[7].re.len == 0, "reaction removed")
+	core::edit(s, id, "changed"); turn(s)
+	check(s.msgs[7].text[..] == "changed" && s.msgs[7].edited, "edit sticks")
+	core::pin(s, id, true); turn(s); core::pins(s); turn(s)
+	check(s.msgs[7].pinned && find(s.pin_cache[..], "changed") > 0, "pin shows in the pinned list")
+	core::thread(s, id); turn(s); core::thread_say(s, "in thread"); turn(s)
+	check(s.side.len == 1 && s.side[0].text[..] == "in thread" && s.msgs[7].tc == 1, "thread reply")
+	core::erase(s, id); turn(s)
+	check(core::find_msg(s, id) < 0, "delete removes it")
+	core::enter(s, "dm-demo-alice"); turn(s)
+	check(s.msgs.len == 5 && s.msgs[1].uid == 1 && core::lock(s) == 1, "private chat opens locked")
+	core::say(s, "hi Alice", s.msgs[0].id); turn(s)
+	check(s.msgs[5].reply == 130 && s.msgs[5].rname[..] == "Alice", "reply keeps its quote")
+	at := clock(); wait ~= 0
+	while clock() - at < 9.0 && s.msgs.len < 7: core::pump(s); sleep(0.02); wait += 1
+	check(s.msgs.len == 7 && s.msgs[6].uid == 2, "Alice answers")
+	core::enter(s, "ch-general"); turn(s)
+	check(s.msgs.len == 7 && s.chans[4].unread == 0, "coming back keeps history")
+	core::channel_submit(s, false, "tests", false); turn(s)
+	check(s.chans.len == 6 && s.chans[5].name[..] == "tests", "new channel")
+	net::sio_emit(s.ss[0], "ban-user", "{\"userId\":2}"); turn(s)
+	check(s.note[..] == demo::SIMPLE, "unsupported action says so")
+	core::profile(s, 3); turn(s)
+	check(find(s.pr[..], "Haven demo user") > 0, "profile opens")
+	print("ALL PASS")

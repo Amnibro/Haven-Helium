@@ -1,0 +1,191 @@
+namespace demo
+use tstamp
+use json
+use net.sio
+BASE := "demo://haven"
+ME := "Google Reviewer"
+SIMPLE := "This is turned off in the demo"
+struct Mark { emoji byte[>..], uid int }
+struct Line { id int, room int, uid int, at int, text byte[>..], reply int = 0, parent int = 0, edited bool = false, pinned bool = false, marks Mark[>..] = [] }
+struct Room { id int, code byte[>..], name byte[>..], cat byte[>..], topic byte[>..] = [], dm bool = false, voice bool = false, parent int = 0, unread int = 0 }
+struct Due { at real, room int, name byte[>..], body byte[>..], speaker int = 0 }
+struct Desk { wire net::Sio, rooms Room[>..] = [], lines Line[>..] = [], due Due[>..] = [], next int = 200, room int = 0, hello bool = false, chat real = 0.0, seed int = 0, status byte[>..] = [], words byte[>..] = [] }
+PEOPLE := ["", "Google Reviewer", "Alice", "Bob", "Charlie", "Eve", "Haven Bot"]
+REPLIES := ["That's a great point! 😄", "Totally agree 👍", "Haven is the best self-hosted chat! 😎", "Did you try the emoji picker? Over 500 emojis!", "Switch to Matrix theme and check out the rain effect ☕", "Voice channels are powered by WebRTC — peer to peer!", "The encryption uses ECDH P-256 — industry-standard!", "This is my encrypted safe space 🔐", "I love that no one can read my messages except me 🤫", "File uploads go directly to your own server 📁"]
+QUIET := ["get-", "request-", "mark-", "ping-", "typing", "voice-", "register-", "unregister-", "visibility-", "set-pref", "delete-pref", "set-push", "reply-ping", "publish-", "store-", "rewrap-", "leave-channel", "stream-", "screen-", "dm-call", "search-upload"]
+mine(base const byte[:]) bool: starts_with(base, "demo://")
+q(v const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o, v); o
+roll(k Desk&, n int) int: k.seed = (k.seed * 1103515245 + 12345) & 0x7fffffff; (k.seed >> 8) % n
+line(k Desk&, id int, room int, uid int, ago int, text const byte[:], marks const byte[:] = ""):
+	l ~= Line{id: id, room: room, uid: uid, at: time() as int - ago, text: str(text)}
+	for one split(marks, ' '):
+		if one.len == 0: continue
+		c := find(one, ":")
+		for u one[c + 1..]: l.marks.push(Mark{str(one[..c]), (u - '0') as int})
+	k.lines.push(l)
+make(seed int) Desk:
+	k ~= Desk{wire: net::sio_local(), seed: seed & 0x7fffffff, status: str("online")}
+	k.rooms.push(Room{id: 1, code: str("ch-general"), name: str("general"), cat: str("Text Channels")})
+	k.rooms.push(Room{id: 2, code: str("ch-announcements"), name: str("announcements"), cat: str("Text Channels")})
+	k.rooms.push(Room{id: 3, code: str("ch-memes"), name: str("memes"), cat: str("Text Channels")})
+	k.rooms.push(Room{id: 4, code: str("ch-voice-lounge"), name: str("voice-lounge"), cat: str("Voice Channels"), voice: true})
+	k.rooms.push(Room{id: 5, code: str("dm-demo-alice"), name: str("Alice"), cat: str(""), dm: true, unread: 1})
+	line(k, 100, 1, 6, 300, "Welcome to the Haven demo server! Feel free to explore channels, reactions, and themes.", "👍:234 ❤️:25")
+	line(k, 101, 1, 2, 240, "Hey everyone! Just set up E2E encryption on my account 🔒", "🔒:345 💯:6")
+	line(k, 102, 1, 3, 180, "Nice! The Matrix theme looks incredible with the rain effect 💚", "💚:24")
+	line(k, 103, 1, 4, 120, "Has anyone tried the voice channels yet? Audio quality is surprisingly good.")
+	line(k, 104, 1, 5, 60, "I love that this is fully self-hosted. No corporate servers touching my data.")
+	line(k, 105, 1, 3, 30, "Just uploaded a meme to #memes 😂")
+	line(k, 106, 1, 2, 15, "The file sharing works great too — sent a 50MB video no problem", "🔥:345")
+	line(k, 110, 2, 6, 600, "Haven v4.3 is live! New features: 25 themes, E2E encryption, voice/video, reactions, and visual effects.")
+	line(k, 111, 2, 6, 400, "Reminder: All DMs are end-to-end encrypted with ECDH P-256 + AES-256-GCM. Keys never leave your device.")
+	line(k, 112, 2, 6, 200, "Server maintenance window: none scheduled. Self-hosted means YOU decide when to update.")
+	line(k, 120, 3, 3, 180, "https://media1.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif", "😂:245")
+	line(k, 121, 3, 4, 90, "When the E2E encryption just works 😎")
+	line(k, 122, 3, 5, 45, "Self-hosting gang rise up 🙌", "🙌:23456")
+	line(k, 130, 5, 2, 120, "Hey! This DM is end-to-end encrypted 🔐")
+	line(k, 131, 5, 1, 90, "That's great! How does the key exchange work?")
+	line(k, 132, 5, 2, 60, "ECDH P-256 key exchange, then HKDF-SHA256 to derive a shared AES-256-GCM key. All on-device!")
+	line(k, 133, 5, 1, 30, "Impressive. And the keys are backed up?")
+	line(k, 134, 5, 2, 10, "Optionally! Wrapped with PBKDF2 (600k iterations) before upload. Your password never leaves the device.")
+	k
+at_code(k const Desk&, code const byte[:]) int:
+	for i k.rooms.len: if k.rooms[i].code[..] == code: return i
+	-1
+at_id(k const Desk&, id int) int:
+	for i k.rooms.len: if k.rooms[i].id == id: return i
+	-1
+at_line(k const Desk&, id int) int:
+	for i k.lines.len: if k.lines[i].id == id: return i
+	-1
+later(k Desk&, at real, room int, name const byte[:], body const byte[:], speaker int = 0): k.due.push(Due{at, room, str(name), str(body), speaker})
+send(k Desk&, name const byte[:], body const byte[:]): net::sio_emit(k.wire, name, body)
+code_of(k const Desk&, room int) byte[>..]: i := at_id(k, room); if i < 0 { q("") } else { q(k.rooms[i].code[..]) }
+marks_json(l const Line&) byte[>..]:
+	o ~= str("[")
+	for i l.marks.len: o.append(str(if i > 0 { "," } else { "" }, "{\"emoji\":", q(l.marks[i].emoji[..])[..], ",\"user_id\":", l.marks[i].uid, ",\"username\":", q(PEOPLE[l.marks[i].uid])[..], "}")[..])
+	o.push(']'); o
+replies(k const Desk&, id int) int:
+	n ~= 0
+	for l k.lines: n += if l.parent == id { 1 } else { 0 }
+	n
+line_json(k const Desk&, i int) byte[>..]:
+	l := copy(k.lines[i]); o ~= str("{\"id\":", l.id, ",\"user_id\":", l.uid, ",\"username\":", q(PEOPLE[l.uid])[..], ",\"content\":", q(l.text[..])[..], ",\"created_at\":\"", tstamp::iso(l.at)[..], "\",\"channel_code\":", code_of(k, l.room)[..], ",\"pinned\":", if l.pinned { "true" } else { "false" }, ",\"reactions\":", marks_json(l)[..])
+	if l.edited: o.append(str(",\"edited_at\":\"", tstamp::iso(l.at)[..], "\"")[..])
+	r := if l.reply > 0 { at_line(k, l.reply) } else { -1 }
+	if r >= 0: o.append(str(",\"reply_to\":", l.reply, ",\"replyContext\":{\"id\":", l.reply, ",\"user_id\":", k.lines[r].uid, ",\"username\":", q(PEOPLE[k.lines[r].uid])[..], ",\"content\":", q(k.lines[r].text[..])[..], "}")[..])
+	n := replies(k, l.id)
+	if n > 0: o.append(str(",\"thread\":{\"count\":", n, "}")[..])
+	o.push('}'); o
+person(id int, status const byte[:]) byte[>..]: str("{\"id\":", id, ",\"username\":", q(PEOPLE[id])[..], ",\"displayName\":", q(PEOPLE[id])[..], ",\"online\":true,\"status\":", q(if id == 1 { status } else if id <= 4 || id == 6 { "online" } else { "away" })[..], if id == 6 { ",\"bot\":true}" } else { "}" })
+people(k const Desk&) byte[>..]:
+	o ~= str("[")
+	for i 1..PEOPLE.len: o.append(str(if i > 1 { "," } else { "" }, person(i, k.status[..])[..])[..])
+	o.push(']'); o
+rooms(k Desk&):
+	o ~= str("[")
+	for i k.rooms.len:
+		r := copy(k.rooms[i]); newest ~= 0
+		for l k.lines: if l.room == r.id && l.parent == 0: newest = max(newest, l.id)
+		o.append(str(if i > 0 { "," } else { "" }, "{\"id\":", r.id, ",\"code\":", q(r.code[..])[..], ",\"name\":", q(r.name[..])[..], ",\"topic\":", q(r.topic[..])[..], ",\"category\":", q(r.cat[..])[..], ",\"position\":", i, ",\"unreadCount\":", r.unread, ",\"latestMessageId\":", newest, ",\"voice_enabled\":", if r.voice { 1 } else { 0 })[..])
+		if r.parent > 0: o.append(str(",\"parent_channel_id\":", r.parent)[..])
+		if r.dm: o.append(",\"is_dm\":1,\"dm_target\":{\"id\":2,\"username\":\"Alice\"}")
+		o.push('}')
+	o.push(']'); send(k, "channels-list", o[..])
+history(k Desk&, room int, body const byte[:]):
+	o ~= str("{\"channelCode\":", code_of(k, room)[..], body, ",\"messages\":["); n ~= 0
+	for i k.lines.len: if k.lines[i].room == room && k.lines[i].parent == 0 && body.len == 0: o.append(str(if n > 0 { "," } else { "" }, line_json(k, i)[..])[..]); n += 1
+	o.append("]}"); send(k, "message-history", o[..])
+post(k Desk&, uid int, room int, text const byte[:], reply int = 0, parent int = 0):
+	id := k.next; k.next += 1; k.lines.push(Line{id: id, room: room, uid: uid, at: time() as int, text: str(text), reply: reply, parent: parent}); code := code_of(k, room); j := line_json(k, k.lines.len - 1)
+	if parent > 0: send(k, "new-thread-message", str("{\"channelCode\":", code[..], ",\"parentId\":", parent, ",\"message\":", j[..], "}")[..]); send(k, "thread-updated", str("{\"channelCode\":", code[..], ",\"parentId\":", parent, ",\"thread\":{\"count\":", replies(k, parent), "}}")[..])
+	else: send(k, "new-message", str("{\"channelCode\":", code[..], ",\"message\":", j[..], "}")[..])
+talk(k Desk&, now real, wait real):
+	r := at_id(k, k.room)
+	if r < 0 || k.room == 2 || k.rooms[r].voice: return
+	who := if k.rooms[r].dm { 2 } else { 2 + roll(k, 5) }; gap := 1.5 + roll(k, 1500) as real / 1000.0
+	later(k, now + wait, k.room, "user-typing", str("{\"channelCode\":", code_of(k, k.room)[..], ",\"userId\":", who, ",\"username\":", q(PEOPLE[who])[..], "}")[..])
+	later(k, now + wait + gap, k.room, "", REPLIES[roll(k, REPLIES.len)], who)
+text_of(d json::Doc&, n int, key const byte[:]) byte[>..]: v, ok := json::as_string(d, json::member(d, n, key)); if ok { str(v) } else { str("") }
+int_of(d json::Doc&, n int, key const byte[:]) int: v, ok := json::as_i64(d, json::member(d, n, key)); if ok { v as int } else { 0 }
+search(k Desk&, d json::Doc&, n int):
+	want := lower(text_of(d, n, "query")[..]); o ~= str("{\"query\":", q(want[..])[..], ",\"results\":["); c ~= 0
+	at := json::member(d, n, "token"); tag byte[>..] ~= []
+	if at >= 0: tag.append(",\"token\":"); json::format_node(tag, d, at)
+	for i k.lines.len:
+		if want.len > 0 && find(lower(k.lines[i].text[..])[..], want[..]) >= 0: o.append(str(if c > 0 { "," } else { "" }, line_json(k, i)[..])[..]); c += 1
+	o.append(str("],\"total\":", c, ",\"hasMore\":false", tag[..], "}")[..]); send(k, "search-results", o[..])
+ask(k Desk&, id int, name const byte[:], d json::Doc&, n int):
+	if name == "get-roles": net::sio_reply(k.wire, id, "{\"roles\":[]}"); return
+	if name == "get-user-profile":
+		u := clamp(int_of(d, n, "userId"), 1, PEOPLE.len - 1)
+		p := person(u, k.status[..]); net::sio_reply(k.wire, id, str(p[..p.len - 1], ",\"bio\":\"Haven demo user\",\"avatarShape\":\"circle\",\"roles\":[],\"createdAt\":\"2025-01-01T00:00:00Z\"}")[..]); return
+	if name == "get-all-members": net::sio_reply(k.wire, id, str("{\"total\":", PEOPLE.len - 1, ",\"members\":", people(k)[..], "}")[..]); return
+	if name == "get-dm-receipt": net::sio_reply(k.wire, id, "{\"off\":true}"); return
+	if name == "get-blocked-users": net::sio_reply(k.wire, id, "{\"users\":[]}"); return
+	net::sio_reply(k.wire, id, str("{\"error\":", q(SIMPLE)[..], "}")[..])
+on_line(k Desk&, name const byte[:], i int, d json::Doc&, n int):
+	id := k.lines[i].id; head := str("{\"channelCode\":", code_of(k, k.lines[i].room)[..], ",\"messageId\":", id)
+	if name == "add-reaction" || name == "remove-reaction":
+		e := text_of(d, n, "emoji"); at ~= -1
+		for j k.lines[i].marks.len: if k.lines[i].marks[j].uid == 1 && k.lines[i].marks[j].emoji[..] == e[..]: at = j
+		if name == "add-reaction" && at < 0 && e.len > 0: k.lines[i].marks.push(Mark{e, 1})
+		if name == "remove-reaction" && at >= 0: remove_at(k.lines[i].marks, at)
+		l := copy(k.lines[i]); send(k, "reactions-updated", str(head[..], ",\"reactions\":", marks_json(l)[..], "}")[..]); return
+	if name == "edit-message": k.lines[i].text = text_of(d, n, "content"); k.lines[i].edited = true; send(k, "message-edited", str(head[..], ",\"content\":", q(k.lines[i].text[..])[..], ",\"editedAt\":\"", tstamp::iso(time() as int)[..], "\"}")[..]); return
+	if name == "pin-message" || name == "unpin-message": k.lines[i].pinned = name == "pin-message"; send(k, if k.lines[i].pinned { "message-pinned" } else { "message-unpinned" }, str(head[..], "}")[..]); return
+	remove_at(k.lines, i); send(k, "message-deleted", str(head[..], "}")[..])
+handle(k Desk&, id int, name const byte[:], args const byte[:], now real):
+	d ~= json::Doc{}; root, e := json::parse(args, d); n := if root < 0 { -1 } else { json::element(d, root, 0) }
+	if id >= 0: ask(k, id, name, d, n); return
+	code := text_of(d, n, "code"); r := at_code(k, code[..]); room := if r >= 0 { k.rooms[r].id } else { 0 }; m := at_line(k, int_of(d, n, "messageId"))
+	if name == "get-channels": rooms(k); return
+	if name == "get-voice-counts": send(k, "voice-count-update", "{\"code\":\"ch-voice-lounge\",\"count\":2,\"users\":[{\"id\":3,\"username\":\"Bob\"},{\"id\":4,\"username\":\"Charlie\"}]}"); return
+	if name == "get-server-settings": send(k, "server-settings", "{\"server_name\":\"Haven Demo\",\"gif_search_available\":\"false\"}"); return
+	if name == "get-preferences": send(k, "preferences", "{\"preferences\":{}}"); return
+	if name == "ping-check": send(k, "pong-check", ""); return
+	if name == "enter-channel" && r >= 0: k.room = room; k.rooms[r].unread = 0; k.due.clear(); k.chat = now + 8.0 + roll(k, 7000) as real / 1000.0; return
+	if name == "get-messages" && r >= 0: history(k, room, if json::member(d, n, "before") >= 0 { ",\"before\":1" } else { "" }); return
+	if name == "request-online-users" && r >= 0: send(k, "online-users", str("{\"channelCode\":", q(code[..])[..], ",\"users\":", people(k)[..], "}")[..]); return
+	if name == "get-channel-members" && r >= 0: send(k, "channel-members", str("{\"channelCode\":", q(code[..])[..], ",\"members\":", people(k)[..], "}")[..]); return
+	if name == "get-pinned-messages" && r >= 0:
+		o ~= str("{\"channelCode\":", q(code[..])[..], ",\"pins\":["); c ~= 0
+		for i k.lines.len: if k.lines[i].room == room && k.lines[i].pinned: o.append(str(if c > 0 { "," } else { "" }, line_json(k, i)[..])[..]); c += 1
+		o.append("]}"); send(k, "pinned-messages", o[..]); return
+	if name == "get-thread-messages":
+		p := at_line(k, int_of(d, n, "parentId"))
+		if p < 0: return
+		o ~= str("{\"parentId\":", k.lines[p].id, ",\"parentUserId\":", k.lines[p].uid, ",\"parentUsername\":", q(PEOPLE[k.lines[p].uid])[..], ",\"parentContent\":", q(k.lines[p].text[..])[..], ",\"parentCreatedAt\":\"", tstamp::iso(k.lines[p].at)[..], "\",\"messages\":["); c ~= 0
+		for i k.lines.len: if k.lines[i].parent == k.lines[p].id: o.append(str(if c > 0 { "," } else { "" }, line_json(k, i)[..])[..]); c += 1
+		o.append("]}"); send(k, "thread-messages", o[..]); return
+	if name == "send-message" && r >= 0: post(k, 1, room, text_of(d, n, "content")[..], int_of(d, n, "replyTo")); talk(k, now, 2.0 + roll(k, 3000) as real / 1000.0); return
+	if name == "send-thread-message":
+		p := at_line(k, int_of(d, n, "parentId"))
+		if p >= 0: post(k, 1, k.lines[p].room, text_of(d, n, "content")[..], int_of(d, n, "replyTo"), k.lines[p].id)
+		return
+	if m >= 0 && (name == "add-reaction" || name == "remove-reaction" || name == "edit-message" || name == "pin-message" || name == "unpin-message" || name == "delete-message"): on_line(k, name, m, d, n); return
+	if name == "search-messages": search(k, d, n); return
+	if name == "start-dm": send(k, "dm-opened", "{\"id\":5,\"code\":\"dm-demo-alice\",\"name\":\"Alice\",\"is_dm\":1,\"dm_target\":{\"id\":2,\"username\":\"Alice\"}}"); return
+	if name == "set-status": k.status = text_of(d, n, "status"); k.words = text_of(d, n, "statusText"); send(k, "status-updated", str("{\"userId\":1,\"status\":", q(k.status[..])[..], ",\"statusText\":", q(k.words[..])[..], "}")[..]); return
+	if name == "create-channel" || name == "create-sub-channel":
+		up := at_code(k, text_of(d, n, "parentCode")[..]); num := k.next; k.next += 1
+		k.rooms.push(Room{id: num, code: str("ch-demo-", num), name: text_of(d, n, "name"), cat: str("Text Channels"), parent: if up >= 0 { k.rooms[up].id } else { 0 }}); rooms(k); return
+	if name == "rename-channel" && r >= 0: k.rooms[r].name = text_of(d, n, "name"); rooms(k); return
+	if name == "set-channel-topic" && r >= 0: k.rooms[r].topic = text_of(d, n, "topic"); rooms(k); return
+	if name == "delete-channel" && r >= 0 && k.rooms.len > 1: remove_at(k.rooms, r); rooms(k); return
+	for one QUIET: if starts_with(name, one): return
+	send(k, "toast", str("{\"message\":", q(SIMPLE)[..], "}")[..])
+step(k Desk&, app net::Sio&, now real):
+	net::sio_pass(app, k.wire)
+	if !k.hello: k.hello = true; send(k, "session-info", str("{\"id\":1,\"username\":", q(ME)[..], ",\"displayName\":", q(ME)[..], ",\"isAdmin\":true,\"status\":\"online\",\"statusText\":\"\"}")[..])
+	name byte[>..] ~= []; args byte[>..] ~= []; id ~= net::sio_event(k.wire, name, args)
+	while id > -2: handle(k, id, name[..], args[..], now); id = net::sio_event(k.wire, name, args)
+	if k.chat > 0.0 && now >= k.chat: k.chat = now + 15.0 + roll(k, 15000) as real / 1000.0; talk(k, now, 0.0)
+	i ~= 0
+	while i < k.due.len:
+		if now < k.due[i].at: i += 1; continue
+		one := copy(k.due[i]); remove_at(k.due, i)
+		if one.room != k.room: continue
+		if one.speaker > 0: post(k, one.speaker, one.room, one.body[..])
+		else: send(k, one.name[..], one.body[..])
+	net::sio_pass(k.wire, app)
