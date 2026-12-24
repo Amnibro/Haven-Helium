@@ -9,6 +9,7 @@ use mob_profile
 use mob_mod
 use mob_ask
 use mob_board
+use mob_bots
 use mob_news
 use mob_log
 use mob_report
@@ -498,7 +499,7 @@ build_fonts(m Mob&, c ui::Context):
 	m.f_r = add_font_ex(m, ir, 14.0 * fs * em, true, false)
 	m.f_sb = add_font_ex(m, if isb >= 0 { isb } else { ib }, 14.0 * fs * em, false, false)
 	m.f_b = add_font_ex(m, ib, 14.0 * fs * em, false, false)
-	BOLD = ib; F_TT = add_font_ex(m, ib, 15.0 * fs * ms * em, false, false); F_SN = add_font_ex(m, ir, 12.5 * fs * ms * em, true, false)
+	BOLD = ib; F_TT = add_font_ex(m, ib, 15.0 * fs * ms * em, false, false); F_SN = add_font_ex(m, ir, 12.5 * fs * ms * em, true, false); F_SNB = add_font_ex(m, ib, 12.5 * fs * ms * em, false, false)
 	m.f_i = add_font_ex(m, ii, 14.0 * fs * ms * em, false, false)
 	imo := load_ttf(m, "DejaVuSansMono.ttf"); m.f_m = add_font_ex(m, imo, 14.0 * fs * ms * 1.164, true, false); F_MS = add_font_ex(m, imo, 11.5 * fs * 1.164, true, false)
 	m.f_tb = add_font_ex(m, if im >= 0 { im } else if isb >= 0 { isb } else { ib }, 16.0 * fs * em, false, false)
@@ -521,7 +522,7 @@ build_fonts(m Mob&, c ui::Context):
 	strong := if ms == 1.0 { m.f_b } else { add_font_ex(m,ib,14.0*fs*ms*em,false,false) }
 	m.mdf = md::Fonts{r: body, b: strong, i: m.f_i, m: m.f_m}
 	ui::bake(m.atl,access::raster(sc,fs,ms,rd)); ui::borrow(true)
-	for f [F_TT, m.f_sb, m.f_b, m.f_tb, m.f_hd, m.f_xs, m.f_lg, strong]: ui::set_strong(f,true)
+	for f [F_TT, F_SNB, m.f_sb, m.f_b, m.f_tb, m.f_hd, m.f_xs, m.f_lg, strong]: ui::set_strong(f,true)
 	clear_layout(m)
 	if c.id != 0:
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
@@ -2445,6 +2446,7 @@ img_adjust(m Mob&, fr int[>..]&, ids uint[>..]&, disp const byte[:], tw f32) f32
 		off += 7
 	delta as f32
 img_dirty(m Mob&, h uint):
+	for i DECKS.len: for q DECKS[i].waits: if q == h { ROWS.rev = -1; break }
 	for k m.limg.len:
 		for id m.limg[k]:
 			if id == h: m.lw[k] = -1.0; ROWS.rev = -1; break
@@ -2452,7 +2454,7 @@ md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	k ~= ms.fk; h := hash(disp) as! int
 	if k < 0 || k >= m.lid.len || m.lid[k] != ms.id: k = -1
 	if k >= 0 && m.lhash[k] == h && m.lw[k] == tw: return k
-	fr int[>..] ~= []; ids uint[>..] ~= []; labels byte[>..] ~= []; base := md::layout(m.mdf, disp, tw, fr,labels); mh := base+img_adjust(m,fr,ids,disp,tw)
+	fr int[>..] ~= []; ids uint[>..] ~= []; labels byte[>..] ~= []; base := md::layout(ink_fonts(m), disp, tw, fr,labels); mh := base+img_adjust(m,fr,ids,disp,tw)
 	if k < 0 && m.lid.len >= 400: k = ROWS.next; ROWS.next = (k + 1) % m.lid.len
 	if k >= 0:
 		m.lid[k] = ms.id; m.lfr[k] = fr; m.labels[k] = labels; m.limg[k] = ids; m.lhash[k] = h; m.lw[k] = tw; m.lh[k] = mh
@@ -2461,64 +2463,343 @@ md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	ms.fk = k; k
 lsp_mul() f32: fscale() * mob_look::LOOK.msg_scale * mob_look::LOOK.line_sp
 poll_count(ms core::Msg&) int: if ms.poll.len <= 2 { 0 } else { core::poll_n(ms) }
-parts_height(ms core::Msg&) f32:
+struct Deck { mid int = 0, h int = 0, p bots::Parts = bots::Parts{}, texts core::Msg[>..] = [], waits uint[>..] = [], used int = 0 }
+struct Brush { deck int = 0, n int = 0, mid int = 0, paint bool = false, hit bool = false, bg u32 = 0, inner bool = false }
+struct Ink { on bool = false, color u32 = 0, set int = 0, mul f32 = 1.0 }
+struct Slide { on bool = false, mid int = 0, id byte[>..] = [], at int = 0 }
+struct Picker { mid int = 0, k bots::Control = bots::Control{}, on bool[>..] = [], sc int = 0, title byte[>..] = [] }
+struct Sheaf { base byte[>..] = [], f bots::Form = bots::Form{}, bufs byte[>..][>..] = [], lens int[>..] = [], flaw byte[>..] = [], ack int = -1, at real = 0.0, sc int = 0, focus bool = false }
+struct Laid { x f32[>..] = [], y f32[>..] = [], w f32 = 0.0, h f32 = 0.0 }
+DECKS Deck[>..] ~= []
+DECKSEQ ~= -1000
+INK Ink ~= Ink{}
+SLIDE Slide ~= Slide{}
+PICKER Picker ~= Picker{}
+SHEAF Sheaf ~= Sheaf{}
+CLOCKS ~= false
+F_SNB ui::Font ~= ui::Font{0}
+ink_fonts(m Mob&) md::Fonts: if INK.set == 1 { md::Fonts{r:F_TT,b:F_TT,i:F_TT,m:m.f_m} } else if INK.set == 2 { md::Fonts{r:F_SN,b:F_SNB,i:F_SN,m:m.f_m} } else if INK.set == 3 { md::Fonts{r:F_SNB,b:F_SNB,i:F_SNB,m:m.f_m} } else if INK.set == 4 { md::Fonts{r:m.f_xs,b:m.f_xs,i:m.f_xs,m:m.f_m} } else if INK.set == 5 { md::Fonts{r:m.f_sm,b:m.f_xs,i:m.f_sm,m:m.f_m} } else { m.mdf }
+deck_of(m Mob&, ms core::Msg&) int:
+	h := hash(ms.parts[..]) as! int; old ~= 0
+	for i DECKS.len:
+		if DECKS[i].mid == ms.id:
+			if DECKS[i].h != h: DECKS[i] = Deck{mid:ms.id,h:h,p:bots::parts(ms.parts[..])}
+			DECKS[i].used = m.fno; return i
+		if DECKS[i].used < DECKS[old].used: old = i
+	if DECKS.len >= 77: remove_at(DECKS,old)
+	DECKS.push(Deck{mid:ms.id,h:h,p:bots::parts(ms.parts[..]),used:m.fno}); DECKS.len-1
+lay_flow(ws f32[:], hs f32[:], room f32, gap f32, vgap f32) Laid:
+	o ~= Laid{}; x f32 ~= 0.0; y f32 ~= 0.0; tall f32 ~= 0.0; from ~= 0
+	for i ws.len:
+		if x > 0.0 && x+ws[i] > room+0.5:
+			for j i-from: o.y[from+j] = y+(tall-hs[from+j])*0.5
+			y += tall+vgap; x = 0.0; tall = 0.0; from = i
+		o.x.push(x); o.y.push(y); o.w = max(o.w,x+ws[i]); x += ws[i]+gap; tall = max(tall,hs[i])
+	for j ws.len-from: o.y[from+j] = y+(tall-hs[from+j])*0.5
+	o.h = y+tall; o
+run_width(m Mob&, z int, v const byte[:]) f32:
+	o f32 ~= 0.0; k ~= 0; fonts := ink_fonts(m)
+	while k+7 <= m.lfr[z].len:
+		x := m.lfr[z][k] as f32; p := m.lfr[z][k+2]; q := m.lfr[z][k+3]; st := m.lfr[z][k+4]; k += 7; short := (st & md::SHORT) != 0
+		if p < 0 || p > q || q > (if short { m.labels[z].len } else { v.len }): continue
+		o = max(o,x+(if (st & (md::F | md::P)) != 0 { m.lw[z] } else if (st & md::E) != 0 { 22.0 } else { ui::text_width(md::pick(fonts,st),if short { m.labels[z][p..q] } else { v[p..q] })+2.0 }))
+	min(o,m.lw[z])
+bot_rich(c ui::Context, m Mob&, s core::Srv&, b Brush&, v const byte[:], x f32, y f32, w f32, ink u32, set int, side int = 0, room f32 = 0.0) f32, f32:
+	if trim(v).len == 0: return 0.0, 0.0
+	while DECKS[b.deck].texts.len <= b.n: DECKSEQ -= 1; DECKS[b.deck].texts.push(core::Msg{id:DECKSEQ,fk:-1})
+	i := b.n; b.n += 1; INK = Ink{on:true,color:ink,set:set,mul:if set == 1 { 1.0 } else if set == 0 { 1.0 } else if set < 4 { 0.93 } else { 0.86 }}
+	z := md_ensure(m,DECKS[b.deck].texts[i],v,w); wide := run_width(m,z,v); tall := m.lh[z]*ROWS.spacing*INK.mul; off := if side == 1 { max(0.0,(room-wide)*0.5) } else if side == 2 { max(0.0,room-wide) } else { 0.0 }
+	if b.paint && draw_md_body(c,m,s,DECKS[b.deck].texts[i],v,x+off,y,w,b.bg): b.hit = true
+	INK = Ink{}; return wide, tall
+bot_plain(c ui::Context, m Mob&, s core::Srv&, b Brush&, v const byte[:], url const byte[:], x f32, y f32, w f32, ink u32, set int) f32:
+	t := mob_look::theme(); link := bots::web(url); fg u32 := if link { t.accent } else { ink }; f := if set == 1 { F_TT } else if set == 3 { F_SNB } else { m.f_sm }; glyphs ~= false; i ~= 0
+	while i < v.len && !glyphs: glyphs = md::emoji(v,i,v.len) > 0; i += 1
+	h ~= 0.0 as f32
+	fh := ui::font_height(f)
+	if glyphs && line_width(f,v,fh) <= w:
+		h = fh*1.18
+		if b.paint: draw_line_emoji(c,m,f,v,x,y,w,h+3.0,b.bg,fg,fh)
+	else if glyphs: wide,tall := bot_rich(c,m,s,b,v,x,y,w,fg,if set == 0 { 5 } else { set }); h = tall
+	else: h = draw_wrap(c,f,v,x,y,w,ui::font_height(f)*1.18,b.bg,fg,b.paint)
+	if b.paint && link && tapped(ui::rect(x,y,w,h)): open_ext(m,s,url,v); b.hit = true
+	h
+bot_pic(c ui::Context, m Mob&, s core::Srv&, b Brush&, raw const byte[:], x f32, y f32, w f32, h f32, square bool) f32, f32:
+	u := bots::image(raw,s.base[..])
+	if u.len == 0: return 0.0, 0.0
+	k := pic_of(m,u[..],false); id := hash(u[..]); seen ~= false
+	for q DECKS[b.deck].waits: if q == id: seen = true
+	if !seen: DECKS[b.deck].waits.push(id)
+	pw := m.pics[k].w as f32; ph := m.pics[k].h as f32; ready := m.pics[k].st == 2 && pw > 0.0 && ph > 0.0
+	if square:
+		cut := min(pw,ph)
+		if b.paint && ready: ui::draw_image(c,ui::rect(x,y,w,h),ui::subimage_id(m.pics[k].tex.id,pw as u16,ph as u16,ui::rect((pw-cut)*0.5,(ph-cut)*0.5,cut,cut)),ui::rgb(255,255,255)); m.pics[k].visible = m.fno
+		return w, h
+	if !ready: return 0.0, 0.0
+	f := min(w/pw,h/ph); wide := pw*f; tall := ph*f
+	if b.paint: ui::draw_image(c,ui::rect(x,y,wide,tall),picture(m,k),ui::rgb(255,255,255))
+	return wide, tall
+bot_label(c ui::Context, m Mob&, s core::Srv&, paint bool, f ui::Font, mark const byte[:], text const byte[:], x f32, y f32, h f32, bg u32, fg u32, room f32) f32:
+	e := if mark.len > 0 { core::emote(s,bots::emoji(mark)[..]) } else { str("") }; drawn := e.len > 0 && (e[0] != ':' || emojis::picture(e[..]) >= 0 || cust_idx(m,e[1..max(1,e.len-1)]) >= 0)
+	v := if drawn || e.len == 0 { str(text) } else { str(e,if text.len > 0 { " " } else { "" },text) }; fh := ui::font_height(f); sw := if drawn { fh+(if v.len > 0 { 5.0 } else { 0.0 }) } else { 0.0 }; wide := min(room,sw+line_width(f,v[..],fh))
+	if paint && drawn: draw_emoji_sprite(c,m,e[..],x,y+(h-fh)*0.5,fh,bg,fg)
+	if paint: draw_line_emoji(c,m,f,v[..],x+sw,y+(h-fh)*0.5,room-sw+9.0,fh+3.0,bg,fg,fh)
+	wide
+bot_button(c ui::Context, m Mob&, s core::Srv&, b Brush&, k bots::Control&, x f32, y f32, small bool, room f32) f32, f32:
+	t := mob_look::theme(); st := bots::style(k); out := bots::opens(k); live := out || bots::sends(k); busy := core::bot_busy(s,b.mid,k.id[..]); f := if small { F_SN } else { m.mdf.r }; gap := if small { 10.0 } else { 14.0 }; h := max(if small { 26.0 } else { 32.0 },ui::font_height(f)+8.0)
+	text := if st == bots::LINK { str(k.label," ↗") } else { copy(k.label) }; wide := bot_label(c,m,s,false,f,k.emoji[..],text[..],0.0,0.0,h,0,0,room-gap*2.0); w := wide+gap*2.0
+	if !b.paint: return w, h
+	raw u32 := if st == 1 { t.accent } else if st == 3 { 0xFF3BA55D as u32 } else if st == 4 { 0xFFED4245 as u32 } else { t.bg_tertiary }; ink u32 := if st == 1 { mob_look::on_accent(t) } else if st == 3 || st == 4 { 0xFFFFFFFF as u32 } else { t.text_primary }
+	see f32 := if !live { 0.5 } else if busy { 0.7 } else { 1.0 }; bg u32 := mob_look::mix(b.bg,raw,see); r := ui::rect(x,y,w,h); hov := live && inside(mpos(),r)
+	fill u32 := if hov { mob_look::mix(bg,if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 },0.08) } else { bg }
+	ui::fill_rect(c,r,min(mob_look::rad(6.0),h*0.5-0.5),mob_look::col_opaque(fill))
+	if st == 2 || st == bots::LINK: ui::stroke_rect(c,r,min(mob_look::rad(6.0),h*0.5-0.5),1.0,mob_look::col_opaque(mob_look::mix(b.bg,t.border,see)))
+	bot_label(c,m,s,true,f,k.emoji[..],text[..],x+gap,y,h,fill,mob_look::mix(bg,ink,see),wide)
+	if live && tapped(hit_r(r)):
+		b.hit = true
+		if out: open_ext(m,s,k.url[..],k.label[..]) else: core::bot_click(s,b.mid,k.id[..])
+	return w, h
+bot_radio(c ui::Context, m Mob&, s core::Srv&, b Brush&, k bots::Control&, x f32, y f32, small bool, room f32) f32, f32:
+	t := mob_look::theme(); f := if small { F_SN } else { m.mdf.r }; h := max(if small { 26.0 } else { 32.0 },ui::font_height(f)+4.0); ws f32[>..] ~= []; hs f32[>..] ~= []; live := bots::sends(k); z := core::tap_of(s,b.mid,k.id[..])
+	for i k.options.len: ws.push(bot_label(c,m,s,false,f,k.options[i].emoji[..],k.options[i].label[..],0.0,0.0,h,0,0,room-28.0)+24.0); hs.push(h)
+	p := lay_flow(ws[..],hs[..],room-4.0,2.0,0.0); r := ui::rect(x,y,p.w+4.0,p.h+4.0)
+	if !b.paint: return r.w, r.h
+	see f32 := if live { 1.0 } else { 0.5 }; bg u32 := mob_look::mix(b.bg,t.bg_tertiary,see); was := bots::picked(k)
+	ui::fill_rect(c,r,mob_look::rad(6.0),mob_look::col_opaque(bg)); ui::stroke_rect(c,r,mob_look::rad(6.0),1.0,mob_look::col_opaque(mob_look::mix(b.bg,t.border,see)))
+	for i k.options.len:
+		one ~= []; one.push(copy(k.options[i].value)); mine := bots::values(one[..]); on := if z >= 0 && s.taps[z].value.len > 0 { s.taps[z].value[..] == mine[..] } else { k.options[i].value[..] == was[..] }; q := ui::rect(x+2.0+p.x[i],y+2.0+p.y[i],ws[i],h); fill u32 := if on { mob_look::mix(bg,t.accent,see) } else { bg }
+		if on: ui::fill_rect(c,q,mob_look::rad(6.0),mob_look::col_opaque(fill))
+		bot_label(c,m,s,true,f,k.options[i].emoji[..],k.options[i].label[..],q.x+12.0,q.y,h,fill,mob_look::mix(fill,if on { mob_look::on_accent(t) } else { t.text_primary },see),ws[i]-24.0)
+		if live && !on && tapped(q): b.hit = true; core::bot_click(s,b.mid,k.id[..],"values",mine[..])
+	return r.w, r.h
+bot_select(c ui::Context, m Mob&, s core::Srv&, b Brush&, k bots::Control&, x f32, y f32, full bool, room f32) f32, f32:
+	t := mob_look::theme(); f := m.mdf.r; fh := ui::font_height(f); title := bots::placeholder(k,lang::t("Make a selection")); text := str(title," ▾"); h := max(38.0 as f32,fh+12.0); w := if full { room } else { min(room,line_width(f,text[..],fh)+26.0) }
+	if !b.paint: return w, h
+	live := bots::sends(k); see f32 := if !live { 0.5 } else if core::bot_busy(s,b.mid,k.id[..]) { 0.7 } else { 1.0 }; bg u32 := mob_look::mix(b.bg,t.bg_tertiary,see); r := ui::rect(x,y,w,h); fits := line_width(f,text[..],fh) <= w-24.0; tail := ui::text_width(f," ▾"); ink u32 := mob_look::mix(bg,t.text_primary,see)
+	ui::fill_rect(c,r,mob_look::rad(6.0),mob_look::col_opaque(bg)); ui::stroke_rect(c,r,mob_look::rad(6.0),1.0,mob_look::col_opaque(mob_look::mix(b.bg,t.border,see)))
+	if fits: draw_line_emoji(c,m,f,text[..],x+12.0,y+(h-fh)*0.5,w-15.0,fh+3.0,bg,ink,fh)
+	else: draw_line_emoji(c,m,f,title[..],x+12.0,y+(h-fh)*0.5,w-24.0-tail,fh+3.0,bg,ink,fh); label_at(c,f,ui::rect(x+w-12.0-tail,y+(h-fh)*0.5,tail+3.0,fh+3.0)," ▾",bg,ink)
+	if live && see == 1.0 && tapped(r):
+		PICKER = Picker{mid:b.mid,k:copy(k),title:copy(title)}; b.hit = true
+		for i k.options.len: PICKER.on.push(k.options[i].on)
+		open_sheet(m,77)
+	return w, h
+bot_control(c ui::Context, m Mob&, s core::Srv&, b Brush&, k bots::Control&, x f32, y f32, small bool, room f32) f32, f32:
+	if k.kind == bots::BUTTON: w,h := bot_button(c,m,s,b,k,x,y,small,room); return w, h
+	if k.kind == bots::RADIO: w,h := bot_radio(c,m,s,b,k,x,y,small,room); return w, h
+	w,h := bot_select(c,m,s,b,k,x,y,!small,room); return w, h
+bot_slider(c ui::Context, m Mob&, s core::Srv&, b Brush&, w bots::Widget&, x f32, y f32) f32, f32:
+	t := mob_look::theme(); top := bots::steps(w); mine := SLIDE.mid == b.mid && SLIDE.id[..] == w.id[..]; z := core::tap_of(s,b.mid,w.id[..]); set := if z >= 0 && s.taps[z].value.len > 0 { bots::place(w,parse_int(s.taps[z].value[..])) } else { bots::place(w,w.value) }; at := if mine && SLIDE.on { SLIDE.at } else { set }; num := str(bots::value_at(w,at)); h := max(34.0 as f32,ui::font_height(F_SN)+4.0); wide := 147.0+7.0+max(ui::text_width(F_SN,str(w.low)[..]),ui::text_width(F_SN,str(w.high)[..]))
+	if !b.paint: return wide, h
+	ink u32 := if w.off { t.text_muted } else { t.accent }; sx := x+14.0; span := 119.0; cy := y+h*0.5; kx := sx+span*at as f32/top as f32
+	ui::fill_rect(c,ui::rect(sx,cy-1.0,span,2.0),1.0,mob_look::col_opaque(t.border_light)); ui::fill_rect(c,ui::rect(sx,cy-1.0,kx-sx,2.0),1.0,mob_look::col_opaque(ink)); ui::fill_circle(c,ui::rect(kx-7.0,cy-7.0,14.0,14.0),mob_look::col_opaque(ink))
+	label_at(c,F_SN,ui::rect(x+154.0,y+(h-ui::font_height(F_SN))*0.5,wide-151.0,ui::font_height(F_SN)+3.0),num[..],b.bg,t.text_secondary)
+	if !w.off && TAP_OK && gfx::mouse_pressed(1) && inside(mpos(),ui::rect(x,y,147.0,h)) && (!CLIP_ON || inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H))): SLIDE = Slide{on:true,mid:b.mid,id:copy(w.id)}; m.p_down = false; m.sw_id = 0
+	if SLIDE.on && SLIDE.mid == b.mid && SLIDE.id[..] == w.id[..]:
+		SLIDE.at = clamp(floor((mpos().x-sx)/span*top as f32+0.5) as int,0,top); b.hit = true
+		if !gfx::mouse_down(1): SLIDE.on = false; core::bot_click(s,b.mid,w.id[..],"value",str(bots::value_at(w,SLIDE.at))[..])
+	return wide, h
+bot_table(c ui::Context, m Mob&, s core::Srv&, b Brush&, e bots::Embed&, w bots::Widget&, x f32, y f32, room f32) f32, f32:
+	if w.rows.len == 0: return 0.0, 0.0
+	t := mob_look::theme(); cols := w.rows[0].cells.len; cw f32[>..] ~= []; big ~= 0; most ~= -1; from := b.n; paint := b.paint; b.paint = false; b.inner = true
+	for k cols:
+		cw.push(0.0 as f32); long ~= 0
+		for i w.rows.len: long = max(long,w.rows[i].cells[k].len)
+		if long > most: most = long; big = k
+	for i w.rows.len:
+		for k cols: wide,tall := bot_body(c,m,s,b,e,w.rows[i].cells[k][..],0.0,0.0,room,0,if i == 0 && w.head { 4 } else { 2 }); cw[k] = max(cw[k],wide+(if k < cols-1 { 12.0 } else { 0.0 }))
+	others f32 ~= 0.0
+	for k cols: if k != big: others += cw[k]
+	squeeze := if others > room*0.7 { room*0.7/others } else { 1.0 }
+	for k cols: if k != big: cw[k] *= squeeze
+	cw[big] = room-others*squeeze; b.n = from; cy ~= y+2.0
+	for i w.rows.len:
+		if i > 0:
+			if paint: ui::fill_rect(c,ui::rect(x,cy,room,1.0),0.0,mob_look::col_opaque(t.border))
+			cy += 1.0
+		start := b.n; h f32 ~= 0.0; top := i == 0 && w.head; set := if top { 4 } else { 2 }; cx ~= x
+		for k cols: wide,tall := bot_body(c,m,s,b,e,w.rows[i].cells[k][..],0.0,0.0,cw[k]-(if k < cols-1 { 12.0 } else { 0.0 }),0,set); h = max(h,tall)
+		if paint:
+			b.n = start; b.paint = true
+			for k cols: inner := cw[k]-(if k < cols-1 { 12.0 } else { 0.0 }); bot_body(c,m,s,b,e,w.rows[i].cells[k][..],cx,cy+4.0,inner,if top || k == 0 { t.text_primary } else { t.text_secondary },set,w.sides[k]); cx += cw[k]
+			b.paint = false
+		cy += h+8.0
+	b.paint = paint; b.inner = false; return room, cy-y+2.0
+bot_widget(c ui::Context, m Mob&, s core::Srv&, b Brush&, e bots::Embed&, i int, x f32, y f32, room f32) f32, f32:
+	let w .= e.widgets[i]; t := mob_look::theme()
+	if !bots::shows(w) || b.inner && w.kind[..] == "table": return 0.0, 0.0
+	if w.held: a,h := bot_control(c,m,s,b,w.control,x,y,true,room); return a, h
+	if w.kind[..] == "slider": a,h := bot_slider(c,m,s,b,w,x,y); return a, h
+	if w.kind[..] == "table": a,h := bot_table(c,m,s,b,e,w,x,y,room); return a, h
+	if w.kind[..] == "divider":
+		if b.paint: ui::fill_rect(c,ui::rect(x,y+4.0,room,1.0),0.0,mob_look::col_opaque(t.border))
+		return room, 9.0
+	if w.kind[..] == "toggle":
+		z := core::tap_of(s,b.mid,w.id[..]); on := if z >= 0 && s.taps[z].value.len > 0 { s.taps[z].value[..] == "true" } else { w.checked }
+		if b.paint: toggle_mark(c,x+3.0,y+14.0,on)
+		if b.paint && !w.off && tapped(ui::rect(x,y,41.0,28.0)): b.hit = true; core::bot_click(s,b.mid,w.id[..],"value",if on { "false" } else { "true" })
+		return 41.0, 28.0
+	if w.kind[..] == "image": tall := w.size*14.0*fscale()*mob_look::LOOK.msg_scale; a,h := bot_pic(c,m,s,b,w.url[..],x,y,tall*3.0,tall,false); return max(a,if h > 0.0 { 0.0 } else { tall }), tall
+	if w.kind[..] == "countdown":
+		v := bots::countdown(w.ends-(time()*1000.0) as int); h := ui::font_height(m.mdf.r)+4.0
+		if b.paint: CLOCKS = CLOCKS || w.ends > (time()*1000.0) as int; label_at(c,m.mdf.r,ui::rect(x,y,room,h),v[..],b.bg,t.text_primary)
+		return ui::text_width(m.mdf.r,v[..])+2.0, ui::font_height(m.mdf.r)
+	if b.paint:
+		a u32 := if bots::argb(w.color) != 0 as u32 { bots::argb(w.color) } else { t.accent }; z u32 := if bots::edge(w.color,w.color2) != 0 as u32 { bots::edge(w.color,w.color2) } else { a }; part := 147.0*bots::done(w) as f32/bots::goal(w) as f32
+		ui::fill_rect(c,ui::rect(x,y+4.0,147.0,7.0),3.5,mob_look::col_opaque(t.bg_tertiary)); v := overlap(ui::rect(x,y+4.0,part,7.0),CARDCLIP)
+		if v.w > 0.0 && v.h > 0.0: push_clip(c,v); blend_bar(c,ui::rect(x,y+4.0,147.0,7.0),part,a,z); push_clip(c,CARDCLIP)
+	return 147.0, 15.0
+overlap(a ui::Rect, b ui::Rect) ui::Rect: x := max(a.x,b.x); y := max(a.y,b.y); ui::rect(x,y,min(a.x+a.w,b.x+b.w)-x,min(a.y+a.h,b.y+b.h)-y)
+blend_bar(c ui::Context, r ui::Rect, part f32, a u32, z u32):
+	if part <= 0.0: return
+	w := max(part,7.0); ui::fill_rect(c,ui::rect(r.x,r.y,w,r.h),3.5,mob_look::col_opaque(a))
+	if a != z && w > 7.0: ui::fill_rect_multi_color(c,ui::rect(r.x+3.5,r.y,w-7.0,r.h),mob_look::col_opaque(a),mob_look::col_opaque(z),mob_look::col_opaque(z),mob_look::col_opaque(a)); ui::fill_rect(c,ui::rect(r.x+w-7.0,r.y,7.0,r.h),3.5,mob_look::col_opaque(z))
+CARDCLIP ui::Rect ~= ui::rect(0.0,0.0,0.0,0.0)
+bot_body(c ui::Context, m Mob&, s core::Srv&, b Brush&, e bots::Embed&, v const byte[:], x f32, y f32, w f32, ink u32, set int, side int = 0) f32, f32:
+	if e.widgets.len == 0 || find(v,"{{") < 0: a,h := bot_rich(c,m,s,b,v,x,y,w,ink,set,side,w); return a, h
+	bs := bots::blocks(v,e.widgets[..]); cy ~= y; wide f32 ~= 0.0; paint := b.paint
+	for i bs.len:
+		if bs[i].spans.len == 1 && bs[i].spans[0].widget < 0: a,h := bot_rich(c,m,s,b,bs[i].spans[0].text[..],x,cy,w,ink,set,side,w); wide = max(wide,a); cy += h; continue
+		from := b.n; b.paint = false; ws f32[>..] ~= []; hs f32[>..] ~= []
+		for j bs[i].spans.len:
+			if bs[i].spans[j].widget < 0: a,h := bot_rich(c,m,s,b,bs[i].spans[j].text[..],0.0,0.0,w,ink,set); ws.push(a); hs.push(h)
+			else: a,h := bot_widget(c,m,s,b,e,bs[i].spans[j].widget,0.0,0.0,w); ws.push(a); hs.push(h)
+		p := lay_flow(ws[..],hs[..],w,7.0,0.0); off := if side == 1 { max(0.0,(w-p.w)*0.5) } else if side == 2 { max(0.0,w-p.w) } else { 0.0 }; b.paint = paint
+		if paint:
+			b.n = from
+			for j bs[i].spans.len:
+				if bs[i].spans[j].widget < 0: bot_rich(c,m,s,b,bs[i].spans[j].text[..],x+off+p.x[j],cy+p.y[j]+max(0.0,(md::LH*ROWS.spacing*(if set == 0 || set == 1 { 1.0 } else if set < 4 { 0.93 } else { 0.86 })-ui::font_height(if set == 1 { F_TT } else if set == 0 { m.mdf.r } else { F_SN }))*0.5),w,ink,set)
+				else: bot_widget(c,m,s,b,e,bs[i].spans[j].widget,x+off+p.x[j],cy+p.y[j],w)
+		wide = max(wide,p.w); cy += p.h
+	return wide, cy-y
+bot_embed(c ui::Context, m Mob&, s core::Srv&, b Brush&, e bots::Embed&, x f32, y f32, w f32) f32:
+	t := mob_look::theme(); thumb := bots::image(e.thumb[..],s.base[..]).len > 0; lx := x+14.0; lw := w-26.0-(if thumb { 90.0 } else { 0.0 }); cy ~= y+8.0; top := cy
+	if e.author.len > 0:
+		icon := bots::image(e.icon[..],s.base[..]).len > 0; ax := if icon { 26.0 } else { 0.0 }; h := bot_plain(c,m,s,b,e.author[..],e.link[..],lx+ax,cy+(if icon { max(0.0,(20.0-ui::font_height(F_SNB)*1.18)*0.5) } else { 0.0 }),lw-ax,t.text_primary,3); tall := if icon { max(20.0 as f32,h) } else { h }
+		if icon: bot_pic(c,m,s,b,e.icon[..],lx,cy+(tall-20.0)*0.5,20.0,20.0,true)
+		cy += tall
+	if e.title.len > 0:
+		if cy > top: cy += 4.0
+		if bots::web(e.url[..]): cy += bot_plain(c,m,s,b,e.title[..],e.url[..],lx,cy,lw,t.text_primary,1) else: a,h := bot_body(c,m,s,b,e,e.title[..],lx,cy,lw,t.text_primary,1); cy += h
+	if e.text.len > 0:
+		if cy > top: cy += 4.0
+		a,h := bot_body(c,m,s,b,e,e.text[..],lx,cy,lw,t.text_secondary,0); cy += h
+	i ~= 0
+	while i < e.fields.len:
+		n ~= 1
+		while e.fields[i].beside && n < 3 && i+n < e.fields.len && e.fields[i+n].beside: n += 1
+		if cy > top: cy += 4.0
+		cw := lw/n as f32; tall f32 ~= 0.0
+		for j n: fx := lx+cw*j as f32; h := if e.fields[i+j].name.len > 0 { bot_plain(c,m,s,b,e.fields[i+j].name[..],"",fx,cy,cw-8.0,t.text_primary,3) } else { 0.0 }; a,v := bot_body(c,m,s,b,e,e.fields[i+j].value[..],fx,cy+h,cw-8.0,t.text_secondary,0); tall = max(tall,h+v)
+		cy += tall; i += n
+	if e.image.len > 0: a,h := bot_pic(c,m,s,b,e.image[..],lx,cy+(if cy > top { 4.0 } else { 0.0 }),lw,300.0,false); cy += if h > 0.0 { h+(if cy > top { 4.0 } else { 0.0 }) } else { 0.0 }
+	if e.foot.len > 0 || e.at > 0:
+		if cy > top: cy += 4.0
+		icon := bots::image(e.footicon[..],s.base[..]).len > 0; ax := if icon { 22.0 } else { 0.0 }; when := if e.at > 0 { tstamp::relative(e.at/1000,time() as int) } else { str("") }; tw := if when.len > 0 { ui::text_width(m.f_sm,when[..])+3.0 } else { 0.0 }; line := ui::font_height(m.f_sm)*1.18
+		h := if e.foot.len > 0 { bot_plain(c,m,s,b,e.foot[..],"",lx+ax,cy+(if icon { max(0.0,(16.0-line)*0.5) } else { 0.0 }),lw-ax-tw,t.text_muted,0) } else { line }; tall := if icon { max(16.0 as f32,h) } else { h }
+		if icon: bot_pic(c,m,s,b,e.footicon[..],lx,cy+(tall-16.0)*0.5,16.0,16.0,true)
+		if b.paint && when.len > 0: label_at(c,m.f_sm,ui::rect(lx+lw-tw,cy+(tall-line)*0.5,tw,line+2.0),when[..],b.bg,t.text_muted)
+		cy += tall
+	if thumb: bot_pic(c,m,s,b,e.thumb[..],x+w-92.0,top,80.0,80.0,true); cy = max(cy,top+80.0)
+	cy+10.0-y
+bot_parts(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, room f32, paint bool, hit bool&) f32:
 	if ms.parts.len < 12: return 0.0
-	d json::Doc ~= json::Doc{}; r, e := json::parse(ms.parts[..], d)
-	if r < 0: return 0.0
-	h f32 ~= 0.0; ev ~= core::kids(d, json::member(d, r, "embeds"))
-	while ev >= 0:
-		ti := core::gs(d, ev, "title"); de := core::gs(d, ev, "description"); fc := json::count(d, json::member(d, ev, "fields"))
-		h += 18.0 + (if ti.len > 0 { 20.0 } else { 0.0 }) + (if de.len > 0 { 34.0 } else { 0.0 }) + min(fc, 4) as f32 * 22.0; ev = d.nodes[ev].next
-	h + json::count(d, json::member(d, r, "components")) as f32 * 36.0
-draw_parts(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, yy f32, w f32, hit bool&) f32:
-	if ms.parts.len < 12: return 0.0
-	t := mob_look::theme(); d json::Doc ~= json::Doc{}; r, e := json::parse(ms.parts[..], d)
-	if r < 0: return 0.0
-	y ~= yy; pw := min(w, 320.0); ev ~= core::kids(d, json::member(d, r, "embeds"))
-	while ev >= 0:
-		ti := core::gs(d, ev, "title"); de := core::gs(d, ev, "description"); ft := core::gs(d, json::member(d, ev, "footer"), "text")
-		fs := json::member(d, ev, "fields"); fc := min(json::count(d, fs), 4); cl := core::gi(d, ev, "color")
-		bar u32 := if cl > 0 { (0xFF000000 as u32) | (cl as u32) } else { t.accent }
-		eh := 14.0 + (if ti.len > 0 { 20.0 } else { 0.0 }) + (if de.len > 0 { 34.0 } else { 0.0 }) + fc as f32 * 22.0
-		ui::fill_rect(c, ui::rect(x, y + 2.0, pw, eh), mob_look::rad(9.0), mob_look::col_opaque(t.bg_card))
-		ui::stroke_rect(c, ui::rect(x, y + 2.0, pw, eh), mob_look::rad(9.0), 1.0, mob_look::col_opaque(t.border))
-		ui::fill_rect(c, ui::rect(x, y + 4.0, 3.5, eh - 4.0), 2.0, mob_look::col_opaque(bar))
-		iy ~= y + 8.0
-		if ti.len > 0: ui::draw_text(c, ui::rect(x + 12.0, iy, pw - 20.0, 18.0), fit_text(m.f_sb, ti[..], pw - 20.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary)); iy += 20.0
-		if de.len > 0: ui::draw_text(c, ui::rect(x + 12.0, iy, pw - 20.0, 30.0), fit_text(m.f_sm, de[..], (pw - 20.0) * 1.8)[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_secondary)); iy += 32.0
-		fk ~= core::kids(d, fs); fi ~= 0
-		while fk >= 0 && fi < 4:
-			fl := str(core::gs(d, fk, "name"), ": ", core::gs(d, fk, "value"))
-			ui::draw_text(c, ui::rect(x + 12.0, iy, pw - 20.0, 18.0), fit_text(m.f_sm, fl[..], pw - 20.0)[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-			iy += 20.0; fi += 1; fk = d.nodes[fk].next
-		if ft.len > 0 && iy + 14.0 <= y + eh: ui::draw_text(c, ui::rect(x + 12.0, iy, pw - 20.0, 14.0), fit_text(m.f_xs, ft[..], pw - 20.0)[..], m.f_xs, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_muted))
-		y += eh + 6.0; ev = d.nodes[ev].next
-	rw ~= core::kids(d, json::member(d, r, "components"))
-	while rw >= 0:
-		bk ~= core::kids(d, json::member(d, rw, "components")); bx ~= x
-		while bk >= 0:
-			ty := core::gi(d, bk, "type"); st := core::gi(d, bk, "style"); dis := core::gb(d, bk, "disabled"); lb ~= core::gs(d, bk, "label")
-			if lb.len == 0: lb = str("Action")
-			bw := min(pw - (bx - x), max(68.0, ui::text_width(m.f_sm, lb[..]) + 24.0))
-			if bw < 40.0: break
-			bc u32 := if st == 1 { t.accent } else if st == 3 { t.success } else if st == 4 { t.danger } else { t.bg_tertiary }
-			fg u32 := if dis { t.text_muted } else { mob_look::on_color(bc) }
-			if hbtn(c, m, ui::rect(bx, y + 3.0, bw, 28.0), lb[..], bc, fg, 7.0, st == 1) && !dis:
-				hit = true
-				if ty == 2 && st == 5: open_ext(m,s,core::gs(d,bk,"url")[..],lb[..])
-				else: core::bot_click(s, ms.id, core::gs(d, bk, "custom_id")[..], "")
-			bx += bw + 7.0; bk = d.nodes[bk].next
-		y += 36.0; rw = d.nodes[rw].next
-	y - yy
+	t := mob_look::theme(); k := deck_of(m,ms); w := min(room,520.0); b ~= Brush{deck:k,mid:ms.id,paint:paint}; cy ~= y; base u32 := mob_look::mix(t.bg_primary,t.bg_primary,0.0); p := copy(DECKS[k].p)
+	CARDCLIP = if CLIP_ON { ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H) } else { ui::rect(0.0,0.0,4000.0,4000.0) }
+	for i p.embeds.len:
+		cy += 6.0; from := b.n; b.paint = false; b.bg = t.bg_secondary; h := bot_embed(c,m,s,b,p.embeds[i],x,cy,w); b.paint = paint
+		if paint:
+			b.n = from; a u32 := if bots::argb(p.embeds[i].color) != 0 as u32 { bots::argb(p.embeds[i].color) } else { t.border }; z u32 := if bots::edge(p.embeds[i].color,p.embeds[i].color2) != 0 as u32 { bots::edge(p.embeds[i].color,p.embeds[i].color2) } else { a }
+			ui::fill_rect(c,ui::rect(x,cy,w,h),mob_look::rad(6.0),mob_look::col_opaque(t.bg_secondary)); bar := ui::rect(x,cy+8.0,4.0,h-18.0); ui::fill_rect(c,bar,2.0,mob_look::col_opaque(a))
+			if a != z && bar.h > 4.0: ui::fill_rect_multi_color(c,ui::rect(bar.x,bar.y+2.0,4.0,bar.h-4.0),mob_look::col_opaque(a),mob_look::col_opaque(a),mob_look::col_opaque(z),mob_look::col_opaque(z)); ui::fill_rect(c,ui::rect(bar.x,bar.y+bar.h-4.0,4.0,4.0),2.0,mob_look::col_opaque(z))
+			bot_embed(c,m,s,b,p.embeds[i],x,cy,w)
+		cy += h
+	b.bg = base
+	for i p.rows.len:
+		one ~= -1
+		for j p.rows[i].items.len: if p.rows[i].items[j].kind == bots::RADIO: one = j; break
+		if one < 0:
+			for j p.rows[i].items.len: if p.rows[i].items[j].kind == bots::SELECT: one = j; break
+		cy += 6.0
+		if one >= 0: a,h := bot_control(c,m,s,b,p.rows[i].items[one],x,cy,false,w); cy += h; continue
+		ws f32[>..] ~= []; hs f32[>..] ~= []; at int[>..] ~= []; b.paint = false
+		for j p.rows[i].items.len: if p.rows[i].items[j].kind == bots::BUTTON: a,h := bot_button(c,m,s,b,p.rows[i].items[j],0.0,0.0,false,w); ws.push(a); hs.push(h); at.push(j)
+		b.paint = paint; l := lay_flow(ws[..],hs[..],w,6.0,6.0)
+		if paint: for j at.len: bot_button(c,m,s,b,p.rows[i].items[at[j]],x+l.x[j],cy+l.y[j],false,w)
+		cy += l.h
+	if b.hit: hit = true
+	cy-y
+pick_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	let k .= PICKER.k; t := mob_look::theme(); bg u32 := t.bg_tertiary; fh := ui::font_height(m.f_r); many := bots::multi(k); w := min(497.0,f.w-28.0); hs f32[>..] ~= []; total f32 ~= 0.0; note := if many { lang::f("Pick %1$d to %2$d",str(k.least)[..],str(k.most)[..]) } else { str("") }; nh := if many { ui::font_height(m.f_sm)+7.0 } else { 0.0 }
+	for i k.options.len: h := max(48.0 as f32,fh+(if k.options[i].detail.len > 0 { ui::font_height(m.f_sm)+4.0 } else { 0.0 })+17.0); hs.push(h); total += h
+	room := min(total,max(96.0,f.h-48.0-115.0-nh)); r := dialog_box(c,m,f,fit_text(m.f_hd,PICKER.title[..],w-40.0)[..],54.0+nh+room+61.0); area := ui::rect(r.x,r.y+54.0+nh,r.w,room)
+	if tapped(f) && !inside(mpos(),r): m.shkind = 0; return
+	if many: label_at(c,m.f_sm,ui::rect(r.x+20.0,r.y+47.0,w-40.0,nh),note[..],bg,t.text_muted)
+	drag_scroll(m,133,area,PICKER.sc,max(0,ceil(total-room) as int)); push_clip(c,area); y ~= area.y-PICKER.sc as f32; picked ~= -1; n ~= 0
+	for i k.options.len:
+		h := hs[i]; row := ui::rect(r.x,y,r.w,h); y += h; n += if PICKER.on[i] { 1 } else { 0 }
+		if row.y+h < area.y || row.y > area.y+room: continue
+		left := if many { 55.0 } else { 20.0 }; two := k.options[i].detail.len > 0; sh := ui::font_height(m.f_sm); ty := if two { row.y+(h-fh-sh-4.0)*0.5 } else { row.y+(h-fh)*0.5 }
+		if inside(mpos(),row): ui::fill_rect(c,row,0.0,mob_look::col_opaque(t.bg_hover))
+		on u32 := if inside(mpos(),row) { t.bg_hover } else { bg }
+		if many: tick(c,m,ui::rect(r.x+20.0,row.y,19.0,h),"",PICKER.on[i],on)
+		bot_label(c,m,s,true,m.f_r,k.options[i].emoji[..],k.options[i].label[..],r.x+left,ty,fh,on,t.text_primary,r.w-left-20.0)
+		if two: draw_line_emoji(c,m,m.f_sm,k.options[i].detail[..],r.x+left,ty+fh+4.0,r.w-left-20.0,sh+3.0,on,t.text_muted,sh)
+		if tapped(row): picked = i
+	pop_clip(c,f)
+	if picked >= 0 && many: PICKER.on[picked] = !PICKER.on[picked]
+	list byte[>..][>..] ~= []
+	for i k.options.len: if if many { PICKER.on[i] } else { i == picked }: list.push(copy(k.options[i].value))
+	if picked >= 0 && !many: m.shkind = 0; core::bot_click(s,PICKER.mid,k.id[..],"values",bots::values(list[..])[..]); return
+	ok := bots::picks_ok(k,n); by := r.y+r.h-54.0; done := lang::t("Done"); stop := lang::t("Cancel"); dw := if many { ui::text_width(m.f_sb,done)+35.0 } else { 0.0 }; sw := ui::text_width(m.f_r,stop)+35.0
+	if many && hbtn(c,m,ui::rect(r.x+r.w-dw-14.0,by,dw,44.0),done,bg,if ok { t.accent } else { mob_look::mix(bg,t.accent,0.5) },7.0,true) && ok: m.shkind = 0; core::bot_click(s,PICKER.mid,k.id[..],"values",bots::values(list[..])[..]); return
+	if hbtn(c,m,ui::rect(r.x+r.w-dw-sw-(if many { 17.0 } else { 14.0 }),by,sw,44.0),stop,bg,t.text_secondary,7.0,false): m.shkind = 0
+form_open(m Mob&, s core::Srv&):
+	f := bots::form(s.form[..]); s.form.clear()
+	if f.id.len == 0 || f.boxes.len == 0: return
+	SHEAF = Sheaf{base:copy(s.base),f:copy(f)}
+	for i f.boxes.len: buf byte[>..] ~= []; buf.resize(f.boxes[i].most*4+7); n ~= 0; setbuf(buf[..],n,f.boxes[i].value[..]); SHEAF.bufs.push(buf); SHEAF.lens.push(n)
+	open_sheet(m,79)
+form_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
+	let v .= SHEAF
+	if v.base[..] != s.base[..] || v.f.boxes.len == 0: m.shkind = 0; return
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; w := min(497.0,f.w-28.0)-40.0; who := if v.f.from.len > 0 { copy(v.f.from) } else { str(lang::t("a bot")) }; fh := ui::font_height(m.f_r); lh := fh*1.18; sh := ui::font_height(F_13)*1.18; head := lang::f("Form from the bot %1$s",who[..]); warn := lang::f("What you type here goes to %1$s, not to Haven. Never enter a password or your encryption passphrase.",who[..]); hs f32[>..] ~= []
+	total f32 ~= 7.0+draw_wrap(c,m.f_sb,head[..],0.0,0.0,w,lh,bg,0,false)+4.0+draw_wrap(c,F_13,warn[..],0.0,0.0,w,sh,bg,0,false)
+	for i v.f.boxes.len: h := if v.f.boxes[i].tall { max(fh*4.0,fh+entry::spread(m.f_r,v.bufs[i][..v.lens[i]],w-24.0,8))+20.0 } else { fh+20.0 }; hs.push(h); total += 16.0+draw_wrap(c,m.f_r,str(v.f.boxes[i].label,if v.f.boxes[i].needed { " *" } else { "" })[..],0.0,0.0,w,lh,bg,0,false)+h
+	if v.flaw.len > 0: total += 7.0+draw_wrap(c,m.f_r,v.flaw[..],0.0,0.0,w,lh,bg,0,false)
+	total += 7.0; room := min(total,max(96.0,f.h-28.0-115.0)); r := dialog_box(c,m,f,fit_text(m.f_hd,v.f.title[..],w)[..],54.0+room+61.0); area := ui::rect(r.x,r.y+54.0,r.w,room); x := r.x+20.0
+	drag_scroll(m,134,area,v.sc,max(0,ceil(total-room) as int)); push_clip(c,area); y ~= area.y+7.0-v.sc as f32
+	y += draw_wrap(c,m.f_sb,head[..],x,y,w,lh,bg,t.text_primary)+4.0; y += draw_wrap(c,F_13,warn[..],x,y,w,sh,bg,t.text_muted)
+	for i v.f.boxes.len:
+		y += 12.0; y += draw_wrap(c,m.f_r,str(v.f.boxes[i].label,if v.f.boxes[i].needed { " *" } else { "" })[..],x,y,w,lh,bg,t.text_primary)+4.0
+		field_box(c,m,wx,wy,x,y,w,hs[i],v.bufs[i][..],v.lens[i],v.f.boxes[i].hint[..],0,false,8.0,v.f.boxes[i].tall); y += hs[i]
+		v.lens[i] = forum::clip(v.bufs[i][..v.lens[i]],v.f.boxes[i].most).len
+	if v.flaw.len > 0: draw_wrap(c,m.f_r,v.flaw[..],x,y+7.0,w,lh,bg,t.danger)
+	pop_clip(c,f); out := dialog_done(c,m,r,lang::t("Submit"))
+	if out == 1: m.shkind = 0; return
+	if v.ack >= 0:
+		raw byte[>..] ~= []; back := live_io(s) && net::sio_ack(s.ss[0],v.ack,raw); d json::Doc ~= json::Doc{}; q,err := json::parse(if back { raw[..] } else { "[]" },d); bad := core::gs(d,json::element(d,q,0),"error")
+		if back && bad.len == 0: v.ack = -1; m.shkind = 0; return
+		if back: v.ack = -1; v.flaw = copy(bad)
+		else if clock()-v.at > 14.0 || !live_io(s): v.ack = -1; v.flaw = str(lang::t("The form could not be sent. Try again."))
+		return
+	if out != 2: return
+	vals byte[>..][>..] ~= []; v.flaw.clear()
+	for i v.f.boxes.len:
+		vals.push(str(v.bufs[i][..v.lens[i]])); q := bots::problem(v.f.boxes[i],vals[i][..])
+		if q == bots::OK || v.flaw.len > 0: continue
+		v.flaw = if q == bots::MISSING { lang::f("Fill in %1$s",v.f.boxes[i].label[..]) } else if q == bots::SHORT { lang::f("%1$s needs at least %2$d characters",v.f.boxes[i].label[..],str(v.f.boxes[i].least)[..]) } else { lang::f("%1$s can be at most %2$d characters",v.f.boxes[i].label[..],str(v.f.boxes[i].most)[..]) }
+	if v.flaw.len > 0: return
+	v.ack = core::bot_send(s,v.f,vals[..]); v.at = clock()
+	if v.ack < 0: v.flaw = str(lang::t(if v.ack == -2 { "This bot's encryption key is missing or has changed." } else { "The form could not be sent. Try again." })); v.ack = -1
 msg_height(m Mob&, ms core::Msg&, tw f32, head bool, div bool) f32:
 	disp := if ms.burned { "This message burned after reading" } else { mob_xlat::shown(ms.id, ms.text[..]) }
 	jb := if ms.burned { 0 } else { is_jumbo(disp) }
-	bh := if hidden_text(m, ms.id, disp,ms.sensitive) { 28.0 } else if jb > 0 { 42.0 } else { k := md_ensure(m, ms, disp, tw); m.lh[k] * ROWS.spacing }
+	bh := if hidden_text(m, ms.id, disp,ms.sensitive) { 28.0 } else if disp.len == 0 && ms.parts.len >= 12 { 0.0 } else if jb > 0 { 42.0 } else { k := md_ensure(m, ms, disp, tw); m.lh[k] * ROWS.spacing }
 	h ~= (if div { 13.0 } else { 0.0 }) + (if head { 22.0 } else { 3.0 }) + bh + ROWS.gap
 	if ms.reply > 0: h += 36.0
 	opts := poll_count(ms)
 	if opts > 0: h += 38.0 + min(opts, 5) as f32 * 30.0
-	if ms.parts.len >= 12: h += parts_height(ms)
+	if ms.parts.len >= 12 && !ms.burned: none ~= false; h += bot_parts(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,false,none)
 	if mob_xlat::badge(ms.id, ms.text[..]).len > 0: h += 24.0
 	if ms.re.len > 0: h += 34.0
 	if ms.tc > 0: h += 24.0
@@ -2738,7 +3019,7 @@ draw_card(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, line const byte[:]
 	else: open_ext(m,s,card.url[..])
 	true
 draw_md_body(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte[:], x f32, y f32, tw f32, bg u32) bool:
-	t := mob_look::theme(); consumed ~= false; jb := if ms.burned { 0 } else { is_jumbo(disp) }
+	t := mob_look::theme(); consumed ~= false; jb := if ms.burned || INK.on { 0 } else { is_jumbo(disp) }; fonts := ink_fonts(m)
 	if jb > 0:
 		i ~= 0; ex ~= x
 		while i < disp.len:
@@ -2748,7 +3029,7 @@ draw_md_body(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte
 			draw_emoji_sprite(c, m, disp[i..i + g], ex, y + 2.0, 38.0, bg, t.text_primary)
 			ex += 42.0; i += g
 		return false
-	z := md_ensure(m, ms, disp, tw); n := m.lfr[z].len; k ~= 0; mul := ROWS.spacing; lh := md::LH * mul; rev := sp_revealed(m, ms.id)
+	z := md_ensure(m, ms, disp, tw); n := m.lfr[z].len; k ~= 0; mul := ROWS.spacing*INK.mul; lh := md::LH * mul; rev := sp_revealed(m, ms.id)
 	while k < n:
 		fx := x + m.lfr[z][k] as f32; fy := y + (m.lfr[z][k + 1] as f32) * mul
 		p := m.lfr[z][k + 2]; q := m.lfr[z][k + 3]; st := m.lfr[z][k + 4]; la := m.lfr[z][k + 5]; lb := m.lfr[z][k + 6]; k += 7
@@ -2770,12 +3051,12 @@ draw_md_body(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte
 						ui::draw_image(c, ui::rect(fx + 1.0 + (20.0 - pw * pf) * 0.5, fy + (20.0 - ph * pf) * 0.5, pw * pf, ph * pf), picture(m, pk), ui::rgb(255, 255, 255))
 			else: draw_emoji_sprite(c, m, disp[p..q], fx + 1.0, fy, 20.0, bg, t.text_primary)
 			continue
-		ft := if ms.burned { m.f_i } else { md::pick(m.mdf, st) }; seg := if short { m.labels[z][p..q] } else { disp[p..q] }; fw := ui::text_width(ft, seg); r := ui::rect(fx, fy, fw + 2.0, lh)
+		ft := if ms.burned { m.f_i } else { md::pick(fonts, st) }; seg := if short { m.labels[z][p..q] } else { disp[p..q] }; fw := ui::text_width(ft, seg); r := ui::rect(fx, fy, fw + 2.0, lh)
 		code := (st & (md::C | md::K)) != 0; men := (st & md::M) != 0; link := (st & md::L) != 0; qt := (st & md::Q) != 0; sp := (st & md::H) != 0
 		if qt: ui::fill_rect(c, ui::rect(x - 8.0, fy + 1.0, 3.0, lh - 2.0), 1.0, mob_look::col_opaque(t.accent))
 		if code: ui::fill_rect(c, ui::rect(fx - 2.0, fy, fw + 5.0, lh - 1.0), 4.0, mob_look::col_opaque(t.bg_input)); ui::stroke_rect(c, ui::rect(fx - 2.0, fy, fw + 5.0, lh - 1.0), 4.0, 1.0, mob_look::col_opaque(t.border))
 		else if men: ui::fill_rect(c, ui::rect(fx - 2.0, fy, fw + 4.0, lh - 1.0), 4.0, mob_look::cola(t.accent, if t.light { 38 } else { 52 }))
-		fg u32 := if ms.burned { t.text_muted } else if link { t.text_link } else if code { mob_look::readable(t.warning, t.bg_input) } else if men { mob_look::readable(t.accent, bg) } else if qt { t.text_secondary } else { t.text_primary }
+		fg u32 := if ms.burned { t.text_muted } else if link { t.text_link } else if code { mob_look::readable(t.warning, t.bg_input) } else if men { mob_look::readable(t.accent, bg) } else if qt { t.text_secondary } else if INK.on { INK.color } else { t.text_primary }
 		cbg u32 := if code { t.bg_input } else { bg }
 		if sp && !rev:
 			ui::fill_rect(c, ui::rect(fx - 2.0, fy + 1.0, fw + 4.0, lh - 2.0), 4.0, mob_look::col_opaque(t.bg_active))
@@ -2905,11 +3186,11 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		nr0 := ui::rect(tx, ry, min(tw, 240.0), 28.0); ui::fill_rect(c, nr0, 7.0, mob_look::col_opaque(t.bg_tertiary)); ui::stroke_rect(c, nr0, 7.0, 1.0, mob_look::col_opaque(t.warning))
 		ui::draw_text(c, ui::rect(nr0.x + 10.0, nr0.y + 6.0, nr0.w - 16.0, 17.0), disp, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.warning))
 		if can && tapped(nr0): m.nsfw_ok.push(ms.id); ROWS.rev = -1; hit_sub = true
-	else if draw_md_body(c, m, s, ms, disp, tx, ry, tw, base): hit_sub = true
+	else if (disp.len > 0 || ms.parts.len < 12) && draw_md_body(c, m, s, ms, disp, tx, ry, tw, base): hit_sub = true
 	jb := if ms.burned { 0 } else { is_jumbo(disp) }; lz := ms.fk
-	ry += if ns_hid { 28.0 } else if jb > 0 { 42.0 } else if lz >= 0 && lz < m.lh.len { m.lh[lz] * spacing } else { 20.0 }
+	ry += if ns_hid { 28.0 } else if disp.len == 0 && ms.parts.len >= 12 { 0.0 } else if jb > 0 { 42.0 } else if lz >= 0 && lz < m.lh.len { m.lh[lz] * spacing } else { 20.0 }
 	if poll_count(ms) > 0: ry += draw_poll(c, m, s, ms, tx, ry + 3.0, min(tw, 300.0), hit_sub) + 2.0
-	if ms.parts.len >= 12: ry += draw_parts(c, m, s, ms, tx, ry + 2.0, tw, hit_sub)
+	if ms.parts.len >= 12 && !ms.burned: ry += bot_parts(c, m, s, ms, tx, ry, tw, true, hit_sub)
 	xb := mob_xlat::badge(ms.id, ms.text[..])
 	if xb.len > 0:
 		bw := min(tw, ui::text_width(m.f_sm, xb[..]) + 32.0); br := ui::rect(tx, ry + 3.0, bw, 20.0)
@@ -3231,7 +3512,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		lid := s.msgs[s.msgs.len - 1].id
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0
-	if can && gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = 1; m.my0 = mp.y; m.mlasty = mp.y; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
+	if can && !SLIDE.on && gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = 1; m.my0 = mp.y; m.mlasty = mp.y; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
 	if m.mdrag == 1 && gfx::mouse_down(1):
 		dx := mp.x - m.p_x0; dy := mp.y - m.my0; m.mvel = flow::sample(m.mvel,m.mlasty-mp.y,m.dt_ms); m.mlasty = mp.y
 		if peel_home(m,s,x,w,dx,dy): m.mvel = 0.0
@@ -7157,8 +7438,10 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if NESTED:
 		if SHAREDEST[..] != core::destination(SERVERS[active])[..]: NESTED = false; m.shkind = 0; return
 		hits := TAP_OK; TAP_OK = false; thread_page(c,m,SERVERS[active],frame,wx,wy); TAP_OK = hits
-	LINED = kind == 41 || kind == 13 || kind == 54 || kind == 55
+	LINED = kind == 41 || kind == 13 || kind == 54 || kind == 55 || kind == 79
 	if kind == 54 || kind == 55: topic_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 54); return
+	if kind == 77: pick_dialog(c,m,SERVERS[active],frame); return
+	if kind == 79: form_dialog(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 14: status_dialog(c,m,SERVERS[active],frame); return
 	if kind == 57 || kind == 59: line_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 59); return
 	if kind >= 60 && kind <= 62: playing_dialog(c,m,SERVERS[active],frame,wx,wy,kind); return
@@ -7573,6 +7856,7 @@ main():
 			if notes_step(m,foc): awake = now+0.35
 			push_step(m); update_tick()
 			visit_tick(m)
+		if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].form.len > 0: form_open(m,SERVERS[m.at]); awake = now+0.35
 		if IS_MOB && host_tick(m, now): awake = now+0.35
 		report_pump(m); if dbg::tick() { toast(m,lang::t("Debug recording turned itself off")) }; if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m)
 		fsig := FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step; front_tick(m); if fsig != FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step: awake = now+0.35
@@ -7596,7 +7880,7 @@ main():
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
 		if attention || arrived || rev != seen_rev: awake = now + (if media && !attention { 0.027 } else { 0.35 })
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
-		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= 0.031 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
+		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || m.gm.active >= 0 || m.ut.active >= 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= 0.031 || CLOCKS && now-drawn >= 0.25 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
 		if live && SERVERS[m.at].token.len > 0 && now >= NEXTSAVE: NEXTSAVE = now+2.0; save_srv(m)
 		if (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"): sleep_ms(if media { 7 } else { 31 }); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
@@ -7605,7 +7889,7 @@ main():
 			sleep_ms(if media { 7 } else if foc { 17 } else { 70 }); continue
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
-		drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; mob_fx::FACE = m.f_m
+		drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; mob_fx::FACE = m.f_m
 		sc := scale(m); CUR_SC = sc; sa := gfx::safe_area(); mirror(c, m)
 		kb_s := envs("HN_KB"); kb_v, kb_ok := parse_flt(kb_s[..])
 		kb := if kb_ok && kb_v > 0.0 { kb_v as f32 } else { 0.0 }

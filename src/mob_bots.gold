@@ -1,0 +1,228 @@
+into mob_bots.he
+lang he
+namespace bots
+use std, json, math
+```he
+use core
+use lang
+BUTTON := 2
+SELECT := 3
+LINK := 5
+RADIO := -1
+OK := 0
+MISSING := 1
+SHORT := 2
+LONG := 3
+struct Option { label byte[>..] = [], value byte[>..] = [], detail byte[>..] = [], emoji byte[>..] = [], on bool = false }
+struct Control { kind int = 0, style int = 0, label byte[>..] = [], emoji byte[>..] = [], id byte[>..] = [], url byte[>..] = [], hint byte[>..] = [], off bool = false, least int = 1, most int = 1, options Option[>..] = [] }
+struct Line { cells byte[>..][>..] = [] }
+struct Widget { kind byte[>..] = [], id byte[>..] = [], label byte[>..] = [], low int = 0, high int = 100, step int = 1, value int = 0, checked bool = false, off bool = false, ends int = 0, color int = -1, color2 int = -1, held bool = false, control Control = Control{}, url byte[>..] = [], size f32 = 1.4, head bool = false, rows Line[>..] = [], sides int[>..] = [] }
+struct Field { name byte[>..] = [], value byte[>..] = [], beside bool = false }
+struct Embed { color int = -1, color2 int = -1, author byte[>..] = [], link byte[>..] = [], icon byte[>..] = [], title byte[>..] = [], url byte[>..] = [], text byte[>..] = [], fields Field[>..] = [], image byte[>..] = [], thumb byte[>..] = [], foot byte[>..] = [], footicon byte[>..] = [], at int = 0, widgets Widget[>..] = [] }
+struct Row { items Control[>..] = [] }
+struct Parts { embeds Embed[>..] = [], rows Row[>..] = [] }
+struct Span { text byte[>..] = [], widget int = -1 }
+struct Block { spans Span[>..] = [] }
+struct Box { id byte[>..] = [], label byte[>..] = [], tall bool = false, least int = 0, most int = 4000, needed bool = false, hint byte[>..] = [], value byte[>..] = [] }
+struct Form { id byte[>..] = [], from byte[>..] = [], title byte[>..] = [], boxes Box[>..] = [], custom byte[>..] = [], bot int = 0 }
+struct Sealed { on bool = false, text byte[>..] = [], parts byte[>..] = [], flaw byte[>..] = [] }
+struct Hit { a int = 0, b int = 0, widget int = -1 }
+given(d json::Doc&, n int, k const byte[:], other int) int: if core::obj(d,n) && json::kind(d,json::member(d,n,k)) > json::K_BOOL { core::gi(d,n,k) } else { other }
+flag(d json::Doc&, n int, k const byte[:]) bool: core::gb(d,n,k) || core::gi(d,n,k) > 0
+when(d json::Doc&, n int, k const byte[:]) int:
+	if core::gi(d,n,k) > 0: return core::gi(d,n,k)
+	s := core::gs(d,n,k)
+	if s.len >= 19 { core::iso(s[..])*1000 } else { 0 }
+control(d json::Doc&, n int) Control:
+	k ~= Control{kind:if core::gs(d,n,"type")[..] == "radio" { RADIO } else { core::gi(d,n,"type") },style:core::gi(d,n,"style"),label:core::gs(d,n,"label"),emoji:core::gs(d,json::member(d,n,"emoji"),"name"),id:core::gs(d,n,"custom_id"),url:core::gs(d,n,"url"),hint:core::gs(d,n,"placeholder"),off:flag(d,n,"disabled"),least:given(d,n,"min_values",1),most:given(d,n,"max_values",1)}
+	o ~= core::kids(d,json::member(d,n,"options"))
+	while o >= 0:
+		if core::obj(d,o): k.options.push(Option{label:core::gs(d,o,"label"),value:core::gs(d,o,"value"),detail:core::gs(d,o,"description"),emoji:core::gs(d,json::member(d,o,"emoji"),"name"),on:flag(d,o,"default")})
+		o = d.nodes[o].next
+	k
+cells(d json::Doc&, n int) byte[>..][>..]:
+	o byte[>..][>..] ~= []; k ~= core::kids(d,n)
+	while k >= 0:
+		s,ok := json::as_string(d,k); v,num := json::as_i64(d,k); o.push(if ok { str(s) } else if num { str(v) } else { str("") }); k = d.nodes[k].next
+	o
+widget(d json::Doc&, n int) Widget:
+	low := given(d,n,"min",0); kind := core::gs(d,n,"type"); part := control(d,n); real_size,sized := json::as_f64(d,json::member(d,n,"size"))
+	w ~= Widget{kind:copy(kind),id:core::gs(d,n,"custom_id"),label:core::gs(d,n,"label"),low:low,high:given(d,n,"max",100),step:max(1,given(d,n,"step",1)),value:given(d,n,"value",if kind[..] == "slider" { low } else { 0 }),checked:flag(d,n,"checked"),off:flag(d,n,"disabled"),ends:when(d,n,"ends_at"),color:given(d,n,"color",-1),color2:given(d,n,"color2",-1),held:part.kind == BUTTON || part.kind == SELECT || part.kind == RADIO,url:core::gs(d,n,"url"),size:clamp(if sized { real_size as f32 } else { 1.4 as f32 },1.0,3.0)}
+	w.control = part; head := cells(d,json::member(d,n,"head")); w.head = head.len > 0; most ~= head.len; k ~= core::kids(d,json::member(d,n,"rows"))
+	if head.len > 0: w.rows.push(Line{cells:copy(head)})
+	while k >= 0:
+		if json::kind(d,k) == json::K_ARR: row := cells(d,k); most = max(most,row.len); w.rows.push(Line{cells:row})
+		k = d.nodes[k].next
+	most = clamp(most,1,4)
+	for i w.rows.len:
+		while w.rows[i].cells.len < most: w.rows[i].cells.push(str(""))
+		if w.rows[i].cells.len > most: w.rows[i].cells.resize(most)
+	sides := cells(d,json::member(d,n,"align"))
+	for i most: w.sides.push(if i >= sides.len { 0 } else if sides[i][..] == "center" { 1 } else if sides[i][..] == "right" { 2 } else { 0 })
+	w
+embed(d json::Doc&, n int) Embed:
+	author := json::member(d,n,"author"); foot := json::member(d,n,"footer")
+	e ~= Embed{color:given(d,n,"color",-1),color2:given(d,n,"color2",-1),author:core::gs(d,author,"name"),link:core::gs(d,author,"url"),icon:core::gs(d,author,"icon_url"),title:core::gs(d,n,"title"),url:core::gs(d,n,"url"),text:core::gs(d,n,"description"),image:core::gs(d,json::member(d,n,"image"),"url"),thumb:core::gs(d,json::member(d,n,"thumbnail"),"url"),foot:core::gs(d,foot,"text"),footicon:core::gs(d,foot,"icon_url"),at:when(d,n,"timestamp")}
+	k ~= core::kids(d,json::member(d,n,"fields"))
+	while k >= 0:
+		if core::obj(d,k): e.fields.push(Field{name:core::gs(d,k,"name"),value:core::gs(d,k,"value"),beside:flag(d,k,"inline")})
+		k = d.nodes[k].next
+	k = core::kids(d,json::member(d,n,"widgets"))
+	while k >= 0:
+		if core::obj(d,k): e.widgets.push(widget(d,k))
+		k = d.nodes[k].next
+	e
+parts(js const byte[:]) Parts:
+	p ~= Parts{}
+	if js.len < 12: return p
+	d json::Doc ~= json::Doc{}; r,err := json::parse(js,d)
+	if r < 0: return p
+	k ~= core::kids(d,json::member(d,r,"embeds"))
+	while k >= 0:
+		if core::obj(d,k): p.embeds.push(embed(d,k))
+		k = d.nodes[k].next
+	k = core::kids(d,json::member(d,r,"components"))
+	while k >= 0:
+		row ~= Row{}; i ~= core::kids(d,json::member(d,k,"components"))
+		while i >= 0:
+			if core::obj(d,i): row.items.push(control(d,i))
+			i = d.nodes[i].next
+		if row.items.len > 0: p.rows.push(row)
+		k = d.nodes[k].next
+	p
+web(u const byte[:]) bool: l := lower(u[0..min(u.len,8)]); starts_with(l[..],"http://") || starts_with(l[..],"https://")
+style(k Control&) int: if k.style >= 1 && k.style <= 5 { k.style } else { 2 }
+opens(k Control&) bool: k.kind == BUTTON && style(k) == LINK && !k.off && web(k.url[..])
+sends(k Control&) bool: !k.off && k.id.len > 0 && (k.kind == SELECT || k.kind == RADIO || k.kind == BUTTON && style(k) != LINK)
+multi(k Control&) bool: k.most > 1 || k.least == 0
+picks_ok(k Control&, n int) bool: n >= k.least && n <= k.most
+picked(k Control&) byte[>..]:
+	for i k.options.len: if k.options[i].on: return copy(k.options[i].value)
+	str("")
+placeholder(k Control&, other const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i k.options.len: if k.options[i].on { if o.len > 0 { o.append(", ") } o.append(k.options[i].label[..]) }
+	if o.len > 0 { o } else if k.hint.len > 0 { copy(k.hint) } else { str(other) }
+argb(v int) u32: if v >= 0 && v <= 0xFFFFFF { (0xFF000000 as u32) | (v as u32) } else { 0 as u32 }
+edge(a int, b int) u32: if argb(a) != 0 as u32 { argb(b) } else { 0 as u32 }
+alone(w Widget&) bool: w.kind[..] == "table" || w.kind[..] == "divider"
+shows(w Widget&) bool: w.kind[..] == "slider" || w.kind[..] == "toggle" || w.kind[..] == "progress" || w.kind[..] == "divider" || w.held || w.kind[..] == "countdown" && w.ends > 0 || w.kind[..] == "image" && w.url.len > 0 || w.kind[..] == "table" && w.rows.len > (if w.head { 1 } else { 0 })
+two(n int) byte[>..]: if n < 10 { str("0",n) } else { str(n) }
+countdown(ms int) byte[>..]:
+	s := max(0,(ms+999)/1000); d := s/86400; h := s/3600%24; m := s/60%60
+	if d > 0 { str(d,"d ",two(h),":",two(m),":",two(s%60)) } else if h > 0 { str(h,":",two(m),":",two(s%60)) } else { str(m,":",two(s%60)) }
+goal(w Widget&) int: if w.high > 0 { w.high } else { 100 }
+done(w Widget&) int: clamp(w.value,0,goal(w))
+steps(w Widget&) int: max(1,(w.high-w.low)/max(1,w.step))
+place(w Widget&, v int) int: clamp((v-w.low)/max(1,w.step),0,steps(w))
+value_at(w Widget&, at int) int: w.low+clamp(at,0,steps(w))*max(1,w.step)
+emoji(name const byte[:]) byte[>..]:
+	for b name: if b >= 128: return str(name)
+	if name.len > 0 { str(":",name,":") } else { str("") }
+image(u const byte[:], server const byte[:]) byte[>..]:
+	n ~= server.len
+	while n > 0 && server[n-1] == '/': n -= 1
+	if starts_with(u,"/uploads/"): return str(u)
+	if n > 0 && u.len > n && u[..n] == server[..n] && u[n] == '/': return if starts_with(u[n..],"/uploads/") { str(u[n..]) } else { str("") }
+	if web(u) { str(u) } else { str("") }
+code_marks(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; o.resize(t.len); i ~= 0
+	while i < t.len:
+		o[i] = 0
+		if t[i] != '`': i += 1; continue
+		far := if starts_with(t[i..],"```") { find(t[i+3..],"```") } else { -1 }; e ~= if far >= 0 { i+far+6 } else { i+1 }
+		if far < 0:
+			while e < t.len && t[e] != '`' && t[e] != '\n': e += 1
+			e = if e < t.len && t[e] == '`' { e+1 } else { i }
+		while i < e: o[i] = 1; i += 1
+		if e < t.len && o[max(0,i-1)] != 1: o[i] = 0; i += 1
+		else if e == t.len && i < t.len: o[i] = 0; i += 1
+	o
+hits(t const byte[:], ws Widget[:]) Hit[>..]:
+	o Hit[>..] ~= []; marks := code_marks(t); i ~= 0
+	while i+4 < t.len:
+		if t[i] != '{' || t[i+1] != '{' || marks[i] == 1: i += 1; continue
+		e ~= i+2
+		while e < t.len && (t[e] == '_' || t[e] == '-' || t[e] >= '0' && t[e] <= '9' || t[e]|32 >= 'a' && t[e]|32 <= 'z'): e += 1
+		if e == i+2 || e+1 >= t.len || t[e] != '}' || t[e+1] != '}': i += 1; continue
+		k ~= -1
+		for j ws.len: if ws[j].id[..] == t[i+2..e]: k = j; break
+		if k >= 0: o.push(Hit{a:i,b:e+2,widget:k})
+		i = e+2
+	o
+blocks(t const byte[:], ws Widget[:]) Block[>..]:
+	o Block[>..] ~= []; found := hits(t,ws)
+	if found.len == 0: b ~= Block{}; b.spans.push(Span{text:str(t)}); o.push(b); return o
+	plain byte[>..] ~= []; lines ~= 0; at ~= 0; h ~= 0
+	for row split(t,'\n'):
+		stop := at+row.len
+		if h >= found.len || found[h].a >= stop:
+			if lines > 0: plain.push('\n')
+			plain.append(row); lines += 1; at = stop+1; continue
+		if lines > 0: b ~= Block{}; b.spans.push(Span{text:copy(plain)}); o.push(b); plain.clear(); lines = 0
+		spans Span[>..] ~= []; i ~= at
+		while h < found.len && found[h].a < stop:
+			gap := trim(t[i..found[h].a])
+			if gap.len > 0: spans.push(Span{text:str(gap)})
+			spans.push(Span{widget:found[h].widget}); i = found[h].b; h += 1
+		rest := trim(t[min(i,stop)..stop])
+		if rest.len > 0: spans.push(Span{text:str(rest)})
+		fresh ~= true
+		for j spans.len:
+			solo := spans[j].widget >= 0 && alone(ws[spans[j].widget])
+			if fresh || solo: o.push(Block{})
+			o[o.len-1].spans.push(copy(spans[j])); fresh = solo
+		at = stop+1
+	if lines > 0: b ~= Block{}; b.spans.push(Span{text:copy(plain)}); o.push(b)
+	o
+summary(js const byte[:]) byte[>..]:
+	p := parts(js)
+	if p.embeds.len == 0: return str("")
+	let e .= p.embeds[0]; v := if e.title.len > 0 { copy(e.title) } else if e.text.len > 0 { copy(e.text) } else if e.author.len > 0 { copy(e.author) } else { copy(e.foot) }
+	i ~= 0; n ~= 0
+	while i < v.len && n < 200:
+		i += 1; n += 1
+		while i < v.len && v[i] & 192 == 128: i += 1
+	str(v[..i])
+units(t const byte[:]) int:
+	n ~= 0
+	for b t: n += if b & 192 == 128 { 0 } else if b >= 240 { 2 } else { 1 }
+	n
+form(js const byte[:]) Form:
+	f ~= Form{}; d json::Doc ~= json::Doc{}; r,err := json::parse(js,d)
+	if r < 0: return f
+	f.id = core::gs(d,r,"formId"); f.from = core::gs(d,r,"from"); f.title = core::gs(d,r,"title"); f.custom = core::gs(d,r,"custom_id"); f.bot = core::gi(d,r,"sealedFor"); k ~= core::kids(d,json::member(d,r,"components"))
+	while k >= 0:
+		i := core::kids(d,json::member(d,k,"components")); k = d.nodes[k].next
+		if i < 0 || core::gi(d,i,"type") != 4: continue
+		most := core::gi(d,i,"max_length")
+		f.boxes.push(Box{id:core::gs(d,i,"custom_id"),label:core::gs(d,i,"label"),tall:core::gi(d,i,"style") == 2,least:core::gi(d,i,"min_length"),most:if most > 0 { most } else { 4000 },needed:flag(d,i,"required"),hint:core::gs(d,i,"placeholder"),value:core::gs(d,i,"value")})
+	f
+problem(b Box&, v const byte[:]) int: n := units(v); if b.needed && n == 0 { MISSING } else if n > 0 && n < b.least { SHORT } else if n > b.most { LONG } else { OK }
+fields(f Form&, vals byte[>..][:]) byte[>..]:
+	o ~= str("[")
+	for i f.boxes.len: o.append(str(if i > 0 { "," } else { "" },"{\"custom_id\":",core::jq(f.boxes[i].id[..]),",\"value\":",core::jq(if i < vals.len { vals[i][..] } else { "" }),"}")[..])
+	o.push(']'); o
+answers(f Form&, vals byte[>..][:]) byte[>..]: str("{\"custom_id\":",core::jq(f.custom[..]),",\"fields\":",fields(f,vals),"}")
+values(list byte[>..][:]) byte[>..]:
+	o ~= str("[")
+	for i list.len: o.append(str(if i > 0 { "," } else { "" },core::jq(list[i][..]))[..])
+	o.push(']'); o
+click(id const byte[:], key const byte[:], v const byte[:]) byte[>..]: if v.len > 0 { str("{\"custom_id\":",core::jq(id),",\"",key,"\":",v,"}") } else { str("{\"custom_id\":",core::jq(id),"}") }
+notice(t const byte[:]) byte[>..]: str("{\"embeds\":[{\"description\":",core::jq(t),"}],\"components\":[]}")
+cleaned(t const byte[:]) byte[>..]:
+	o byte[>..] ~= []; first ~= true
+	for row split(t,'\n'):
+		v := if starts_with(row,"spoiler-img:") { row[12..] } else { row }; bare := find(row,"/uploads/") >= 0 && !starts_with(v,"e2e-img:") && !starts_with(v,"e2e-file:")
+		if !first: o.push('\n')
+		o.append(if bare { lang::t("The bot sent a file here that was not encrypted, so it is not shown.") } else { row }); first = false
+	o
+unwrap(t const byte[:]) Sealed:
+	o ~= Sealed{}
+	if t.len == 0 || t[0] != '{': return o
+	d json::Doc ~= json::Doc{}; r,err := json::parse(t,d)
+	if r < 0 || core::gs(d,r,"haven")[..] != "bot-message": return o
+	o.on = true; o.text = core::gs(d,r,"content"); e := json::member(d,r,"embeds"); k := json::member(d,r,"components")
+	o.flaw = if e >= 0 && json::kind(d,e) != json::K_NULL && json::kind(d,e) != json::K_ARR { str("embeds must be an array") } else if k >= 0 && json::kind(d,k) != json::K_NULL && json::kind(d,k) != json::K_ARR { str("components must be an array") } else if json::count(d,e) > 10 { str("A message can have at most 10 embeds") } else if json::count(d,k) > 5 { str("A message can have at most 5 rows of components") } else { str("") }
+	o.parts = if o.flaw.len > 0 { notice(lang::f("This bot's embeds and buttons could not be shown: %1$s",o.flaw[..])[..]) } else { core::parts_of(d,r) }; o
+```

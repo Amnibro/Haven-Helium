@@ -147,6 +147,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_notice` | `mob_activity`, `mob_push`, `core` | Notification wording, icons, links, timed mute, reminders and custom activity list, saved in `notice.txt` |
 | Chat | `mob_push` | `mob_main`, `mob_settings`, `host_main` | Push keys, payload unlock, per-server registration, mute and mention rules for a closed app, inline reply. `libhavenhost.so` runs `push::serve` when `HAVEN_PUSH` is set. State: `push.txt`, `push-room-*`, `push-seen.txt`, `push-facts.txt`, requests in `push-req` |
 | Chat | `mob_inbox` | `core`, `mob_actions` | Content shared from other apps, held 10 minutes until a channel is picked |
+| Chat | `mob_bots` | `core`, `mob_look` | Bot card model and rules: parts, widgets, answers, sealed payloads. `core` holds waiting clicks and forms (`Tap`, `bot_click`, `bot_form`, `bot_send`), `mob_main` draws cards (`bot_parts`), the menu (77) and the form (79) |
 | Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |

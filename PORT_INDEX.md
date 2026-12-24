@@ -89,7 +89,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `TrustPrompt.kt` | `0cd161e55a6e` | Partial | `mob_trust`, `trust_dialog`, `t_trust` · Wi-Fi sign-in needs a device check |
 | `VideoViewerActivity.kt` | `117bfe626077` | Open | — |
 | `VoiceKeepAliveService.kt` | `0f058cd9e9f9` | Open | — |
-| `adapter/BotPartsUi.kt` | `1a6c61b19c2d` | Open | — |
+| `adapter/BotPartsUi.kt` | `1a6c61b19c2d` | Partial | `bot_parts`, `pick_dialog`, `form_dialog` · every widget, button state, menu and form exercised against a local bot in the preview. No run on a phone engine yet |
 | `adapter/ChannelAdapter.kt` | `18f9f05a3708` | Partial | `mob_actions`, `mob_main` and `t_move` · grouped tree, pin and mention badges, sorting, mute control and visual selection. Verify voice rows separately. |
 | `adapter/ForumAdapter.kt` | `1e345f3be7e2` | Open | — |
 | `adapter/FriendAdapter.kt` | `4b90f39edb7d` | Partial | `mob_friends`, `mob_main` · resolved offline names, status, dimming, actions, live badge |
@@ -277,7 +277,7 @@ Under `HavenShared/src/commonMain/kotlin/com/havenapp/shared/`
 | `rules/AnimatedImage.kt` | `871e1b62e51d` | Open | — |
 | `rules/BannerDefaults.kt` | `e560ede684c0` | Open | — |
 | `rules/BlockedNames.kt` | `7da6e171b5be` | Open | — |
-| `rules/BotPartsRules.kt` | `58bdae1a635f` | Open | — |
+| `rules/BotPartsRules.kt` | `58bdae1a635f` | Partial | `mob_bots` · rules covered by `t_bots`. Sealed clicks and forms compile without a live encrypted bot test |
 | `rules/BuiltinEmoji.kt` | `d906870061ae` | Partial | `mob_emojis`, `app/fonts` · seven picture glyphs. |
 | `rules/BurnTimer.kt` | `769c3f32cbdc` | Open | — |
 | `rules/CalendarRules.kt` | `cfce8d9bf0aa` | Open | — |
