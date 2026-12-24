@@ -38,11 +38,18 @@ layout():
 merging():
 	s ~= core::Srv{uid:7,is_admin:true}; seat(s,1,"games",""); seat(s,2,"alpha","",1); seat(s,3,"news",""); s.chans.push(core::Chan{id:4,name:str("dm"),dm:true}); s.chans.push(core::Chan{id:5,name:str("topics"),forum:true}); s.chans.push(core::Chan{id:9,name:str("dates"),mode:2})
 	check(!actions::merges(s,0) && actions::merges(s,1) && actions::targets(s,2).len == 2 && !actions::merges(s,4),"merge targets match the kind of channel"); check(actions::path(s,1)[..] == "games › alpha","sub-channels show their parent")
+titles():
+	d json::Doc ~= json::Doc{}; r,e := json::parse("[{\"name\":\"trio\",\"is_dm\":1,\"is_group\":1,\"dm_target\":{\"id\":3,\"username\":\"milo\"}},{\"name\":\"Group DM\",\"is_dm\":1,\"is_group\":1,\"dm_target\":{\"id\":3,\"username\":\"milo\"},\"group_members\":[{\"id\":7,\"username\":\"me\"},{\"id\":3,\"username\":\"milo\"},{\"id\":4,\"username\":\"kit\"}]},{\"name\":\"DM\",\"is_dm\":1,\"dm_target\":{\"id\":3,\"username\":\"milo\"}}]",d)
+	a := core::kids(d,r); b := d.nodes[a].next; c := d.nodes[b].next; one := core::chan_of(d,a,7); two := core::chan_of(d,b,7); solo := core::chan_of(d,c,7)
+	check(one.name[..] == "trio" && one.peer == 0,"a named group keeps its name"); check(two.name[..] == "milo, kit","an unnamed group lists the others"); check(solo.name[..] == "milo" && solo.peer == 3,"a direct message shows the person")
 events():
 	s ~= core::Srv{uid:7,cur:str("aa")}; s.gates.push(str("group-dm-invite|{\"code\":\"g1\",\"name\":\"\",\"invitedBy\":{\"username\":\"milo\"},\"members\":[{\"username\":\"milo\"},{\"username\":\"zed\"}]}")); s.gates.push(copy(s.gates[0])); s.gates.push(str("channel-merged|{\"code\":\"aa\",\"into\":\"bb\",\"name\":\"den\"}"))
 	chan::pump(s,true); check(chan::KIND == chan::INVITE && chan::INVITES.len == 1 && chan::INVITES[0].name[..] == "milo, zed","an invite shows once with its people")
 	check(chan::said()[..] == lang::f("This channel was merged into #%s","den")[..] && chan::arrive(s).len == 0,"waits for the merged channel"); s.chans.push(core::Chan{code:str("bb")}); check(chan::arrive(s)[..] == "bb","then opens it")
 	chan::later(); check(chan::KIND == 0 && chan::INVITES.len == 0,"later closes the invite")
+	core::on_event(s,"group-dm-invites","[{\"invites\":[{\"code\":\"g2\",\"name\":\"trio\",\"invitedBy\":{\"username\":\"nova\"},\"members\":[{\"username\":\"nova\"}]}]}]"); core::on_event(s,"group-dm-invite","[{\"code\":\"g3\",\"name\":\"duo\",\"invitedBy\":{\"username\":\"kit\"},\"members\":[]}]"); chan::pump(s,true)
+	check(chan::INVITES.len == 2 && chan::INVITES[0].name[..] == "trio" && chan::INVITES[1].by[..] == "kit","invites waiting at sign in and live ones both arrive"); chan::later(); chan::later()
+	s.gates.push(str("channel-merged|[{\"code\":\"aa\",\"into\":\"bb\",\"name\":\"den\"}]")); chan::pump(s,true); check(chan::arrive(s)[..] == "bb","a live merge opens the merged channel")
 tags():
 	s ~= core::Srv{uid:7,cur:str("aa")}; s.is_admin = true; s.info = str("{\"isAdmin\":true}"); s.settings = str("{\"max_tags_per_attachment\":\"2\",\"max_tag_len\":\"9\"}"); seat(s,1,"aa","")
 	check(chan::limit(s,"max_tag_len",50,20) == 9 && chan::limit(s,"none",50,20) == 20 && chan::taggable(s,0),"tag limits come from the server"); check(chan::clean("  red   cat ",9)[..] == "red cat" && chan::clean("a!b",9).len == 0 && chan::clean("abcdefghij",9).len == 0 && chan::clean("caffè",9)[..] == "caffè","tag names are checked")
@@ -53,4 +60,4 @@ tags():
 	check(core::tag_json(s.att[0].tags[..])[..] == "[\"cat\",\"sky\"]","tags are sent as a list"); core::tag_note("/x","cat"); check(core::tag_take("/x")[..] == "cat" && core::tag_take("/x").len == 0,"tags follow their upload once")
 	s.msgs.push(core::Msg{id:5}); core::on_event(s,"message-tags-updated","[{\"channelCode\":\"aa\",\"messageId\":5,\"tags\":[\"cat\",\"dog\"]}]"); check(s.msgs[0].atags[..] == "cat\ndog","tag changes arrive live")
 	chan::settle(s,chan::READERS,true,"[{\"readers\":[{\"id\":3,\"displayName\":\"Milo\",\"readAt\":\"2026-01-02T03:04:05Z\"}],\"more\":true}]"); check(chan::KIND == chan::READERS && chan::title()[..] == str(lang::t("Seen by")," (1+)")[..] && find(chan::PEOPLE[0].name[..],"Milo · ") == 0,"readers are listed with their time"); chan::close()
-main(): types(); members(); layout(); merging(); events(); tags()
+main(): types(); members(); layout(); merging(); titles(); events(); tags()

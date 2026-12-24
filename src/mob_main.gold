@@ -513,7 +513,7 @@ build_fonts(m Mob&, c ui::Context):
 	m.f_xs = add_font_ex(m, if isb >= 0 { isb } else { ib }, 10.5 * fs * em, false, false)
 	m.f_lg = add_font_ex(m, ib, 22.0 * fs * em, false, true); m.f_lr = add_font_ex(m, ir, 22.0 * fs * em, false, false)
 	m.f_menu = add_font_ex(m,ir,22.0*fs*em,false,false)
-	m.f_item = add_font_ex(m,ir,16.0*fs*em,false,false); F_13 = add_font_ex(m,ir,13.0*fs*em,true,false)
+	m.f_item = add_font_ex(m,ir,16.0*fs*em,false,false); F_13 = add_font_ex(m,ir,13.0*fs*em,true,false); F_NI = add_font_ex(m,ii,12.0*fs*ms*em,false,false); F_NB = add_font_ex(m,if isb >= 0 { isb } else { ib },12.0*fs*ms*em,false,false); F_NT = add_font_ex(m,ii,10.5*fs*ms*em,false,false)
 	for i 3: F_BRAND[i] = if ib < 0 { m.f_lg } else { ui::add_font_from_memory(m.atl,m.fkeep[ib][..],(28.0+i as f32*2.0)*fs*em,ui::FontConfig{fallback_glyph: 0x48 as u32},MARKS[..]) }
 	if iic >= 0:
 		icg := ui::FontConfig{oversample_h: 2, oversample_v: 2, fallback_glyph: 0xE000 as u32, kerning: false}
@@ -1417,7 +1417,7 @@ schedule_window(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32,
 PINOPEN ~= 0
 PINOWNER byte[>..] ~= []
 open_sheet(m Mob&, k int):
-	if m.shkind == 4 && (k == 20 || k == 35 || k == 6 || k == 19 || k == 42 || k == 1 || k == 32 || k == 33 || k == 51 || k == 53) && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].sparent > 0: NESTED = true; SHAREDEST = core::destination(SERVERS[m.at])
+	if m.shkind == 4 && (k == 20 || k == 35 || k == 6 || k == 19 || k == 42 || k == 10 || k == 1 || k == 32 || k == 33 || k == 51 || k == 53) && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].sparent > 0: NESTED = true; SHAREDEST = core::destination(SERVERS[m.at])
 	if k == 8: setbuf(m.invite,m.invlen,""); setbuf(m.cname,m.cnl,""); m.encchan = false
 	if k == 3: PINOPEN = 0; PINOWNER.clear()
 	if k == 6: EMSEL = emojis::Picker{reaction:m.msgid > 0}
@@ -1447,7 +1447,7 @@ pull(m Mob&, s core::Srv&) bool:
 	if NESTED:
 		for i s.side.len: if s.side[i].id == m.msgid { ACT = s.side[i]; return true }
 	k := core::find_msg(s,m.msgid)
-	if k >= 0: ACT = s.msgs[k]; ACT.text = if veil(m,ACT) == 2 { str(cover(m,ACT)) } else { core::body_of(ACT) }; return true
+	if k >= 0: ACT = s.msgs[k]; ACT.text = if ACT.tell > 0 { tale(s,ACT) } else if veil(m,ACT) == 2 { str(cover(m,ACT)) } else { core::body_of(ACT) }; return true
 	if NESTED && ROOT.id == m.msgid && m.msgid > 0: ACT = ROOT; ACT.text = core::body_of(ACT); return true
 	false
 root_ready(s core::Srv&) bool:
@@ -1490,11 +1490,142 @@ text_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32,
 	if hbtn(c,m,ui::rect(x+w-108.0,y+h-56.0,90.0,44.0),if change { lang::t("Save") } else { "Copy all" },t.bg_tertiary,t.accent,7.0,true):
 		if !change: gfx::set_clipboard(PICK[..PICKN]); toast(m,lang::t("Copied")); m.shkind = 0; return
 		line := trim(PICK[..PICKN])
+		gate := if line.len == 0 || line == trim(ACT.text[..]) { 0 } else { core::send_gate(s,s.cur[..]) }
+		if gate > 0: m.shkind = 0; hold(m,s,line,0,0,m.msgid,gate); return
 		if line.len == 0 || line == trim(ACT.text[..]) || core::edit(s,m.msgid,line): m.shkind = 0
 		else: toast(m,"You're offline. Your change was not saved.")
 THREADBURN ~= false
 struct Expiry { owner byte[>..] = [], body byte[>..] = [], kind int = 0, reply int = 0, amount byte[8] = [0;8], n int = 0, hours bool = false, focus bool = false }
 TIMER ~= Expiry{}
+struct Held { owner byte[>..] = [], code byte[>..] = [], body byte[>..] = [], kind int = 0, secs int = 0, edit int = 0, step int = 0, uid int = 0, since real = 0.0 }
+HOLD Held ~= Held{}
+ASKSC ~= 0
+GPSNOTE ~= -1
+hold(m Mob&, s core::Srv&, body const byte[:], kind int, secs int, edit int, gate int):
+	k := core::find_chan(s,s.cur[..]); who := if gate == 1 { core::key_alarm(s,s.cur[..]) } else if k >= 0 { s.chans[k].peer } else { 0 }
+	HOLD = Held{owner:core::destination(s),code:copy(s.cur),body:str(body),kind:kind,secs:secs,edit:edit,step:gate,uid:who,since:clock()}
+	if gate == 4: core::key_fetch(s,who) else: open_sheet(m,10)
+hold_send(m Mob&, s core::Srv&):
+	h := Held{owner:copy(HOLD.owner),code:copy(HOLD.code),body:copy(HOLD.body),kind:HOLD.kind,secs:HOLD.secs,edit:HOLD.edit}; HOLD = Held{}
+	if h.owner[..] != core::destination(s)[..] || h.body.len == 0: return
+	if h.edit == 0: submit_body(m,s,h.body[..],h.kind,h.secs); return
+	gate := core::send_gate(s,h.code[..])
+	if gate > 0: hold(m,s,h.body[..],h.kind,h.secs,h.edit,gate); return
+	if core::edit(s,h.edit,h.body[..]) && m.edit == h.edit: m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
+hold_wait(m Mob&, s core::Srv&):
+	if HOLD.step != 4: return
+	if HOLD.owner[..] != core::destination(s)[..]: HOLD = Held{}; return
+	if core::send_gate(s,HOLD.code[..]) != 4: hold_send(m,s); return
+	if clock()-HOLD.since > 8.0: HOLD = Held{}; toast(m,lang::t("Not sent: the encryption key isn't available."))
+verify_open(m Mob&, s core::Srv&, uid int):
+	HOLD = Held{owner:core::destination(s),code:copy(s.cur),step:5,uid:uid,since:clock()}; core::key_fetch(s,uid); open_sheet(m,10)
+hold_panel(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	if HOLD.step == 0 || HOLD.owner[..] != core::destination(s)[..]: HOLD = Held{}; m.shkind = 0; return
+	who := core::name_of(s,HOLD.uid); step := HOLD.step
+	if step == 5:
+		code,pq := core::safety_code(s,HOLD.uid)
+		text := if code.len == 0 { str(lang::t("The verification code isn't available until both encryption keys are loaded.")) } else { str(lang::f("Compare this code with %1$s in person or on a call. If it matches on both devices, your messages are encrypted to the right person.\n\n%2$s",who[..],code[..]),if pq { "\n\n🛡️ Post-Quantum (ML-KEM-1024 + ML-DSA-87)" } else { "" }) }
+		if ask_box(c,m,f,lang::f("Verification code with %1$s",who[..])[..],text[..],[lang::t("OK")],false) != 0: HOLD = Held{}; m.shkind = 0
+		return
+	if step == 1:
+		got := ask_box(c,m,f,lang::f("%1$s's encryption key changed",who[..])[..],lang::f("This happens when they reset their encryption keys, but it can also mean someone is trying to read your messages. Before sending anything private, check with %1$s some other way (in person, or on a call) that your verification codes match.",who[..])[..],[lang::t("Trust the new key"),lang::t("Show verification code"),lang::t("Cancel")],true)
+		if got == 0: return
+		if got == 2: verify_open(m,s,HOLD.uid); return
+		m.shkind = 0
+		if got == 1: core::trust(s,HOLD.uid); hold_send(m,s) else: HOLD = Held{}
+		return
+	why := if step == 3 { str(lang::t("Encryption isn't unlocked in this session, so this would reach the server unencrypted, and whoever runs the server could read it.")) } else { lang::f("%1$s hasn't set up encryption yet, so this would reach the server unencrypted, and whoever runs the server could read it.",who[..]) }
+	got := if step == 3 { ask_box(c,m,f,lang::t("Send without encryption?"),why[..],[lang::t("Send unencrypted"),lang::t("Unlock encryption"),lang::t("Cancel")],true) } else { ask_box(c,m,f,lang::t("Send without encryption?"),why[..],[lang::t("Send unencrypted"),lang::t("Cancel")],true) }
+	if got == 0: return
+	if got == 2 && step == 3: HOLD = Held{}; open_sheet(m,76); return
+	m.shkind = 0
+	if got == 1: core::plain_ok(s,HOLD.code[..]); hold_send(m,s) else: HOLD = Held{}
+ask_box(c ui::Context, m Mob&, f ui::Rect, title const byte[:], body const byte[:], labels const byte[:][:], alarm bool) int:
+	t := mob_look::theme(); w := min(497.0,f.w-28.0)-40.0; th := draw_wrap(c,m.f_hd,title,0.0,0.0,w,27.0*FS,0,0,false); lh := 21.0*FS; bh := draw_wrap(c,m.f_r,body,0.0,0.0,w,lh,0,0,false); total ~= 28.0
+	for i labels.len: total += wide(m.f_sb,labels[i])+35.0
+	stack := total > w+27.0; foot := if stack { labels.len as f32*47.0 } else { 47.0 }; room := max(63.0 as f32,f.h-th-foot-70.0)
+	r := dialog_box(c,m,f,"",th+min(bh,room)+foot+42.0)
+	draw_wrap(c,m.f_hd,title,r.x+20.0,r.y+17.0,w,27.0*FS,t.bg_tertiary,t.text_primary); area := ui::rect(r.x+20.0,r.y+27.0+th,w,min(bh,room))
+	if bh > room: drag_scroll(m,10,area,ASKSC,(bh-room) as int); push_clip(c,area)
+	draw_wrap(c,m.f_r,body,area.x,area.y-(if bh > room { ASKSC as f32 } else { 0.0 }),w,lh,t.bg_tertiary,t.text_secondary)
+	if bh > room: pop_clip(c,f)
+	if tapped(f) && !inside(mpos(),r): return -1
+	x ~= r.x+r.w-14.0; y ~= r.y+r.h-foot-9.0; out ~= 0
+	for i labels.len:
+		q := wide(m.f_sb,labels[i])+35.0; at := if stack { r.x+r.w-14.0-q } else { x-q }; lead := i == 0 && labels.len > 1
+		if hbtn(c,m,ui::rect(at,y,q,44.0),labels[i],t.bg_tertiary,if lead && alarm { t.danger } else if i == labels.len-1 && labels.len > 1 { t.text_secondary } else { t.accent },7.0,i == 0): out = i+1
+		if stack: y += 47.0 else: x -= q+3.0
+	out
+foot_strips(c ui::Context, m Mob&, s core::Srv&, x f32, bottom f32, w f32) f32:
+	hold_wait(m,s); high ~= selection_bar(c,m,s,x,bottom,w); k := core::find_chan(s,s.cur[..])
+	if k < 0 || s.demo.len > 0 || !s.chans[k].dm: return high
+	if GPSNOTE < 0: GPSNOTE = if file_exists(str(dir(),"/dm-notice.txt")[..]) { 1 } else { 0 }
+	if GPSNOTE == 0 && strip(c,m,x,bottom-high,w,lang::t("📍 Files in DMs are encrypted before they reach the server, so the server can't remove location data from them. Haven removes it from photos and videos on this device before sending, but other files keep whatever they carry. Turn off location in your camera for photos you'll send."),[lang::t("Got it")],false,high) == 1: GPSNOTE = 1; write_file(str(dir(),"/dm-notice.txt")[..],"1")
+	uid := core::key_alarm(s,s.cur[..])
+	if uid <= 0: return high
+	got := strip(c,m,x,bottom-high,w,lang::f("⚠️ %1$s's encryption key changed. Compare verification codes before sending anything private.",core::name_of(s,uid)[..])[..],[lang::t("Verify"),lang::t("Trust new key")],true,high)
+	if got == 1: verify_open(m,s,uid)
+	if got == 2: core::trust(s,uid)
+	high
+strip(c ui::Context, m Mob&, x f32, bottom f32, w f32, text const byte[:], labels const byte[:][:], warn bool, high f32&) int:
+	t := mob_look::theme(); side ~= 8.0 as f32; f := if warn { F_13 } else { m.f_sm }; lh := ui::font_height(f)+2.0; out ~= 0
+	for i labels.len: side += wide(m.f_sb,labels[i])+16.0
+	below := side > w*0.4; tw := if below { w-32.0 } else { w-24.0-side }; th := draw_wrap(c,f,text,0.0,0.0,tw,lh,0,0,false); h := if below { th+53.0 } else { max(th,44.0 as f32)+8.0 }; y := bottom-h
+	ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::col_opaque(t.bg_secondary)); ui::fill_rect(c,ui::rect(x,y,w,1.0),0.0,mob_look::col_opaque(t.border))
+	draw_wrap(c,f,text,x+16.0,if below { y+7.0 } else { y+(h-th)*0.5 },tw,lh,t.bg_secondary,if warn { t.warning } else { t.text_secondary })
+	bx ~= x+w-side
+	for i labels.len:
+		q := wide(m.f_sb,labels[i])+16.0; r := ui::rect(bx,y+h-(if below { 44.0 } else { (h+44.0)*0.5 }),q,44.0)
+		label_at(c,m.f_sb,ui::rect(r.x+8.0,r.y+(44.0-ui::font_height(m.f_sb))*0.5,q-8.0,ui::font_height(m.f_sb)+3.0),labels[i],t.bg_secondary,if warn && i == 0 { t.text_secondary } else { t.accent })
+		if tapped(r): out = i+1
+		bx += q
+	high += h; out
+person(d json::Doc&, n int) byte[>..]: name := core::gs(d,n,"name"); known := str(card::nickname(core::gi(d,n,"id"),name[..])); if known.len > 0 { known } else { str(lang::t("Someone")) }
+tale(s core::Srv&, ms core::Msg&) byte[>..]:
+	if ms.tell == 2: return if ms.uid == s.uid { str(lang::t("Nobody answered your call")) } else { lang::f("Missed call from %1$s",ms.user[..]) }
+	if ms.tell != 1: return copy(ms.text)
+	d json::Doc ~= json::Doc{}; r,e := json::parse(ms.text[..],d)
+	if r < 0 || e.len > 0 || !core::obj(d,json::member(d,r,"by")): return str("")
+	who := person(d,json::member(d,r,"by")); ev := core::gs(d,r,"event"); them byte[>..] ~= []; u ~= core::kids(d,json::member(d,r,"users")); n ~= 0
+	while u >= 0 && n < 50:
+		if n > 0: them.append(", ")
+		them.append(person(d,u)[..]); n += 1; u = d.nodes[u].next
+	return if ev[..] == "joined" { lang::f("%1$s joined the group",who[..]) } else if ev[..] == "left" { lang::f("%1$s left the group",who[..]) } else if n == 0 { str("") } else if ev[..] == "invited" { lang::f("%1$s invited %2$s",who[..],them[..]) } else if ev[..] == "removed" { lang::f("%1$s removed %2$s from the group",who[..],them[..]) } else { str("") }
+word_byte(b byte) bool: b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '_'
+greeted(text const byte[:], name const byte[:], from int) int:
+	i ~= from
+	while name.len > 0 && i+name.len <= text.len:
+		if starts_with(text[i..],name) && (i == 0 || !word_byte(text[i-1])) && (i+name.len == text.len || !word_byte(text[i+name.len])): return i
+		i += 1
+	-1
+tale_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32, bg u32, paint bool, hit bool&) f32:
+	text := tale(s,ms)
+	if text.len == 0: return 0.0
+	t := mob_look::theme(); full := str(text," · ",fmt_time(ms.at)); face := ms.tell == 3 && ms.face.len > 0; lh := ui::font_height(F_NI)+3.0; cy ~= y+(if face { 57.0 } else { 3.0 }); p ~= 0; rtl := md::rtl(text[..])
+	if paint && face: draw_avatar(c,m,x+(w-48.0)*0.5,y+2.0,48.0,ms.uid,ms.user[..],ms.face[..])
+	name := if ms.tell == 3 && ms.uid > 0 { ms.about[..] } else { "" }
+	while p < full.len:
+		while p < full.len && full[p] == ' ': p += 1
+		if p >= full.len: break
+		e := p+wrap_edge(F_NI,full[p..],w*0.95)
+		if paint:
+			cuts int[>..] ~= [p]; looks int[>..] ~= []; q ~= p
+			while q < e:
+				g := greeted(text[..],name,max(0,q-name.len)); gh := if g >= 0 { greeted(text[..],name,q) } else { -1 }
+				inside_name := g >= 0 && g <= q && q < g+name.len
+				stop ~= if q >= text.len { full.len } else if inside_name { g+name.len } else if gh >= 0 { gh } else { text.len }
+				stop = min(stop,e); looks.push(if q >= text.len { 2 } else if inside_name { 1 } else { 0 }); cuts.push(stop); q = stop
+			total ~= 0.0 as f32
+			for i looks.len: total += wide(if looks[i] == 1 { F_NB } else if looks[i] == 2 { F_NT } else { F_NI },full[cuts[i]..cuts[i+1]])
+			cx ~= x+(w-total)*0.5+(if rtl { total } else { 0.0 })
+			for i looks.len:
+				f := if looks[i] == 1 { F_NB } else if looks[i] == 2 { F_NT } else { F_NI }; part := full[cuts[i]..cuts[i+1]]; pw := wide(f,part); at := if rtl { cx-pw } else { cx }
+				say(c,ui::rect(at,cy+(ui::font_height(F_NI)-ui::font_height(f))*(if looks[i] == 2 { 0.7 } else { 0.5 }),pw+3.0,lh),part,f,mob_look::col_opaque(bg),mob_look::col_opaque(if looks[i] == 1 { t.accent } else { t.text_muted }))
+				if looks[i] == 1 && tapped(ui::rect(at-3.0,cy-7.0,pw+7.0,lh+14.0)): hit = true
+				cx = if rtl { cx-pw } else { cx+pw }
+		cy += lh; p = if e < full.len && (full[e] == '\n' || full[e] == ' ') { e+1 } else { e }
+	cy-y+4.0
+row_head(a const core::Msg&, b const core::Msg&) bool: b.tell == 0 && (a.uid != b.uid || b.at-a.at > 300 || b.reply > 0 || a.tell > 0)
 thread_back(m Mob&):
 	NESTED = false; m.shkind = 4; m.sh_vis = 4; m.sh_p = 1.0; m.ssc = 0; GLIDE = flow::Motion{}
 timed(m Mob&, s core::Srv&, body const byte[:], kind int):
@@ -1509,6 +1640,8 @@ submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	if !media && count > 0 && !core::can_attach(s,k): toast(m,"Attachments are disabled here"); return false
 	quiet := if thread || media { 0 } else { core::hush_at(body) }
 	bundle := !media && !thread && count > 0 && !s.chans[k].dm && !starts_with(body,"/")
+	gate := core::send_gate(s,s.cur[..])
+	if gate > 0: hold(m,s,body,kind,secs,0,gate); return false
 	ok := if bundle { core::parcel(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else if body.len == 0 { count > 0 } else if thread { core::thread_say(s,body,secs) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else { core::say(s,body,m.reply) }
 	if !ok: return false
 	if !media && !bundle && count > 0: core::flush_att(s,panel,secs)
@@ -2125,6 +2258,9 @@ REMIND := 10
 UPDATE := 11
 MARKS u32[10] := [0x41 as u32, 0x41 as u32, 0x45 as u32, 0x45 as u32, 0x48 as u32, 0x48 as u32, 0x4E as u32, 0x4E as u32, 0x56 as u32, 0x56 as u32]
 F_13 ui::Font ~= ui::Font{0}
+F_NI ui::Font ~= ui::Font{0}
+F_NB ui::Font ~= ui::Font{0}
+F_NT ui::Font ~= ui::Font{0}
 F_BRAND ui::Font[3] ~= [ui::Font{0}; 3]
 SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
@@ -3031,6 +3167,7 @@ form_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	v.ack = core::bot_send(s,v.f,vals[..]); v.at = clock()
 	if v.ack < 0: v.flaw = str(lang::t(if v.ack == -2 { "This bot's encryption key is missing or has changed." } else { "The form could not be sent. Try again." })); v.ack = -1
 msg_height(m Mob&, ms core::Msg&, tw f32, head bool, div bool) f32:
+	if ms.tell > 0: none ~= false; return tale_row(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,0,false,none)+ROWS.gap
 	roles := if ms.rm.len > 2 { core::role_text(ms) } else { str("") }; hid := veil(m,ms); open := !ms.burned && hid == 0
 	disp := if ms.burned { lang::t("🔥 Message burned") } else { mob_xlat::shown(ms.id, if ms.rm.len > 2 { roles[..] } else { ms.text[..] }) }
 	jb := if ms.burned { 0 } else { is_jumbo(disp) }
@@ -3623,6 +3760,12 @@ reactors_sheet(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, ep f32):
 	if pick > 0: m.profid = pick; card::begin(s,pick); open_sheet(m,5)
 msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32, h f32, cy f32, mh f32, room f32, hd bool, div bool, can bool, base u32, side bool):
 	t := mob_look::theme(); bg := mob_look::col_opaque(base); gut := if side { 0.0 as f32 } else { mob_look::LOOK.gutter-20.0 }; mp := mpos(); spacing := lsp_mul()
+	if ms.tell > 0:
+		if s.lit == ms.id && clock() < s.litat: ui::fill_rect(c,ui::rect(x,cy,w,mh),0.0,mob_look::cola(t.accent,clamp(((s.litat-clock()) as f32)*32.0,8.0,56.0) as int))
+		hit ~= false; tale_row(c,m,s,ms,x+(w-room)*0.5,cy,room,base,true,hit)
+		if can && hit && mp.y > y && mp.y < y+h: m.profid = ms.uid; ROWHIT.profile = ms.uid; open_sheet(m,5)
+		else if can && mp.y > y+4.0 && mp.y < y+h-4.0-m.ac_h && held(m,ui::rect(x,cy,w,mh)): m.msgid = ms.id; open_sheet(m,1)
+		return
 	if can && gfx::mouse_pressed(1) && inside(mp, ui::rect(x, cy, w, mh)): m.sw_id = ms.id
 	sox := if m.sw_id == ms.id { m.sw_dx } else { 0.0 }
 	ry ~= cy; tx := x + 68.0 + gut + sox; tw := room; row_r := ui::rect(x, ry, w, mh); hit_sub ~= false
@@ -3981,7 +4124,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 			if anchor > 0 && s.msgs[i].id == anchor:
 				shift := (sum - off) as int; m.msc += shift
 				if m.mdrag == 1: m.msc0 += shift
-			hd := i == 0 || s.msgs[i].uid != s.msgs[i - 1].uid || s.msgs[i].at - s.msgs[i - 1].at > 300 || s.msgs[i].reply > 0
+			hd := if i == 0 { s.msgs[0].tell == 0 } else { row_head(s.msgs[i-1],s.msgs[i]) }
 			sum += if core::collapsed(s,s.msgs[i]) { 41.0 } else { msg_height(m,s.msgs[i],room,hd,hd && i > 0) }
 			ROWS.ids.push(s.msgs[i].id); ROWS.ends.push(sum)
 	rcpt := if mob_look::LOOK.read_rcpt { core::receipt(s) } else { 0 }; lo_id := core::last_own(s)
@@ -4020,7 +4163,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	start_row := flow::first(ROWS, y - cy); cy += flow::top(ROWS, start_row)
 	for i start_row..s.msgs.len:
 		let ms .= s.msgs[i]
-		hd := i == 0 || ms.uid != s.msgs[i - 1].uid || ms.at - s.msgs[i - 1].at > 300 || ms.reply > 0
+		hd := if i == 0 { ms.tell == 0 } else { row_head(s.msgs[i-1],ms) }
 		div := hd && i > 0; mh := ROWS.ends[i] - flow::top(ROWS, i)
 		if cy + mh < y: cy += mh; continue
 		if cy > y + h: break
@@ -4708,7 +4851,9 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			if m.quote > 0 && qk < 0: toast(m,"Quoted message unavailable"); return th
 			body := if qk >= 0 { actions::quote(s.msgs[qk].text[..],s.msgs[qk].user[..],msg) } else { str(msg) }
 			em_msg := mob_extra::apply_emote_words(body[..], m.cn[..])
-			if m.edit > 0:
+			gate := if m.edit > 0 { core::send_gate(s,s.cur[..]) } else { 0 }
+			if gate > 0: hold(m,s,em_msg[..],0,0,m.edit,gate)
+			else if m.edit > 0:
 				if core::edit(s,m.edit,em_msg[..]): m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
 			else if ck >= 0 && s.chans[ck].mode == 1 && m.reply == 0 && !starts_with(em_msg[..],"/"): forum::fresh(em_msg[..]); m.quote = 0; m.dl = 0; m.prev_dl = 0; CARET = -1; open_sheet(m,54)
 			else: send_body(m,s,em_msg[..],0)
@@ -7377,6 +7522,7 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 		toast(m,if i == 2 { lang::t("Channel code copied") } else { lang::t("Channel link copied") }); return
 	if s.chans[k].dm && (i == 16 || i == 17): actions::move_dm(s,k,if i == 16 { -1 } else { 1 }); return
 	if i == 22: open_sheet(m,46); return
+	if i == 26: verify_open(m,s,s.chans[k].peer); return
 	if i == 23 || i == 24:
 		if !actions::toggle_pin(s,code[..]): toast(m,lang::f("You can pin up to %1$d DMs","50")[..])
 		return
@@ -8377,6 +8523,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		if out > 0: m.shkind = 0
 		return
 	if kind == 51 || kind == 53: text_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 53); return
+	if kind == 10: hold_panel(c,m,SERVERS[active],frame); return
 	if kind == 42: expiry_panel(c,m,SERVERS[active],frame,wx,wy,TIMER); return
 	if kind == 48 || kind == 20 && !NESTED && mob_look::LOOK.layout[..] == "amniview": focus_grid(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 48); return
 	if kind == 20 || kind == 40: share_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 40); return
@@ -8427,7 +8574,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		top := y + draw_topbar(c, m, SERVERS[active], cx, y, cw, false)
 		top += call_banner(c, m, SERVERS[active], cx, top, cw)
 		ch := draw_composer(c, m, SERVERS[active], x, y, cx, y + h, cw)
-		bh := selection_bar(c,m,SERVERS[active],cx,y+h-ch,cw); th := bh+draw_typing_bar(c,m,SERVERS[active],cx,y+h-ch-bh,cw)
+		bh := foot_strips(c,m,SERVERS[active],cx,y+h-ch,cw); th := bh+draw_typing_bar(c,m,SERVERS[active],cx,y+h-ch-bh,cw)
 		hits := TAP_OK; if ACSHOW && inside(mpos(),ACBOX): TAP_OK = false
 		draw_msgs(c, m, SERVERS[active], cx, top, cw, max(60.0, y + h - ch - th - top), x, y, w, h)
 		TAP_OK = hits; m.ac_h = draw_autocomplete(c,m,cx,top,cw)
@@ -8435,7 +8582,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		top := y + draw_topbar(c, m, SERVERS[active], x, y, w, amni && !wide)
 		top += if amni { call_banner(c, m, SERVERS[active], x, top, w) } else if core::in_call(SERVERS[active]) { draw_voice_bar(c, m, SERVERS[active], x, top, w, h) } else { 0.0 }
 		ch := draw_composer(c, m, SERVERS[active], x, y, x, y + h, w)
-		bh := selection_bar(c,m,SERVERS[active],x,y+h-ch,w); th := bh+draw_typing_bar(c,m,SERVERS[active],x,y+h-ch-bh,w)
+		bh := foot_strips(c,m,SERVERS[active],x,y+h-ch,w); th := bh+draw_typing_bar(c,m,SERVERS[active],x,y+h-ch-bh,w)
 		hits := TAP_OK; if ACSHOW && inside(mpos(),ACBOX): TAP_OK = false
 		draw_msgs(c, m, SERVERS[active], x, top, w, max(60.0, y + h - ch - th - top), x, y, w, h)
 		TAP_OK = hits; m.ac_h = draw_autocomplete(c,m,x,top,w)

@@ -34,8 +34,15 @@ open_key(k e2e::Keys&, w const byte[:], wpub const byte[:], voice bool) byte[>..
 	pk, ok := e2e::key2(k, wpub)
 	if !ok: return e, false
 	p, ok2 := crypto::aead_open(crypto::AES_GCM, pk[..], iv[..], "haven-group-key-wrap", ct[..]); return p, ok2
-wrap_key(k e2e::Keys&, raw const byte[:], mpub const byte[:]) byte[>..], bool:
-	e byte[>..] ~= []; iv := crypto::random_bytes(12); pk, ok := e2e::key2(k, mpub)
+wrap_key(k e2e::Keys&, raw const byte[:], mpub const byte[:], ek const byte[:] = "", voice bool = false) byte[>..], bool:
+	e byte[>..] ~= []; iv := crypto::random_bytes(12)
+	if ek.len == 1568:
+		ikm byte[>..] ~= []; ss, good := crypto::ecdh(crypto::P256, k.priv[..], mpub); ks, kct, good1 := crypto::mlkem_encaps(4, ek)
+		if !good || !good1: return e, false
+		ikm.append(ss[..]); ikm.append(ks[..]); wk, good2 := crypto::hkdf(crypto::SHA256, ikm[..], if voice { "haven-pq-voice-wrap-v1" } else { "haven-pq-group-wrap-v1" }, str("aes-gcm-key|", hash64(ek))[..], 32)
+		cq, good3 := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], if voice { "haven-voice-key-wrap-pq" } else { "haven-group-key-wrap-pq" }, raw)
+		return str("{\"v\":2,\"kem\":\"", e2e::b64(kct[..]), "\",\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(cq[..]), "\"}"), good2 && good3
+	pk, ok := e2e::key2(k, mpub)
 	if !ok: return e, false
 	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, pk[..], iv[..], "haven-group-key-wrap", raw); return str("{\"v\":1,\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(ct[..]), "\"}"), ok2
 member(d json::Doc&, rn int, id int) int:
@@ -58,13 +65,14 @@ epoch_in(chan int, epoch int, pubid int, kc const byte[:], rd const byte[:]) byt
 msg_in(chan int, epoch int, sender int, prev const byte[:], iv const byte[:], ct const byte[:]) byte[>..]: p byte[>..][>..] ~= []; p.push(str("havenmsg:v1")); p.push(str(chan)); p.push(str(epoch)); p.push(str(sender)); p.push(str(prev)); p.push(str(iv)); p.push(str(ct)); lp(p)
 is_env(c const byte[:]) bool: c.len > 40 && c[0] == '{' && find(c, "\"v\":3") >= 0 && find(c, "\"sig\":") > 0 && find(c, "\"ct\":") > 0
 epoch_of(env const byte[:]) int: d json::Doc ~= json::Doc{}; root, e := json::parse(env, d); ji(d, root, "e")
-open_msg(key const byte[:], env const byte[:], chan int, sender int, spub const byte[:], pqpub const byte[:] = "") byte[>..], bool:
-	e byte[>..] ~= []; d json::Doc ~= json::Doc{}; root, er := json::parse(env, d); iv := js(d, root, "iv"); ct := js(d, root, "ct"); sig := e2e::unb(js(d, root, "sig")[..]); pqsig := e2e::unb(js(d, root, "pqSig")[..]); prev := js(d, root, "prev")
-	if root < 0 || ji(d, root, "v") != 3 || spub.len != 65 || key.len != 32: return e, false
-	mi := msg_in(chan, ji(d, root, "e"), sender, prev[..], iv[..], ct[..])
-	if !crypto::ecdsa_verify(crypto::P256, crypto::SHA256, spub, mi[..], sig[..]): return e, false
-	if pqpub.len == 2592 && !dsa::verify(pqpub, mi[..], pqsig[..]): return e, false
-	p, ok := crypto::aead_open(crypto::AES_GCM, key, e2e::unb(iv[..])[..], "", e2e::unb(ct[..])[..]); return p, ok
+open_msg(key const byte[:], env const byte[:]) byte[>..], bool:
+	e byte[>..] ~= []; d json::Doc ~= json::Doc{}; root, er := json::parse(env, d)
+	if root < 0 || key.len != 32: return e, false
+	p, ok := crypto::aead_open(crypto::AES_GCM, key, e2e::unb(js(d, root, "iv")[..])[..], "", e2e::unb(js(d, root, "ct")[..])[..]); return p, ok
+claim(env const byte[:], chan int, sender int) byte[>..], byte[>..], byte[>..]:
+	d json::Doc ~= json::Doc{}; root, er := json::parse(env, d)
+	if root < 0 || ji(d, root, "v") != 3: return str(""), str(""), str("")
+	return msg_in(chan, ji(d, root, "e"), sender, js(d, root, "prev")[..], js(d, root, "iv")[..], js(d, root, "ct")[..]), js(d, root, "sig"), js(d, root, "pqSig")
 seal_msg(key const byte[:], epoch int, chan int, me int, prev const byte[:], sg Sign&, dk dsa::Key&, text const byte[:]) byte[>..], bool:
 	iv := crypto::random_bytes(12); ct, ok := crypto::aead_seal(crypto::AES_GCM, key, iv[..], "", text); ivb := e2e::b64(iv[..]); ctb := e2e::b64(ct[..]); mi := msg_in(chan, epoch, me, prev, ivb[..], ctb[..]); sig, ok2 := crypto::ecdsa_sign(crypto::P256, crypto::SHA256, sg.priv[..], mi[..]); pq := if dk.on { str(",\"pqSig\":\"", e2e::b64(dsa::sign(dk, mi[..])[..]), "\"") } else { str("") }
 	return str("{\"v\":3,\"e\":", epoch, ",\"prev\":", if prev.len > 0 { str("\"", prev, "\"") } else { str("null") }, ",\"iv\":\"", ivb, "\",\"ct\":\"", ctb, "\",\"sig\":\"", e2e::b64(sig[..]), "\"", pq, "}"), ok && ok2 && sg.on
@@ -85,16 +93,9 @@ sign_backup(sg Sign&, k e2e::Keys&) byte[>..]:
 	iv := crypto::random_bytes(12); wk := sign_wrap(k); ct, ok := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], "", sign_jwk(sg, true)[..])
 	str("{\"v\":1,\"iv\":\"", e2e::b64(iv[..]), "\",\"ct\":\"", e2e::b64(ct[..]), "\"}")
 new_key() byte[>..]: crypto::random_bytes(32)
-epoch_ok(spub const byte[:], chan int, ep int, pb int, raw const byte[:], rd json::Doc&, rn int, sig const byte[:], pqpub const byte[:] = "", pqsig const byte[:] = "", pqrd const byte[:] = "") bool:
-	if spub.len != 65 || raw.len != 32: return false
-	m := epoch_in(chan, ep, pb, commit(raw)[..], digest(rd, rn, false)[..])
-	if !crypto::ecdsa_verify(crypto::P256, crypto::SHA256, spub, m[..], e2e::unb(sig)[..]): return false
-	if pqpub.len == 2592:
-		pd := digest(rd, rn, true)
-		if pqrd.len > 0 && pqrd != pd[..]: return false
-		m.append("|pq:"); m.append(pd[..])
-		return dsa::verify(pqpub, m[..], e2e::unb(pqsig)[..])
-	true
+epoch_claim(chan int, ep int, pb int, raw const byte[:], rd json::Doc&, rn int, pqrd const byte[:] = "") byte[>..], byte[>..], bool:
+	m := epoch_in(chan, ep, pb, commit(raw)[..], digest(rd, rn, false)[..]); pd := digest(rd, rn, true)
+	return m, str(m, "|pq:", pd), raw.len == 32 && (pqrd.len == 0 || pqrd == pd[..])
 epoch_sign(sg Sign&, chan int, ep int, me int, raw const byte[:], rd json::Doc&, rn int) byte[>..]: sig, ok := crypto::ecdsa_sign(crypto::P256, crypto::SHA256, sg.priv[..], epoch_in(chan, ep, me, commit(raw)[..], digest(rd, rn, false)[..])[..]); e2e::b64(sig[..])
 epoch_pq(dk dsa::Key&, chan int, ep int, me int, raw const byte[:], rd json::Doc&, rn int) byte[>..]:
 	pd := digest(rd, rn, true); m := epoch_in(chan, ep, me, commit(raw)[..], digest(rd, rn, false)[..]); m.append("|pq:"); m.append(pd[..])

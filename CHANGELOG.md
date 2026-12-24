@@ -13,6 +13,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Burn-after-read messages stay covered until you tap them, then count down and disappear.
 - Self-destructing messages show the time they have left.
 - Role menus: tap a role to take it or drop it, hold it to see who picked it.
+- A warning appears when someone's encryption key changes, with a verification code to compare before you trust the new one.
+- Group notices, missed calls and welcome lines appear in the conversation. Welcomes show the new member's picture.
 
 ### Rebuilt
 

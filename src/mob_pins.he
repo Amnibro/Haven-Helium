@@ -1,0 +1,97 @@
+namespace pins
+use e2e
+use json
+use crypto.hash
+struct Row { kind int = 0, id int = 0, keys byte[>..][>..] = [] }
+struct Alarm { id int = 0, dh byte[>..] = [], pq byte[>..] = [], sign bool = false }
+struct Book { uid int = 0, rows Row[>..] = [], alarms Alarm[>..] = [], dirty bool = false }
+slot(k int) const byte[:]: if k == 0 { "pins.dh" } else if k == 1 { "pins.pq" } else if k == 2 { "pins.sign" } else { "pins.pqsign" }
+print_of(p const byte[:]) byte[>..]: if p.len == 65 { str(e2e::b64u(p[1..33]),".",e2e::b64u(p[33..65])) } else { str("") }
+hash_of(b64 const byte[:]) byte[>..]:
+	raw := e2e::unb(b64); if raw.len > 0 { e2e::b64(crypto::sha256(raw[..])[..]) } else { str("") }
+row(b Book&, kind int, id int) int:
+	for i b.rows.len: if b.rows[i].kind == kind && b.rows[i].id == id: return i
+	-1
+alarm(b Book&, id int) int:
+	for i b.alarms.len: if b.alarms[i].id == id: return i
+	-1
+put(b Book&, kind int, id int, key const byte[:]):
+	k ~= row(b,kind,id)
+	if key.len == 0: return
+	if k < 0: b.rows.push(Row{kind:kind,id:id}); k = b.rows.len-1
+	for i b.rows[k].keys.len: if b.rows[k].keys[i][..] == key: return
+	b.rows[k].keys.push(str(key)); b.dirty = true
+load(b Book&, kind int, text const byte[:]):
+	d json::Doc ~= json::Doc{}; r,e := json::parse(text,d)
+	if r < 0 || json::kind(d,r) != json::K_OBJ: return
+	c ~= d.nodes[r].first
+	while c >= 0:
+		id,good := parse_int(json::name_of(d,c)); v,ok := json::as_string(d,c)
+		if good && id > 0 && ok: put(b,kind,id,v)
+		if good && id > 0 && json::kind(d,c) == json::K_ARR:
+			q ~= d.nodes[c].first
+			while q >= 0:
+				w,ok2 := json::as_string(d,q); if ok2: put(b,kind,id,w)
+				q = d.nodes[q].next
+		c = d.nodes[c].next
+dump(b Book&, kind int) byte[>..]:
+	o ~= str("{")
+	for i b.rows.len:
+		if b.rows[i].kind != kind || b.rows[i].keys.len == 0: continue
+		o.append(str(if o.len > 1 { "," } else { "" },"\"",b.rows[i].id,"\":")[..])
+		if kind < 2: json::format_string(o,b.rows[i].keys[0][..]); continue
+		for j b.rows[i].keys.len: o.push(if j == 0 { '[' } else { ',' }); json::format_string(o,b.rows[i].keys[j][..])
+		o.push(']')
+	o.push('}'); o
+settle(b Book&, k int): if k >= 0 && b.alarms[k].dh.len == 0 && b.alarms[k].pq.len == 0 && !b.alarms[k].sign { remove_at(b.alarms,k) }
+raise(b Book&, id int) int:
+	k := alarm(b,id)
+	if k >= 0: return k
+	b.alarms.push(Alarm{id:id}); b.alarms.len-1
+observe(b Book&, kind int, id int, key const byte[:]) bool:
+	if b.uid <= 0 || id <= 0 || id == b.uid || key.len == 0: return false
+	k := row(b,kind,id); a := alarm(b,id)
+	if k < 0: put(b,kind,id,key); return false
+	if b.rows[k].keys[0][..] == key:
+		if a >= 0: if kind == 0 { b.alarms[a].dh.clear() } else { b.alarms[a].pq.clear() }
+		settle(b,a); return false
+	n := raise(b,id); was := if kind == 0 { copy(b.alarms[n].dh) } else { copy(b.alarms[n].pq) }
+	if kind == 0: b.alarms[n].dh = str(key)
+	else: b.alarms[n].pq = str(key)
+	was[..] != key
+meet(b Book&, kind int, id int, keys const byte[>..][:]):
+	if b.uid <= 0 || id <= 0 || row(b,kind,id) >= 0: return
+	for i keys.len: put(b,kind,id,keys[i][..])
+knows(b Book&, kind int, id int, key const byte[:]) bool:
+	k := row(b,kind,id)
+	if b.uid <= 0 || k < 0: return b.uid <= 0
+	for i b.rows[k].keys.len: if b.rows[k].keys[i][..] == key: return true
+	false
+signer_moved(b Book&, id int): if b.uid > 0 && id > 0 && id != b.uid { n := raise(b,id); b.alarms[n].sign = true }
+moved(b Book&, id int, group bool) bool: k := alarm(b,id); k >= 0 && (b.alarms[k].dh.len > 0 || b.alarms[k].pq.len > 0 || group && b.alarms[k].sign)
+accept(b Book&, id int):
+	k := alarm(b,id)
+	if k < 0: return
+	for kind 2:
+		key := if kind == 0 { copy(b.alarms[k].dh) } else { copy(b.alarms[k].pq) }; r := row(b,kind,id)
+		if key.len > 0 && r >= 0: b.rows[r].keys.clear()
+		put(b,kind,id,key[..])
+	remove_at(b.alarms,k)
+welcome(b Book&, kind int, id int, keys const byte[>..][:]):
+	for i keys.len: put(b,kind,id,keys[i][..])
+	k := alarm(b,id)
+	if k >= 0: b.alarms[k].sign = false; settle(b,k)
+card(p const byte[:]) byte[>..]: str("{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"",e2e::b64u(p[1..33]),"\",\"y\":\"",e2e::b64u(p[33..65]),"\"}")
+code(mine const byte[:], theirs const byte[:], mpq const byte[:] = "", tpq const byte[:] = "", msign const byte[:] = "", tsign const byte[:] = "") byte[>..]:
+	if mine.len != 65 || theirs.len != 65: return str("")
+	ax := e2e::b64u(mine[1..33]); bx := e2e::b64u(theirs[1..33]); first ~= true
+	for i ax.len: if ax[i] != bx[i]: first = ax[i] < bx[i]; break
+	a := card(mine); b := card(theirs); pq := mpq.len > 0 && tpq.len > 0; ap := str(mpq,"|",msign); bp := str(tpq,"|",tsign)
+	text := if pq && first { str("haven-pq-safety-v1|",a,"|",ap,"|",b,"|",bp) } else if pq { str("haven-pq-safety-v1|",b,"|",bp,"|",a,"|",ap) } else if first { str(a,b) } else { str(b,a) }
+	h := crypto::sha512(text[..]); o byte[>..] ~= []
+	for g 12:
+		n := ((h[g*4] as int)*16777216+(h[g*4+1] as int)*65536+(h[g*4+2] as int)*256+(h[g*4+3] as int))%100000; v := str(n)
+		if g > 0: o.push(' ')
+		for z 5-v.len: o.push('0')
+		o.append(v[..])
+	o

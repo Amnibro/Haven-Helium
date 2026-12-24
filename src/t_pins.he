@@ -1,0 +1,31 @@
+use mob_pins
+use e2e
+use json
+verify(ok bool, what const byte[:]): if !ok { print("FAIL ",what,"\n"); exit(1) }
+spot(a int, b int) byte[>..]:
+	o byte[>..] ~= []; o.push(4 as! byte)
+	for i 32: o.push(a as! byte)
+	for i 32: o.push(b as! byte)
+	o
+main():
+	mine := spot(200,7); theirs := spot(3,9)
+	verify(pins::code(mine[..],theirs[..])[..] == "05990 48077 31636 30296 69479 86083 18828 93341 71924 67337 39076 13818","classic code")
+	verify(pins::code(mine[..],theirs[..],"QUFB","QkJC","U0lH")[..] == "95855 59710 51694 01613 41350 15515 07733 35944 77187 65317 31704 85067" && pins::code(theirs[..],mine[..],"QkJC","QUFB","","U0lH")[..] == "95855 59710 51694 01613 41350 15515 07733 35944 77187 65317 31704 85067","post-quantum code reads the same on both sides")
+	verify(pins::code(mine[..],"").len == 0,"no code without both keys")
+	b ~= pins::Book{uid:1}
+	verify(!pins::observe(b,0,2,"a.b") && b.dirty && !pins::moved(b,2,true),"first key is remembered")
+	verify(!pins::observe(b,0,2,"a.b") && pins::observe(b,0,2,"c.d") && !pins::observe(b,0,2,"c.d") && pins::moved(b,2,false),"a new key warns once and stays blocked")
+	verify(!pins::observe(b,0,2,"a.b") && !pins::moved(b,2,true),"the old key coming back clears it")
+	pins::observe(b,0,2,"c.d"); pins::observe(b,1,2,"h1"); verify(pins::observe(b,1,2,"h2"),"post-quantum key change")
+	pins::accept(b,2); verify(!pins::moved(b,2,true) && !pins::observe(b,0,2,"c.d") && !pins::observe(b,1,2,"h2") && pins::observe(b,0,2,"a.b"),"trusting replaces the remembered key")
+	verify(!pins::observe(b,0,1,"z.z") && pins::row(b,0,1) < 0,"own key is never judged")
+	ks byte[>..][>..] ~= []; ks.push(str("s1")); ks.push(str("s2")); pins::meet(b,2,2,ks[..]); verify(pins::knows(b,2,2,"s1") && pins::knows(b,2,2,"s2") && !pins::knows(b,2,2,"s3"),"signers seen first are kept")
+	ks.push(str("s3")); pins::meet(b,2,2,ks[..]); verify(!pins::knows(b,2,2,"s3"),"later signers wait for trust")
+	pins::accept(b,2); pins::signer_moved(b,2); verify(pins::moved(b,2,true) && !pins::moved(b,2,false),"signer change only matters in groups")
+	pins::welcome(b,2,2,ks[..]); verify(pins::knows(b,2,2,"s3") && !pins::moved(b,2,true),"trusted signers join")
+	verify(pins::dump(b,0)[..] == "{\"2\":\"a.b\"}" && pins::dump(b,2)[..] == "{\"2\":[\"s1\",\"s2\",\"s3\"]}" && pins::dump(b,3)[..] == "{}","saved form")
+	c ~= pins::Book{uid:1}
+	for k 4: old := pins::dump(b,k); pins::load(c,k,old[..])
+	verify(!pins::observe(c,0,2,"a.b") && pins::observe(c,0,2,"x.y") && pins::knows(c,2,2,"s3"),"saved form reads back")
+	pins::load(c,0,"not json"); pins::load(c,0,"[1]"); verify(c.rows.len == b.rows.len,"broken data is ignored")
+	print("pins ok\n")

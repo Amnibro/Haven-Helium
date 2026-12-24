@@ -147,6 +147,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Session | `mob_lock`, `mob_access`, `sec_vault` | `mob_look` | App lock, contrast rules, token vault, certificate pinning |
 | Chat | `vfmt`, `md`, `tstamp`, `mob_links` | `core`, `lang` | Message formatting, wrapped spans, timestamps, link rules |
 | Chat | `mob_compose`, `mob_match`, `mob_share` | `core` | Composer rules, mention and emoji matching, attachments, scheduling |
+| Chat | `mob_main` (`tale`, `tale_row`) | `core`, `mob_profile` | Group notices, missed calls and welcomes as centered lines. `core` marks them with `tell` |
 | Chat | `mob_actions`, `mob_move`, `mob_search`, `mob_xlat` | `core`, `vfmt` | Message menu, bulk selection, channel tools, moving messages, search, translation |
 | Chat | `mob_threads`, `mob_activity` | `core` | Thread index, activity inbox. A call is listed once it is missed |
 | Chat | `mob_notice` | `mob_activity`, `mob_push`, `core` | Notification wording, icons, links, timed mute, reminders and custom activity list, saved in `notice.txt` |
@@ -162,6 +163,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |
 | Settings | `mob_ask` | `core`, `sec_vault`, `qr` | One dialog for account and server questions: text, numbers, server code, cleanup, admin transfer, two-factor, recovery codes, data export, account deletion |
 | Channels | `mob_chan` | `core`, `mob_actions`, `tstamp` | Every channel dialog as one list of rows: topic, name, category, sub-channel, slow mode, expiry, media, private, members, merge, types, layout, group invites, picture tags, readers of official messages. Owns the calls and their answers; `chan_dialog` in `mob_main` only draws |
+| Encryption | `mob_pins` | `core`, `e2e`, `crypto` | Remembers each person's keys (`pins.*` in prefs) and raises an alarm when one changes. `code` makes the verification digits. `core::send_gate` stops a send that would go out unprotected and `judge` checks who signed a group message. `mob_main` holds the message (`Held`) and asks (`hold_panel`), with a strip above the composer (`foot_strips`) |
 | Encryption | `core` (`key_*`, `keys_in`) | `e2e`, `grp`, `dsa` | Key status per server: unchecked, locked, out of sync, different, signing locked, no backup, healthy. Unlock, sync and reset. The public key is published on every connection. After a password change the open connection stores the new backup and waits for the server to close it. `key_dialog` in `mob_main` draws |
 | Settings | `mob_board` | `core`, `mob_ask` | Rows, sliders and GIF key field of the Server Settings page |
 | Message text | `md`, `mob_main` | `ui`, `emojis`, `core`, `tstamp` | `md::scan` lists the names, links and media lines a message needs. `md_tags` fills them from members, channels, emoji and saved servers. `md::layout` returns a `Page` of fragments, actions, code bands and tables in final pixels. `draw_md_body` paints it. Pages with lookups refresh when members or channels change |
