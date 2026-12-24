@@ -1,0 +1,32 @@
+namespace sparks
+use mob_look
+use mob_play
+use math
+use ui
+struct Bit { x f32 = 0.0, y f32 = 0.0, vx f32 = 0.0, vy f32 = 0.0, life f32 = 0.0, full f32 = 1.0, col u32 = 0, size f32 = 0.0 }
+struct Word { x f32 = 0.0, y f32 = 0.0, t f32 = 0.0, n int = 0, col u32 = 0 }
+BITS Bit[>..] ~= []
+WORDS Word[>..] ~= []
+SHAKE f32 ~= 0.0
+RISE f32 ~= 14.0
+clear(rise f32): BITS.clear(); WORDS.clear(); SHAKE = 0.0; RISE = rise
+burst(x f32, y f32, col u32, count int, speed f32, size f32):
+	if BITS.len > 700: return
+	for i count: a := play::chance() * 6.2831853; s := speed * (0.4 + play::chance() * 0.9); BITS.push(Bit{x, y, cos(a) * s, sin(a) * s, 0.5 + play::chance() * 0.4, 0.85, col, size * (0.6 + play::chance() * 0.7)})
+note(x f32, y f32, n f32, col u32): if WORDS.len < 100 { WORDS.push(Word{x, y, 0.0, n as int, col}) }
+shake(n f32): SHAKE = max(SHAKE, n)
+update(dt f32):
+	drag := pow(0.92 as f32, dt / 0.033); i ~= 0
+	while i < BITS.len:
+		b := BITS[i]; if b.life <= dt: BITS[i] = BITS[BITS.len - 1]; BITS.pop(); continue
+		BITS[i].life = b.life - dt; BITS[i].x = b.x + b.vx * dt; BITS[i].y = b.y + b.vy * dt; BITS[i].vx = b.vx * drag; BITS[i].vy = b.vy * drag; i += 1
+	i = 0
+	while i < WORDS.len: if WORDS[i].t + dt > 0.9 { remove_at(WORDS, i) } else { WORDS[i].t += dt; WORDS[i].y -= RISE * dt; i += 1 }
+	SHAKE *= pow(0.85 as f32, dt / 0.033); if SHAKE < 0.2 { SHAKE = 0.0 }
+sway() f32: if mob_look::LOOK.reduce_motion { 0.0 } else { (play::chance() - 0.5) * SHAKE * 2.0 }
+dot(x f32, y f32, r f32, col u32, a f32 = 1.0): ui::fill_circle(play::C, ui::rect(x - r, y - r, r * 2.0, r * 2.0), mob_look::cola(col, (clamp(a, 0.0, 1.0) * 255.0) as int))
+glow(x f32, y f32, r f32, col u32, reach f32): dot(x, y, r * reach, col, 0.2); dot(x, y, r * (1.0 + (reach - 1.0) * 0.55), col, 0.4); dot(x, y, r, col)
+beam(ax f32, ay f32, bx f32, by f32, col u32, w f32, a f32): c := play::C; q := clamp(a, 0.0, 1.0) * 255.0; ui::stroke_line(c, ax, ay, bx, by, w * 3.5, mob_look::cola(col, (q * 0.18) as int)); ui::stroke_line(c, ax, ay, bx, by, w * 2.0, mob_look::cola(col, (q * 0.4) as int)); ui::stroke_line(c, ax, ay, bx, by, w, mob_look::cola(col, q as int))
+draw(ox f32, oy f32, s f32):
+	for b BITS: a := clamp(b.life / b.full, 0.0, 1.0); dot(ox + b.x * s, oy + b.y * s, b.size * s * (0.5 + a * 0.7), b.col, a)
+	for w WORDS: play::mark(str(w.n)[..], ox + w.x * s, oy + w.y * s, 17.0, mob_look::cola(w.col, ((1.0 - w.t / 0.9) * 255.0) as int), true)

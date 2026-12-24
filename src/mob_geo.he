@@ -1,0 +1,149 @@
+namespace geo
+use mob_look
+use mob_play
+use mob_sparks
+use lang
+use math
+use ui
+struct Shape { x f32 = 0.0, y f32 = 0.0, sides int = 3, full f32 = 1.0, hp f32 = 1.0, col u32 = 0, size f32 = 22.0, t f32 = 0.0, drift f32 = 0.0, dead bool = false }
+struct Shot { x f32 = 0.0, y f32 = 0.0, vx f32 = 0.0, vy f32 = 0.0, dmg f32 = 0.0, life f32 = 0.0, pierce int = 0, bounce int = 0 }
+struct Arc { a float2 = float2{0.0, 0.0}, b float2 = float2{0.0, 0.0}, t f32 = 0.0 }
+struct Beam { ang f32 = 0.0, t f32 = 0.0 }
+KEYS := ["POWER", "RAPID", "SPREAD", "PIERCE", "BOUNCE", "CHAIN", "VELOCITY", "BATTERY", "VITALITY", "SCRAP", "BURST", "GREED", "HASTE", "SHIELD", "MAGNET", "OVERDRIVE", "RAIL", "EXECUTE", "NOVA", "OMEGA"]
+NAMES := ["Damage", "Fire Rate", "Multishot", "Penetration", "Bounce", "Chain", "Velocity", "Battery", "Vitality", "Salvage", "Burst", "Greed", "Haste", "Shield", "Magnet", "Overdrive", "Railgun", "Execution", "Nova", "Omega Core"]
+ICONS := ["💥", "⏱️", "🧨", "🧷", "🪞", "⚡", "🚀", "🔋", "💗", "🪙", "💢", "💎", "💨", "🛡️", "🧲", "🔥", "🛰️", "🎯", "🌟", "☄️"]
+BLURB := ["+3.2 base damage per level", "+0.55 shots/sec per level", "+1 pellet per burst per level", "Bullets pass through targets (+1 per level)", "Bullets rebound from walls (+1 per level)", "Hits jump between shapes (+1 jump per level)", "Faster projectiles (+8% per level)", "Longer projectile lifetime (+0.12s per level)", "+2 max hearts per level", "+1 bonus scrap per kill per level", "+1 pellet and +0.3 fire rate per level", "+15% score per kill per level", "Late-wave fire rate bonus per level", "+1 max heart and 12% chance per level to ignore a hit", "+50% scrap drop multiplier per level", "Strong beam and shots", "Charged beam while holding", "Bonus vs low-hp enemies", "Burst on kill", "Massive endgame weapon amplification"]
+FROMWAVE int[20] := [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 8, 12, 16, 20]
+PRICE int[20] := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 40, 62, 88, 128]
+HUES u32[5] := [0xFFEF4444 as u32, 0xFF22C55E as u32, 0xFF3B82F6 as u32, 0xFFFACC15 as u32, 0xFFA855F7 as u32]
+LV int[20] ~= [0; 20]
+SHAPES Shape[>..] ~= []
+SHOTS Shot[>..] ~= []
+ARCS Arc[>..] ~= []
+BEAMS Beam[>..] ~= []
+W f32 ~= 400.0
+H f32 ~= 700.0
+LIVES ~= 5
+SCORE ~= 0
+WAVE ~= 1
+SCRAP ~= 0
+SENT ~= 0
+NEXT f32 ~= 0.0
+FIRE f32 ~= 0.0
+HELD f32 ~= 0.0
+RAIL f32 ~= 0.0
+AIM ~= false
+AX f32 ~= 0.0
+AY f32 ~= 0.0
+TURN f32 ~= 0.0
+AUTO ~= false
+OVER ~= false
+PAUSE ~= false
+PICKS int[2] ~= [-1; 2]
+SAID byte[>..] ~= []
+hearts() int: 5 + LV[8] * 2 + LV[13]
+every() f32: max(0.22, pow(0.93 as f32, (WAVE - 1) as f32))
+reach_wave() int: play::num("g_geo_max_wave", 1)
+gain_scrap(n int): b := n as f32; SCRAP += max(n, ((b + b * LV[9] as f32 * 0.18) * (1.0 + LV[14] as f32 * 0.5)) as int)
+gain_score(n int): SCORE += max(n, (n as f32 * (1.0 + LV[11] as f32 * 0.15)) as int)
+wipe(): SHAPES.clear(); SHOTS.clear(); ARCS.clear(); BEAMS.clear(); sparks::clear(14.0); SENT = 0; NEXT = 0.0; FIRE = 0.0; HELD = 0.0; RAIL = 0.0; AIM = false; OVER = false; PAUSE = false
+fresh(): wipe(); SCORE = 0; WAVE = 1; SCRAP = 0; for i 20 { LV[i] = 0 } LIVES = hearts(); SAID = str(lang::t("Hold around the core to fire"))
+begin():
+	w := play::num("g_geo_saved_wave"); fresh(); if w <= 1: return
+	WAVE = w; SCORE = play::num("g_geo_saved_score"); SCRAP = play::num("g_geo_saved_scrap"); for i 20 { k := str("g_geo_upg_", KEYS[i]); LV[i] = clamp(play::num(k[..]), 0, 8) } LIVES = clamp(play::num("g_geo_saved_lives", 5), 1, hearts()); SAID = lang::f("Resumed at wave %1$s", str(WAVE)[..])
+open(): AUTO = false; begin()
+store(): play::keep("g_geo_saved_wave", WAVE); play::keep("g_geo_saved_score", SCORE); play::keep("g_geo_saved_lives", LIVES); play::keep("g_geo_saved_scrap", SCRAP); for i 20 { k := str("g_geo_upg_", KEYS[i]); play::keep(k[..], LV[i]) }
+save(): if !OVER && WAVE > 1 { store() }
+records(): play::best("g_geo_best_score", SCORE); play::best("g_geo_best_wave", WAVE)
+next(quiet bool):
+	PAUSE = false; WAVE += 1; play::best("g_geo_best_wave", WAVE); news byte[>..] ~= []
+	if WAVE > reach_wave(): play::keep("g_geo_max_wave", WAVE); for i 20 { if FROMWAVE[i] == WAVE { news.append(str(if news.len > 0 { " • " } else { "" }, ICONS[i], " ", lang::t(NAMES[i]))[..]) } }
+	SENT = 0; NEXT = 0.0; gain_scrap(4 + WAVE / 3); LIVES = min(hearts(), LIVES + 1); if news.len > 0 { SAID = lang::f("Unlocked: %1$s", news[..]) } else if !quiet { SAID = lang::f("Wave %1$s begins", str(WAVE)[..]) } store()
+offer():
+	pool int[>..] ~= []; top := max(reach_wave(), WAVE); for i 20 { if top >= FROMWAVE[i] && LV[i] < 8 && SCRAP >= PRICE[i] { pool.push(i) } }
+	for i 2: PICKS[i] = -1; if pool.len > 0 { j := play::roll(pool.len); PICKS[i] = pool[j]; remove_at(pool, j) }
+	if PICKS[0] < 0: SAID = str(lang::t("No upgrade picks available, auto-starting next wave")); next(true); return
+	PAUSE = true; SAID = str(lang::t("Choose 1 upgrade to start the next wave"))
+take(slot int): p := PICKS[slot]; if !PAUSE || p < 0 || SCRAP < PRICE[p] { return } SCRAP -= PRICE[p]; LV[p] += 1; if p == 8 { LIVES = min(hearts(), LIVES + 1) } next(false)
+power() f32: 14.0 + LV[0] as f32 * 3.2 + LV[15] as f32 * 2.0 + LV[19] as f32 * 4.2 + WAVE as f32 * 0.2
+rate() f32: 4.8 + LV[1] as f32 * 0.55 + LV[15] as f32 * 0.2 + LV[19] as f32 * 0.25 + LV[10] as f32 * 0.3 + (LV[12] * WAVE) as f32 * 0.04 + WAVE as f32 * 0.05
+kill(i int, score int, scrap int): SHAPES[i].dead = true; gain_score(score); gain_scrap(scrap)
+far(s Shape, x f32, y f32) f32: sqrt((s.x - x) * (s.x - x) + (s.y - y) * (s.y - y))
+chain(from int, dmg f32):
+	n := min(5, LV[5]); at ~= from; seen int[>..] ~= [from]; hit := dmg * (0.32 + LV[5] as f32 * 0.08)
+	for j n:
+		a := SHAPES[at]; to ~= -1; best f32 ~= 170.0
+		for i SHAPES.len: if !SHAPES[i].dead && !contains(seen[..], i) { d := far(SHAPES[i], a.x, a.y); if d < best { best = d; to = i } }
+		if to < 0: return
+		SHAPES[to].hp -= hit; b := SHAPES[to]; ARCS.push(Arc{float2{a.x, a.y}, float2{b.x, b.y}, 0.0}); if b.hp <= 0.0 { kill(to, 10 + WAVE, 1) } seen.push(to); at = to
+wound(i int, dmg f32, link f32, col u32):
+	SHAPES[i].hp -= dmg; s := SHAPES[i]; sparks::note(s.x, s.y - s.size, dmg, col)
+	if LV[17] > 0 && s.hp > 0.0 && s.hp <= s.full * 0.32: SHAPES[i].hp -= dmg * (0.2 + LV[17] as f32 * 0.08 + LV[19] as f32 * 0.05)
+	if LV[5] > 0: chain(i, link)
+strike(b Shot, i int):
+	s := SHAPES[i]; wound(i, b.dmg, b.dmg, 0xFFFFFFFF as u32); if SHAPES[i].hp > 0.0: return
+	sparks::burst(s.x, s.y, s.col, 14, 98.0, 1.5); kill(i, 12 + WAVE * 2, 1 + WAVE / 4); if LV[18] == 0: return
+	reach := 36.0 + LV[18] as f32 * 10.0 + LV[19] as f32 * 7.0; sparks::burst(s.x, s.y, 0xFFFACC15 as u32, 10, 84.0, 1.1)
+	for j SHAPES.len: if !SHAPES[j].dead && far(SHAPES[j], s.x, s.y) <= reach { SHAPES[j].hp -= b.dmg * (0.35 + LV[18] as f32 * 0.08); if SHAPES[j].hp <= 0.0 { kill(j, 8 + WAVE, 1) } }
+volley():
+	a := atan2(AY - H * 0.5, AX - W * 0.5); n := 1 + LV[2] + LV[10]; gap := 0.06 + LV[2] as f32 * 0.03; v := 460.0 + LV[6] as f32 * 37.0
+	if LV[16] > 0 && HELD >= max(0.15, 0.45 - LV[16] as f32 * 0.03 - LV[19] as f32 * 0.02) && RAIL <= 0.0:
+		dmg := power() * (1.8 + LV[16] as f32 * 0.22 + LV[15] as f32 * 0.08 + LV[19] as f32 * 0.1) * 4.0; BEAMS.push(Beam{a, 0.0}); RAIL = max(0.6, 1.8 - LV[16] as f32 * 0.12); HELD = 0.0; sparks::shake(4.0)
+		for i SHAPES.len:
+			s := SHAPES[i]; px := s.x - W * 0.5; py := s.y - H * 0.5; if s.dead || px * cos(a) + py * sin(a) <= 0.0 || abs(px * sin(a) - py * cos(a)) > s.size * 0.8 + 6.0: continue
+			wound(i, dmg, dmg * 0.75, 0xFFEDE9FE as u32); if SHAPES[i].hp <= 0.0 { sparks::burst(s.x, s.y, 0xFFEDE9FE as u32, 18, 122.0, 1.9); kill(i, 16 + WAVE * 2, 2 + WAVE / 4) }
+	for i n: o := a + (i as f32 - (n - 1) as f32 * 0.5) * gap; SHOTS.push(Shot{W * 0.5, H * 0.5, cos(o) * v, sin(o) * v, power() * (if n > 1 { 0.74 } else { 1.0 }), 1.15 + LV[7] as f32 * 0.12 + LV[19] as f32 * 0.07, LV[3], LV[4]})
+spawn(): a := play::chance() * 6.2831853; r := max(W, H) * 0.62; hp := 24.0 + WAVE as f32 * 10.0 + play::roll(8) as f32; SHAPES.push(Shape{W * 0.5 + cos(a) * r, H * 0.5 + sin(a) * r, 3 + play::roll(5), hp, hp, HUES[play::roll(5)], 22.0 + play::roll(12) as f32, 0.0, play::chance() * 2.0 - 1.0, false})
+tick(dt f32):
+	TURN += dt; sparks::update(dt); if OVER: return
+	if PAUSE: if AUTO { take(0) } return
+	RAIL = max(0.0, RAIL - dt)
+	if AUTO: best f32 ~= 99999.0; AIM = false; for s SHAPES { d := far(s, W * 0.5, H * 0.5); if d < best { best = d; AIM = true; AX = s.x; AY = s.y } }
+	if AIM: HELD += dt; FIRE += dt * rate(); while FIRE >= 1.0 { FIRE -= 1.0; volley() } else: HELD = 0.0; FIRE = 0.0
+	NEXT += dt; if NEXT >= every() && SENT < WAVE * 8 + 7 - 1 { spawn(); NEXT = 0.0; SENT += 1 }
+	for i SHAPES.len:
+		SHAPES[i].t += dt; s := SHAPES[i]; if s.dead: continue
+		dx := W * 0.5 - s.x; dy := H * 0.5 - s.y; d := max(0.001, sqrt(dx * dx + dy * dy)); nx := dx / d; ny := dy / d; side := sin(s.t * 2.2 + s.drift * 3.0) * 0.5; sp := (30.5 + WAVE as f32 * 3.43) * dt
+		if d >= 14.0 + s.size * 0.45: SHAPES[i].x += (nx - ny * side) * sp; SHAPES[i].y += (ny + nx * side) * sp; continue
+		SHAPES[i].dead = true; if play::chance() < LV[13] as f32 * 0.12 { sparks::burst(W * 0.5, H * 0.5, 0xFF60A5FA as u32, 10, 84.0, 1.5); SAID = str(lang::t("🛡️ Shield blocked!")) } else { LIVES -= 1; play::BUZZ = true; sparks::shake(7.0); sparks::burst(W * 0.5, H * 0.5, 0xFFEF4444 as u32, 12, 95.0, 1.9) }
+	k ~= 0
+	while k < SHOTS.len:
+		b Shot ~= SHOTS[k]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; out := b.x < 0.0 || b.x > W || b.y < 0.0 || b.y > H; gone ~= b.life <= 0.0 || out && b.bounce == 0; hits ~= 0
+		if out && !gone: b.bounce -= 1; if b.x < 0.0 || b.x > W { b.vx = 0.0 - b.vx } else { b.vy = 0.0 - b.vy } b.x = clamp(b.x, 0.0, W); b.y = clamp(b.y, 0.0, H)
+		if !gone: for i SHAPES.len { s := SHAPES[i]; if hits <= b.pierce && !s.dead && far(s, b.x, b.y) <= s.size * 0.9 { hits += 1; strike(b, i) } }
+		if gone || hits > b.pierce { remove_at(SHOTS, k) } else { SHOTS[k] = b; k += 1 }
+	k = 0; while k < BEAMS.len { BEAMS[k].t += dt; if BEAMS[k].t > 0.12 { remove_at(BEAMS, k) } else { k += 1 } }
+	k = 0; while k < ARCS.len { ARCS[k].t += dt; if ARCS[k].t > 0.18 { remove_at(ARCS, k) } else { k += 1 } }
+	k = 0; while k < SHAPES.len { if SHAPES[k].dead { remove_at(SHAPES, k) } else { k += 1 } }
+	if LIVES <= 0: OVER = true; AIM = false; records(); play::report("geo_td", SCORE, str("{\"wave\":", WAVE, "}")[..]); return
+	if SENT >= WAVE * 8 + 7 - 1 && SHAPES.len == 0: records(); AIM = false; offer()
+poly(ox f32, oy f32, s Shape):
+	p float2[>..] ~= []; k := clamp(s.hp / s.full, 0.0, 1.0); x := ox + s.x; y := oy + s.y; for i s.sides { a := 6.2831853 / s.sides as f32 * i as f32 - 1.5707963 + s.t * 1.2 + s.drift; p.push(float2{x + cos(a) * s.size, y + sin(a) * s.size}) }
+	ui::fill_polygon(play::C, p[..], mob_look::cola(s.col, (k * 140.0) as int + 40)); ui::stroke_polygon(play::C, p[..], 2.0, mob_look::col_opaque(s.col)); play::paint(ui::rect(x - s.size * 0.8, y - s.size - 8.0, s.size * 1.6, 5.0), 2.0, 0xFF000000 as u32, 85); play::paint(ui::rect(x - s.size * 0.8, y - s.size - 8.0, s.size * 1.6 * k, 5.0), 2.0, if k > 0.5 { 0xFF22C55E as u32 } else if k > 0.25 { 0xFFFACC15 as u32 } else { 0xFFEF4444 as u32 })
+frame(r ui::Rect):
+	q ~= r; t := play::T; over := play::SHEET != 0; c := play::C; if over { play::hush(true) }
+	got := play::strip(q, str(if OVER { "💀 " } else { "" }, lang::t("Wave"), " ", WAVE, " • ", lang::t("Score"), " ", SCORE, " • ❤ ", max(0, LIVES), " • 🔩 ", SCRAP)[..], "🤖 Auto|Restart", if AUTO { 0 } else { -1 }); if got == 0 { AUTO = !AUTO; AIM = false } if got == 1 { play::raise(3) }
+	lines := play::tall(12.0) + 7.0; play::fitted(SAID[..], q.x + q.w * 0.5, q.y + play::tall(12.0) * 0.5, 12.0, q.w - 20.0, mob_look::col_opaque(t.text_secondary)); q.y += lines; q.h -= lines; W = q.w; H = q.h
+	if OVER && play::press(q): begin()
+	else if !PAUSE && !OVER && !AUTO: AIM = play::DOWN && play::within(play::FROM, q); if AIM { AX = play::P.x - q.x; AY = play::P.y - q.y }
+	if !over && play::LIVE: tick(play::DT / 1000.0)
+	play::paint(q, 0.0, 0xFF070B14 as u32); ui::push_scissor(c, q); ox := q.x + sparks::sway(); oy := q.y + sparks::sway(); cx := ox + W * 0.5; cy := oy + H * 0.5; grid := mob_look::cola(0xFF2D5BF3 as u32, 27)
+	for i (W / 32.0) as int + 1: ui::fill_rect(c, ui::rect(q.x + i as f32 * 32.0, q.y, 1.0, H), 0.0, grid)
+	for i (H / 32.0) as int + 1: ui::fill_rect(c, ui::rect(q.x, q.y + i as f32 * 32.0, W, 1.0), 0.0, grid)
+	sparks::glow(cx, cy, 9.0 * (1.0 + sin(TURN * 3.85) * 0.07), 0xFF7C5CFC as u32, 2.3)
+	if AIM && !PAUSE && !OVER: a := atan2(AY - H * 0.5, AX - W * 0.5); ui::stroke_circle(c, ui::rect(cx - 62.0, cy - 62.0, 124.0, 124.0), 1.0, ui::rgba(255, 255, 255, 70)); sparks::beam(cx, cy, cx + cos(a) * 87.0, cy + sin(a) * 87.0, 0xFFFACC15 as u32, 1.0, 0.67)
+	for a ARCS: sparks::beam(ox + a.a.x, oy + a.a.y, ox + a.b.x, oy + a.b.y, 0xFFFACC15 as u32, 1.1, 0.87 * (1.0 - a.t / 0.18))
+	for b BEAMS: sparks::beam(cx, cy, cx + cos(b.ang) * (W + H), cy + sin(b.ang) * (W + H), 0xFFEDE9FE as u32, 2.0, 0.87 * (1.0 - b.t / 0.12))
+	for b SHOTS: ui::stroke_line(c, ox + b.x - b.vx * 0.04, oy + b.y - b.vy * 0.04, ox + b.x, oy + b.y, 2.3, mob_look::cola(0xFF22D3EE as u32, 98)); sparks::glow(ox + b.x, oy + b.y, 3.0, 0xFF22D3EE as u32, 2.2)
+	for s SHAPES: poly(ox, oy, s)
+	sparks::draw(ox, oy, 1.0); if OVER { play::mid(lang::t("Tap to retry"), cx, cy + 84.0, 18.0, ui::rgb(255, 255, 255), true) }
+	if PAUSE:
+		w := (q.w - 34.0) * 0.5; tw := w - 20.0; th ~= 0.0 as f32; white := ui::rgb(255, 255, 255); for i 2 { if PICKS[i] >= 0 { th = max(th, play::para(lang::t(BLURB[PICKS[i]]), 0.0, 0.0, tw, 12.0, white, true, false)) } }
+		h := play::tall(14.0, true) + play::tall(12.0) + th + 31.0
+		for i 2:
+			p := PICKS[i]; if p < 0: continue
+			z := ui::rect(q.x + 13.0 + (w + 8.0) * i as f32, q.y + q.h - h - 14.0, w, h); hot := play::hold(z); play::paint(z, 10.0, if hot { 0xFF2563EB as u32 } else { 0xFF1D4ED8 as u32 }); ui::stroke_rect(c, z, 10.0, 1.0, mob_look::col_opaque(0xFF60A5FA as u32)); y ~= z.y + 10.0
+			play::fitted(str(ICONS[p], " ", lang::t(NAMES[p]))[..], z.x + w * 0.5, y + play::tall(14.0, true) * 0.5, 14.0, tw, white, true); y += play::tall(14.0, true) + 3.0; play::fitted(str("L", LV[p] + 1, if PRICE[p] > 0 { str(" • 🔩 ", PRICE[p]) } else { str("") })[..], z.x + w * 0.5, y + play::tall(12.0) * 0.5, 12.0, tw, ui::rgba(255, 255, 255, 215)); y += play::tall(12.0) + 5.0; play::para(lang::t(BLURB[p]), z.x + 10.0, y, tw, 12.0, ui::rgba(255, 255, 255, 215), true)
+			if play::hit(z) && PAUSE: take(i)
+	ui::push_scissor(c, r); if !over: return
+	play::hush(false); if play::modal(r, lang::t("Restart"), lang::t("This starts over from wave 1."), "Cancel|Restart") == 1 { play::keep("g_geo_saved_wave", 0); fresh() }

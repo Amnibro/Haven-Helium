@@ -1,0 +1,113 @@
+into mob_sol.he
+lang he
+namespace sol
+use std, math, ui
+```he
+use mob_look
+use mob_play
+use lang
+struct Card { suit int = 0, rank int = 1, up bool = false }
+FELT u32[3] := [0xFF0A4A2A as u32, 0xFF0A1A3A as u32, 0xFF1A0A3A as u32]
+BACK u32[3] := [0xFF3B82F6 as u32, 0xFF7C5CFC as u32, 0xFF22C55E as u32]
+P Card[>..][13] ~= [[]; 13]
+SRC ~= -1
+IDX ~= 0
+DRAW ~= 1
+LOOKS ~= 0
+SPENT real ~= 0.0
+WON ~= false
+key(i int) byte[>..]: if i < 7 { str("g_sol_tab", i) } else if i < 11 { str("g_sol_fnd", i - 7) } else if i == 11 { str("g_sol_stock") } else { str("g_sol_waste") }
+wins() int: play::num("g_sol_wins")
+deal():
+	deck int[>..] ~= []; for i 52 { deck.push(i) }
+	for i 51: j := i + play::roll(52 - i); v := deck[i]; deck[i] = deck[j]; deck[j] = v
+	for i 13: P[i].clear()
+	at ~= 0
+	for c 7: for r c + 1 { P[c].push(Card{deck[at] / 13, deck[at] % 13 + 1, r == c}); at += 1 }
+	while at < 52: P[11].push(Card{deck[at] / 13, deck[at] % 13 + 1, false}); at += 1
+	SRC = -1; SPENT = 0.0; WON = false
+open():
+	LOOKS = clamp(play::num("g_sol_theme"), 0, 2); DRAW = if play::num("g_sol_draw", 1) == 3 { 3 } else { 1 }; SRC = -1; WON = false; SPENT = play::num("g_sol_elapsed") as real / 1000.0; seen bool[52] ~= [false; 52]; n ~= 0; fine ~= true
+	for i 13:
+		P[i].clear(); w := play::word(key(i)[..])
+		for part split(w[..], ';'):
+			if part.len == 0: continue
+			v int[>..] ~= []; for q split(part, ',') { x, ok := parse_int(q); if ok { v.push(x) } }
+			if v.len != 3 || v[0] < 0 || v[0] > 3 || v[1] < 1 || v[1] > 13: fine = false; continue
+			at := v[0] * 13 + v[1] - 1; if seen[at]: fine = false; continue
+			seen[at] = true; n += 1; P[i].push(Card{v[0], v[1], v[2] == 1})
+	if !fine || n != 52: deal() else: WON = full()
+save():
+	for i 13: o byte[>..] ~= []; for k P[i].len { c := P[i][k]; o.append(str(if k > 0 { ";" } else { "" }, c.suit, ",", c.rank, ",", if c.up { 1 } else { 0 })[..]) } k := key(i); play::keep(k[..], o[..])
+	play::keep("g_sol_elapsed", (SPENT * 1000.0) as int)
+full() bool: P[7].len + P[8].len + P[9].len + P[10].len == 52
+check():
+	if WON || !full(): return
+	WON = true; n := wins() + 1; s := SPENT as int; play::keep("g_sol_wins", n); play::BUZZ = true; play::report("solitaire", n, str("{\"seconds\":", s, ",\"wins\":", n, "}")[..]); play::tell(lang::f("🎉 You win! %1$sm %2$ss", str(s / 60)[..], str(s % 60)[..])[..])
+red(c Card) bool: c.suit == 1 || c.suit == 2
+fits(c Card, to int) bool:
+	n := P[to].len; if n == 0: return c.rank == (if to < 7 { 13 } else { 1 })
+	t := P[to][n - 1]; if to < 7 { t.up && t.rank == c.rank + 1 && red(t) != red(c) } else { t.suit == c.suit && t.rank == c.rank - 1 }
+move(from int, at int, to int) bool:
+	if from == to || at < 0 || at >= P[from].len || to > 10 || to > 6 && at != P[from].len - 1 || !fits(P[from][at], to): return false
+	for i at..P[from].len: P[to].push(P[from][i])
+	while P[from].len > at: P[from].pop()
+	if from < 7 && at > 0: P[from][at - 1].up = true
+	true
+auto():
+	again ~= true; SRC = -1
+	while again:
+		again = false
+		for i 8:
+			from := if i == 7 { 12 } else { i }; n := P[from].len; if n == 0: continue
+			gone ~= false
+			for f 4: if !gone && move(from, n - 1, 7 + f) { gone = true; again = true }
+	check()
+turn():
+	SRC = -1; if P[11].len == 0: while P[12].len > 0 { c := P[12][P[12].len - 1]; P[12].pop(); P[11].push(Card{c.suit, c.rank, false}) } return
+	for i DRAW: if P[11].len > 0 { c := P[11][P[11].len - 1]; P[11].pop(); P[12].push(Card{c.suit, c.rank, true}) }
+tap(pile int, at int):
+	if SRC >= 0:
+		if SRC == pile && IDX == at: SRC = -1; return
+		done := move(SRC, IDX, pile); SRC = -1; if done: check(); return
+	if at >= 0 && at < P[pile].len && P[pile][at].up: SRC = pile; IDX = at
+back(r ui::Rect, round f32): play::paint(r, round, BACK[LOOKS]); ui::stroke_rect(play::C, ui::rect(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0), round, 1.0, ui::rgba(255, 255, 255, 98))
+slot(r ui::Rect, round f32, sign const byte[:]): play::paint(r, round, 0xFF000000 as u32, 38); ui::stroke_rect(play::C, r, round, 1.0, ui::rgba(255, 255, 255, 57)); if sign.len > 0 { play::mark(sign, r.x + r.w * 0.5, r.y + r.h * 0.5, r.w * 0.44, ui::rgba(255, 255, 255, 102)) }
+sign(s int) const byte[:]: if s == 0 { "♠" } else if s == 1 { "♥" } else if s == 2 { "♦" } else { "♣" }
+card(r ui::Rect, round f32, c Card):
+	if !c.up: back(r, round); return
+	ink := mob_look::col_opaque(if red(c) { 0xFFCC2222 as u32 } else { 0xFF111111 as u32 }); face := if c.rank == 1 { str("A") } else if c.rank == 11 { str("J") } else if c.rank == 12 { str("Q") } else if c.rank == 13 { str("K") } else { str(c.rank) }
+	play::paint(r, round, 0xFFFFFFFF as u32); ui::stroke_rect(play::C, r, round, 1.0, ui::rgb(170, 170, 170)); size := r.w * 0.3; play::mark(face[..], r.x + r.w * 0.26, r.y + r.h * 0.13, size, ink, true); play::mark(sign(c.suit), r.x + r.w * 0.72, r.y + r.h * 0.13, size, ink); play::mark(sign(c.suit), r.x + r.w * 0.5, r.y + r.h * 0.63, r.w * 0.57, ink)
+frame(r ui::Rect):
+	q ~= r; t := play::T; if !WON && play::LIVE { SPENT += play::DT as real / 1000.0 }
+	s := SPENT as int; got := play::strip(q, str("♠ ", s / 600, s / 60 % 10, ":", s % 60 / 10, s % 10)[..], "Auto|New"); if got == 0 { auto() } if got == 1 { deal() }
+	ink := mob_look::col_opaque(t.text_primary); h := max(30.0, play::tall(12.0, true) + 14.0); word := lang::t("Draw:"); ww := play::span(word, 12.0); play::put(word, q.x + 12.0, q.y + (h - play::tall(12.0)) * 0.5, 12.0, ink)
+	for i 2: n := i * 2 + 1; if play::chip(ui::rect(q.x + 20.0 + ww + 44.0 * i as f32, q.y, 37.0, h), str(n)[..], DRAW == n) { DRAW = n; play::keep("g_sol_draw", n) }
+	for i 3:
+		cx := q.x + q.w - 25.0 - 38.0 * (2 - i) as f32; cy := q.y + h * 0.5; ui::fill_circle(play::C, ui::rect(cx - 11.0, cy - 11.0, 22.0, 22.0), mob_look::col_opaque(FELT[i])); ui::fill_arc(play::C, cx, cy, 11.0, -0.7853982, 2.3561945, mob_look::col_opaque(BACK[i])); if i == LOOKS { ui::stroke_circle(play::C, ui::rect(cx - 13.0, cy - 13.0, 26.0, 26.0), 2.0, mob_look::col_opaque(mob_look::readable(0xFFFACC15 as u32, t.bg_primary))) }
+		if play::hit(ui::rect(cx - 19.0, cy - h * 0.5, 38.0, h)): LOOKS = i; play::keep("g_sol_theme", i)
+	theme := lang::t("Theme:"); play::far(theme, q.x + q.w - 25.0 - 76.0 - 20.0, q.y + (h - play::tall(12.0)) * 0.5, 12.0, ink); q.y += h + 10.0; q.h -= h + 10.0
+	play::paint(q, 0.0, FELT[LOOKS]); w := min(q.w / 7.4, q.h * 0.17); ch := w * 1.4; gap := (q.w - 12.0 - w * 7.0) / 6.0; cr := w * 0.11; top := q.y + 8.0; low := top + ch + 14.0; used ~= !play::press(q); lit ~= ui::rect(0.0, 0.0, 0.0, 0.0)
+	for i 7:
+		z := ui::rect(q.x + 6.0 + (w + gap) * i as f32, top, w, ch); if i == 2: continue
+		if i == 0: if P[11].len == 0 { slot(z, cr, if P[12].len > 0 { "↻" } else { "" }) } else { back(z, cr) } if !used && play::press(z) { used = true; turn() }
+		else if i == 1:
+			n := P[12].len; show := if DRAW == 3 { min(3, n) } else { min(1, n) }; face ~= z; if n == 0: slot(z, cr, "")
+			for k show: face = ui::rect(z.x + w * 0.27 * k as f32, top, w, ch); card(face, cr, P[12][n - show + k])
+			if SRC == 12: lit = face
+			if !used && play::press(ui::rect(z.x, top, face.x + w - z.x, ch)): used = true; tap(12, n - 1)
+		else:
+			f := i + 4; n := P[f].len; if n == 0 { slot(z, cr, sign(i - 3)) } else { card(z, cr, P[f][n - 1]) }
+			if SRC == f: lit = z
+			if !used && play::press(z): used = true; tap(f, n - 1)
+	for c 7:
+		n := P[c].len; x := q.x + 6.0 + (w + gap) * c as f32; room := q.y + q.h - low - ch - 7.0; hidden ~= 0; for k P[c] { if !k.up { hidden += 1 } }
+		step := min(ch * 0.29, max(7.0, room / max(1, n - 1) as f32)); down := min(step, ch * 0.17); if n == 0 { slot(ui::rect(x, low, w, ch), cr, "") } y ~= low; hitat ~= -1
+		for k n:
+			z := ui::rect(x, y, w, ch); card(z, cr, P[c][k]); if SRC == c && IDX == k { lit = ui::rect(x, y, w, ch + step * (n - 1 - k) as f32) }
+			if play::press(z): hitat = k
+			y += if P[c][k].up { step } else { down }
+		if !used && (hitat >= 0 || n == 0 && play::press(ui::rect(x, low, w, ch))): used = true; tap(c, hitat)
+	if SRC >= 0 && lit.w > 0.0: ui::stroke_rect(play::C, lit, cr, 3.0, mob_look::col_opaque(0xFFFACC15 as u32))
+	if !used: SRC = -1
+```

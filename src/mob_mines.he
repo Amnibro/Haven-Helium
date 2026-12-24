@@ -1,0 +1,66 @@
+namespace mines
+use mob_look
+use mob_play
+use lang
+use math
+use ui
+HUES u32[9] := [0xFF000000 as u32, 0xFF2563EB as u32, 0xFF16A34A as u32, 0xFFDC2626 as u32, 0xFF7C3AED as u32, 0xFFB45309 as u32, 0xFF0D9488 as u32, 0xFF111827 as u32, 0xFF6B7280 as u32]
+W ~= 9
+H ~= 9
+N ~= 10
+DIFF ~= 0
+G int[256] ~= [0; 256]
+OPEN int[256] ~= [0; 256]
+FLAG int[256] ~= [0; 256]
+READY ~= false
+DEAD ~= false
+WON ~= false
+MODE ~= false
+fresh(): W = if DIFF == 0 { 9 } else if DIFF == 1 { 12 } else { 16 }; H = W; N = if DIFF == 0 { 10 } else if DIFF == 1 { 22 } else { 40 }; READY = false; DEAD = false; WON = false; MODE = false; for i 256 { G[i] = 0; OPEN[i] = 0; FLAG[i] = 0 }
+open():
+	DIFF = clamp(play::num("g_mine_diff"), 0, 2); g int[>..] ~= []; o int[>..] ~= []; f int[>..] ~= []; play::list("g_mine_grid", g); play::list("g_mine_open", o); play::list("g_mine_flag", f); w := play::num("g_mine_w"); h := play::num("g_mine_h", 9); fresh()
+	if w < 1 || w * h != g.len || g.len > 256 || o.len != g.len || f.len != g.len: return
+	W = w; H = h; N = play::num("g_mine_n", 10); READY = play::num("g_mine_ready") == 1; for i g.len { G[i] = clamp(g[i], -1, 8); OPEN[i] = o[i]; FLAG[i] = f[i] }
+save():
+	play::keep("g_mine_diff", DIFF)
+	if DEAD || WON: play::keep("g_mine_grid", ""); return
+	n := W * H; play::keep("g_mine_w", W); play::keep("g_mine_h", H); play::keep("g_mine_n", N); play::keep("g_mine_ready", if READY { 1 } else { 0 }); play::keep("g_mine_grid", play::ints(G[..n])[..]); play::keep("g_mine_open", play::ints(OPEN[..n])[..]); play::keep("g_mine_flag", play::ints(FLAG[..n])[..])
+around(i int, out int[>..]&):
+	out.clear(); x := i % W; y := i / W
+	for k 9: nx := x + k % 3 - 1; ny := y + k / 3 - 1; if k != 4 && nx >= 0 && ny >= 0 && nx < W && ny < H { out.push(ny * W + nx) }
+plant(safe int):
+	left ~= N; near int[>..] ~= []
+	while left > 0: i := play::roll(W * H); if i != safe && G[i] == 0 { G[i] = -1; left -= 1 }
+	for i W * H:
+		if G[i] < 0: continue
+		around(i, near); n ~= 0; for j near { if G[j] < 0 { n += 1 } } G[i] = n
+	READY = true
+reveal(at int):
+	todo int[>..] ~= [at]; near int[>..] ~= []
+	while todo.len > 0:
+		i := todo[todo.len - 1]; todo.pop()
+		if OPEN[i] == 1 || FLAG[i] == 1: continue
+		OPEN[i] = 1
+		if G[i] < 0: DEAD = true; play::tell(lang::t("Boom")); play::BUZZ = true; return
+		if G[i] == 0: around(i, near); for j near { if OPEN[j] == 0 { todo.push(j) } }
+check():
+	if DEAD || WON: return
+	for i W * H: if G[i] >= 0 && OPEN[i] == 0: return
+	WON = true; n := play::num("g_mine_wins") + 1; play::keep("g_mine_wins", n); play::report(if DIFF == 0 { "minesweeper_easy" } else if DIFF == 1 { "minesweeper_med" } else { "minesweeper_hard" }, n, str("{\"difficulty\":", DIFF, "}")[..]); play::tell(lang::t("Clear")); play::BUZZ = true
+frame(r ui::Rect):
+	q ~= r; t := play::T; left ~= N; for i W * H { left -= FLAG[i] }
+	got := play::strip(q, str(lang::t(if MODE { "Flag" } else { "Dig" }), " • ", left, " ", lang::t("mines"), " • ", lang::t(if DEAD { "Hit a mine" } else if WON { "Clear" } else { "Playing" }))[..], "New|Flag", if MODE { 1 } else { -1 })
+	if got == 0: fresh()
+	if got == 1: MODE = !MODE
+	d := play::pick(q, "Easy|Med|Hard", DIFF); if d >= 0 { DIFF = d; fresh() }
+	s := min((q.w - 14.0) / W as f32, (q.h - 14.0) / H as f32); b := play::center(q, s * W as f32, s * H as f32)
+	if !DEAD && !WON && play::press(b):
+		i := clamp(((play::P.y - b.y) / s) as int, 0, H - 1) * W + clamp(((play::P.x - b.x) / s) as int, 0, W - 1)
+		if MODE { if OPEN[i] == 0 { FLAG[i] = 1 - FLAG[i] } } else if FLAG[i] == 0 { if !READY { plant(i) } reveal(i) }
+		check()
+	for i W * H:
+		x := b.x + (i % W) as f32 * s; y := b.y + (i / W) as f32 * s; bg u32 := if DEAD && G[i] < 0 { 0xFFB91C1C as u32 } else if OPEN[i] == 1 { t.bg_tertiary } else { t.bg_secondary }
+		play::paint(ui::rect(x + 1.0, y + 1.0, s - 2.0, s - 2.0), 3.0, bg); if OPEN[i] == 0 { ui::stroke_rect(play::C, ui::rect(x + 1.0, y + 1.0, s - 2.0, s - 2.0), 3.0, 1.0, mob_look::col_opaque(t.border)) }
+		if FLAG[i] == 1 && OPEN[i] == 0: play::emoji("🚩", x + s * 0.5, y + s * 0.5, s * 0.58)
+		else if DEAD && G[i] < 0: play::emoji("💣", x + s * 0.5, y + s * 0.5, s * 0.58)
+		else if OPEN[i] == 1 && G[i] > 0: play::mark(str(G[i])[..], x + s * 0.5, y + s * 0.5, s * 0.5, mob_look::col_opaque(mob_look::readable(HUES[G[i]], bg)), true)

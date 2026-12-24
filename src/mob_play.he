@@ -1,0 +1,215 @@
+namespace play
+use mob_look
+use mob_flow
+use mob_ink
+use emo
+use lang
+use math
+use json
+use os
+use gfx
+use ui
+struct Result { game byte[>..] = [], score int = 0, meta byte[>..] = [] }
+struct Fonts { r ui::Font = ui::Font{0}, b ui::Font = ui::Font{0}, big ui::Font = ui::Font{0}, bigb ui::Font = ui::Font{0}, scale f32 = 1.0 }
+C ui::Context ~= ui::Context{0}
+F Fonts ~= Fonts{}
+T mob_look::Pal ~= mob_look::Pal{}
+P float2 ~= float2{0.0, 0.0}
+FROM float2 ~= float2{0.0, 0.0}
+DOWN ~= false
+PRESS ~= false
+LIFT ~= false
+MOVED ~= false
+LIVE ~= true
+DT f32 ~= 17.0
+NOW real ~= 0.0
+RESULTS Result[>..] ~= []
+TOLD byte[>..] ~= []
+BUZZ ~= false
+FILE byte[>..] ~= []
+KEYS byte[>..][>..] ~= []
+VALS byte[>..][>..] ~= []
+DIRTY ~= false
+SAVED real ~= 0.0
+SEED ~= 1234577
+GRAB ~= 0
+AT0 f32 ~= 0.0
+POS0 ~= 0
+GLIDE flow::Motion ~= flow::Motion{}
+AREA ui::Rect ~= ui::rect(0.0, 0.0, 0.0, 0.0)
+HEMMED ~= false
+TURN f32 ~= 0.0
+SWIPED ~= false
+SHEET ~= 0
+ARMED ~= false
+KEPT bool[3] ~= [false, false, false]
+struct Want { kind int = 0, name byte[>..] = [], title byte[>..] = [], data byte[>..] = [] }
+WANTS Want[>..] ~= []
+ask(kind int, name const byte[:], title const byte[:], data const byte[:]): WANTS.push(Want{kind, str(name), str(title), str(data)})
+begin(home const byte[:]):
+	FILE = str(home, "/games.txt"); KEYS.clear(); VALS.clear(); DIRTY = false; b byte[>..] ~= []; SEED = (time() as int) & 0x7FFFFFFF
+	if !read_file(FILE[..], b): return
+	for ln split(b[..], '\n'):
+		e := find(ln, "=")
+		if e > 0: KEYS.push(str(ln[..e])); VALS.push(str(ln[e + 1..]))
+spot(k const byte[:]) int:
+	for i KEYS.len: if KEYS[i][..] == k: return i
+	-1
+word(k const byte[:], d const byte[:] = "") byte[>..]: i := spot(k); if i >= 0 { copy(VALS[i]) } else { str(d) }
+num(k const byte[:], d int = 0) int:
+	i := spot(k); if i < 0: return d
+	v, ok := parse_int(VALS[i][..]); if ok { v } else { d }
+keep(k const byte[:], v const byte[:]):
+	i := spot(k)
+	if i >= 0 && VALS[i][..] == v: return
+	if i >= 0: VALS[i] = str(v) else: KEYS.push(str(k)); VALS.push(str(v))
+	DIRTY = true
+keep(k const byte[:], v int): keep(k, str(v)[..])
+best(k const byte[:], v int) bool:
+	if v <= num(k, 0): return false
+	keep(k, v); true
+flush(force bool = false):
+	if !DIRTY || FILE.len == 0 || !force && clock() - SAVED < 2.0: return
+	o byte[>..] ~= []
+	for i KEYS.len: o.append(str(KEYS[i][..], "=", VALS[i][..], "\n")[..])
+	write_file_atomic(FILE[..], o[..]); DIRTY = false; SAVED = clock()
+ints(v const int[:]) byte[>..]:
+	o byte[>..] ~= []
+	for i v.len: o.append(str(if i > 0 { "," } else { "" }, v[i])[..])
+	o
+list(k const byte[:], out int[>..]&):
+	out.clear(); w := word(k)
+	for q split(w[..], ','): v, ok := parse_int(q); if ok { out.push(v) }
+roll(n int) int: SEED = (SEED * 1103515245 + 12345) & 0x7FFFFFFF; ((SEED >> 8) & 0x7FFFFF) % max(1, n)
+chance() f32: roll(1000000) as f32 / 1000000.0
+report(game const byte[:], score int, meta const byte[:] = ""): RESULTS.push(Result{str(game), score, str(meta)})
+tell(x const byte[:]): TOLD = str(x)
+frame(c ui::Context, f Fonts, mp float2, dt f32, live bool):
+	C = c; F = f; T = mob_look::theme(); P = mp; DT = clamp(dt, 1.0, 100.0); NOW = clock(); LIVE = live
+	DOWN = live && gfx::mouse_down(1); PRESS = live && gfx::mouse_pressed(1); LIFT = live && gfx::mouse_released(1)
+	if PRESS: FROM = mp; MOVED = false; SWIPED = false
+	if DOWN && (abs(mp.x - FROM.x) > 9.0 || abs(mp.y - FROM.y) > 9.0): MOVED = true
+	if !DOWN && !LIFT: GRAB = 0
+box(x f32, y f32, w f32, h f32) ui::Rect: ui::rect(x, y, w, h)
+within(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+seen(p float2) bool: !HEMMED || within(p, AREA)
+hit(r ui::Rect) bool: LIFT && !MOVED && within(P, r) && within(FROM, r) && seen(P)
+press(r ui::Rect) bool: PRESS && within(P, r) && seen(P)
+hold(r ui::Rect) bool: DOWN && within(P, r) && within(FROM, r) && seen(FROM)
+hem(r ui::Rect): ui::push_scissor(C, r); AREA = r; HEMMED = true
+unhem(r ui::Rect): ui::push_scissor(C, r); HEMMED = false
+level(on bool):
+	if on && flow::FLIP > 0.0: TURN = flow::FLIP; flow::FLIP = 0.0; ui::mirror(C, 0.0); P.x = TURN - P.x; FROM.x = TURN - FROM.x
+	else if !on && TURN > 0.0: flow::FLIP = TURN; ui::mirror(C, TURN); P.x = TURN - P.x; FROM.x = TURN - FROM.x; TURN = 0.0
+digits(x const byte[:], cx f32, cy f32, size f32, col ui::Color):
+	w := span("0", size, true); gap := size * 0.3; all ~= 0.0 as f32
+	for q x: all += if q >= '0' && q <= '9' { w } else { gap }
+	at ~= cx - all * 0.5
+	for i x.len: s := if x[i] >= '0' && x[i] <= '9' { w } else { gap }; mid(x[i..i + 1], at + s * 0.5, cy, size, col, true); at += s
+face(size f32, strong bool) ui::Font: if size > 15.0 { if strong { F.bigb } else { F.big } } else if strong { F.b } else { F.r }
+tall(size f32, strong bool = false) f32: f := face(size, strong); ui::font_height(f) * (if size > 15.0 { size / 22.0 } else { size / 14.0 })
+span(x const byte[:], size f32, strong bool = false) f32: f := face(size, strong); ink::wide(f, x) * tall(size, strong) / ui::font_height(f)
+put(x const byte[:], px f32, py f32, size f32, col ui::Color, strong bool = false):
+	f := face(size, strong); h := tall(size, strong); w := span(x, size, strong) + 3.0
+	ink::say(C, ui::rect(px, py, w, h), x, f, ui::rgba(0, 0, 0, 0), col, h)
+mid(x const byte[:], cx f32, cy f32, size f32, col ui::Color, strong bool = false): put(x, cx - span(x, size, strong) * 0.5, cy - tall(size, strong) * 0.5, size, col, strong)
+fitted(x const byte[:], cx f32, cy f32, size f32, room f32, col ui::Color, strong bool = false):
+	w := span(x, size, strong); mid(x, cx, cy, if w > room && w > 0.0 { size * room / w } else { size }, col, strong)
+far(x const byte[:], rx f32, py f32, size f32, col ui::Color, strong bool = false): put(x, rx - span(x, size, strong), py, size, col, strong)
+shade(x const byte[:], px f32, py f32, size f32, col ui::Color, strong bool = false): put(x, px + 1.0, py + 1.0, size, ui::rgba(0, 0, 0, 204), strong); put(x, px, py, size, col, strong)
+para(x const byte[:], px f32, py f32, w f32, size f32, col ui::Color, middle bool = false, paint bool = true) f32:
+	y ~= py; lh := tall(size) + 3.0
+	for ln split(x, '\n'):
+		row byte[>..] ~= []
+		for wd split(ln, ' '):
+			next := if row.len > 0 { str(row[..], " ", wd) } else { str(wd) }
+			if row.len > 0 && span(next[..], size) > w:
+				if paint: put(row[..], if middle { px + (w - span(row[..], size)) * 0.5 } else { px }, y, size, col)
+				y += lh; row = str(wd)
+			else: row = next
+		if paint: put(row[..], if middle { px + (w - span(row[..], size)) * 0.5 } else { px }, y, size, col)
+		y += lh
+	y - py
+emoji(e const byte[:], cx f32, cy f32, size f32, a int = 255): put_emoji(e, cx - size * 0.5, cy - size * 0.5, size, a)
+put_emoji(e const byte[:], px f32, py f32, size f32, a int = 255):
+	sl := ink::glyph_of(e)
+	if sl >= 0: ui::draw_image(C, ui::rect(px, py, size, size), emo::image(ink::EM, sl), ui::rgba(255, 255, 255, a)); return
+	if !ink::PHONE: mid(e, px + size * 0.5, py + size * 0.5, size * 0.8, ui::rgba(255, 255, 255, a))
+ink_on(bg u32) ui::Color: mob_look::col_opaque(mob_look::on_color(bg))
+button(r ui::Rect, x const byte[:], on bool = true, size f32 = 14.0, lamp bool = false) bool:
+	bg u32 := if lamp { 0xFFE8A33D as u32 } else if on { T.accent } else { T.bg_tertiary }; hot := hold(r)
+	ui::fill_rect(C, r, mob_look::rad(8.0), mob_look::cola(if hot { mob_look::mix(bg, 0xFFFFFFFF as u32, 0.17) } else { bg }, 255))
+	fitted(x, r.x + r.w * 0.5, r.y + r.h * 0.5, size, r.w - 10.0, if on { ink_on(bg) } else { mob_look::col_opaque(T.text_muted) }, true); hit(r)
+chip(r ui::Rect, x const byte[:], on bool, size f32 = 12.0) bool:
+	bg u32 := if on { T.accent } else { T.bg_tertiary }
+	ui::fill_rect(C, r, mob_look::rad(8.0), mob_look::col_opaque(bg)); fitted(x, r.x + r.w * 0.5, r.y + r.h * 0.5, size, r.w - 8.0, if on { ink_on(bg) } else { mob_look::col_opaque(T.text_primary) }, on); hit(r)
+scroll(id int, area ui::Rect, pos int&, limit int):
+	over := LIVE && within(P, area); wheel := if over { -gfx::mouse_wheel() * 47.0 } else { 0.0 }
+	if PRESS && over || wheel != 0.0:
+		GLIDE = flow::Motion{owner:id, last:P.y}
+		if PRESS: GRAB = id; AT0 = P.y; POS0 = pos
+	pos = clamp(pos, 0, limit)
+	if GLIDE.owner != id: return
+	if GRAB == id && DOWN:
+		if MOVED: pos = clamp(POS0 - (P.y - AT0) as int, 0, limit); GLIDE.speed = flow::sample(GLIDE.speed, GLIDE.last - P.y, DT)
+		GLIDE.last = P.y; return
+	flow::roll(pos, GLIDE.speed, limit, DT, wheel, mob_look::LOOK.reduce_motion)
+short(n real, small bool = false) byte[>..]:
+	if n >= 1000000000000.0: return str(tenth(n / 1000000000000.0)[..], "T")
+	if n >= 1000000000.0: return str(tenth(n / 1000000000.0)[..], "B")
+	if n >= 1000000.0: return str(tenth(n / 1000000.0)[..], "M")
+	if n >= 10000.0: return str(tenth(n / 1000.0)[..], "K")
+	if !small: return str(n as int)
+	if n >= 1.0: return tenth(n)
+	q := (n * 100.0 + 0.5) as int; str(q / 100, ".", q / 10 % 10, q % 10)
+swipe(r ui::Rect, reach f32 = 26.0) int:
+	dx := P.x - FROM.x; dy := P.y - FROM.y
+	if !DOWN || SWIPED || !within(FROM, r) || max(abs(dx), abs(dy)) < reach: return -1
+	SWIPED = true; if abs(dx) > abs(dy) { if dx > 0.0 { 1 } else { 3 } } else if dy > 0.0 { 2 } else { 0 }
+mark(x const byte[:], cx f32, cy f32, px f32, col ui::Color, strong bool = false): mid(x, cx, cy, px / F.scale, col, strong)
+strip(r ui::Rect&, info const byte[:], names const byte[:], lit int = -1) int:
+	h := max(34.0, tall(14.0, true) + 14.0); need ~= 0.0 as f32; got ~= -1; i ~= 0; ink := mob_look::col_opaque(T.text_primary)
+	for n split(names, '|'): need += span(lang::t(n), 14.0, true) + 28.0
+	two := span(info, 14.0) + need > r.w - 20.0; tw := span(info, 14.0)
+	if two: fitted(info, r.x + r.w * 0.5, r.y + 7.0 + tall(14.0) * 0.5, 14.0, r.w - 20.0, ink); r.y += tall(14.0) + 7.0; r.h -= tall(14.0) + 7.0
+	else: put(info, r.x + 10.0, r.y + 7.0 + (h - tall(14.0)) * 0.5, 14.0, ink)
+	squash := min(1.0, (r.w - 20.0) / max(1.0, need)); x ~= r.x + r.w - 10.0 - need * squash + 7.0
+	for n split(names, '|'):
+		w := (span(lang::t(n), 14.0, true) + 28.0) * squash
+		if button(ui::rect(x, r.y + 7.0, w - 7.0, h), lang::t(n), true, 14.0, lit == i): got = i
+		x += w; i += 1
+	r.y += h + 14.0; r.h -= h + 14.0; got
+pick(r ui::Rect&, names const byte[:], lit int) int:
+	h := max(30.0, tall(13.0, true) + 12.0); x ~= r.x + 10.0; got ~= -1; i ~= 0; need ~= 0.0 as f32
+	for n split(names, '|'): need += span(lang::t(n), 13.0, true) + 32.0
+	squash := min(1.0, (r.w - 20.0) / max(1.0, need))
+	for n split(names, '|'):
+		w := (span(lang::t(n), 13.0, true) + 32.0) * squash
+		if chip(ui::rect(x, r.y, w - 7.0, h), lang::t(n), lit == i, 13.0): got = i
+		x += w; i += 1
+	r.y += h + 10.0; r.h -= h + 10.0; got
+center(r ui::Rect, w f32, h f32) ui::Rect: ui::rect(r.x + (r.w - w) * 0.5, r.y + (r.h - h) * 0.5, w, h)
+snug(r ui::Rect, w f32, h f32) ui::Rect: ui::rect(floor(r.x + (r.w - w) * 0.5), floor(r.y + (r.h - h) * 0.5), w, h)
+paint(r ui::Rect, round f32, col u32, a int = 255): ui::fill_rect(C, r, round, mob_look::cola(col, a))
+drape(r ui::Rect, title const byte[:], sub const byte[:]):
+	th := tall(24.0, true); sh := if sub.len > 0 { tall(14.0) + 7.0 } else { 0.0 }; h := th + sh + 28.0; b := center(r, r.w, h); paint(b, 0.0, 0xFF000000 as u32, 178)
+	fitted(title, b.x + b.w * 0.5, b.y + 14.0 + th * 0.5, 24.0, b.w - 14.0, ui::rgb(255, 255, 255), true); if sub.len > 0 { fitted(sub, b.x + b.w * 0.5, b.y + h - 14.0 - tall(14.0) * 0.5, 14.0, b.w - 14.0, ui::rgb(255, 255, 255)) }
+hush(on bool): if on { KEPT = [DOWN, PRESS, LIFT]; DOWN = false; PRESS = false; LIFT = false } else { DOWN = KEPT[0]; PRESS = KEPT[1]; LIFT = KEPT[2] }
+raise(kind int): SHEET = kind; ARMED = false
+modal(r ui::Rect, title const byte[:], body const byte[:], names const byte[:]) int:
+	if PRESS: ARMED = true
+	paint(r, 0.0, 0xFF000000 as u32, 147); w := min(r.w - 40.0, 347.0); ink := mob_look::col_opaque(T.text_primary); many := find(names, "|") >= 0; row := max(47.0, tall(15.0, true) + 24.0); count ~= 0; for n split(names, '|') { count += 1 }
+	th := tall(18.0, true) + 14.0; bh := if body.len > 0 { para(body, 0.0, 0.0, w - 40.0, 14.0, ink, false, false) + 14.0 } else { 0.0 as f32 }; b := center(r, w, 34.0 + th + bh + row * count as f32); y ~= b.y + 20.0; got ~= -1
+	paint(b, mob_look::rad(14.0), T.bg_secondary); ui::stroke_rect(C, b, mob_look::rad(14.0), 1.0, mob_look::col_opaque(T.border)); fitted(title, b.x + 20.0 + min(w - 40.0, span(title, 18.0, true)) * 0.5, y + tall(18.0, true) * 0.5, 18.0, w - 40.0, ink, true); y += th
+	if bh > 0.0: para(body, b.x + 20.0, y, w - 40.0, 14.0, mob_look::col_opaque(T.text_secondary)); y += bh
+	i ~= 0
+	for n split(names, '|'):
+		x := lang::t(n); q := if many { ui::rect(b.x + 7.0, y, w - 14.0, row) } else { ui::rect(b.x + w - span(x, 15.0, true) - 47.0, y, span(x, 15.0, true) + 40.0, row) }
+		if hold(q) && ARMED: paint(q, mob_look::rad(8.0), T.text_primary, 20)
+		if many: put(x, q.x + 14.0, y + (row - tall(15.0)) * 0.5, 15.0, ink) else: mid(x, q.x + q.w * 0.5, y + row * 0.5, 15.0, mob_look::col_opaque(mob_look::readable(T.accent, T.bg_secondary)), true)
+		if ARMED && hit(q): got = i
+		y += row; i += 1
+	if got < 0 && ARMED && LIFT && !MOVED && !within(P, b) && !within(FROM, b): got = -2
+	if got != -1: raise(0)
+	got
+tenth(n real) byte[>..]: q := (n * 10.0 + 0.5) as int; str(q / 10, ".", q % 10)

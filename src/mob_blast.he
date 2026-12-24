@@ -1,0 +1,62 @@
+namespace blast
+use mob_look
+use mob_play
+use lang
+use math
+use ui
+HUES u32[5] := [0xFF22C55E as u32, 0xFF3B82F6 as u32, 0xFFFACC15 as u32, 0xFFEF4444 as u32, 0xFFA855F7 as u32]
+G int[140] ~= [-1; 140]
+CUT bool[140] ~= [false; 140]
+SCORE ~= 0
+OVER ~= false
+POP f32 ~= -1.0
+fresh(): SCORE = 0; OVER = false; POP = -1.0; for i 140 { G[i] = play::roll(5); CUT[i] = false }
+open():
+	v int[>..] ~= []; play::list("g_blast_grid", v)
+	if v.len != 140: fresh(); return
+	for i 140: G[i] = clamp(v[i], -1, 4); CUT[i] = false
+	SCORE = play::num("g_blast_score"); OVER = !moves(); POP = -1.0
+save():
+	if POP >= 0.0: settle()
+	grid := if OVER { str("") } else { play::ints(G[..]) }; play::keep("g_blast_grid", grid[..]); play::keep("g_blast_score", SCORE)
+left() int: n ~= 0; for v G { if v >= 0 { n += 1 } } n
+moves() bool:
+	for i 140: if G[i] >= 0 && (i % 10 < 9 && G[i + 1] == G[i] || i < 130 && G[i + 10] == G[i]): return true
+	false
+settle():
+	for c 10:
+		w ~= 13; r ~= 13
+		while r >= 0:
+			if G[r * 10 + c] >= 0: v := G[r * 10 + c]; G[r * 10 + c] = -1; G[w * 10 + c] = v; w -= 1
+			r -= 1
+	at ~= 0
+	for c 10:
+		if G[130 + c] < 0: continue
+		if at != c { for r 14 { G[r * 10 + at] = G[r * 10 + c]; G[r * 10 + c] = -1 } }
+		at += 1
+	POP = -1.0; for i 140 { CUT[i] = false }
+	if !moves(): OVER = true; play::report("color_blast", SCORE, "{\"mode\":\"cluster\"}")
+take(i int):
+	hue := G[i]; q int[>..] ~= [i]; k ~= 0; CUT[i] = true
+	while k < q.len:
+		a := q[k]; k += 1
+		if a % 10 > 0 { near(a - 1, hue, q) }
+		if a % 10 < 9 { near(a + 1, hue, q) }
+		if a >= 10 { near(a - 10, hue, q) }
+		if a < 130 { near(a + 10, hue, q) }
+	if q.len < 2: CUT[i] = false; return
+	for a q: G[a] = -1
+	SCORE += q.len * q.len; POP = 0.0; play::BUZZ = true
+near(a int, hue int, q int[>..]&): if !CUT[a] && G[a] == hue { CUT[a] = true; q.push(a) }
+frame(r ui::Rect):
+	q ~= r
+	if play::strip(q, str("🧱 ", lang::t("Score"), " ", SCORE, " • ", lang::t("Blocks"), " ", left())[..], "New") == 0: fresh()
+	s := min((q.w - 14.0) / 10.0, (q.h - 14.0) / 14.0); b := play::center(q, s * 10.0, s * 14.0); cr := s * 0.16
+	if !OVER && POP < 0.0 && play::press(b): i := clamp(((play::P.y - b.y) / s) as int, 0, 13) * 10 + clamp(((play::P.x - b.x) / s) as int, 0, 9); if G[i] >= 0 { take(i) }
+	if POP >= 0.0 && play::LIVE: POP += 0.18 * play::DT / 16.0; if POP >= 1.0 { settle() }
+	play::paint(b, cr, 0xFF1F1F30 as u32); a := clamp(1.0 - POP, 0.0, 1.0)
+	for i 140:
+		x := b.x + (i % 10) as f32 * s; y := b.y + (i / 10) as f32 * s; play::paint(ui::rect(x + 1.0, y + 1.0, s - 2.0, s - 2.0), 0.0, 0xFF171726 as u32)
+		if G[i] >= 0: play::paint(ui::rect(x + 2.0, y + 2.0, s - 4.0, s - 4.0), cr, HUES[G[i]])
+		else if CUT[i] && POP >= 0.0: h := s * 0.92 * (0.7 + 0.3 * a); play::paint(ui::rect(x + (s - h) * 0.5, y + (s - h) * 0.5, h, h), cr, HUES[play::roll(5)], (a * 255.0) as int)
+	if OVER: play::drape(b, lang::t("No Moves"), lang::t("Tap New"))

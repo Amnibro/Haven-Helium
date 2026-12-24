@@ -1,0 +1,144 @@
+into mob_cookie.he
+lang he
+namespace cookie
+use std, math, ui
+```he
+use mob_look
+use mob_play
+use lang
+NAMES := ["Finger", "Grandma", "Wheat Farm", "Chocolate Mine", "Sugar Factory", "Fortune Bank", "Cookie Temple", "Wizard Bakery", "Cookie Port", "Time Bakery"]
+FACES := ["👆", "👵", "🌾", "🍫", "🏭", "🏦", "⛩️", "🧙", "🚢", "⏰"]
+COST := [15, 100, 1100, 12000, 130000, 1400000, 20000000, 330000000, 5100000000, 75000000000]
+YIELD real[10] := [0.1, 1.0, 8.0, 47.0, 260.0, 1400.0, 7800.0, 44000.0, 260000.0, 1600000.0]
+CLICKS := [100, 500, 10000, 100000, 1000000, 10000000]
+FEATS := ["first_cookie", "100_cookies", "1k_cookies", "1m_cookies", "1b_cookies", "first_buy", "10_buildings", "50_buildings", "100_buildings", "golden_touch", "10_golden", "first_ascend", "click_100", "click_1000", "shippy_10", "shippy_25", "reaction_200", "all_buildings"]
+STORY := ["Getting Started — Bake your first cookie", "Century Baker — Bake 100 cookies", "Thousand Treats — Bake 1,000 cookies", "Cookie Empire — Bake 1,000,000 cookies", "Billionaire Baker — Bake 1,000,000,000 cookies", "First Purchase — Buy your first building", "Entrepreneur — Own 10 buildings", "Mogul — Own 50 buildings", "Tycoon — Own 100 buildings", "Golden Touch — Click a golden cookie", "Lucky Streak — Click 10 golden cookies", "Transcendence — Ascend for the first time", "Rapid Fire — Click 100 times", "Carpal Tunnel — Click 1,000 times", "Shippy Pilot — Score 10 in Shippy", "Container Dodger — Score 25 in Shippy", "Quick Draw — Sub 200ms in Reaction Race", "Completionist — Own every building type"]
+SPOTS float2[6] := [float2{0.0, 0.0}, float2{1.0, 0.0}, float2{0.0, 1.0}, float2{1.0, 1.0}, float2{0.0, 0.5}, float2{1.0, 0.5}]
+struct Bakery { bank int = 0, total int = 0, clicks int = 0, golden int = 0, level int = 0, power int = 1, stars int = 0, own int[10] = [0; 10], done bool[18] = [false; 18], cps real = 0.0, frenzy real = 0.0, rush real = 0.0, born real = 0.0, tick real = 0.0, look real = 0.0, star_at real = 0.0, star_x f32 = 0.0, star_y f32 = 0.0, spot int = 0, sign byte[>..] = [], sign_at real = 0.0, tapped real = -9.0, tab int = 0, roll int = 0, tall int = 0, loaded bool = false, ask int = 0 }
+B Bakery ~= Bakery{}
+price(i int) int: (COST[i] as real * pow(1.15, B.own[i] as real)) as int
+owned() int: n ~= 0; for v B.own { n += v }; n
+income():
+	B.cps = 0.0
+	for i 10: B.cps += B.own[i] as real * YIELD[i]
+bonus() real: 1.0 + B.stars as real * 0.02
+lift() int: if play::NOW < B.frenzy { 7 } else { 1 }
+effective() real: B.cps * bonus() * lift() as real
+gather(v int): B.bank += v; B.total += v
+load():
+	if B.loaded: return
+	B.loaded = true; B.born = clock(); B.bank = play::num("cookies"); B.total = play::num("total_cookies"); B.clicks = play::num("total_clicks"); B.golden = play::num("golden_clicks"); B.level = clamp(play::num("click_lv"), 0, 6); B.power = max(1, play::num("click_pow", 1)); B.stars = play::num("prestige_stars")
+	for i 10: B.own[i] = max(0, play::num(str("ug_", i)[..]))
+	got := play::word("achievements")
+	for q split(got[..], ','): for i FEATS.len: if FEATS[i] == q { B.done[i] = true }
+	income(); last := play::num("last_save_time")
+	if last > 0 && B.cps > 0.0:
+		won := (((time() * 1000.0) as int - last) as real / 1000.0 * B.cps * bonus() * 0.5) as int
+		if won > 0: gather(won); play::tell(str("Welcome back! +", play::short(won as real)[..], " cookies while away")[..])
+save():
+	if !B.loaded: return
+	play::keep("cookies", B.bank); play::keep("total_cookies", B.total); play::keep("total_clicks", B.clicks); play::keep("golden_clicks", B.golden); play::keep("click_lv", B.level); play::keep("click_pow", B.power); play::keep("prestige_stars", B.stars); play::keep("last_save_time", (time() * 1000.0) as int)
+	for i 10: play::keep(str("ug_", i)[..], B.own[i])
+	o byte[>..] ~= []
+	for i FEATS.len: if B.done[i] { o.append(str(if o.len > 0 { "," } else { "" }, FEATS[i])[..]) }
+	play::keep("achievements", o[..])
+	if B.bank > 0: play::report("cookie_clicker", min(B.bank, 2147483647))
+feats():
+	n := owned(); best := play::num("shippy_best"); quick := play::num("reaction_best", 999999); every ~= true
+	for v B.own: if v == 0 { every = false }
+	made := [B.total >= 1, B.total >= 100, B.total >= 1000, B.total >= 1000000, B.total >= 1000000000, n >= 1, n >= 10, n >= 50, n >= 100, false, B.golden >= 10, false, B.clicks >= 100, B.clicks >= 1000, best >= 10, best >= 25, quick <= 200, every]
+	for i made.len: if made[i] { B.done[i] = true }
+due() int: max(0, floor(sqrt(B.total as real / 1000000.0)) as int - B.stars)
+ascend():
+	n := due(); B.ask = 0
+	if n == 0: return
+	B.stars += n; B.bank = 0; B.total = 0; B.clicks = 0; B.level = 0; B.power = 1; B.own = [0; 10]; B.frenzy = 0.0; B.rush = 0.0; B.star_at = 0.0; B.sign.clear(); B.done[11] = true; income(); save()
+	play::tell(str("⭐ Ascended! +", n, " stars")[..])
+ascend_text() byte[>..]:
+	n := due(); str("You will gain ", n, " Sugar Star", if n > 1 { "s" } else { "" }, ".\n\nThis resets your cookies, buildings, and click upgrades.\nStars give a permanent +2% CPS bonus each.\n\nNew total: ", B.stars + n, " stars (+", (B.stars + n) * 2, "% CPS)")
+shine():
+	B.golden += 1; B.star_at = 0.0; B.done[9] = true; k := play::roll(3); feats()
+	if k == 0: won := max(100, (B.bank as real * 0.1 + 100.0) as int); gather(won); B.sign = str("🍀 Lucky! +", play::short(won as real)[..]); B.sign_at = play::NOW + 3.0; play::tell(str("🍀 Lucky! +", play::short(won as real)[..], " cookies!")[..])
+	else if k == 1: B.frenzy = play::NOW + 30.0; B.sign = str("🔥 FRENZY! ×7 CPS (30s)"); B.sign_at = B.frenzy; play::tell(lang::t("🔥 FRENZY! ×7 CPS for 30 seconds!"))
+	else: B.rush = play::NOW + 13.0; B.sign = str("⚡ CLICK FRENZY! ×777 (13s)"); B.sign_at = B.rush; play::tell(lang::t("⚡ CLICK FRENZY! ×777 click power for 13 seconds!"))
+open(): load(); B.tab = 0; B.roll = 0; B.tick = play::NOW + 1.0; B.look = play::NOW + 15.0; feats()
+beat():
+	n ~= 0
+	while play::NOW >= B.tick && n < 7:
+		if B.cps > 0.0: gather(max(1, effective() as int))
+		B.tick += 1.0; n += 1
+		if n == 7: B.tick = play::NOW + 1.0
+	if n > 0: feats()
+	if play::NOW >= B.look:
+		B.look = play::NOW + 8.0
+		if B.star_at == 0.0 && play::chance() < 0.07: B.star_at = play::NOW; B.spot = play::roll(6); B.star_x = 16.0 + play::roll(49) as f32; B.star_y = 16.0 + play::roll(49) as f32
+	if B.star_at > 0.0 && play::NOW - B.star_at > 10.0: B.star_at = 0.0
+	if B.sign.len > 0 && play::NOW >= B.sign_at: B.sign.clear()
+label() byte[>..]: str("🍪 ", play::short(B.bank as real)[..])
+heading(x const byte[:], r ui::Rect, y f32&):
+	play::put(x, r.x + 12.0, y + 12.0, 15.0, mob_look::col_opaque(play::T.text_primary), true); y += 16.0 + play::tall(15.0, true)
+	ui::fill_rect(play::C, ui::rect(r.x + 12.0, y, r.w - 24.0, 1.0), 0.0, mob_look::col_opaque(play::T.border)); y += 5.0
+frame(r ui::Rect):
+	t := play::T; beat(); ink := mob_look::col_opaque(t.text_primary); dim := mob_look::col_opaque(t.text_muted); acc := mob_look::col_opaque(mob_look::readable(t.accent, t.bg_primary)); cx := r.x + r.w * 0.5
+	ui::fill_rect(play::C, r, 0.0, mob_look::col_opaque(t.bg_primary)); y ~= r.y + 8.0
+	play::mid(str(play::short(B.bank as real)[..], " cookies")[..], cx, y + play::tall(22.0) * 0.5, 22.0, ink, true); y += play::tall(22.0, true)
+	play::mid(str(play::short(effective(), true)[..], " per second")[..], cx, y + play::tall(13.0) * 0.5, 13.0, dim); y += play::tall(13.0)
+	if B.stars > 0 || lift() > 1:
+		o ~= if B.stars > 0 { str("⭐", B.stars, "  ") } else { str("") }
+		if lift() > 1: o.append("🔥×7  ")
+		if play::NOW < B.rush: o.append("⚡×777")
+		play::mid(o[..], cx, y + play::tall(11.0) * 0.5, 11.0, acc); y += play::tall(11.0)
+	y += 4.0; left := r.y + r.h - y - 37.0; stage := ui::rect(r.x, y, r.w, max(140.0, left * 0.4)); mid := y + stage.h * 0.5
+	since := (play::NOW - B.tapped) as f32; pop := if since < 0.06 { 1.0 + since / 0.06 * 0.15 } else if since < 0.12 { 1.15 - (since - 0.06) / 0.06 * 0.15 } else { 1.0 as f32 }
+	side := min(94.0, stage.h - 27.0) * pop; play::emoji("🍪", cx, mid, side); big := ui::rect(cx - 65.0, mid - min(65.0, stage.h * 0.5), 130.0, min(130.0, stage.h))
+	if B.star_at > 0.0:
+		q := SPOTS[B.spot]; age := (play::NOW - B.star_at) as f32; sz := 46.0 * (if age < 0.4 { 1.0 + age * 0.75 } else if age < 0.8 { 1.6 - age * 0.75 } else { 1.0 }); sx := r.x + (if q.x > 0.5 { r.w - B.star_x - 24.0 } else { B.star_x + 24.0 }); sy := y + (if q.y == 0.0 { B.star_y + 24.0 } else if q.y > 0.7 { stage.h - 40.0 } else { stage.h * 0.5 })
+		play::emoji("⭐", sx, sy, sz)
+		if play::press(ui::rect(sx - 28.0, sy - 28.0, 56.0, 56.0)): shine(); return
+	if B.sign.len > 0: play::mid(B.sign[..], cx, y + 4.0 + play::tall(14.0) * 0.5, 14.0, ui::rgb(255, 171, 0), true)
+	if play::press(big): gather(if play::NOW < B.rush { B.power * 777 } else { B.power }); B.clicks += 1; B.tapped = play::NOW; feats()
+	y += stage.h; ui::fill_rect(play::C, ui::rect(r.x, y, r.w, 36.0), 0.0, mob_look::col_opaque(t.bg_tertiary)); names := [lang::t("Shop"), lang::t("Power"), lang::t("Stats")]
+	for i 3:
+		cell := ui::rect(r.x + r.w / 3.0 * i as f32, y, r.w / 3.0, 36.0); play::mid(names[i], cell.x + cell.w * 0.5, y + 18.0, 13.0, mob_look::col_opaque(if i == B.tab { mob_look::readable(t.accent, t.bg_tertiary) } else { t.text_muted }), i == B.tab)
+		if play::hit(cell): B.tab = i; B.roll = 0
+	y += 36.0; ui::fill_rect(play::C, ui::rect(r.x, y, r.w, 1.0), 0.0, mob_look::col_opaque(t.border)); y += 1.0
+	area := ui::rect(r.x, y, r.w, r.y + r.h - y); play::scroll(1, area, B.roll, max(0, B.tall - area.h as int)); play::hem(area)
+	inner := ui::rect(r.x + 8.0, y, r.w - 16.0, area.h); at ~= y + 8.0 - B.roll as f32; top := at
+	if B.tab == 0: shop(inner, at) else if B.tab == 1: powers(inner, at) else: stats(inner, at)
+	B.tall = (at - top) as int + 16; play::unhem(ui::rect(0.0, 0.0, 4000.0, 4000.0))
+shop(r ui::Rect, y f32&):
+	t := play::T; h := max(56.0, 23.0 + play::tall(14.0, true) + play::tall(11.0))
+	for i 10:
+		row := ui::rect(r.x, y, r.w, h); cost := price(i); can := B.bank >= cost; bg u32 := if can { t.bg_tertiary } else { mob_look::mix(t.bg_primary, t.bg_tertiary, 0.4) }
+		ui::fill_rect(play::C, row, mob_look::rad(8.0), mob_look::col_opaque(if play::hold(row) { t.bg_hover } else { bg })); play::emoji(FACES[i], r.x + 27.0, y + h * 0.5, 30.0)
+		ty := y + (h - play::tall(14.0, true) - play::tall(11.0) - 1.0) * 0.5; play::put(str(lang::t(NAMES[i]), " (", B.own[i], ")")[..], r.x + 54.0, ty, 14.0, mob_look::col_opaque(t.text_primary), true)
+		play::put(str("🍪 ", play::short(cost as real)[..], "  +", play::short(YIELD[i] * bonus(), true)[..], "/s")[..], r.x + 54.0, ty + play::tall(14.0, true) + 1.0, 11.0, mob_look::col_opaque(mob_look::readable(t.text_muted, bg)))
+		play::far(str(B.own[i])[..], r.x + r.w - 12.0, y + (h - play::tall(16.0, true)) * 0.5, 16.0, mob_look::col_opaque(mob_look::readable(t.accent, bg)), true)
+		if play::hit(row):
+			if can: B.bank -= cost; B.own[i] += 1; income(); feats() else: play::tell(str("Need ", play::short(cost as real)[..], " cookies!")[..])
+		y += h + 4.0
+powers(r ui::Rect, y f32&):
+	t := play::T; ink := mob_look::col_opaque(t.text_primary); dim := mob_look::col_opaque(t.text_muted); bh := play::tall(14.0, true) + 23.0; heading("🖱️ Click Power", r, y)
+	play::put(str("Level ", B.level, " • ", B.power, " cookie", if B.power > 1 { "s" } else { "" }, " per click")[..], r.x + 12.0, y + 8.0, 14.0, ink); y += 12.0 + play::tall(14.0)
+	if B.level < CLICKS.len:
+		cost := CLICKS[B.level]; can := B.bank >= cost
+		if play::button(ui::rect(r.x + 12.0, y + 8.0, r.w - 24.0, bh), str("⬆️ Upgrade Click (🍪 ", play::short(cost as real)[..], ")")[..], can):
+			if can: B.bank -= cost; B.level += 1; B.power = 1 << B.level; play::tell(str("Click power → ", B.power, "!")[..]) else: play::tell(str("Need ", play::short(cost as real)[..], " cookies!")[..])
+		y += bh + 16.0
+	else: play::put("✅ Click power maxed!", r.x + 12.0, y + 4.0, 13.0, mob_look::col_opaque(mob_look::readable(t.accent, t.bg_primary))); y += play::tall(13.0) + 16.0
+	heading("⭐ Prestige", r, y); play::put(str(B.stars, " Sugar Stars (+", B.stars * 2, "% CPS bonus)")[..], r.x + 12.0, y + 8.0, 14.0, ink); y += 12.0 + play::tall(14.0); n := due()
+	if n > 0:
+		if play::button(ui::rect(r.x + 12.0, y + 8.0, r.w - 24.0, bh), str("🌟 Ascend for +", n, " star", if n > 1 { "s" } else { "" })[..]): B.ask = 1
+		y += bh + 16.0
+	else: y += play::para("Earn 1.0M lifetime cookies to unlock Ascend", r.x + 12.0, y + 4.0, r.w - 24.0, 11.0, dim) + 16.0
+	heading("⭐ Golden Cookies", r, y); y += play::para(str(B.golden, " golden cookies clicked\nGolden cookies appear randomly — tap them for bonuses!")[..], r.x + 12.0, y + 8.0, r.w - 24.0, 13.0, dim) + 20.0
+stats(r ui::Rect, y f32&):
+	t := play::T; ink := mob_look::col_opaque(t.text_primary); acc := mob_look::col_opaque(mob_look::readable(t.accent, t.bg_primary)); lived := (play::NOW - B.born) as int; quick := play::num("reaction_best", 0); heading("📊 Statistics", r, y)
+	names := ["Cookies baked (all time)", "Cookies in bank", "CPS (base)", "CPS (effective)", "Click power", "Total clicks", "Buildings owned", "Prestige stars", "Golden cookies clicked", "Shippy best", "Reaction best", "Session time"]
+	vals := [play::short(B.total as real), play::short(B.bank as real), play::short(B.cps, true), play::short(effective(), true), str(B.power), play::short(B.clicks as real), str(owned()), str(B.stars, " (+", B.stars * 2, "%)"), str(B.golden), str(play::num("shippy_best")), if quick > 0 { str(quick, "ms") } else { str("—") }, str(lived / 60, "m ", lived % 60, "s")]
+	for i names.len: play::put(names[i], r.x + 12.0, y + 6.0, 13.0, ink); play::far(vals[i][..], r.x + r.w - 12.0, y + 6.0, 13.0, acc, true); y += play::tall(13.0) + 13.0
+	got ~= 0
+	for v B.done: if v { got += 1 }
+	heading(str("🏆 Achievements (", got, "/", FEATS.len, ")")[..], r, y)
+	for i FEATS.len: y += play::para(str(if B.done[i] { "✅ " } else { "🔒 " }, STORY[i])[..], r.x + 12.0, y + 4.0, r.w - 24.0, 12.0, if B.done[i] { ink } else { mob_look::cola(t.text_muted, 140) }) + 5.0
+```

@@ -1,0 +1,93 @@
+into mob_sudoku.he
+lang he
+namespace sudoku
+use std, math, ui
+```he
+use mob_look
+use mob_play
+use lang
+HOLES int[3] := [35, 45, 55]
+PUZ int[81] ~= [0; 81]
+SOL int[81] ~= [0; 81]
+CUR int[81] ~= [0; 81]
+MARKS int[81] ~= [0; 81]
+SEL ~= -1
+NOTES ~= false
+DIFF ~= 1
+SPENT real ~= 0.0
+DONE ~= false
+room_for(g const int[:], i int) int:
+	used ~= 0; r := i / 9; c := i % 9; br := r / 3 * 3; bc := c / 3 * 3
+	for k 9: used |= (1 << g[r * 9 + k]) | (1 << g[k * 9 + c]) | (1 << g[(br + k / 3) * 9 + bc + k % 3])
+	1022 & ~used
+bits(v int) int: n ~= 0; for k 10 { if (v & (1 << k)) != 0 { n += 1 } } n
+ways(g int[>..]&, limit int, mix bool) int:
+	at ~= -1; few ~= 99; mask ~= 0
+	for i 81: if g[i] == 0 && few > 1 { f := room_for(g[..], i); n := bits(f); if n < few { few = n; at = i; mask = f } }
+	if at < 0: return 1
+	total ~= 0; turn := if mix { play::roll(9) } else { 0 }
+	for k 9:
+		n := (k + turn) % 9 + 1
+		if (mask & (1 << n)) == 0: continue
+		g[at] = n; total += ways(g, limit - total, mix); if total >= limit { if !mix { g[at] = 0 } return total }
+		g[at] = 0
+	total
+deal(holes int):
+	g int[>..] ~= []; for i 81 { g.push(0) }
+	for i 9:
+		k ~= play::roll(9) + 1
+		while (room_for(g[..], i) & (1 << k)) == 0: k = play::roll(9) + 1
+		g[i] = k
+	ways(g, 1, true); for i 81 { SOL[i] = g[i] }
+	most ~= -1
+	for round 7:
+		p int[>..] ~= []; p.append(SOL[..]); order int[>..] ~= []; for i 81 { order.push(i) }
+		for i 81: j := play::roll(81); v := order[i]; order[i] = order[j]; order[j] = v
+		out ~= 0
+		for i order: if out < holes { v := p[i]; p[i] = 0; if ways(p, 2, false) == 1 { out += 1 } else { p[i] = v } }
+		if out > most: most = out; for i 81 { PUZ[i] = p[i] }
+		if most >= holes: break
+fresh(): deal(HOLES[DIFF]); SEL = -1; SPENT = 0.0; DONE = false; for i 81 { CUR[i] = PUZ[i]; MARKS[i] = 0 }
+open():
+	a int[>..] ~= []; b int[>..] ~= []; c int[>..] ~= []; d int[>..] ~= []; play::list("g_sud_puz", a); play::list("g_sud_sol", b); play::list("g_sud_cur", c); play::list("g_sud_notes", d); had := play::num("g_sud_diff", -1); NOTES = play::num("g_sud_note_mode") == 1; DIFF = if had < 0 { 1 } else { min(had, 2) }
+	if had < 0 || a.len != 81 || b.len != 81 || c.len != 81 || d.len != 81: fresh(); return
+	for i 81: PUZ[i] = clamp(a[i], 0, 9); SOL[i] = clamp(b[i], 0, 9); CUR[i] = clamp(c[i], 0, 9); MARKS[i] = d[i]
+	SEL = clamp(play::num("g_sud_sel", -1), -1, 80); SPENT = play::num("g_sud_elapsed") as real / 1000.0; DONE = false
+save():
+	play::keep("g_sud_note_mode", if NOTES { 1 } else { 0 }); play::keep("g_sud_diff", if DONE { -1 } else { DIFF }); if DONE: return
+	play::keep("g_sud_puz", play::ints(PUZ[..])[..]); play::keep("g_sud_sol", play::ints(SOL[..])[..]); play::keep("g_sud_cur", play::ints(CUR[..])[..]); play::keep("g_sud_notes", play::ints(MARKS[..])[..]); play::keep("g_sud_sel", SEL); play::keep("g_sud_elapsed", (SPENT * 1000.0) as int)
+input(n int):
+	if SEL < 0 || PUZ[SEL] != 0 || DONE: return
+	if NOTES && CUR[SEL] == 0: MARKS[SEL] = if n == 0 { 0 } else { MARKS[SEL] ^ (1 << (n - 1)) } else: CUR[SEL] = n; if n != 0 { MARKS[SEL] = 0 }
+	for i 81: if CUR[i] != SOL[i]: return
+	DONE = true; s := SPENT as int; play::BUZZ = true; play::report(if DIFF == 0 { "sudoku_easy" } else if DIFF == 1 { "sudoku_med" } else { "sudoku_hard" }, 0 - s, str("{\"seconds\":", s, ",\"difficulty\":", DIFF, "}")[..]); play::tell(lang::f("🎉 Solved in %1$sm %2$ss!", str(s / 60)[..], str(s % 60)[..])[..])
+frame(r ui::Rect):
+	q ~= r; t := play::T; if !DONE && play::LIVE { SPENT += play::DT as real / 1000.0 }
+	s := SPENT as int; name := lang::t(if DIFF == 0 { "Easy" } else if DIFF == 1 { "Medium" } else { "Hard" }); clock := str(s / 600, s / 60 % 10, ":", s % 60 / 10, s % 10)
+	got := play::strip(q, str(name, " • ", clock[..], " • ", lang::t(if NOTES { "Notes" } else { "Entry" }))[..], "Notes|New", if NOTES { 0 } else { -1 })
+	if got == 0: NOTES = !NOTES
+	if got == 1: fresh()
+	d := play::pick(q, "Easy|Med|Hard", DIFF); if d >= 0 { DIFF = d; fresh() }
+	kh := max(47.0, play::tall(18.0, true) + 20.0); kw := (q.w - 14.0) / 5.0; ky := q.y + q.h - kh * 2.0 - 14.0; q.h -= kh * 2.0 + 21.0
+	for n 10:
+		k := ui::rect(q.x + 7.0 + (n % 5) as f32 * kw + 3.0, ky + (n / 5) as f32 * (kh + 7.0), kw - 7.0, kh); play::paint(k, mob_look::rad(8.0), if play::hold(k) { mob_look::mix(t.bg_secondary, t.accent, 0.38) } else { t.bg_secondary })
+		if n < 9: play::mid(str(n + 1)[..], k.x + k.w * 0.5, k.y + kh * 0.5, 20.0, mob_look::col_opaque(t.text_primary), true) else: erase(k.x + k.w * 0.5, k.y + kh * 0.5)
+		if play::hit(k): input(if n < 9 { n + 1 } else { 0 })
+	c := floor(min(q.w - 14.0, q.h - 7.0) / 9.0); side := c * 9.0; b := play::snug(q, side, side); if play::press(b) { SEL = clamp(((play::P.y - b.y) / c) as int, 0, 8) * 9 + clamp(((play::P.x - b.x) / c) as int, 0, 8) }
+	play::paint(b, 0.0, t.bg_secondary); on := if SEL >= 0 { CUR[SEL] } else { 0 }
+	for i 81:
+		x := b.x + (i % 9) as f32 * c; y := b.y + (i / 9) as f32 * c; z := ui::rect(x, y, c, c)
+		if on != 0 && i != SEL && (i / 9 == SEL / 9 || i % 9 == SEL % 9): ui::fill_rect(play::C, z, 0.0, ui::rgba(90, 168, 255, 46))
+		if on != 0 && i != SEL && CUR[i] == on: ui::fill_rect(play::C, z, 0.0, ui::rgba(250, 204, 21, 57))
+		if i == SEL: play::paint(z, 0.0, t.accent, 98)
+		if CUR[i] != 0: play::mark(str(CUR[i])[..], x + c * 0.5, y + c * 0.5, c * 0.56, mob_look::col_opaque(if PUZ[i] != 0 { t.text_primary } else if SOL[i] != CUR[i] { mob_look::readable(0xFFFF5555 as u32, t.bg_secondary) } else { mob_look::readable(t.accent, t.bg_secondary) }), PUZ[i] != 0); continue
+		for n 9: if (MARKS[i] & (1 << n)) != 0 { play::mark(str(n + 1)[..], x + ((n % 3) as f32 + 0.5) * c / 3.0, y + ((n / 3) as f32 + 0.5) * c / 3.0, c * 0.24, mob_look::col_opaque(t.text_muted)) }
+	for pass 2:
+		for i 10:
+			if (i % 3 == 0) != (pass == 1): continue
+			w := if pass == 1 { 2.0 as f32 } else { 1.0 as f32 }; ink := mob_look::col_opaque(mob_look::mix(t.bg_secondary, t.text_primary, if pass == 1 { 0.54 } else { 0.24 })); o := i as f32 * c - w * 0.5
+			ui::fill_rect(play::C, ui::rect(b.x, b.y + o, side, w), 0.0, ink); ui::fill_rect(play::C, ui::rect(b.x + o, b.y, w, side), 0.0, ink)
+erase(cx f32, cy f32):
+	ink := mob_look::col_opaque(play::T.text_primary); pts := [float2{cx - 13.0, cy}, float2{cx - 5.0, cy - 8.0}, float2{cx + 12.0, cy - 8.0}, float2{cx + 12.0, cy + 8.0}, float2{cx - 5.0, cy + 8.0}]
+	ui::stroke_polygon(play::C, pts[..], 2.0, ink); ui::stroke_line(play::C, cx - 1.0, cy - 3.5, cx + 6.0, cy + 3.5, 2.0, ink); ui::stroke_line(play::C, cx + 6.0, cy - 3.5, cx - 1.0, cy + 3.5, 2.0, ink)
+```

@@ -1,0 +1,69 @@
+namespace twenty
+use mob_look
+use mob_play
+use lang
+use math
+use ui
+struct Slide { fr f32 = 0.0, fc f32 = 0.0, tr f32 = 0.0, tc f32 = 0.0, v int = 0 }
+G int[16] ~= [0; 16]
+HID bool[16] ~= [false; 16]
+RUN Slide[>..] ~= []
+AT real ~= 0.0
+SCORE ~= 0
+OVER ~= false
+tint(v int) u32:
+	if v == 0: return 0xFF3A3A4A as u32
+	if v == 2: return 0xFFEEE4DA as u32
+	if v == 4: return 0xFFEDE0C8 as u32
+	if v == 8: return 0xFFF2B179 as u32
+	if v == 16: return 0xFFF59563 as u32
+	if v == 32: return 0xFFF67C5F as u32
+	if v == 64: return 0xFFF65E3B as u32
+	if v == 128: return 0xFFEDCF72 as u32
+	if v == 256: return 0xFFEDCC61 as u32
+	if v == 512: return 0xFFEDC850 as u32
+	if v == 1024: return 0xFFEDC53F as u32
+	if v == 2048 { 0xFFEDC22E as u32 } else { 0xFF3C3A32 as u32 }
+spawn():
+	free int[>..] ~= []
+	for i 16: if G[i] == 0 { free.push(i) }
+	if free.len > 0: G[free[play::roll(free.len)]] = if play::roll(10) < 9 { 2 } else { 4 }
+fresh(): SCORE = 0; OVER = false; RUN.clear(); for i 16 { G[i] = 0; HID[i] = false } spawn(); spawn()
+can() bool:
+	for i 16: if G[i] == 0 || i % 4 < 3 && G[i] == G[i + 1] || i < 12 && G[i] == G[i + 4]: return true
+	false
+open():
+	v int[>..] ~= []; play::list("g_2048_grid", v); RUN.clear()
+	if v.len != 16: fresh(); return
+	for i 16: G[i] = v[i]; HID[i] = false
+	SCORE = play::num("g_2048_score"); OVER = !can()
+save(): play::keep("g_2048_grid", play::ints(G[..])[..]); play::keep("g_2048_score", SCORE)
+cell(way int, line int, k int) int: if way == 3 { line * 4 + k } else if way == 1 { line * 4 + 3 - k } else if way == 0 { k * 4 + line } else { (3 - k) * 4 + line }
+slide(a int, b int, v int): if a != b { RUN.push(Slide{(a / 4) as f32, (a % 4) as f32, (b / 4) as f32, (b % 4) as f32, v}); HID[b] = true }
+push(way int):
+	moved ~= false; RUN.clear(); for i 16 { HID[i] = false }
+	for line 4:
+		src int[>..] ~= []; was int[4] ~= [0; 4]; now int[4] ~= [0; 4]; k ~= 0; i ~= 0
+		for n 4: was[n] = G[cell(way, line, n)]; if was[n] != 0 { src.push(n) }
+		while i < src.len:
+			two := i + 1 < src.len && was[src[i + 1]] == was[src[i]]; v := was[src[i]] * (if two { 2 } else { 1 }); now[k] = v; slide(cell(way, line, src[i]), cell(way, line, k), v)
+			if two: slide(cell(way, line, src[i + 1]), cell(way, line, k), v); SCORE += v
+			i += if two { 2 } else { 1 }; k += 1
+		for n 4: G[cell(way, line, n)] = now[n]; if now[n] != was[n] { moved = true }
+	if !moved: RUN.clear(); for i 16 { HID[i] = false }; return
+	AT = clock(); spawn(); OVER = !can(); up := play::best("g_2048_best", SCORE)
+	if OVER: top ~= 0; for v G { top = max(top, v) } play::report("game_2048", play::num("g_2048_best"), str("{\"max_tile\":", top, "}")[..])
+tile(x f32, y f32, s f32, gap f32, v int):
+	play::paint(ui::rect(x, y, s, s), gap, tint(v))
+	if v > 0: play::mark(str(v)[..], x + s * 0.5, y + s * 0.5, s * (if v < 100 { 0.45 } else if v < 1000 { 0.36 } else if v < 10000 { 0.28 } else { 0.23 }), mob_look::col_opaque(if v <= 4 { 0xFF776E65 as u32 } else { 0xFFFFFFFF as u32 }), true)
+frame(r ui::Rect):
+	q ~= r
+	if play::strip(q, str(lang::t("Score"), ": ", SCORE)[..], "New") == 0: fresh()
+	side := min(q.w, q.h) - 20.0; b := play::center(q, side, side); gap := side * 0.02; s := (side - gap * 5.0) / 4.0; way := play::swipe(q)
+	if way >= 0 && !OVER: push(way)
+	k := clamp(((clock() - AT) / 0.12) as f32, 0.0, 1.0); if k >= 1.0 && RUN.len > 0 { RUN.clear(); for i 16 { HID[i] = false } }
+	play::paint(b, gap, 0xFF2A2A3A as u32)
+	for i 16: tile(b.x + gap + (i % 4) as f32 * (s + gap), b.y + gap + (i / 4) as f32 * (s + gap), s, gap, if HID[i] { 0 } else { G[i] })
+	e := 1.0 - (1.0 - k) * (1.0 - k)
+	for a RUN: tile(b.x + gap + (a.fc + (a.tc - a.fc) * e) * (s + gap), b.y + gap + (a.fr + (a.tr - a.fr) * e) * (s + gap), s, gap, a.v)
+	if OVER && RUN.len == 0: play::drape(b, lang::t("Game Over"), lang::t("Tap New"))

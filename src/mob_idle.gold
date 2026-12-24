@@ -1,0 +1,174 @@
+into mob_idle.he
+lang he
+namespace idle
+use std, math, ui
+```he
+use mob_look
+use mob_play
+use mob_sparks
+use lang
+struct Tower { x int = 0, y int = 0, kind int = 0, path int = -1, tier int = 0, cool f32 = 0.0, shots int = 0 }
+struct Foe { at f32 = 0.0, hp f32 = 1.0, full f32 = 1.0, speed f32 = 1.0, armor bool = false, x f32 = 0.0, y f32 = 0.0, dead bool = false }
+struct Bolt { a float2 = float2{0.0, 0.0}, b float2 = float2{0.0, 0.0}, t f32 = 0.0, col u32 = 0, w f32 = 1.0, style int = 0 }
+NAMES := ["Scout", "Cannon", "Spark"]
+IDS := ["scout", "cannon", "spark"]
+ICONS := ["🎯", "💥", "⚡"]
+COST int[3] := [50, 70, 60]
+RAISE int[3] := [70, 95, 85]
+HURT f32[3] := [10.0, 34.0, 7.0]
+REACH f32[3] := [3.9, 2.05, 3.15]
+RATE f32[3] := [2.25, 0.62, 1.55]
+HUES u32[3] := [0xFF60A5FA as u32, 0xFFEF4444 as u32, 0xFFFACC15 as u32]
+PATHS := ["Precision", "Rapid", "Siege", "Cluster", "Storm", "Support"]
+STEPS := ["Long Range|Sniper|Anti-Armor|Railgun|Orbital Laser", "Quick|Rapid-Fire|Gatling|Full-Metal-Chain|Hailstorm Burst", "Heavy Barrel|Breach|Annihilator|Obliterator|Singularity Cannon", "Shrapnel|Carpet|Blast Rain|Chain Mortar|Apocalypse Volley", "Overclock|Arc Burst|Storm Grid|Thunder Mesh|Tesla Hivemind", "Capacitor|Ion Mark|Static Field|Overcharge|Quantum Resonator"]
+ROLES := ["Long-range anti-armor", "Rapid suppressor", "Single-target siege", "AOE fragment spam", "Chain control", "Utility support", "Hybrid marksman", "Heavy demolisher", "Arc striker"]
+TRAIL int[>..] ~= []
+TOWERS Tower[>..] ~= []
+FOES Foe[>..] ~= []
+BOLTS Bolt[>..] ~= []
+GOLD ~= 100
+WAVE ~= 1
+LIVES ~= 20
+SENT ~= 0
+NEXT f32 ~= 0.0
+CARRY f32 ~= 0.0
+KIND ~= 0
+AUTO ~= false
+WAIT f32 ~= 0.0
+SEL ~= -1
+AGE f32 ~= 0.0
+SAID byte[>..] ~= []
+SAIDAT real ~= -9.0
+HOT ~= -1
+HELD real ~= 0.0
+say(x const byte[:]): SAID = str(x); SAIDAT = play::NOW
+step_of(path int, tier int) const byte[:]: got const byte[:] ~= ""; i ~= 0; for p split(STEPS[path], '|') { if i == tier { got = p } i += 1 } lang::t(got)
+road():
+	TRAIL.clear(); rows := [2, 5, 8, 10]
+	for i 4:
+		for k 8: TRAIL.push(rows[i] * 8 + (if i % 2 == 0 { k } else { 7 - k }))
+		if i < 3: for y rows[i] + 1..rows[i + 1] + 1 { TRAIL.push(y * 8 + (if i % 2 == 0 { 7 } else { 0 })) }
+onroad(c int) bool: contains(TRAIL[..], c)
+income() f32: TOWERS.len as f32 * 0.5 + WAVE as f32 * 0.2
+fresh(): TOWERS.clear(); FOES.clear(); BOLTS.clear(); sparks::clear(0.27); GOLD = 100; WAVE = 1; LIVES = 20; SENT = 0; NEXT = 0.0; SEL = -1; CARRY = 0.0
+field(x const byte[:], name const byte[:], d int) int:
+	i := find(x, name); if i < 0: return d
+	a ~= i + name.len; b ~= a; while b < x.len && (x[b] == '-' || x[b] >= '0' && x[b] <= '9') { b += 1 } v, ok := parse_int(x[a..b]); if ok { v } else { d }
+open():
+	road(); fresh(); AUTO = false; SAID.clear(); GOLD = max(0, play::num("g_itd_gold", 100)); WAVE = max(1, play::num("g_itd_wave", 1)); LIVES = max(1, play::num("g_itd_lives", 20)); w := play::word("g_itd_tw")
+	for p split(w[..], '}'):
+		x := field(p, "\"c\":", -1); y := field(p, "\"r\":", -1); if x < 0 || x > 7 || y < 0 || y > 11 || onroad(y * 8 + x): continue
+		TOWERS.push(Tower{x:x, y:y, kind:if find(p, "cannon") >= 0 { 1 } else if find(p, "spark") >= 0 { 2 } else { 0 }, path:clamp(field(p, "\"br\":", -1), -1, 1), tier:clamp(field(p, "\"tr\":", 0), 0, 5)})
+	last := play::num("g_itd_last"); if last == 0: return
+	won := (clamp(time() - last as real / 1000.0, 0.0, 14400.0) * income() as real) as int
+	if won > 0: GOLD += won; play::tell(lang::f("Welcome back! +%1$s gold", str(won)[..])[..])
+save():
+	o byte[>..] ~= str("["); for i TOWERS.len { t := TOWERS[i]; o.append(str(if i > 0 { "," } else { "" }, "{\"c\":", t.x, ",\"r\":", t.y, ",\"br\":", t.path, ",\"tr\":", t.tier, ",\"t\":\"", IDS[t.kind], "\"}")[..]) } o.push(']')
+	play::keep("g_itd_tw", o[..]); play::keep("g_itd_gold", GOLD); play::keep("g_itd_wave", WAVE); play::keep("g_itd_lives", LIVES); play::keep("g_itd_last", (time() * 1000.0) as int); play::best("g_itd_best_wave", WAVE)
+damage(t Tower) f32: n := t.tier as f32; HURT[t.kind] * (if t.path < 0 { 1.0 } else if t.kind == 0 { if t.path == 0 { 1.0 + n * 0.5 } else { 0.78 + n * 0.14 } } else if t.kind == 1 { if t.path == 0 { 1.0 + n * 0.52 } else { 0.92 + n * 0.26 } } else if t.path == 0 { 0.95 + n * 0.2 } else { 0.82 + n * 0.15 })
+speed(t Tower) f32: n := t.tier as f32; RATE[t.kind] * (if t.path < 0 { 1.0 } else if t.kind == 0 { if t.path == 1 { 1.0 + n } else { 1.0 + n * 0.16 } } else if t.kind == 1 { if t.path == 1 { 1.0 + n * 0.35 } else { 1.0 + n * 0.08 } } else if t.path == 0 { 1.0 + n * 0.25 } else { 1.0 + n * 0.2 })
+range(t Tower) f32: n := t.tier as f32; REACH[t.kind] + (if t.path < 0 { 0.0 } else if t.kind == 0 { if t.path == 0 { n * 1.25 } else { n * 0.1 } } else if t.kind == 1 { if t.path == 0 { n * 0.18 } else { n * 0.48 } } else if t.path == 0 { n * 0.68 } else { n * 0.3 })
+price(t Tower) int: RAISE[t.kind] * (t.tier + 1)
+details(t Tower) byte[>..]: str(ICONS[t.kind], " ", lang::t(NAMES[t.kind]), if t.path < 0 { str("") } else { str(" • ", lang::t(PATHS[t.kind * 2 + t.path]), " T", t.tier) }, " • ", lang::t(ROLES[if t.path < 0 { 6 + t.kind } else { t.kind * 2 + t.path }]), " • ", lang::f("Dmg %1$s • Range %2$s • ROF %3$s/s", str((damage(t) + 0.5) as int)[..], play::tenth(range(t) as real)[..], play::tenth(speed(t) as real)[..])[..])
+hurt(i int, n f32, extra bool):
+	if FOES[i].dead: return
+	f := FOES[i]; FOES[i].hp = f.hp - n; sparks::note(f.x, f.y - 0.35, n, 0xFFFFE08A as u32)
+	if f.hp - n <= 0.0: FOES[i].dead = true; GOLD += 5 + WAVE + (if extra { 1 } else { 0 }); sparks::burst(f.x, f.y, 0xFFEF4444 as u32, 12, 1.7, 0.03)
+shot(a float2, b float2, col u32, w f32, style int): BOLTS.push(Bolt{a, b, 0.0, col, w, style})
+far(f Foe, x f32, y f32) f32: sqrt((f.x - x) * (f.x - x) + (f.y - y) * (f.y - y))
+nearest(x f32, y f32, skip const int[:], reach f32) int:
+	got ~= -1; best f32 ~= reach
+	for i FOES.len: if !FOES[i].dead && !contains(skip, i): d := far(FOES[i], x, y); if d < best { best = d; got = i }
+	got
+chain(from int, jumps int, base f32, extra bool):
+	at ~= from; n ~= base; seen int[>..] ~= [from]
+	for j jumps: a := FOES[at]; to := nearest(a.x, a.y, seen[..], 2.4); if to < 0 { return } f := FOES[to]; shot(float2{a.x, a.y}, float2{f.x, f.y}, 0xFFFACC15 as u32, 1.0, 4); hurt(to, n, extra); seen.push(to); at = to; n *= 0.78
+target(t Tower) int:
+	got ~= -1; best f32 ~= -99999999.0; reach := range(t)
+	for i FOES.len:
+		f := FOES[i]; if f.dead: continue
+		d := far(f, t.x as f32 + 0.5, t.y as f32 + 0.5); if d >= reach: continue
+		px := d * 135.0; v := if t.kind == 0 { if t.path == 0 { f.at * 120.0 - px } else { f.at * 6.0 - px } } else if t.kind == 1 { if t.path == 0 { f.hp + f.at * 10.0 } else { f.at * 80.0 - px * 0.4 } } else if t.path == 0 { f.at * 90.0 } else { f.at * 70.0 - px * 0.2 }
+		if v > best: best = v; got = i
+	got
+along(a float2, ux f32, uy f32, f Foe) f32: (f.x - a.x) * ux + (f.y - a.y) * uy
+aside(a float2, ux f32, uy f32, f Foe) f32: abs((f.x - a.x) * uy - (f.y - a.y) * ux)
+fire(k int, i int):
+	TOWERS[k].shots += 1; t := TOWERS[k]; f := FOES[i]; a := float2{t.x as f32 + 0.5, t.y as f32 + 0.5}; b := float2{f.x, f.y}; first := t.path == 0; n ~= damage(t); d := max(0.001, far(f, a.x, a.y)); ux := (b.x - a.x) / d; uy := (b.y - a.y) / d
+	if t.kind == 0 && first && t.tier >= 3 && (f.armor || f.full > health() * 1.2): n += f.full * 0.08
+	if t.kind == 0 && first && t.tier >= 4 && t.shots % 4 == 0:
+		reach := range(t) * 1.35; shot(a, float2{a.x + ux * reach, a.y + uy * reach}, 0xFFEDE9FE as u32, 2.3, 2)
+		for j FOES.len: z := FOES[j]; p := along(a, ux, uy, z); if p >= 0.0 && p <= reach && aside(a, ux, uy, z) <= 0.25 { hurt(j, n * 1.55, false) }
+	else if t.kind == 0:
+		if first && t.tier >= 2 && t.shots % 5 == 0: n *= 2.0
+		shot(a, b, HUES[0], 1.5, if t.path == 1 { 1 } else { 0 }); hurt(i, n, false); if t.path != 1: return
+		if t.tier >= 2: for q (if t.tier >= 4 { 2 } else { 1 }) { j := target(t); if j >= 0 { z := FOES[j]; shot(a, float2{z.x, z.y}, 0xFF93C5FD as u32, 1.0, 1); hurt(j, n * (0.45 + t.tier as f32 * 0.06), false) } }
+		if t.tier >= 3: for q (if t.tier >= 4 { 2 } else { 1 }) { j := nearest(b.x, b.y, [i], 99.0); if j >= 0 { z := FOES[j]; shot(b, float2{z.x, z.y}, 0xFF93C5FD as u32, 1.1, 1); hurt(j, n * 0.45, false) } }
+		if t.tier >= 4: chain(i, 2, n * 0.38, false)
+	else if t.kind == 1:
+		shot(a, b, HUES[1], 1.9, 2); hurt(i, n * (if first { 1.15 } else { 1.0 }), false); left ~= if first && t.tier >= 2 { min(3, t.tier - 1) } else { 0 }; reach := range(t) * 1.1
+		for j FOES.len: z := FOES[j]; p := along(a, ux, uy, z); if left > 0 && !z.dead && p > d && p < reach && aside(a, ux, uy, z) < 0.3 { left -= 1; shot(b, float2{z.x, z.y}, 0xFFFF7F7F as u32, 1.1, 0); hurt(j, n * 0.7, false) }
+		if t.path == 1: seen int[>..] ~= [i]; for q min(4, 1 + t.tier) { j := nearest(b.x, b.y, seen[..], 99.0); if j >= 0 { z := FOES[j]; seen.push(j); shot(b, float2{z.x, z.y}, 0xFFFCA5A5 as u32, 1.1, 3); hurt(j, n * 0.48, false) } }
+	else: extra := t.path == 1 && t.tier >= 3; shot(a, b, HUES[2], 1.5, 3); hurt(i, n * 0.92, extra); chain(i, if first { min(5, 1 + t.tier) } else if t.path == 1 && t.tier >= 2 { 2 } else { 1 }, n * (if first { 0.68 } else { 0.52 }), extra)
+health() f32: 30.0 + WAVE as f32 * 10.0
+place(i int): p := clamp(FOES[i].at, 0.0, (TRAIL.len - 1) as f32); a := TRAIL[p as int]; b := TRAIL[min(TRAIL.len - 1, p as int + 1)]; k := p - floor(p); FOES[i].x = (a % 8) as f32 + 0.5 + ((b % 8) - (a % 8)) as f32 * k; FOES[i].y = (a / 8) as f32 + 0.5 + ((b / 8) - (a / 8)) as f32 * k
+build(x int, y int, kind int): GOLD -= COST[kind]; TOWERS.push(Tower{x:x, y:y, kind:kind}); SEL = TOWERS.len - 1
+raise(path int):
+	if SEL < 0 || SEL >= TOWERS.len: return
+	t := TOWERS[SEL]; cost := price(t); if t.path >= 0 && (path == 1 || t.tier >= 5): return
+	if GOLD < cost: say(lang::f("Need %1$s gold", str(cost)[..])[..]); return
+	GOLD -= cost; if t.path < 0 { TOWERS[SEL].path = path } TOWERS[SEL].tier = if t.path < 0 { 1 } else { t.tier + 1 }; sparks::shake(3.0)
+robot():
+	if SEL >= 0 && TOWERS[SEL].tier < 5 && GOLD >= price(TOWERS[SEL]): raise(0); return
+	spare int[>..] ~= []; for c 96 { taken ~= onroad(c); for t TOWERS { if t.y * 8 + t.x == c { taken = true } } if !taken { spare.push(c) } }
+	if GOLD >= COST[KIND] && spare.len > 0: c := spare[play::roll(spare.len)]; build(c % 8, c / 8, KIND); return
+	low ~= -1; for i TOWERS.len { if TOWERS[i].tier < 5 && (low < 0 || price(TOWERS[i]) < price(TOWERS[low])) { low = i } }
+	if low >= 0 && GOLD >= price(TOWERS[low]): SEL = low; raise(0)
+tick(dt f32):
+	AGE += dt; sparks::update(dt); CARRY += income() * dt; GOLD += CARRY as int; CARRY -= floor(CARRY); NEXT += dt; count := 5 + WAVE * 2
+	if SENT < count && NEXT >= 0.7: FOES.push(Foe{hp:health(), full:health(), speed:min(4.0, 1.5 + WAVE as f32 * 0.05), armor:play::chance() < 0.25 + WAVE as f32 * 0.01}); SENT += 1; NEXT = 0.0
+	for i FOES.len: FOES[i].at += FOES[i].speed * dt; place(i); if FOES[i].at >= (TRAIL.len - 1) as f32 { FOES[i].dead = true; LIVES -= 1; sparks::shake(4.0) }
+	for k TOWERS.len: TOWERS[k].cool -= dt; if TOWERS[k].cool <= 0.0 { i := target(TOWERS[k]); if i >= 0 { fire(k, i); TOWERS[k].cool = 1.0 / speed(TOWERS[k]) } }
+	i ~= 0; while i < BOLTS.len { BOLTS[i].t += dt; if BOLTS[i].t > 0.17 { remove_at(BOLTS, i) } else { i += 1 } }
+	i = 0; while i < FOES.len { if FOES[i].dead { remove_at(FOES, i) } else { i += 1 } }
+	if SENT >= count && FOES.len == 0: GOLD += 50 * WAVE; play::report("idle_td", WAVE, str("{\"wave\":", WAVE, "}")[..]); WAVE += 1; play::best("g_itd_best_wave", WAVE); SENT = 0; NEXT = 0.0
+	if LIVES <= 0: LIVES = 20; GOLD /= 2; WAVE = max(1, WAVE - 1); FOES.clear(); SENT = 0; NEXT = 0.0; sparks::shake(8.0); play::BUZZ = true
+	WAIT -= dt; if AUTO && WAIT <= 0.0 { WAIT = 0.5; robot() }
+frame(r ui::Rect):
+	q ~= r; t := play::T; over := play::SHEET != 0; c := play::C; if over { play::hush(true) } else if play::LIVE { tick(play::DT / 1000.0) }
+	got := play::strip(q, str("💰 ", GOLD, " • ", lang::t("Wave"), " ", WAVE, " • ❤ ", LIVES, " • ", play::tenth(income() as real), "/s")[..], "🤖 Auto|Restart", if AUTO { 0 } else { -1 }); if got == 0 { AUTO = !AUTO } if got == 1 { play::raise(3) }
+	h := max(38.0, play::tall(12.0, true) + 20.0); w := (q.w - 20.0 + 7.0) / 3.0
+	for i 3:
+		z := ui::rect(q.x + 10.0 + w * i as f32, q.y, w - 7.0, h); on := i == KIND; play::paint(z, mob_look::rad(10.0), if on { mob_look::mix(t.bg_secondary, t.accent, 0.2) } else { t.bg_secondary }); ui::stroke_rect(c, z, mob_look::rad(10.0), 1.0, mob_look::col_opaque(if on { t.accent } else { t.border }))
+		play::fitted(str(ICONS[i], " ", lang::t(NAMES[i]), " ", COST[i], "g")[..], z.x + z.w * 0.5, z.y + h * 0.5, 13.0, z.w - 10.0, mob_look::col_opaque(if on { mob_look::readable(t.accent, t.bg_secondary) } else { t.text_primary }), true)
+		if play::press(z): HOT = i; HELD = play::NOW
+		if HOT == i && play::DOWN && !play::MOVED && play::NOW - HELD > 0.38: HOT = -1; say(str(ICONS[i], " ", lang::t(NAMES[i]), ": ", lang::t(PATHS[i * 2]), " / ", lang::t(PATHS[i * 2 + 1]))[..])
+		if HOT == i && play::hit(z): HOT = -1; KIND = i; SEL = -1; say(str(ICONS[i], " ", lang::t(NAMES[i]), " • ", lang::f("Range %1$s cells", play::tenth(REACH[i] as real)[..])[..])[..])
+	q.y += h + 7.0; q.h -= h + 7.0; if SEL >= TOWERS.len { SEL = -1 }
+	hint := if SAID.len > 0 && play::NOW - SAIDAT < 2.7 { copy(SAID) } else if SEL >= 0 { if TOWERS[SEL].path < 0 { lang::f("Choose a path for %1$s", str(ICONS[TOWERS[SEL].kind], " ", lang::t(NAMES[TOWERS[SEL].kind]))[..]) } else { details(TOWERS[SEL]) } } else { str(lang::t("Select a tower and tap an empty tile to build")) }
+	lines := play::tall(12.0) * 2.0 + 7.0; play::para(hint[..], q.x + 10.0, q.y, q.w - 20.0, 12.0, mob_look::col_opaque(t.text_secondary), true); q.y += lines; q.h -= lines
+	if SEL >= 0:
+		k := TOWERS[SEL]; cost := price(k); bw := (q.w - 27.0) * 0.5; bh := max(44.0, play::tall(13.0, true) + 24.0); by := q.y + q.h - bh - 10.0; rich := GOLD >= cost
+		for i 2:
+			z := ui::rect(q.x + 10.0 + (bw + 7.0) * i as f32, by, bw, bh); live := rich && k.tier < 5 && (k.path < 0 || i == 0); label := if k.tier >= 5 { str(if i == 0 { lang::t("MAX") } else { lang::t("Other path locked") }) } else if k.path < 0 { str(lang::t(PATHS[k.kind * 2 + i]), ": ", step_of(k.kind * 2 + i, 0), " (", cost, "g)") } else if i == 0 { str("⬆ ", step_of(k.kind * 2 + k.path, k.tier), " (", cost, "g)") } else { str("🔒 ", lang::t(PATHS[k.kind * 2 + 1 - k.path])) }
+			if play::button(z, label[..], live, 13.0): raise(i)
+	q.h -= max(44.0, play::tall(13.0, true) + 24.0) + 20.0; play::paint(q, 0.0, 0xFF060A14 as u32); ui::push_scissor(c, q); s := min(q.w / 8.0, q.h / 12.0); ox := q.x + (q.w - s * 8.0) * 0.5 + sparks::sway(); oy := q.y + (q.h - s * 12.0) * 0.5 + sparks::sway()
+	for i 96: play::paint(ui::rect(ox + (i % 8) as f32 * s + 1.0, oy + (i / 8) as f32 * s + 1.0, s - 2.0, s - 2.0), 3.0, if onroad(i) { 0xFF28324A as u32 } else { 0xFF121826 as u32 })
+	for i TRAIL.len - 1: a := TRAIL[i]; b := TRAIL[i + 1]; ui::stroke_line(c, ox + ((a % 8) as f32 + 0.5) * s, oy + ((a / 8) as f32 + 0.5) * s, ox + ((b % 8) as f32 + 0.5) * s, oy + ((b / 8) as f32 + 0.5) * s, s * 0.15, mob_look::cola(HUES[0], (30.0 + (sin(i as f32 * 0.35 + AGE * 2.0) * 0.5 + 0.5) * 80.0) as int))
+	if play::press(q):
+		x := floor((play::P.x - ox) / s) as int; y := floor((play::P.y - oy) / s) as int; at ~= -1; for i TOWERS.len { if TOWERS[i].x == x && TOWERS[i].y == y { at = i } }
+		if x >= 0 && y >= 0 && x < 8 && y < 12 && !onroad(y * 8 + x): SAID.clear(); if at >= 0 { SEL = at } else if GOLD >= COST[KIND] { build(x, y, KIND) } else { say(lang::f("Need %1$s gold", str(COST[KIND])[..])[..]) }
+	if SEL >= 0: k := TOWERS[SEL]; e := range(k) * s; ui::stroke_circle(c, ui::rect(ox + (k.x as f32 + 0.5) * s - e, oy + (k.y as f32 + 0.5) * s - e, e * 2.0, e * 2.0), 1.5, mob_look::cola(HUES[k.kind], 98))
+	for k TOWERS: x := ox + (k.x as f32 + 0.5) * s; y := oy + (k.y as f32 + 0.5) * s; sparks::glow(x, y, s * 0.27 * (1.0 + sin(AGE * 3.0 + (k.x + k.y) as f32) * 0.08), HUES[k.kind], 1.7); play::mark(if k.tier == 0 { "–" } else { "12345"[k.tier - 1..k.tier] }, x, y, s * 0.38, play::ink_on(HUES[k.kind]), true)
+	for f FOES:
+		x := ox + f.x * s; y := oy + f.y * s; e := s * 0.24; k := clamp(f.hp / f.full, 0.0, 1.0); sparks::glow(x, y, e, if f.armor { 0xFFF97316 as u32 } else { 0xFFEF4444 as u32 }, 1.7)
+		play::paint(ui::rect(x - e, y - e - 7.0, e * 2.0, 3.0), 1.0, 0xFF000000 as u32, 147); play::paint(ui::rect(x - e, y - e - 7.0, e * 2.0 * k, 3.0), 1.0, if k > 0.5 { 0xFF22C55E as u32 } else if k > 0.25 { 0xFFFACC15 as u32 } else { 0xFFEF4444 as u32 })
+	for b BOLTS:
+		al := 1.0 - b.t / 0.17; ax := ox + b.a.x * s; ay := oy + b.a.y * s; bx := ox + b.b.x * s; by := oy + b.b.y * s; mx := (ax + bx) * 0.5; my := (ay + by) * 0.5; e := b.w * 1.7
+		if b.style == 1: for i 5 { k := i as f32 / 4.0; sparks::glow(ax + (bx - ax) * k, ay + (by - ay) * k, b.w * 0.7, b.col, 1.7) }
+		else if b.style == 3: wx := mx + sin((b.t + ax * 0.01) * 18.0) * b.w * 2.3; wy := my + cos((b.t + ay * 0.01) * 18.0) * b.w * 2.3; sparks::beam(ax, ay, wx, wy, b.col, b.w * 0.9, al); sparks::beam(wx, wy, bx, by, b.col, b.w * 0.9, al)
+		else: sparks::beam(ax, ay, bx, by, b.col, b.w, al); if b.style == 2 { sparks::beam(mx - e, my - e, mx + e, my + e, b.col, 0.7, al); sparks::beam(mx - e, my + e, mx + e, my - e, b.col, 0.7, al) }
+	sparks::draw(ox, oy, s); ui::push_scissor(c, r)
+	if !over: return
+	play::hush(false); if play::modal(r, lang::t("Restart"), lang::t("This clears your towers, gold and wave."), "Cancel|Restart") == 1 { fresh(); save() }
+```

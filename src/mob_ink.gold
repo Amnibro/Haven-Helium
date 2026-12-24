@@ -1,0 +1,87 @@
+into mob_ink.he
+lang he
+namespace ink
+use std, os, gfx, ui
+```he
+use mob_flow
+use mob_entry
+use md
+use emo
+HOME byte[>..] ~= []
+PHONE ~= false
+GROUPS ~= false
+begin(home const byte[:], phone bool, groups bool, font const byte[:]):
+	HOME = str(home); PHONE = phone; GROUPS = groups; EM.dir = str(home, "/emoji-cache")
+	if font.len > 0: EM.path = str(font)
+EM ~= emo::Atlas{}
+struct GlyphRequest { cp int, value byte[>..] }
+WANTED GlyphRequest[>..] ~= []
+EMASK ~= false
+rich(s const byte[:]) bool:
+	i ~= 0
+	while i < s.len:
+		if s[i] < 0xE2: i += 1
+		else if md::emoji(s,i,s.len) > 0: return true
+		else: i += md::clen(s[i])
+	false
+wide(f ui::Font, s const byte[:]) f32:
+	if !rich(s): return ui::text_width(f,s)
+	em := ui::font_height(f)*0.95+2.0; total ~= 0.0 as f32; i ~= 0; st ~= 0
+	while i < s.len:
+		g := md::emoji(s,i,s.len)
+		if g > 0:
+			if i > st: total += ui::text_width(f,s[st..i])
+			total += em; i += g; st = i
+		else: i += md::clen(s[i])
+	if s.len > st: total += ui::text_width(f,s[st..s.len])
+	total
+unmiss_cp(cp int):
+	for i EM.miss.len:
+		if EM.miss[i] == cp: remove_at(EM.miss, i); return
+queue_os_emoji(cp int, value const byte[:] = ""):
+	if !PHONE || cp < 128: return
+	for i WANTED.len: if WANTED[i].cp == cp: return
+	if WANTED.len < 96: WANTED.push(GlyphRequest{cp,str(value)}); EMASK = true
+glyph_of(e const byte[:]) int:
+	if e.len == 0: return -1
+	base := md::cpat(e,0,e.len)
+	group := GROUPS && e.len > md::clen(e[0]) && e.len <= 128 && md::emoji(e,0,e.len) == e.len
+	cp := if group { entry::glyph_key(e) } else { base }
+	if cp < 128: return -1
+	sl := emo::slot_of(EM, cp)
+	if sl >= 0: return sl
+	if (!group && EM.path.len > 0) || file_exists(emo::file(EM,cp)[..]):
+		r := emo::get(EM, cp)
+		if r >= 0: return r
+	queue_os_emoji(cp,if group { e } else { "" }); -1
+say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui::Color, tall f32 = 0.0):
+	if !rich(s): ui::draw_text(c,r,s,f,bg,fg,tall); return
+	q := if tall > 0.0 { tall/ui::font_height(f) } else { 1.0 as f32 }; fh := ui::font_height(f)*q; em := fh*0.95; x ~= r.x; i ~= 0; st ~= 0; inner := flow::FLIP > 0.0 && !md::rtl(s); far ~= if inner { x+wide(f,s)*q } else { 0.0 as f32 }
+	while i <= s.len:
+		g := if i < s.len { md::emoji(s,i,s.len) } else { 0 }; edge := i == s.len || g > 0
+		if edge && i > st:
+			w := ui::text_width(f,s[st..i])*q
+			ui::draw_text(c,ui::rect(if inner { far-w } else { x },r.y,if inner { w+1.0 } else { max(1.0,r.x+r.w-x) },r.h),s[st..i],f,bg,fg,tall)
+			if inner: far -= w else: x += w
+			st = i
+		if i == s.len: break
+		if g > 0:
+			sl := glyph_of(s[i..i+g]); ex := if inner { far-em-2.0*q } else { x }
+			if sl >= 0: ui::draw_image(c,ui::rect(ex+1.0,r.y+fh*0.07,em,em),emo::image(EM,sl),ui::rgba(255,255,255,fg.a as int))
+			else if !PHONE: ui::draw_text(c,ui::rect(ex,r.y,em+7.0,r.h),s[i..i+g],f,bg,fg,tall)
+			if inner: far = ex else: x += em+2.0*q
+			i += g; st = i
+		else: i += md::clen(s[i])
+pump(frame int):
+	if !PHONE: return
+	if EMASK && WANTED.len > 0:
+		o byte[>..] ~= []
+		for i WANTED.len: o.append(str(WANTED[i].cp," ",emo::CELL," ",WANTED[i].value,"\n")[..])
+		write_file_atomic(str(HOME, "/emoji-req")[..], o[..]); EMASK = false
+	if WANTED.len > 0 && frame % 8 == 0:
+		i ~= WANTED.len - 1
+		while i >= 0:
+			cp := WANTED[i].cp
+			if file_exists(emo::file(EM,cp)[..]): unmiss_cp(cp); emo::get(EM, cp); remove_at(WANTED, i)
+			i -= 1
+```

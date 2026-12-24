@@ -15,7 +15,7 @@ flowchart TD
         ME["mob_extra.he\nLinkGuard, EmoteWords, GIF/Stickers, App Lock, UnifiedPush"]
         SV["sec_vault.he\nAES-256-GCM Token Vault, PBKDF2 PIN, Strict HTTPS, SPKI TOFU Pinning"]
         MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
-        MG["mob_games.he\n13 Playable Offline Mini-Games + High Scores"]
+        MG["mob_games.he\n15 Offline Games, Web Game List + Records"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
         SH["sheet.he + defs.he\n69 Dynamic Server/Admin/Mod Panels"]
         MD["md.he + vfmt.he + emo.he + gif.he\nMessage text engine, Emoji Atlas, Animated GIF"]
@@ -64,7 +64,7 @@ flowchart LR
     CORE["core.he + mob_xlat.he + mob_extra.he\nNon-Blocking HTTP/WS Pump"]
     E2["e2e.he / grp.he / dsa.he\nSeal & Unseal DM / Group Payloads"]
     UI["mob_main.he + mob_games.he + mob_utils.he\nSDL3 GPU + Nuklear Immediate UI"]
-    DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · game_scores.json\nprefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
+    DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · games.txt\nprefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
     BR["Native Platform Bridge\nAndroid Helium bindings / iOS ios_bridge.m"]
 
     SRV <-->|"TLS + JWT + Socket.IO"| CORE
@@ -173,7 +173,12 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |
 | Media | `emo`, `gif`, `mob_emojis`, `mob_emojidata` | — | Emoji atlas, animation, picker data |
 | Media | `mob_location` | `vfmt` | Removes location data, reads photo rotation |
-| Extras | `mob_extra`, `mob_games`, `mob_utils` | `mob_look` | Link guard, GIFs, stickers, UnifiedPush, games, calculator, notes, scribble pad, timers |
+| Extras | `mob_extra` | `mob_look` | Link guard, GIFs, stickers, UnifiedPush |
+| Extras | `mob_games` | `mob_play`, every game module | Games hub: list, records, page frame, opening, saving and closing a game |
+| Extras | `mob_play`, `mob_sparks` | `mob_look`, `mob_ink` | Kit for games and utilities: saved values, touch, text, buttons, chips, confirm box. Sparks, damage numbers, beams and shake |
+| Games | `mob_cookie`, `mob_shippy`, `mob_blast`, `mob_snake`, `mob_twenty`, `mob_tetris`, `mob_mines`, `mob_hexes`, `mob_four`, `mob_checkers`, `mob_sudoku`, `mob_chess`, `mob_sol`, `mob_gems`, `mob_idle`, `mob_geo` | `mob_play` | One file per game, each with `open`, `save` and `frame(area)` |
+| Extras | `mob_utils` | `mob_play` | Calculator, stopwatch, timer, notes, scribble pad |
+| Look | `mob_ink` | `emo`, `lang` | Text painter for every label: all scripts, right-to-left, emoji in the line |
 | Admin | `sheet`, `defs` | `core`, `mob_entry` | Server, role and moderation panels from one table |
 | Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share |
 | Calls | `snd` | `rtc` | Notification sounds |
@@ -206,7 +211,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `easybots-python` | Flag | Consent to download the Python runtime |
 | `trusted_hosts.json` | JSON Array | LinkGuard trusted external domains |
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
-| `game_scores.json` | JSON Array | High scores for all `13` offline mini-games |
+| `games.txt` | Key-Value | Saved games, best scores and utility settings under the key names of Haven mobile 9.4.3 (`g_sol_tab0`, `g_itd_tw`, …) |
 | `servers.json` `keys` | Sealed text | Key backup unlock key per server, written only when the vault key exists. Bound to `<url>#keys` |
 | `prefs-<hash>` | Key-Value | All `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |

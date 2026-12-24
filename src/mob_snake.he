@@ -1,0 +1,40 @@
+namespace snake
+use mob_look
+use mob_play
+use lang
+use math
+use ui
+S int[>..] ~= []
+DIR ~= 1
+NEXT ~= 1
+FOOD ~= -1
+OVER ~= false
+WAIT f32 ~= 0.0
+seed():
+	free int[>..] ~= []
+	for i 256: if !on(i) { free.push(i) }
+	FOOD = if free.len == 0 { -1 } else { free[play::roll(free.len)] }
+on(i int) bool:
+	for v S: if v == i: return true
+	false
+open(): S.clear(); S.push(136); S.push(135); DIR = 1; NEXT = 1; OVER = false; WAIT = 0.0; seed()
+score() int: max(0, S.len - 2)
+die(): OVER = true; got := play::best("g_snake_best", score()); play::report("snake", play::num("g_snake_best"), str("{\"score\":", score(), "}")[..]); play::BUZZ = true
+step():
+	if (NEXT + 2) % 4 != DIR: DIR = NEXT
+	h := S[0]; x := h % 16 + (if DIR == 1 { 1 } else if DIR == 3 { -1 } else { 0 }); y := h / 16 + (if DIR == 2 { 1 } else if DIR == 0 { -1 } else { 0 }); n := y * 16 + x
+	if x < 0 || x > 15 || y < 0 || y > 15 || on(n): die(); return
+	S.push(0); i ~= S.len - 1
+	while i > 0: S[i] = S[i - 1]; i -= 1
+	S[0] = n
+	if n == FOOD { seed(); play::BUZZ = true; if FOOD < 0 { die() } } else { S.pop() }
+frame(r ui::Rect):
+	q ~= r; t := play::T; line ~= str(lang::t("Score"), " ", score(), " • ", lang::t("Best"), " ", play::num("g_snake_best"))
+	if OVER: line.append(str(" • ", lang::t("swipe to run"))[..])
+	if play::strip(q, line[..], "New") == 0: open()
+	s := min(q.w - 14.0, q.h - 14.0) / 16.0; b := play::center(q, s * 16.0, s * 16.0); way := play::swipe(q)
+	if way >= 0: over := OVER; if over { open() } NEXT = way; if over && way != 3 { DIR = way }
+	if !OVER && play::LIVE: WAIT += play::DT; if WAIT >= 140.0 { WAIT -= 140.0; step() }
+	play::paint(b, 0.0, t.bg_secondary); if FOOD >= 0 { play::paint(ui::rect(b.x + (FOOD % 16) as f32 * s + 2.0, b.y + (FOOD / 16) as f32 * s + 2.0, s - 4.0, s - 4.0), 3.0, t.danger) }
+	for i S.len: play::paint(ui::rect(b.x + (S[i] % 16) as f32 * s + 1.0, b.y + (S[i] / 16) as f32 * s + 1.0, s - 2.0, s - 2.0), 3.0, if i == 0 { t.accent } else { 0xFF4ADE80 as u32 })
+	if OVER: play::drape(b, lang::t("Game Over"), lang::t("swipe to run"))

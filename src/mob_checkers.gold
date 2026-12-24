@@ -1,0 +1,73 @@
+into mob_checkers.he
+lang he
+namespace checkers
+use std, math, ui
+```he
+use mob_look
+use mob_play
+use lang
+struct Mv { a int = 0, b int = 0, cap int = -1 }
+B int[64] ~= [0; 64]
+TURN ~= 1
+LOCK ~= -1
+CPU ~= true
+MINE ~= 1
+SEL ~= -1
+DUE real ~= 0.0
+ENDED ~= false
+sign(v int) int: if v > 0 { 1 } else if v < 0 { -1 } else { 0 }
+fresh():
+	LOCK = -1; TURN = 1; SEL = -1; DUE = 0.0; ENDED = false
+	for i 64: r := i / 8; B[i] = if (r + i % 8) % 2 != 0 { 0 } else if r < 3 { 1 } else if r > 4 { -1 } else { 0 }
+open():
+	CPU = play::num("g_chk_cpu", 1) == 1; MINE = if play::num("g_chk_color", 1) == -1 { -1 } else { 1 }; fresh(); b int[>..] ~= []; play::list("g_chk_board", b)
+	if b.len == 66: TURN = if b[64] < 0 { -1 } else { 1 }; LOCK = clamp(b[65], -1, 63); for i 64 { B[i] = clamp(b[i], -2, 2) } ENDED = over() != 0; SEL = LOCK
+save(): b int[>..] ~= []; b.append(B[..]); b.push(TURN); b.push(LOCK); play::keep("g_chk_board", play::ints(b[..])[..]); play::keep("g_chk_cpu", if CPU { 1 } else { 0 }); play::keep("g_chk_color", MINE)
+reach(s int, out Mv[>..]&):
+	p := B[s]; r := s / 8; c := s % 8
+	for k 4:
+		dr := if k < 2 { TURN } else { 0 - TURN }; dc := if k % 2 == 0 { -1 } else { 1 }; r1 := r + dr; c1 := c + dc; r2 := r1 + dr; c2 := c1 + dc
+		if k > 1 && abs(p) != 2 || r1 < 0 || r1 > 7 || c1 < 0 || c1 > 7: continue
+		m := r1 * 8 + c1
+		if sign(B[m]) == 0 - TURN && r2 >= 0 && r2 < 8 && c2 >= 0 && c2 < 8 && B[r2 * 8 + c2] == 0: out.push(Mv{s, r2 * 8 + c2, m})
+		if LOCK < 0 && B[m] == 0: out.push(Mv{s, m, -1})
+moves(out Mv[>..]&):
+	out.clear(); all Mv[>..] ~= []; jumps ~= false
+	for s 64: if LOCK == s || LOCK < 0 && sign(B[s]) == TURN: reach(s, all)
+	for v all: if v.cap >= 0: jumps = true
+	for v all: if !jumps || v.cap >= 0: out.push(v)
+over() int:
+	ms Mv[>..] ~= []; moves(ms); if ms.len == 0: return 0 - TURN
+	red ~= 0; dark ~= 0
+	for v B: if v > 0 { red += 1 } else if v < 0 { dark += 1 }
+	if red == 0 { -1 } else if dark == 0 { 1 } else { 0 }
+play(v Mv):
+	p := B[v.a]; B[v.b] = if p == 1 && v.b / 8 == 7 { 2 } else if p == -1 && v.b / 8 == 0 { -2 } else { p }; B[v.a] = 0; if v.cap >= 0 { B[v.cap] = 0 }
+	more ~= false
+	if v.cap >= 0 && B[v.b] == p: LOCK = v.b; ms Mv[>..] ~= []; reach(v.b, ms); for z ms { if z.cap >= 0 { more = true } }
+	if !more: LOCK = -1; TURN = 0 - TURN
+	SEL = LOCK; DUE = 0.0; w := over()
+	if w == 0: return
+	ENDED = true; play::BUZZ = true; play::tell(lang::t(if w == 1 { "Red wins" } else { "Black wins" }))
+	if CPU && w == MINE: n := play::num("g_chk_wins") + 1; play::keep("g_chk_wins", n); play::report("checkers", n, str("{\"color\":", MINE, "}")[..])
+frame(r ui::Rect):
+	q ~= r; t := play::T; ms Mv[>..] ~= []; moves(ms)
+	if CPU && !ENDED && TURN != MINE:
+		if DUE == 0.0: DUE = play::NOW + 0.28
+		if play::NOW >= DUE && ms.len > 0: play(ms[play::roll(ms.len)]); moves(ms)
+	got := play::strip(q, lang::t(if ENDED { if over() == 1 { "Red wins" } else { "Black wins" } } else if LOCK >= 0 { "Keep jumping" } else if TURN == 1 { "Red to move" } else { "Black to move" }), "New"); if got == 0 { fresh(); moves(ms) }
+	side := play::pick(q, "CPU|Black|2P", if !CPU { 2 } else if MINE == 1 { 0 } else { 1 })
+	if side >= 0: CPU = side < 2; MINE = if side == 1 { -1 } else { 1 }; SEL = LOCK; DUE = 0.0
+	flip := MINE == -1; s := floor(min(q.w - 14.0, q.h - 14.0) / 8.0); b := play::snug(q, s * 8.0, s * 8.0)
+	if !ENDED && (!CPU || TURN == MINE) && play::press(b):
+		f := clamp(((play::P.x - b.x) / s) as int, 0, 7); v := clamp(((play::P.y - b.y) / s) as int, 0, 7); sq := (if flip { v } else { 7 - v }) * 8 + (if flip { 7 - f } else { f }); went ~= false; can ~= -1
+		for z copy(ms): if !went && z.a == SEL && z.b == sq { play(z); went = true } else if z.a == sq { can = sq }
+		if !went: SEL = can else: moves(ms)
+	for i 64:
+		row := i / 8; f := i % 8; x := b.x + (if flip { 7 - f } else { f }) as f32 * s; y := b.y + (if flip { row } else { 7 - row }) as f32 * s; cx := x + s * 0.5; cy := y + s * 0.5
+		ui::fill_rect(play::C, ui::rect(x, y, s, s), 0.0, mob_look::col_opaque(if i == SEL { t.accent } else if (row + f) % 2 == 0 { 0xFF6B3F24 as u32 } else { 0xFFE8D5B5 as u32 }))
+		for z ms: if z.a == SEL && z.b == i: ui::fill_circle(play::C, ui::rect(cx - s * 0.13, cy - s * 0.13, s * 0.26, s * 0.26), ui::rgba(34, 197, 94, 230))
+		p := B[i]; if p == 0: continue
+		d := s * 0.68; rim := mob_look::col_opaque(if p > 0 { 0xFF7F1D1D as u32 } else { 0xFFE5E5E5 as u32 }); ui::fill_circle(play::C, ui::rect(cx - d * 0.5, cy - d * 0.5, d, d), mob_look::col_opaque(if p > 0 { 0xFFDC2626 as u32 } else { 0xFF111111 as u32 })); ui::stroke_circle(play::C, ui::rect(cx - d * 0.5, cy - d * 0.5, d, d), s * 0.04, rim)
+		if abs(p) == 2: ui::stroke_circle(play::C, ui::rect(cx - s * 0.18, cy - s * 0.18, s * 0.36, s * 0.36), s * 0.05, rim)
+```
