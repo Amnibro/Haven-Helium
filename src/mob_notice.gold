@@ -4,7 +4,14 @@ namespace notice
 use std
 ```he
 use lang
-use mob_activity
+use sec_vault
+MENTION := 1
+REPLY := 2
+THREAD := 3
+DM := 4
+CHANNEL := 5
+CALL := 6
+GROUP := 7
 struct Note { kind int = 0, code byte[>..] = [], place byte[>..] = [], sender byte[>..] = [], text byte[>..] = [], uid int = 0, root int = 0, msg int = 0, lead byte[>..] = [], target byte[>..] = [], sealed bool = false, late bool = false }
 struct Seen { key byte[>..] = [], at int = 0 }
 HOME byte[>..] ~= []
@@ -21,7 +28,19 @@ RECENT Seen[>..] ~= []
 WAITING byte[>..][>..] ~= []
 HOUR := 3600000
 VIAS := ["auto","up","fcm"]
-TYPES int[7] := [0, activity::DM, activity::MENTION, activity::REPLY, activity::THREAD, activity::CHANNEL, activity::CALL]
+TYPES int[7] := [0, DM, MENTION, REPLY, THREAD, CHANNEL, CALL]
+direct(kind int) bool: kind == DM || kind == GROUP
+wordch(c byte) bool: c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_'
+tagged(low const byte[:], name const byte[:]) bool:
+	if name.len == 0: return false
+	needle := str("@",sec_vault::low_s(name)[..]); start ~= 0
+	while start+needle.len <= low.len:
+		at := find(low[start..low.len],needle[..])
+		if at < 0: return false
+		i := start+at; end := i+needle.len
+		if (i == 0 || !(wordch(low[i-1]) || low[i-1] == '@')) && (end >= low.len || !(wordch(low[end]) || low[end] == '-')): return true
+		start = i+1
+	false
 name_of(kind int) const byte[:]: v := ["","mention","reply","thread","dm","channel","call","group"]; v[kind]
 load(dir const byte[:]):
 	HOME = str(dir,"/notice.txt"); raw byte[>..] ~= []; APPS.clear(); ACTIVE.clear(); MUTE = 0; DAILY = false; CHOSEN = false; ASKED = 0; LAST = 0; VIA = 0
@@ -65,26 +84,26 @@ due(available int, critical bool, now int) bool:
 	wait := if critical { if fresh { 0 } else { HOUR } } else if DAILY { 0 } else { HOUR*168 }
 	available > 0 && (critical || fresh) && (LAST <= 0 || now < LAST || now-LAST >= wait)
 answered(available int, now int): ASKED = available; LAST = now; save()
-base(kind int) int: if kind == activity::GROUP { activity::DM } else { kind }
+base(kind int) int: if kind == GROUP { DM } else { kind }
 shown(kind int) bool: !MUTED[base(kind)]
 flip(kind int): MUTED[base(kind)] = !MUTED[base(kind)]; save()
 label(kind int) const byte[:]: v := ["",lang::t("Mentions"),lang::t("Replies"),lang::t("Threads"),lang::t("Direct messages"),lang::t("Channel messages"),lang::t("Calls"),lang::t("Direct messages")]; v[kind]
 chip(kind int) const byte[:]: v := ["",lang::t("Mention"),lang::t("Reply"),lang::t("Thread"),lang::t("DM"),lang::t("Channel"),lang::t("Call"),lang::t("Group")]; v[kind]
 accent(kind int) u32: v := [0xFF64748B as u32,0xFFF59E0B as u32,0xFFF97316 as u32,0xFF8B5CF6 as u32,0xFF3B82F6 as u32,0xFF64748B as u32,0xFF22C55E as u32,0xFF3B82F6 as u32]; v[kind]
 icon(kind int) int: v := [0xE052,0xE052,0xE031,4,0xE052,0xE052,6,0xE040]; v[kind]
-channel(kind int) const byte[:]: if activity::direct(kind) { "haven_dm" } else if kind == activity::MENTION || kind == activity::REPLY { "haven_mentions" } else if kind == activity::THREAD { "haven_threads" } else if kind == activity::CALL { "haven_calls" } else { "haven_channels" }
+channel(kind int) const byte[:]: if direct(kind) { "haven_dm" } else if kind == MENTION || kind == REPLY { "haven_mentions" } else if kind == THREAD { "haven_threads" } else if kind == CALL { "haven_calls" } else { "haven_channels" }
 title(n Note&) byte[>..]:
-	if n.kind == activity::DM: return copy(n.sender)
-	if n.kind == activity::GROUP: return copy(n.place)
-	if n.kind == activity::MENTION: return if n.target.len == 0 { lang::f("@ you in #%1$s",n.place[..]) } else { lang::f("@%1$s in #%2$s",n.target[..],n.place[..]) }
-	if n.kind == activity::REPLY: return lang::f("Reply · #%1$s",n.place[..])
-	if n.kind == activity::CALL: return lang::f("Call · %1$s",n.place[..])
-	if n.kind == activity::THREAD: return if n.lead.len > 0 { lang::f("Thread · #%1$s › \"%2$s\"",n.place[..],flat(n.lead[..],28)[..]) } else { lang::f("Thread · #%1$s",n.place[..]) }
+	if n.kind == DM: return copy(n.sender)
+	if n.kind == GROUP: return copy(n.place)
+	if n.kind == MENTION: return if n.target.len == 0 { lang::f("@ you in #%1$s",n.place[..]) } else { lang::f("@%1$s in #%2$s",n.target[..],n.place[..]) }
+	if n.kind == REPLY: return lang::f("Reply · #%1$s",n.place[..])
+	if n.kind == CALL: return lang::f("Call · %1$s",n.place[..])
+	if n.kind == THREAD: return if n.lead.len > 0 { lang::f("Thread · #%1$s › \"%2$s\"",n.place[..],flat(n.lead[..],28)[..]) } else { lang::f("Thread · #%1$s",n.place[..]) }
 	str("#",n.place[..])
 body(n Note&) byte[>..]:
-	line := if n.kind == activity::CALL && n.text.len == 0 { str(lang::t("Incoming call")) } else if n.sealed { str(lang::t("🔒 Encrypted message")) } else { flat(n.text[..],240) }
-	if n.kind == activity::DM || n.kind == activity::CALL || n.sender.len == 0 { line } else { str(n.sender[..],": ",line[..]) }
-place_key(server const byte[:], n Note&) byte[>..]: str(server,"|",n.code[..],if n.root > 0 { str("#",n.root) } else { str("") },if n.kind == activity::MENTION || n.kind == activity::REPLY { "|@" } else { "" })
+	line := if n.kind == CALL && n.text.len == 0 { str(lang::t("Incoming call")) } else if n.sealed { str(lang::t("🔒 Encrypted message")) } else { flat(n.text[..],240) }
+	if n.kind == DM || n.kind == CALL || n.sender.len == 0 { line } else { str(n.sender[..],": ",line[..]) }
+place_key(server const byte[:], n Note&) byte[>..]: str(server,"|",n.code[..],if n.root > 0 { str("#",n.root) } else { str("") },if n.kind == MENTION || n.kind == REPLY { "|@" } else { "" })
 repeated(server const byte[:], n Note&, now int) bool:
 	if n.msg <= 0: return false
 	k := RECENT.len
@@ -97,7 +116,7 @@ address(server const byte[:], n Note&) byte[>..]:
 	o := str(n.code[..],"?server=",server)
 	if n.root > 0: o.append(str("&thread=",n.root)[..])
 	if n.msg > 0: o.append(str("&message=",n.msg)[..])
-	if n.kind == activity::CALL: o.append("&call=1")
+	if n.kind == CALL: o.append("&call=1")
 	o
 part(link const byte[:], key const byte[:]) byte[>..]:
 	at := find(link,"?")
@@ -108,8 +127,9 @@ part(link const byte[:], key const byte[:]) byte[>..]:
 	str("")
 number(link const byte[:], key const byte[:]) int: v := part(link,key); n, ok := parse_int(v[..]); if ok { n } else { 0 }
 room(link const byte[:]) byte[>..]: at := find(link,"?"); str(if at < 0 { link } else { link[..at] })
+slip(server const byte[:], n Note&) byte[>..]: str(flat(title(n)[..],120)[..],"\n",body(n)[..],"\n",address(server,n)[..],"\n",channel(n.kind),"\n",chip(n.kind),"\n",(accent(n.kind) & 0xFFFFFF) as int,"\n",flat(n.sender[..],70)[..],"\n",place_key(server,n)[..],"\n",(!n.sealed && n.kind != CALL && !direct(n.kind)) as int,"\n",flat(n.text[..],240)[..],"\n")
 post(server const byte[:], n Note&):
-	WAITING.push(str(flat(title(n)[..],120)[..],"\n",body(n)[..],"\n",address(server,n)[..],"\n",channel(n.kind),"\n",chip(n.kind),"\n",(accent(n.kind) & 0xFFFFFF) as int,"\n",flat(n.sender[..],70)[..],"\n",place_key(server,n)[..],"\n"))
+	WAITING.push(slip(server,n))
 	if WAITING.len > 24: remove_at(WAITING,0)
 send(dir const byte[:]) bool:
 	if WAITING.len == 0: return false

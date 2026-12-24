@@ -1,0 +1,333 @@
+namespace push
+use lang
+use sec_vault
+use mob_notice
+use os
+use json
+use base64
+use crypto.hash
+use crypto.aead
+use crypto.ecc
+use crypto.rand
+use net.http
+use net.sio
+struct Post { base byte[>..] = [], tag byte[>..] = [], place byte[>..] = [], sent byte[>..] = [], asked real = -100.0, at int = 0 }
+struct Word { base byte[>..] = [], name byte[>..] = [], data byte[>..] = [] }
+struct Room { me byte[>..] = [], uid int = 0, quiet bool = false, level int = 0, scope int = 0, roles byte[>..][>..] = [], codes byte[>..][>..] = [], sorts int[>..] = [], modes int[>..] = [], untils int[>..] = [] }
+PLAIN := 0
+DIRECT := 1
+CROWD := 2
+SEALED := 3
+HOME byte[>..] ~= []
+PUB byte[>..] ~= []
+AUTH byte[>..] ~= []
+PRIV byte[>..] ~= []
+HOST byte[>..] ~= []
+HINT byte[>..] ~= []
+SNOOZE int ~= 0
+NEVER ~= false
+APPS byte[>..][>..] ~= []
+TOKEN byte[>..] ~= []
+TURNED int ~= 0
+FACTS byte[>..][>..] ~= []
+POSTS Post[>..] ~= []
+JOBS byte[>..][>..] ~= []
+OUT Word[>..] ~= []
+DIRTY ~= false
+LOOK real ~= 0.0
+ASK net::Http[>..] ~= []
+SAVED byte[>..][>..] ~= []
+NAMES byte[>..][>..] ~= []
+jq(t const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o,t); o
+gs(d json::Doc&, n int, k const byte[:]) byte[>..]: o byte[>..] ~= []; if n >= 0 && json::kind(d,n) == json::K_OBJ { s, ok := json::as_string(d,json::member(d,n,k)); if ok { o.append(s) } }; o
+gi(d json::Doc&, n int, k const byte[:]) int: if n < 0 || json::kind(d,n) != json::K_OBJ { return 0 }; v, ok := json::as_i64(d,json::member(d,n,k)); if ok { v } else { 0 }
+b64u(b const byte[:]) byte[>..]:
+	raw byte[>..] ~= []; o byte[>..] ~= []; base64::encode(raw,b)
+	for c raw: if c != '=': o.push(if c == '+' { '-' } else if c == '/' { '_' } else { c })
+	o
+unb64u(s const byte[:]) byte[>..]:
+	raw byte[>..] ~= []; o byte[>..] ~= []
+	for c s: if c != '=': raw.push(if c == '-' { '+' } else if c == '_' { '/' } else { c })
+	while raw.len % 4 != 0: raw.push('=')
+	if !base64::decode(o,raw[..]): o.clear()
+	o
+trimmed(base const byte[:]) byte[>..]:
+	n ~= base.len
+	while n > 0 && base[n-1] == '/': n -= 1
+	str(base[..n])
+line_of(name const byte[:]) byte[>..]: raw byte[>..] ~= []; read_file(str(HOME,"/",name)[..],raw); str(trim(raw[..]))
+load(dir const byte[:]):
+	HOME = str(dir); PUB.clear(); AUTH.clear(); PRIV.clear(); HOST.clear(); HINT.clear(); SNOOZE = 0; NEVER = false; POSTS.clear(); TURNED = 0
+	raw byte[>..] ~= []
+	if !read_file(str(dir,"/push.txt")[..],raw): return
+	for line split(raw[..],'\n'):
+		at := find(line,"=")
+		if at <= 0: continue
+		key := line[..at]; v := line[at+1..]; n, ok := parse_int(v)
+		if key == "pub": PUB = str(v)
+		else if key == "auth": AUTH = str(v)
+		else if key == "priv": open, plain := sec_vault::open_token(v,"push"); PRIV = open
+		else if key == "host": HOST = str(v)
+		else if key == "hint": HINT = str(v)
+		else if key == "snooze" && ok: SNOOZE = n
+		else if key == "turned" && ok: TURNED = n
+		else if key == "never": NEVER = v == "1"
+		else if key == "post":
+			bits := split(v,'|')
+			if bits.len == 3: when, good := parse_int(bits[1]); POSTS.push(Post{base:str(bits[2]),tag:str(bits[0]),at:if good { when } else { 0 }})
+save() bool:
+	o := str("pub=",PUB[..],"\nauth=",AUTH[..],"\npriv=",sec_vault::seal_token(PRIV[..],"push")[..],"\nhost=",HOST[..],"\nhint=",HINT[..],"\nsnooze=",SNOOZE,"\nturned=",TURNED,"\nnever=",NEVER as int,"\n")
+	for i POSTS.len: o.append(str("post=",POSTS[i].tag[..],"|",POSTS[i].at,"|",POSTS[i].base[..],"\n")[..])
+	HOME.len > 0 && write_file_atomic(str(HOME,"/push.txt")[..],o[..])
+keys() bool:
+	if PUB.len > 0 && AUTH.len > 0 && PRIV.len > 0: return true
+	secret := crypto::ec_generate(crypto::P256); open, ok := crypto::ec_public(crypto::P256,secret[..])
+	if !ok: return false
+	PUB = b64u(open[..]); AUTH = b64u(crypto::random_bytes(16)[..]); PRIV = b64u(secret[..]); save()
+open(payload const byte[:]) byte[>..], bool:
+	none byte[>..] ~= []
+	if payload.len < 103 || payload[20] != 65: return none, false
+	mine := unb64u(PUB[..]); auth := unb64u(AUTH[..]); secret := unb64u(PRIV[..]); theirs := payload[21..86]
+	if mine.len != 65 || auth.len != 16 || secret.len != 32: return none, false
+	shared, met := crypto::ecdh(crypto::P256,secret[..],theirs)
+	if !met: return none, false
+	info byte[>..] ~= []; info.append("WebPush: info"); info.push(0); info.append(mine[..]); info.append(theirs)
+	ikm, a := crypto::hkdf(crypto::SHA256,shared[..],auth[..],info[..],32)
+	one byte[>..] ~= []; one.append("Content-Encoding: aes128gcm"); one.push(0); two byte[>..] ~= []; two.append("Content-Encoding: nonce"); two.push(0)
+	key, b := crypto::hkdf(crypto::SHA256,ikm[..],payload[..16],one[..],16); nonce, e := crypto::hkdf(crypto::SHA256,ikm[..],payload[..16],two[..],12)
+	if !a || !b || !e: return none, false
+	text, ok := crypto::aead_open(crypto::AES_GCM,key[..],nonce[..],"",payload[86..])
+	if !ok: return none, false
+	n ~= text.len
+	while n > 0 && text[n-1] == 0: n -= 1
+	if n > 0 && (text[n-1] == 1 || text[n-1] == 2): n -= 1
+	return str(text[..n]), true
+note(status const byte[:], detail const byte[:]): write_file_atomic(str(HOME,"/push-last.txt")[..],str(status,"\n",detail,"\n",notice::now_ms(),"\n")[..])
+post_of(base const byte[:]) int:
+	b := trimmed(base)
+	for i POSTS.len: if POSTS[i].base[..] == b[..]: return i
+	-1
+room_file(base const byte[:]) byte[>..]: str(HOME,"/push-room-",hash(trimmed(base)[..]) as int)
+snapshot(base const byte[:], r Room&):
+	o := str("me=",r.me[..],"\nuid=",r.uid,"\nquiet=",r.quiet as int,"\nlevel=",r.level,"\nscope=",r.scope,"\n")
+	for one r.roles: o.append(str("role=",one[..],"\n")[..])
+	for i r.codes.len: o.append(str("room=",r.codes[i][..],"|",r.sorts[i],"|",r.modes[i],"|",r.untils[i],"\n")[..])
+	at := trimmed(base)
+	for i NAMES.len:
+		if NAMES[i][..] != at[..]: continue
+		if SAVED[i][..] == o[..]: return
+		if write_file_atomic(room_file(base)[..],o[..]): SAVED[i] = o
+		return
+	if write_file_atomic(room_file(base)[..],o[..]): NAMES.push(at); SAVED.push(o)
+recall(base const byte[:]) Room, bool:
+	r ~= Room{}; raw byte[>..] ~= []
+	if !read_file(room_file(base)[..],raw): return r, false
+	for line split(raw[..],'\n'):
+		at := find(line,"=")
+		if at <= 0: continue
+		key := line[..at]; v := line[at+1..]; n, ok := parse_int(v)
+		if key == "me": r.me = str(v)
+		else if key == "uid" && ok: r.uid = n
+		else if key == "quiet": r.quiet = v == "1"
+		else if key == "level" && ok: r.level = n
+		else if key == "scope" && ok: r.scope = n
+		else if key == "role": r.roles.push(str(v))
+		else if key == "room":
+			bits := split(v,'|')
+			if bits.len == 4: a, x := parse_int(bits[1]); b, y := parse_int(bits[2]); c, z := parse_int(bits[3]); r.codes.push(str(bits[0])); r.sorts.push(a); r.modes.push(b); r.untils.push(c)
+	return r, true
+seat(r Room&, code const byte[:]) int:
+	for i r.codes.len: if r.codes[i][..] == code: return i
+	-1
+called(r Room&, text const byte[:]) byte[>..], bool:
+	low := sec_vault::low_s(text)
+	if r.me.len == 0: return str(""), false
+	if notice::tagged(low[..],r.me[..]): return str(""), true
+	if notice::tagged(low[..],"everyone"): return str("everyone"), true
+	if notice::tagged(low[..],"here"): return str("here"), true
+	for one r.roles: if notice::tagged(low[..],one[..]): return copy(one), true
+	return str(""), false
+envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
+claim(key const byte[:], now int) bool:
+	at := str(HOME,"/push-seen.txt"); raw byte[>..] ~= []; keep byte[>..] ~= []; me := str(hash(key) as int); seen ~= false; read_file(at[..],raw)
+	for line split(raw[..],'\n'):
+		cut := find(line," ")
+		if cut <= 0: continue
+		when, ok := parse_int(line[cut+1..])
+		if !ok || now-when > 45000 || when > now: continue
+		if line[..cut] == me[..]: seen = true
+		keep.append(line); keep.push('\n')
+	if !seen: keep.append(str(me[..]," ",now,"\n")[..]); write_file_atomic(at[..],keep[..])
+	!seen
+claim_key(base const byte[:], code const byte[:], text const byte[:]) byte[>..]: str(sec_vault::url_host(base)[..],"|",code,"|",notice::flat(text,40)[..])
+home_of(code const byte[:], bases byte[>..][>..]&) int:
+	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
+	if bases.len == 1 { 0 } else { -1 }
+judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body const byte[:], now int) notice::Note, byte[>..]:
+	none ~= notice::Note{}; cut ~= -1; t := trim(title); s := trim(body)
+	for i t.len: if starts_with(t[i..]," in #") && i > 0: cut = i
+	who := str(if cut > 0 { trim(t[..cut]) } else { t }); place := str(if cut > 0 { trim(t[cut+5..]) } else { t[..0] })
+	at := seat(r,code); sort := if at >= 0 { r.sorts[at] } else if place[..] == "DM" { DIRECT } else { PLAIN }; dm := sort == DIRECT || sort == CROWD
+	target, hit := called(r,s)
+	ring := s == "Incoming call" && (dm || at < 0 && place.len > 0 && sec_vault::low_s(place[..])[..] == sec_vault::low_s(who[..])[..])
+	kind := if ring { notice::CALL } else if !dm && starts_with(s,"Started a thread on your message:") { notice::REPLY } else if sort == CROWD { notice::GROUP } else if dm { notice::DM } else if hit { notice::MENTION } else { notice::CHANNEL }
+	if notice::muted(now): return none, str("global mute")
+	if r.quiet: return none, str("do not disturb")
+	if r.me.len > 0 && sec_vault::low_s(who[..])[..] == sec_vault::low_s(r.me[..])[..]: return none, str("self sender name")
+	loud := kind == notice::MENTION || kind == notice::REPLY
+	if !dm && !ring && r.level > (if loud { 1 } else { 0 }): return none, str("server mute")
+	mode := if at < 0 { r.scope } else if r.modes[at] == 2 && r.untils[at] > 0 && r.untils[at]*1000 <= now { 0 } else { r.modes[at] }
+	if !ring && (mode >= 2 || mode == 1 && !loud && !dm): return none, str("filter mode=",mode)
+	if !claim(claim_key(base,code,if envelope(s) || sort == SEALED { s[..0] } else { s })[..],now): return none, str("duplicate transport")
+	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring { str("") } else { str(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED}, str("")
+arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&) byte[>..]:
+	now := notice::now_ms(); d json::Doc ~= json::Doc{}; plain, unlocked := open(raw); n, e := json::parse(if unlocked { plain[..] } else { raw },d)
+	if n < 0: note("up_parse_error",str("len=",raw.len)[..]); return str("")
+	code := gs(d,n,"channelCode"); title := gs(d,n,"title"); body := gs(d,n,"body")
+	at := if hint.len > 0 { -1 } else { home_of(code[..],bases) }
+	base := if hint.len > 0 { trimmed(hint) } else if at >= 0 { copy(bases[at]) } else { str("") }
+	known ~= false
+	for one bases: if one[..] == base[..]: known = true
+	if !known: note("signed_out",str("ch=",code[..])[..]); return str("")
+	r, ok := recall(base[..]); one, why := judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now)
+	if one.kind == 0: note("suppressed",why[..]); return str("")
+	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
+	notice::slip(base[..],one)
+scope_name(n int) const byte[:]: if n > 0 { "mentions" } else { "all" }
+active() bool: notice::VIA != 2 && APPS.len > 0
+ask(verb const byte[:]) bool:
+	for i JOBS.len: if JOBS[i][..] == verb: return true
+	JOBS.push(str(verb)); true
+flush():
+	at := str(HOME,"/push-req")
+	if JOBS.len == 0 || file_exists(at[..]): return
+	write_file_atomic(at[..],JOBS[0][..]); remove_at(JOBS,0)
+serve() bool:
+	raw byte[>..] ~= []; read_stdin(raw); lines := split(raw[..],'\n'); dir byte[>..] ~= []; words byte[>..] ~= []; speak byte[>..] ~= []
+	if lines.len < 4 || !env("HAVEN_PUSH",dir) || dir.len == 0: return false
+	env("HAVEN_WORDS",words); env("HAVEN_LANG",speak); sec_vault::set_key_hex(trim(lines[0])); lang::begin(words[..],dir[..],speak[..]); notice::load(dir[..]); load(dir[..])
+	body := unb64u(lines[3]); hint byte[>..] ~= []; bases byte[>..][>..] ~= []
+	if lines[1] == "reply":
+		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); ok := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
+		write_stdout(if ok { "sent" } else { "failed" }); return ok
+	for i POSTS.len: bases.push(copy(POSTS[i].base)); if lines[2].len > 0 && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
+	if lines[2].len > 0 && hint.len == 0: return false
+	out := arrive(body[..],hint[..],bases); write_stdout(out); true
+pass(base const byte[:]) byte[>..]:
+	raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(HOME,"/servers.json")[..],raw): return str("")
+	n, e := json::parse(raw[..],d); k ~= if n < 0 { -1 } else { d.nodes[n].first }
+	while k >= 0:
+		if gs(d,k,"url")[..] == base: open, plain := sec_vault::open_token(gs(d,k,"token")[..],base); return open
+		k = d.nodes[k].next
+	str("")
+refresh():
+	APPS.clear(); raw byte[>..] ~= []; FACTS.clear(); read_file(str(HOME,"/push-facts.txt")[..],raw)
+	for line split(raw[..],'\n'): FACTS.push(str(line))
+	if FACTS.len > 0: for one split(FACTS[0][..],','): if one.len > 0: APPS.push(str(one))
+	now := line_of("fcm-token.txt")
+	if now[..] != TOKEN[..]: if TOKEN.len > 0 { TURNED = notice::now_ms() }; TOKEN = now; DIRTY = true
+	for i POSTS.len: if POSTS[i].tag.len > 0: POSTS[i].place = line_of(str("up-ep-",POSTS[i].tag[..])[..])
+push_key() byte[>..]: str("{\"p256dh\":",jq(PUB[..])[..],",\"auth\":",jq(AUTH[..])[..],"}")
+tell(base const byte[:], name const byte[:], data const byte[:]): OUT.push(Word{str(base),str(name),str(data)})
+settle(base const byte[:], line const byte[:], scope int):
+	if HOME.len == 0 || !keys(): return
+	at ~= post_of(base); now := clock()
+	if at < 0: at = POSTS.len; POSTS.push(Post{base:trimmed(base)}); save()
+	up := active(); want := if up { copy(POSTS[at].place) } else { copy(TOKEN) }
+	if up && POSTS[at].tag.len == 0: POSTS[at].tag = str(sec_vault::to_hex(crypto::random_bytes(14)[..])[..]); write_file_atomic(str(HOME,"/up-tok-",POSTS[at].tag[..])[..],POSTS[at].base[..]); save()
+	if want.len == 0:
+		word := if up { str("register\n",APPS[0][..],"\n",POSTS[at].tag[..]) } else { str("token\n") }
+		if now-POSTS[at].asked > 70.0 && ask(word[..]): POSTS[at].asked = now
+		return
+	mark := str(line,"|",want[..],"|",scope)
+	if POSTS[at].sent[..] == mark[..] && !DIRTY: return
+	again := starts_with(POSTS[at].sent[..],str(line,"|",want[..],"|")[..]) && !DIRTY
+	if again: tell(base,"set-push-scope",str("{\"scope\":\"",scope_name(scope),"\",\"",if up { "endpoint" } else { "token" },"\":",jq(want[..])[..],"}")[..])
+	else if up:
+		tell(base,"push-subscribe",str("{\"endpoint\":",jq(want[..])[..],",\"keys\":",push_key()[..],",\"device\":\"mobile\",\"scope\":\"",scope_name(scope),"\"}")[..])
+		if TOKEN.len > 0: tell(base,"unregister-fcm-token",str("{\"token\":",jq(TOKEN[..])[..],"}")[..])
+	else: tell(base,"register-fcm-token",str("{\"token\":",jq(want[..])[..],",\"scope\":\"",scope_name(scope),"\",\"pushKey\":",push_key()[..],"}")[..])
+	POSTS[at].sent = mark; POSTS[at].at = notice::now_ms(); note(if up { "up_subscribed" } else { "token_registered" },""); save()
+forget(base const byte[:]):
+	at := post_of(base)
+	if at < 0: return
+	if POSTS[at].place.len > 0: tell(base,"push-unsubscribe",str("{\"endpoint\":",jq(POSTS[at].place[..])[..],"}")[..])
+	if TOKEN.len > 0: tell(base,"unregister-fcm-token",str("{\"token\":",jq(TOKEN[..])[..],"}")[..])
+	retire(at); remove_at(POSTS,at); delete_file(room_file(base)[..]); save()
+retire(at int):
+	if POSTS[at].tag.len == 0: return
+	if APPS.len > 0: ask(str("unregister\n",APPS[0][..],"\n",POSTS[at].tag[..])[..])
+	delete_file(str(HOME,"/up-tok-",POSTS[at].tag[..])[..]); delete_file(str(HOME,"/up-ep-",POSTS[at].tag[..])[..]); POSTS[at].tag.clear(); POSTS[at].place.clear()
+choose(k int):
+	if k == 2: for i POSTS.len { if POSTS[i].place.len > 0 { tell(POSTS[i].base[..],"push-unsubscribe",str("{\"endpoint\":",jq(POSTS[i].place[..])[..],"}")[..]) }; retire(i) }
+	notice::VIA = k; notice::save(); renew()
+renew(): DIRTY = true; for i POSTS.len { POSTS[i].asked = -100.0 }; ask("facts\n")
+learn(base const byte[:], token const byte[:]):
+	if ASK.len > 0 || token.len == 0: return
+	ASK.push(sec_vault::http_open("GET",str(trimmed(base)[..],"/api/push-info")[..],str("Authorization: Bearer ",token,"\r\n")[..],""))
+listen():
+	if ASK.len == 0 || net::http_pump(ASK[0]) == net::HTTP_PENDING: return
+	if ASK[0].status == 200:
+		d json::Doc ~= json::Doc{}; n, e := json::parse(ASK[0].body[..],d); up := if n >= 0 { json::member(d,n,"unifiedpush") } else { -1 }
+		HOST = if up >= 0 { gs(d,up,"server") } else { str("") }; HINT = if up >= 0 { notice::flat(gs(d,up,"note")[..],240) } else { str("") }; save()
+	ASK.clear()
+places() int: n ~= 0; for i POSTS.len { if POSTS[i].place.len > 0 { n += 1 } }; n
+label() byte[>..]:
+	n := places(); up := active()
+	if notice::VIA == 0: return if up { str("Auto · UnifiedPush (",n,") ›") } else { str("Auto · Google ›") }
+	if notice::VIA == 1: return if up { str("UnifiedPush (",n,") ›") } else { str("UnifiedPush · not set up ›") }
+	str("Google ›")
+offered(now int) bool: !NEVER && notice::VIA != 2 && APPS.len == 0 && FACTS.len > 0 && now-SNOOZE >= 259200000
+age(ms int) byte[>..]: s := ms/1000; if s < 60 { str(s,"s") } else if s < 3600 { str(s/60,"m") } else if s < 86400 { str(s/3600,"h") } else { str(s/86400,"d") }
+since(at int, now int) byte[>..]: if at > 0 { str(age(now-at)[..]," ago") } else { str("never") }
+fact(i int) byte[>..]: if i < FACTS.len { copy(FACTS[i]) } else { str("") }
+report(live bool) byte[>..]:
+	now := notice::now_ms(); up := active(); o := str("Transport mode: ",notice::VIAS[notice::VIA]," → ",if up { "SELF-HOSTED (UnifiedPush)" } else { "Google FCM" },"\nDistributors installed: ")
+	if APPS.len == 0: o.append("(none — install ntfy for self-hosted push)")
+	for i APPS.len: o.append(str(if i > 0 { ", " } else { "" },APPS[i][..])[..])
+	o.push('\n')
+	if HOST.len > 0: o.append(str("Server-recommended push host: ",HOST[..],if HINT.len > 0 { " — " } else { "" },HINT[..],"\n  (set this as your ntfy default server for fully self-hosted delivery)\n")[..])
+	if up: o.append(str("UP endpoints registered: ",places(),"\n")[..])
+	if up && places() == 0: o.append("  No endpoint yet. Open the distributor app once, let it run in the background (no battery limit), then tap Re-register.\n")
+	o.append(str("Socket now: ",if live { "LIVE (app session)" } else { "down" },"\n\nFCM token:\n  ")[..])
+	if TOKEN.len == 0: o.append("(none — token never fetched)")
+	else: o.append(str(TOKEN[..]," (",TOKEN.len," chars)")[..])
+	last ~= -1
+	for i POSTS.len: if POSTS[i].at > 0 && (last < 0 || POSTS[i].at > POSTS[last].at): last = i
+	where := if last < 0 { str("never") } else { copy(POSTS[last].base) }; when := if last < 0 { 0 } else { POSTS[last].at }
+	o.append(str("\n\nRegistered with server:\n  ",where[..]," (",since(when,now)[..],")\nToken rotated: ",since(TURNED,now)[..],if DIRTY { " — DIRTY (re-register pending)" } else { "" },"\n\n")[..])
+	raw byte[>..] ~= []; read_file(str(HOME,"/push-last.txt")[..],raw); bits := split(raw[..],'\n')
+	at, ok := parse_int(if bits.len > 2 { bits[2] } else { "0" })
+	o.append(str("Last push received: ",since(if ok { at } else { 0 },now)[..],"\n  status=",if bits.len > 2 { bits[0] } else { "(none yet)" },"\n  detail=",if bits.len > 2 { bits[1] } else { "" },"\n\n")[..])
+	perm := fact(1); o.append(str("OS notification permission: ",if perm[..] == "granted" { "Granted" } else if perm[..] == "denied" { "DENIED — pushes blocked at OS level" } else { "N/A (pre-Android 13)" },"\nApp notifications enabled: ",fact(2)[..],"\nNotification channels:\n")[..])
+	for i FACTS.len:
+		if i < 3 || FACTS[i].len == 0: continue
+		eq := find(FACTS[i][..],"=")
+		if eq > 0: rank := str(FACTS[i][eq+1..]); o.append(str("  ",FACTS[i][..eq],": ",if rank[..] == "0" { "DISABLED in OS settings" } else if rank[..] == "none" { "MISSING" } else { "OK (importance=" },if rank[..] == "0" || rank[..] == "none" { "" } else { rank[..] },if rank[..] == "0" || rank[..] == "none" { "" } else { ")" },"\n")[..])
+	left := notice::MUTE-now
+	quiet := if notice::MUTE <= 0 { str("Off") } else if left <= 0 { str("Off (expired)") } else { str(age(left)[..]," remaining") }
+	o.append(str("\nmute_until: ",quiet[..],"\n\nAlso under Push delivery › Diagnostics.")[..])
+	o
+answer(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int) bool:
+	if base.len == 0 || token.len == 0 || code.len == 0 || text.len == 0: return false
+	line ~= sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false); born := clock(); me ~= 0; asked ~= false; sent ~= false; name byte[>..] ~= []; args byte[>..] ~= []; good ~= false
+	while !good && clock()-born < 8.0:
+		st := net::sio_pump(line)
+		if st == net::SIO_ERR || st == net::SIO_CLOSED: break
+		if st == net::SIO_OPEN && !asked: asked = true; net::sio_emit(line,"get-channels","")
+		while net::sio_event(line,name,args) > -2:
+			d json::Doc ~= json::Doc{}; n, e := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
+			if name[..] == "session-info": me = gi(d,first,"id")
+			else if name[..] == "channels-list" && !sent:
+				k ~= if first >= 0 && json::kind(d,first) == json::K_ARR { d.nodes[first].first } else { -1 }; open ~= false
+				while k >= 0: if gs(d,k,"code")[..] == code { open = gi(d,k,"is_dm") == 0 && gi(d,k,"is_group") == 0 && gi(d,k,"encrypted") == 0 }; k = d.nodes[k].next
+				if !open: net::sio_close(line); return false
+				tail := if root > 0 { str(",\"parentId\":",root) } else { str("") }
+				sent = net::sio_emit(line,if root > 0 { "send-thread-message" } else { "send-message" },str("{\"code\":",jq(code)[..],",\"content\":",jq(text)[..],tail[..],"}")[..])
+			else if sent && (name[..] == "new-message" || name[..] == "new-thread-message"):
+				inner := json::member(d,first,"message"); at := if inner >= 0 { inner } else { first }
+				if me > 0 && gi(d,at,"user_id") == me: good = true
+			else if sent && name[..] == "error-msg": net::sio_close(line); return false
+		sleep(0.02)
+	net::sio_close(line); good

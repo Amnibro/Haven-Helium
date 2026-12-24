@@ -136,7 +136,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Chat | `mob_compose`, `mob_match`, `mob_share` | `core` | Composer rules, mention and emoji matching, attachments, scheduling |
 | Chat | `mob_actions`, `mob_move`, `mob_search`, `mob_xlat` | `core`, `vfmt` | Message menu, channel tools, moving messages, search, translation |
 | Chat | `mob_threads`, `mob_activity` | `core` | Thread index, activity inbox. A call is listed once it is missed |
-| Chat | `mob_notice` | `mob_activity`, `mob_flow` | Notification wording, icons, links, timed mute, reminders and custom activity list, saved in `notice.txt` |
+| Chat | `mob_notice` | `mob_activity`, `mob_push`, `core` | Notification wording, icons, links, timed mute, reminders and custom activity list, saved in `notice.txt` |
+| Chat | `mob_push` | `mob_main`, `mob_settings`, `host_main` | Push keys, payload unlock, per-server registration, mute and mention rules for a closed app, inline reply. `libhavenhost.so` runs `push::serve` when `HAVEN_PUSH` is set. State: `push.txt`, `push-room-*`, `push-seen.txt`, `push-facts.txt`, requests in `push-req` |
 | Chat | `mob_forum` | `core`, `md`, `mob_look` | Topic titles, tags, sorting, letter art and gradients for list and gallery cards |
 | Chat | `mob_friends`, `mob_group`, `mob_profile`, `mob_blocklist` | `core` | Friends, group picker, profile card, blocking |
 | Chat | `mob_mod` | `core`, `tstamp` | Moderation tools on the member card: kick, ban, mute, warn, notes, history, roles and devices |

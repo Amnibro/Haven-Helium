@@ -55,6 +55,7 @@ use mob_viewer
 use mob_host
 use mob_door
 use mob_notice
+use mob_push
 use mob_demo
 use mob_servers
 use json
@@ -1897,6 +1898,9 @@ EDITSRV := 4
 PICTURE := 5
 LEAVESRV := 7
 SIGNOUT := 8
+OFFER := 9
+REMIND := 10
+UPDATE := 11
 MARKS u32[10] := [0x41 as u32, 0x41 as u32, 0x45 as u32, 0x45 as u32, 0x48 as u32, 0x48 as u32, 0x4E as u32, 0x4E as u32, 0x56 as u32, 0x56 as u32]
 F_13 ui::Font ~= ui::Font{0}
 F_BRAND ui::Font[3] ~= [ui::Font{0}; 3]
@@ -1966,10 +1970,33 @@ sign_drop(m Mob&): FRONT.ask = 0; m.busy = 0; m.err.clear(); if m.at >= 0 && m.a
 sign_out(m Mob&, all bool):
 	FRONT.ask = 0; settings::OPEN = false; m.dleft = false; m.shkind = 0; m.sh_p = 0.0; m.restored = false
 	if m.at < 0 || m.at >= SERVERS.len: m.mode = 0; return
-	if all || !demo::mine(SERVERS[m.at].base[..]): for i SERVERS.len { if all || i == m.at { core::leave(SERVERS[i]) } }
+	if all || !demo::mine(SERVERS[m.at].base[..]): for i SERVERS.len { if all || i == m.at { push_leave(i); core::leave(SERVERS[i]) } }
 	door::AUTO = false; door::save(); login_reset(m,if demo::mine(SERVERS[m.at].base[..]) { door::LAST[..] } else { SERVERS[m.at].base[..] }); save_srv(m); m.mode = 0
+news_ask(c ui::Context, m Mob&, f ui::Rect):
+	t := mob_look::theme(); k := FRONT.ask; bg u32 := t.bg_tertiary; iw := min(497.0,f.w-28.0)-40.0; lh := 21.0*FS; urgent := k == UPDATE && NEWER.rank >= 4; now := notice::now_ms()
+	title := if k == OFFER { "Google-free notifications?" } else if k == REMIND { "How often should Haven remind you about updates?" } else if urgent { "Important update" } else { "Update Available" }
+	body := if k == OFFER { "Haven can deliver notifications through a self-hosted push channel instead of Google. It's more private and it works on de-Googled phones." } else if k == REMIND { "" } else if urgent { "This update fixes a serious problem, so Haven asks even with weekly reminders. Please update now." } else { "A newer version of Amni-Haven is available on Google Play. Update now to get the latest features and fixes." }
+	hh := draw_wrap(c,m.f_hd,title,0.0,0.0,iw,25.0*FS,0,0,false)+14.0; th := if body.len > 0 { draw_wrap(c,m.f_r,body,0.0,0.0,iw,lh,0,0,false)+12.0 } else { 0.0 as f32 }; list := if k == REMIND { 96.0 as f32 } else { 0.0 as f32 }
+	r := dialog_box(c,m,f,"",17.0+hh+th+list+70.0); draw_wrap(c,m.f_hd,title,r.x+20.0,r.y+17.0,iw,25.0*FS,bg,t.text_primary)
+	if body.len > 0: draw_wrap(c,m.f_r,body,r.x+20.0,r.y+17.0+hh,iw,lh,bg,t.text_secondary)
+	if k == REMIND:
+		for q 2:
+			row := ui::rect(r.x,r.y+17.0+hh+q as f32*48.0,r.w,48.0); on := notice::DAILY == (q == 1); cy := row.y+24.0
+			ui::fill_circle(c,ui::rect(r.x+20.0,cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted })); ui::fill_circle(c,ui::rect(r.x+22.0,cy-8.0,16.0,16.0),mob_look::col_opaque(bg)); if on { ui::fill_circle(c,ui::rect(r.x+25.0,cy-5.0,10.0,10.0),mob_look::col_opaque(t.accent)) }
+			label_at(c,m.f_r,ui::rect(r.x+57.0,cy-ui::font_height(m.f_r)*0.5,iw-37.0,ui::font_height(m.f_r)+3.0),if q == 0 { "Weekly (recommended)" } else { "Daily" },bg,t.text_primary)
+			if tapped(row): notice::DAILY = q == 1
+		ow := ui::text_width(m.f_sb,lang::t("OK"))+35.0
+		if hbtn(c,m,ui::rect(r.x+r.w-ow-14.0,r.y+r.h-56.0,ow,44.0),lang::t("OK"),bg,t.accent,7.0,true): notice::CHOSEN = true; notice::save(); FRONT.ask = 0
+		return
+	hit := dialog_done(c,m,r,if k == OFFER { "Guide me" } else { lang::t("Update") },false,lang::t("Later"))
+	if k == OFFER && hbtn(c,m,ui::rect(r.x+7.0,r.y+r.h-56.0,ui::text_width(m.f_sb,"Don't ask again")+22.0,44.0),"Don't ask again",bg,t.text_muted,7.0,false): push::NEVER = true; push::save(); FRONT.ask = 0; return
+	if hit == 0 && !(tapped(f) && !inside(mpos(),r)): return
+	FRONT.ask = 0
+	if k == UPDATE: notice::answered(NEWER.code,now); if hit == 2 { update_word("start") }
+	if k == OFFER && hit == 2: m.ssc = 0; open_sheet(m,65)
 front_dialog(c ui::Context, m Mob&, f ui::Rect):
 	if FRONT.ask == LANGS: langs_dialog(c,m,f); return
+	if FRONT.ask >= OFFER: news_ask(c,m,f); return
 	t := mob_look::theme(); k := FRONT.ask; iw := min(497.0,f.w-28.0)-40.0; lh := 21.0*FS; fh := ui::font_height(m.f_r)+27.0
 	title := if k == TWO { "Two-Factor Authentication" } else if k == HOLDPW { "Choose a new password" } else if k == EDITSRV { "Edit server" } else if k == PICTURE { "Profile Picture (optional)" } else if k == LEAVESRV { "Disconnect from this server?" } else { "Log Out" }
 	body := if k == TWO { str(lang::t("Enter your TOTP code from your authenticator app")) } else if k == HOLDPW { str(lang::t("An admin reset your password. Enter a new one to continue.")) } else if k == EDITSRV { if FRONT.who >= 0 && FRONT.who < SERVERS.len { str("URL: ",SERVERS[FRONT.who].base[..]) } else { str("") } } else if k == PICTURE { str(lang::t("Add a picture so people can spot you.")) } else if k == LEAVESRV { str("") } else { str(lang::t("Are you sure?")) }
@@ -2122,6 +2149,10 @@ front_tick(m Mob&):
 	if (!door::AUTO || door::LAST[..] != base[..]) && SERVERS[m.at].remember: door::AUTO = true; door::remember(base[..])
 	if front_up(m) || news::OPEN || ask::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright: return
 	if FRONT.fresh: FRONT.fresh = false; FRONT.ask = PICTURE; return
+	asks := envs("HN_ASK"); clean := IS_MOB || asks.len > 0; ms := notice::now_ms()
+	if clean && !notice::CHOSEN && !door::PENDING: if notice::LAST <= 0 { notice::LAST = ms }; notice::save(); FRONT.ask = REMIND; return
+	if clean && NEWER.state[..] == "available" && notice::due(NEWER.code,NEWER.rank >= 4,ms): FRONT.ask = UPDATE; return
+	if clean && !door::PENDING && door::FOCUS && push::offered(ms): push::SNOOZE = ms; push::save(); FRONT.ask = OFFER; return
 	if door::PENDING: FRONT.tour = 2; FRONT.step = 0; FRONT.skip = false; return
 	if door::FOCUS: return
 	if mob_look::LOOK.layout[..] == "amniview": door::FOCUS = true; door::save(); return
@@ -4463,7 +4494,7 @@ focus_read(m Mob&, s core::Srv&, i int, jump bool, ring bool):
 	s.inbox_data.items[i].read = true; activity::modified(s.inbox_data)
 	if !jump:
 		if kind == activity::THREAD: core::feed_read(s,code[..],root,false,true)
-		else if kind == activity::CHANNEL || activity::direct(kind): channel_pick(m,s,k,0)
+		else if kind == activity::CHANNEL || notice::direct(kind): channel_pick(m,s,k,0)
 		return
 	land(m,s,kind,code[..],id,root,name[..],ring)
 struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0 }
@@ -4484,6 +4515,26 @@ visit_tick(m Mob&):
 struct Pop { on bool = false, base byte[>..] = [], note notice::Note = notice::Note{}, born real = 0.0, gone real = 0.0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, grab f32 = -1.0 }
 POP Pop ~= Pop{}
 over_pop() bool: POP.on && POP.gone == 0.0 && inside(mpos(),ui::rect(POP.x,POP.y,POP.w,POP.h))
+push_send():
+	for one push::OUT: for i SERVERS.len: if SERVERS[i].base.len > 0 && live_io(SERVERS[i]) && push::trimmed(SERVERS[i].base[..])[..] == push::trimmed(one.base[..])[..]: net::sio_emit(SERVERS[i].ss[0],one.name[..],one.data[..]); break
+	push::OUT.clear()
+push_leave(i int): push::forget(SERVERS[i].base[..]); push_send(); push::flush()
+push_step(m Mob&):
+	now := clock()
+	if now < push::LOOK || demo_run(): return
+	push::LOOK = now+1.4; push::refresh(); push::listen()
+	for i SERVERS.len:
+		if SERVERS[i].uid <= 0 || SERVERS[i].token.len == 0 || !live_io(SERVERS[i]) || SERVERS[i].chans.len == 0 || demo::mine(SERVERS[i].base[..]): continue
+		scope := min(1,core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]))
+		r ~= push::Room{me:copy(SERVERS[i].me),uid:SERVERS[i].uid,quiet:(if i == m.at { m.mystat[..] } else { SERVERS[i].presence[..] }) == "dnd",level:core::server_level(SERVERS[i]),scope:core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]),roles:core::my_roles(SERVERS[i]),..}
+		for k SERVERS[i].chans.len:
+			code := copy(SERVERS[i].chans[k].code); mode := core::notification(SERVERS[i],code[..],SERVERS[i].chans[k].dm,SERVERS[i].chans[k].deflevel,true); till, ok := parse_int(prefs::get(SERVERS[i],core::deadline(code[..])[..],"0")[..])
+			r.codes.push(code); r.sorts.push(if SERVERS[i].chans[k].group { push::CROWD } else if SERVERS[i].chans[k].dm { push::DIRECT } else if SERVERS[i].chans[k].enc { push::SEALED } else { push::PLAIN }); r.modes.push(min(2,mode)); r.untils.push(if ok && mode == 3 { till } else { 0 })
+		push::snapshot(SERVERS[i].base[..],r); push::settle(SERVERS[i].base[..],SERVERS[i].ss[0].sid[..],scope)
+		if i == m.at && ASKED[..] != SERVERS[i].base[..]: ASKED = copy(SERVERS[i].base); push::learn(SERVERS[i].base[..],SERVERS[i].token[..])
+	push::DIRTY = false; push_send(); push::flush()
+ASKED byte[>..] ~= []
+demo_run() bool: envs("HN_DEMO")[..] == "1"
 notes_step(m Mob&, foc bool) bool:
 	now := notice::now_ms(); fresh ~= false
 	for i SERVERS.len:
@@ -4493,7 +4544,8 @@ notes_step(m Mob&, foc bool) bool:
 			if hush: break
 			n := copy(SERVERS[i].alerts[j]); seen := SERVERS[i].inbox_data.viewed && (if n.root > 0 { SERVERS[i].sparent == n.root } else { SERVERS[i].cur[..] == n.code[..] })
 			if seen || notice::repeated(SERVERS[i].base[..],n,now): continue
-			if !foc: if IS_MOB { notice::post(SERVERS[i].base[..],n) }
+			first := push::claim(push::claim_key(SERVERS[i].base[..],n.code[..],if n.sealed { "" } else { n.text[..] })[..],now)
+			if !foc: if IS_MOB && (first || n.sealed) { notice::post(SERVERS[i].base[..],n) }
 			else if notice::shown(n.kind) && (n.kind != activity::CALL || n.late) && m.mode == 2 && !m.ex.locked && ring_server() < 0: POP = Pop{on:true,base:copy(SERVERS[i].base),note:n,born:clock()}; fresh = true
 		SERVERS[i].alerts.clear()
 	if IS_MOB: notice::send(dir()[..])
@@ -4548,7 +4600,7 @@ activity_filters(c ui::Context, m Mob&, b activity::Store&, r ui::Rect):
 activity_row(c ui::Context, m Mob&, a activity::Item&, r ui::Rect, title const byte[:]) int:
 	t := mob_look::theme(); call := a.kind == activity::CALL; accent u32 := if call { t.danger } else { t.accent }
 	chan := a.kind == activity::CHANNEL
-	who := if chan { if a.count == 1 { lang::f("%1$d new message",str(a.count)[..]) } else { lang::f("%1$d new messages",str(a.count)[..]) } } else if a.who.len > 0 { copy(a.who) } else if call { str(lang::t("Incoming call")) } else if activity::direct(a.kind) { str(lang::t("Direct message")) } else if a.kind == activity::THREAD { str(lang::t("Thread")) } else if a.kind == activity::REPLY { str(lang::t("Reply")) } else { str(lang::t("Mention")) }
+	who := if chan { if a.count == 1 { lang::f("%1$d new message",str(a.count)[..]) } else { lang::f("%1$d new messages",str(a.count)[..]) } } else if a.who.len > 0 { copy(a.who) } else if call { str(lang::t("Incoming call")) } else if notice::direct(a.kind) { str(lang::t("Direct message")) } else if a.kind == activity::THREAD { str(lang::t("Thread")) } else if a.kind == activity::REPLY { str(lang::t("Reply")) } else { str(lang::t("Mention")) }
 	when := fmt_time(a.at); span := max(1.0,r.w-113.0)
 	at := min(span*0.57,ui::text_width(m.f_xs,when[..])+2.0)
 	y := r.y+13.0; x := r.x+74.0
@@ -4763,6 +4815,78 @@ playing_say(m Mob&, s core::Srv&, name const byte[:]):
 	data := if v.len > 0 { str("{\"name\":",core::jq(v[..]),",\"details\":\"Custom app\"}") } else { str("{}") }
 	if live_io(s): net::sio_emit(s.ss[0],if v.len > 0 { "set-custom-activity" } else { "clear-custom-activity" },data[..])
 	said := if v.len > 0 { lang::f("Playing %1$s",v[..]) } else { str(lang::t("Activity cleared")) }; toast(m,said[..])
+push_dialog(c ui::Context, m Mob&, f ui::Rect, kind int):
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; fh := ui::font_height(m.f_r); lh := 19.0*FS
+	if kind == 63:
+		iw := min(497.0,f.w-28.0)-40.0; names := [lang::t("Automatic (UnifiedPush when a distributor is installed, otherwise Google)"),lang::t("UnifiedPush (ntfy, or a distributor from another app)"),lang::t("Google (Firebase)")]; tall f32[3] ~= [0.0 as f32; 3]; all ~= 0.0 as f32
+		for k 3: tall[k] = max(48.0 as f32,draw_wrap(c,m.f_r,names[k],0.0,0.0,iw-37.0,21.0*FS,0,0,false)+22.0); all += tall[k]
+		extra := lang::t("Setup guide"); more := lang::t("Diagnostics"); r := dialog_box(c,m,f,lang::t("Push delivery"),54.0+all+70.0); y ~= r.y+54.0; pick ~= -1
+		for k 3:
+			row := ui::rect(r.x,y,r.w,tall[k]); on := notice::VIA == k; cy := y+tall[k]*0.5
+			ui::fill_circle(c,ui::rect(r.x+20.0,cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted })); ui::fill_circle(c,ui::rect(r.x+22.0,cy-8.0,16.0,16.0),mob_look::col_opaque(bg)); if on { ui::fill_circle(c,ui::rect(r.x+25.0,cy-5.0,10.0,10.0),mob_look::col_opaque(t.accent)) }
+			draw_wrap(c,m.f_r,names[k],r.x+57.0,y+11.0,iw-37.0,21.0*FS,bg,t.text_primary); y += tall[k]
+			if tapped(row): pick = k
+		ew := ui::text_width(m.f_sb,extra)+28.0; mw := ui::text_width(m.f_sb,more)+28.0; by := r.y+r.h-56.0
+		if hbtn(c,m,ui::rect(r.x+7.0,by,ew,44.0),extra,bg,t.accent,7.0,true): m.ssc = 0; open_sheet(m,65); return
+		if hbtn(c,m,ui::rect(r.x+r.w-mw-14.0,by,mw,44.0),more,bg,t.accent,7.0,true): m.ssc = 0; open_sheet(m,64); return
+		if tapped(f) && !inside(mpos(),r): m.shkind = 0; return
+		if pick < 0: return
+		push::choose(pick)
+		if pick == 1 && push::APPS.len == 0: m.ssc = 0; open_sheet(m,65); return
+		m.shkind = 0; toast(m,lang::t("Saved. Haven is registering for push again.")); return
+	if kind == 64:
+		body := push::report(m.at >= 0 && m.at < SERVERS.len && live_io(SERVERS[m.at])); iw := min(497.0,f.w-28.0)-40.0; labels := ["Transport…","Reset push state","Re-register"]; wide ~= 21.0 as f32
+		for k 3: wide += ui::text_width(m.f_sb,labels[k])+28.0
+		stack := wide > iw+40.0; foot := if stack { 146.0 as f32 } else { 70.0 as f32 }; full := draw_wrap(c,m.f_m,body[..],0.0,0.0,iw,18.0*FS,0,0,false)+14.0; h := min(full,f.h-foot-89.0); r := dialog_box(c,m,f,lang::t("Push diagnostics"),54.0+h+foot)
+		area := ui::rect(r.x+20.0,r.y+54.0,iw,h); drag_scroll(m,717,area,m.ssc,max(0,(full-h) as int)); push_clip(c,area); draw_wrap(c,m.f_m,body[..],area.x,area.y+7.0-m.ssc as f32,iw,18.0*FS,bg,t.text_secondary); pop_clip(c,f); x ~= r.x+7.0; by ~= r.y+r.h-foot+14.0; hit ~= -1
+		for k 3:
+			w := ui::text_width(m.f_sb,labels[k])+28.0; spot := if stack { ui::rect(r.x+r.w-w-7.0,by,w,42.0) } else if k == 2 { ui::rect(r.x+r.w-w-7.0,by,w,44.0) } else { ui::rect(x,by,w,44.0) }
+			if hbtn(c,m,spot,labels[k],bg,t.accent,7.0,true): hit = k
+			if stack { by += 43.0 } else { x += w }
+		if tapped(f) && !inside(mpos(),r): m.shkind = 0; return
+		if hit == 0: open_sheet(m,63); return
+		if hit == 1: notice::mute(0,notice::now_ms()); for i push::POSTS.len { push::POSTS[i].at = 0 }; push::renew(); push::save(); toast(m,"Cleared mute_until + marked token dirty. Re-open chat to re-register.")
+		if hit == 2: push::renew(); toast(m,"Re-register requested. The last push status updates once the server answers.")
+		if hit > 0: m.shkind = 0
+		return
+	iw := min(497.0,f.w-28.0)-40.0; have := push::APPS.len > 0; hint := push::HOST.len > 0; done := push::places(); act := if hint { 3 } else { 2 }; names byte[>..] ~= []
+	for i push::APPS.len: names.append(str(if i > 0 { ", " } else { "" },push::APPS[i][..])[..])
+	heads := [if have { str("✅ Step 1: Push app installed (",names[..],")") } else { str("Step 1: Install a push app (free, no account)") },str(if have { "Step 2: Point ntfy at your community's server" } else { "Step 2: After installing, point ntfy at your community's server" }),if done > 0 { str("✅ Step ",act,": Registered (",done,if done == 1 { " server" } else { " servers" }," delivering self-hosted push)") } else { str("Step ",act,": Activate") }]
+	texts := [str(if have { "" } else { "ntfy carries notifications to your phone without Google. Install it, open it once, then come back here." }),str(push::HOST[..],if push::HINT.len > 0 { "\n" } else { "" },push::HINT[..],"\nIn ntfy: Settings → Default server → paste this address. Skip this to use the public ntfy.sh."),str(if done > 0 { "You're done. Messages now arrive without Google in the path. 🎉" } else { "Haven registers automatically. Tap Activate after installing ntfy, then check back here." })]
+	keys := [if have { "" } else { "Get ntfy" },"Copy server address",if done > 0 { "" } else { "Activate" }]; full ~= 0.0 as f32
+	for k 3: if k != 1 || hint: full += draw_wrap(c,m.f_sb,heads[k][..],0.0,0.0,iw,lh+2.0,0,0,false)+(if texts[k].len > 0 { draw_wrap(c,m.f_sm,texts[k][..],0.0,0.0,iw,lh,0,0,false)+8.0 } else { 0.0 as f32 })+(if keys[k].len > 0 { 54.0 as f32 } else { 0.0 as f32 })+15.0
+	h := min(full,f.h-168.0); r := dialog_box(c,m,f,"Self-hosted push setup",54.0+h+70.0); area := ui::rect(r.x+20.0,r.y+54.0,iw,h); drag_scroll(m,717,area,m.ssc,max(0,(full-h) as int)); push_clip(c,area); y ~= area.y-m.ssc as f32; hit ~= -1
+	for k 3:
+		if k == 1 && !hint: continue
+		draw_line_emoji(c,m,m.f_sb,heads[k][..],area.x,y,iw,lh+2.0,bg,t.text_primary,16.0*FS); y += draw_wrap(c,m.f_sb,heads[k][..],0.0,0.0,iw,lh+2.0,0,0,false)
+		if texts[k].len > 0: y += 8.0+draw_wrap(c,m.f_sm,texts[k][..],area.x,y+4.0,iw,lh,bg,t.text_secondary)
+		if keys[k].len > 0: if hbtn(c,m,ui::rect(area.x,y+4.0,iw,44.0),keys[k],t.bg_hover,t.text_primary,9.0,true) { hit = k }; y += 54.0
+		y += 15.0
+	pop_clip(c,f); again := dialog_close(c,m,r,"Refresh")
+	if again == 3: push::ask("facts\n")
+	if again == 2 || tapped(f) && !inside(mpos(),r): m.shkind = 0; return
+	if hit == 0: open_url_now(m,"https://play.google.com/store/apps/details?id=io.heckel.ntfy")
+	if hit == 1: gfx::set_clipboard(push::HOST[..]); toast(m,"Copied. Paste it in ntfy → Settings → Default server.")
+	if hit == 2 && !have: toast(m,"Install ntfy first (Step 1)")
+	if hit == 2 && have: push::choose(0); toast(m,"Registering…")
+struct Newer { code int = 0, rank int = 0, state byte[>..] = [], asked real = -7000.0, told byte[>..] = [] }
+NEWER ~= Newer{}
+update_word(what const byte[:]): write_file_atomic(str(dir(),"/update-req")[..],what)
+update_tick():
+	if !IS_MOB: return
+	now := clock(); at := str(dir(),"/update-state"); raw byte[>..] ~= []
+	if now-NEWER.asked > 3600.0: NEWER.asked = now; update_word("check")
+	if !read_file(at[..],raw): return
+	delete_file(at[..]); bits := split(raw[..],'\n')
+	if bits.len < 3: return
+	code, a := parse_int(bits[0]); rank, b := parse_int(bits[1]); NEWER.code = if a { code } else { 0 }; NEWER.rank = if b { rank } else { 0 }; NEWER.state = str(trim(bits[2])); NEWER.told.clear()
+update_bar(c ui::Context, m Mob&, f ui::Rect):
+	ready := NEWER.state[..] == "downloaded"; bad := NEWER.state[..] == "failed"; blocked := NEWER.state[..] == "blocked"
+	if !ready && !bad && !blocked || NEWER.told[..] == NEWER.state[..]: return
+	t := mob_look::theme(); words := if ready { "Update downloaded" } else if bad { "Update was not installed" } else { "Update not started" }; label := if ready { "Restart" } else { "Open" }; r := ui::rect(f.x+10.0,f.y+8.0,f.w-20.0,54.0); bw := ui::text_width(m.f_sb,label)+28.0
+	ui::fill_rect(c,r,15.0,mob_look::col_opaque(t.bg_tertiary)); ui::stroke_rect(c,r,15.0,1.5,mob_look::col_opaque(if ready { t.accent } else { t.warning })); label_at(c,m.f_sb,ui::rect(r.x+17.0,r.y+(54.0-ui::font_height(m.f_sb))*0.5,r.w-bw-70.0,ui::font_height(m.f_sb)+3.0),words,t.bg_tertiary,t.text_primary)
+	if hbtn(c,m,ui::rect(r.x+r.w-bw-45.0,r.y+7.0,bw,40.0),label,t.bg_tertiary,t.accent,9.0,true): NEWER.told = copy(NEWER.state); update_word(if ready { "restart" } else { "store" })
+	else if ibtn_clear(c,ui::rect(r.x+r.w-44.0,r.y+7.0,40.0,40.0),2,17.0,t.text_muted): NEWER.told = copy(NEWER.state)
 playing_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, kind int):
 	t := mob_look::theme(); bg u32 := t.bg_tertiary; fh := ui::font_height(m.f_r)
 	if kind == 61:
@@ -6944,6 +7068,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 14: status_dialog(c,m,SERVERS[active],frame); return
 	if kind == 57 || kind == 59: line_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 59); return
 	if kind >= 60 && kind <= 62: playing_dialog(c,m,SERVERS[active],frame,wx,wy,kind); return
+	if kind >= 63 && kind <= 65: push_dialog(c,m,frame,kind); return
 	if kind == 58: support_sheet(c,m,frame); return
 	if kind == 38 || kind == 39: media_sheet(c,m,SERVERS[active],frame,wx,wy,kind == 39); return
 	if kind == 13: poll_dialog(c,m,SERVERS[active],frame,wx,wy); return
@@ -7114,10 +7239,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 			hp := sec_vault::pin_hash(bstr(m.pin_buf[..], m.pin_l))
 			if hp.len > 0: mob_look::LOOK.lock_pin = hp; mob_look::LOOK.app_lock = true; setbuf(m.pin_buf, m.pin_l, ""); if SERVERS[active].uid > 0 { mob_look::save_pref(SERVERS[active]) }; toast(m, "App Lock PIN saved")
 		sy0 += 46.0
-		if menu_row(c, m, ui::rect(px, sy0, pw, 44.0), 17, "UnifiedPush (Zero-Google Push)", if m.ex.up_st.len > 0 { m.ex.up_st[..] } else if m.ex.up_ep.len > 0 { "Endpoint ready" } else { "Tap to register UnifiedPush" }, t.success, t.text_primary) && !m.tdrag:
-			if IS_MOB: mob_extra::up_reset(m.ex); write_file_atomic(str(dir(), "/up-req")[..], "1"); toast(m, "Requesting UnifiedPush…")
-			else: toast(m, "UnifiedPush is Android-only")
-		sy0 += 50.0
 		menu_row(c, m, ui::rect(px, sy0, pw, 44.0), 19, "Token Vault & Transport", if sec_vault::has_key() { "Hardware AES-256-GCM · HTTPS Enforced" } else { "Software fallback · HTTPS Enforced" }, if sec_vault::has_key() { t.success } else { t.warning }, t.text_primary)
 		pop_clip(c, ui::rect(x, y, w, h))
 restore_account(c ui::Context,m Mob&):
@@ -7184,7 +7305,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if m.gm.active >= 0: mob_games::draw(c, m.gm, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, m.dt_ms, dir()[..], CUR_SC)
 	else if m.ut.active >= 0: mob_utils::draw(c, m.ut, x, y, x, y, w, h, m.f_r, m.f_sb, m.f_sm, m.f_lg, dir()[..], CUR_SC)
 	call_layers(c,m,ui::rect(x,y,w,h)); warp_draw(c,m,x,y,w,h)
-	draw_toast(c,m,x,y,w,h); pop_draw(c,m,x,y,w,h)
+	draw_toast(c,m,x,y,w,h); pop_draw(c,m,x,y,w,h); if !POP.on && m.mode == 2 { update_bar(c,m,ui::rect(x,y,w,h)) }
 	if splash_up(): splash_draw(c,m,x,y,w,h)
 	ui::layout_space_end(c); ui::end(c)
 	if m.tools: visible := sheet::index(c, m.sh, SERVERS[active], w, h); m.tools = visible
@@ -7270,7 +7391,7 @@ main():
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0)
 	m.pname.resize(64, 0); m.pstat.resize(128, 0); m.pcur.resize(128, 0); m.pcur_m.resize(128, 0); m.pnew.resize(128, 0); m.pnew_m.resize(128, 0); m.act_buf.resize(96, 0); m.pin_buf.resize(16, 0)
 	mob_extra::init(m.ex, dir()[..]); mob_utils::init(m.ut, dir()[..]); mob_games::load_best(m.gm, dir()[..])
-	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); notice::load(dir()[..]); m.stay = door::STAY
+	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m)
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
@@ -7355,13 +7476,14 @@ main():
 			if m.mode != 2 && m.at >= 0 && m.at < SERVERS.len && (m.vc_svc || m.sharing || m.request != 0 || core::in_call(SERVERS[m.at])): hangup(m, SERVERS[m.at])
 			call_tick(m); sync_list(m)
 			if SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2:
-				sync_status(m,SERVERS[m.at]); mob_xlat::step(SERVERS[m.at]); mob_extra::bot_step(m.ex, SERVERS[m.at]); mob_extra::media_pump(m.ex); mob_extra::up_sync(m.ex, SERVERS[m.at], dir()[..]); pump_cust_emojis(m)
+				sync_status(m,SERVERS[m.at]); mob_xlat::step(SERVERS[m.at]); mob_extra::bot_step(m.ex, SERVERS[m.at]); mob_extra::media_pump(m.ex); pump_cust_emojis(m)
 				call_result(m, SERVERS[m.at])
 				if !SHAREINIT && live_io(SERVERS[m.at]) && SERVERS[m.at].token.len > 0: SHAREINIT = true; mob_extra::sticker_fetch(m.ex,SERVERS[m.at])
 				ic := core::in_call(SERVERS[m.at])
 				if IS_MOB && os_kind() != 1 && ic != m.vc_svc: m.vc_svc = ic; write_file_atomic(str(dir(), "/voice-svc")[..], if ic { "1" } else { "0" })
 				actions::expire(SERVERS[m.at])
 			if notes_step(m,foc): awake = now+0.35
+			push_step(m); update_tick()
 			visit_tick(m)
 		if IS_MOB && host_tick(m, now): awake = now+0.35
 		report_pump(m); if dbg::tick() { toast(m,lang::t("Debug recording turned itself off")) }; if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); poll_date(m,LATER); af_poll(m)

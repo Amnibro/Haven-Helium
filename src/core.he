@@ -913,35 +913,28 @@ pin(s Srv&, id int, on bool) bool: act(s, if on { "pin-message" } else { "unpin-
 dm(s Srv&, uid int):
 	if s.st == S_LIVE && s.ss.len > 0 && uid > 0: net::sio_emit(s.ss[0], "start-dm", str("{\"targetUserId\":", uid, "}")[..])
 unread(s Srv&) int: n ~= 0; for i s.chans.len { n += s.chans[i].unread } n
-wordch(c byte) bool: c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_'
-tagged(low const byte[:], name const byte[:]) bool:
-	if name.len == 0: return false
-	needle := str("@",vfmt::lower(name)[..]); start ~= 0
-	while start+needle.len <= low.len:
-		at := find(low[start..low.len],needle[..])
-		if at < 0: return false
-		i := start+at; end := i+needle.len
-		if (i == 0 || !(wordch(low[i-1]) || low[i-1] == '@')) && (end >= low.len || !(wordch(low[end]) || low[end] == '-')): return true
-		start = i+1
-	false
-mentions(s Srv&, t const byte[:]) bool: s.me.len > 0 && find(t,"@") >= 0 && tagged(vfmt::lower(t)[..],s.me[..])
+mentions(s Srv&, t const byte[:]) bool: s.me.len > 0 && find(t,"@") >= 0 && notice::tagged(vfmt::lower(t)[..],s.me[..])
 ping(s Srv&, t const byte[:]) bool:
 	if s.me.len == 0 || find(t,"@") < 0: return false
 	low := vfmt::lower(t)
-	tagged(low[..],s.me[..]) || tagged(low[..],"everyone") || tagged(low[..],"here")
+	notice::tagged(low[..],s.me[..]) || notice::tagged(low[..],"everyone") || notice::tagged(low[..],"here")
 rping(s Srv&, t const byte[:]) bool: role_ping(s,t).len > 0
 called(s Srv&, t const byte[:]) byte[>..]:
 	low := vfmt::lower(t)
-	if tagged(low[..],s.me[..]): return str("")
-	for w ["everyone","here"]: if tagged(low[..],w) { return str(w) }
+	if notice::tagged(low[..],s.me[..]): return str("")
+	for w ["everyone","here"]: if notice::tagged(low[..],w) { return str(w) }
 	role_ping(s,t)
 role_ping(s Srv&, t const byte[:]) byte[>..]:
 	if s.me.len == 0 || s.roles.len == 0 || find(t,"@") < 0: return str("")
-	pr := prefs::get(s, "ctl.notif-role-mentions-enabled", "1")
-	if pr[..] == "0": return str("")
+	low := vfmt::lower(t)
+	for name my_roles(s): if notice::tagged(low[..],name[..]) { return copy(name) }
+	str("")
+my_roles(s Srv&) byte[>..][>..]:
+	o byte[>..][>..] ~= []; pr := prefs::get(s, "ctl.notif-role-mentions-enabled", "1")
+	if s.roles.len == 0 || pr[..] == "0": return o
 	d json::Doc ~= json::Doc{}
 	root, e := json::parse(s.info[..], d)
-	if root < 0: return str("")
+	if root < 0: return o
 	mine ~= vfmt::cp(",")
 	r ~= kids(d, json::member(d, root, "roles"))
 	while r >= 0:
@@ -949,16 +942,14 @@ role_ping(s Srv&, t const byte[:]) byte[>..]:
 		r = d.nodes[r].next
 	rd json::Doc ~= json::Doc{}
 	rr, re := json::parse(s.roles[..], rd)
-	if rr < 0: return str("")
-	low := vfmt::lower(t)
+	if rr < 0: return o
 	r = kids(rd, rr)
 	while r >= 0:
 		name := gs(rd, r, "name")
 		off := json::member(rd, r, "mentionable")
-		if name.len > 0 && (off < 0 || gi(rd, r, "mentionable") != 0 || gb(rd, r, "mentionable")) && find(mine[..], str(",", gi(rd, r, "id"), ",")[..]) >= 0:
-			if tagged(low[..],name[..]): return copy(name)
+		if name.len > 0 && (off < 0 || gi(rd, r, "mentionable") != 0 || gb(rd, r, "mentionable")) && find(mine[..], str(",", gi(rd, r, "id"), ",")[..]) >= 0: o.push(copy(name))
 		r = rd.nodes[r].next
-	str("")
+	o
 server_level(s Srv&) int:
 	if s.srvlevel < 0:
 		pick := prefs::get(s,"server_mute","off")

@@ -1,0 +1,44 @@
+into t_push.he
+lang he
+use std, os, net.sio
+```he
+use mob_push
+use mob_notice
+use sec_vault
+check(ok bool, name const byte[:]): print(if ok { "ok " } else { "FAIL " }, name, "\n"); if !ok { BAD += 1 }
+BAD ~= 0
+HERE := "/tmp/hvn-home/push-test"
+line(s const byte[:], n int) byte[>..]: bits := split(s,'\n'); if n < bits.len { str(bits[n]) } else { str("") }
+main() int:
+	base := "https://one.example"; other := "https://two.example"; now := notice::now_ms()
+	run_command(str("rm -rf ",HERE," && mkdir -p ",HERE)[..]); notice::load(HERE); push::load(HERE)
+	check(push::keys() && push::unb64u(push::PUB[..]).len == 65 && push::unb64u(push::AUTH[..]).len == 16,"keys are made")
+	made := copy(push::PUB); push::load(HERE); check(push::PUB[..] == made[..] && push::unb64u(push::PRIV[..]).len == 32,"keys are kept")
+	push::PUB = str("BOzvkN2fFeO6pOnfzLFRPWnKpTclIFR41LxFWw0BFDHdifEHa_xoUdIsdlaKayiJhEx-n5TTBsy_Zx0A81omfb4"); push::AUTH = str("Fcl94hJLZnawqKlR5Xyp0g"); push::PRIV = str("7yD2FVqBDrf_ndavbjvszcgg9AnMADLQ3oaoMYE05iI"); push::save()
+	sealed := push::unb64u("OB-xmkJKZm1YMOXnqXDhoQAAEABBBNL41DcvErdHu_E0ndAWD6MzxSQXl0aiJNLWrK9dYuEJriJ7QSRUvEAyAI789HtpzlZReHbx7Zs9-n06CANSwiBuSe3xkPZZ5dwVdZCegEDGDtVMULsasjyxG9G6DT8SY1YZty0l9Vx3PtwRV5VxA2hYYkPdNOWWJuP1BRkpQzw1ADeXrwnyC0FanuRnPeTglCpVJ9Ko-VQkP5sS4yOpQghAMRtqLxX4r_8DBPRRkK256j1mbnT0b3G_zKWT6dU"); text, good := push::open(sealed[..]); check(good && find(text[..],"\"channelCode\":\"ae7a47f7\"") > 0,"a server payload unlocks")
+	broken ~= copy(sealed); broken[broken.len-3] = broken[broken.len-3] ^ 7; junk, bad := push::open(broken[..]); check(!bad,"a changed payload is refused"); shorty, tiny := push::open("abc"); check(!tiny,"a short payload is refused")
+	r ~= push::Room{me:str("Amber"),uid:1,..}; r.codes.push(str("ae7a47f7")); r.sorts.push(push::PLAIN); r.modes.push(0); r.untils.push(0); r.codes.push(str("d3")); r.sorts.push(push::DIRECT); r.modes.push(0); r.untils.push(0); r.codes.push(str("5ea1")); r.sorts.push(push::SEALED); r.modes.push(0); r.untils.push(0); r.roles.push(str("Tea Club"))
+	push::snapshot(str(base,"/")[..],r); back, had := push::recall(base); check(had && back.codes.len == 3 && back.sorts[1] == push::DIRECT && back.roles[0][..] == "Tea Club" && back.me[..] == "Amber","a server summary is kept")
+	bases byte[>..][>..] ~= []; bases.push(str(other)); bases.push(str(base))
+	out := push::arrive(sealed[..],"",bases); check(line(out[..],0)[..] == "@ you in #general" && line(out[..],1)[..] == "milo: hey @Amber can you look","a mention is written")
+	check(find(line(out[..],2)[..],"ae7a47f7?server=https://one.example") == 0 && line(out[..],3)[..] == "haven_mentions" && line(out[..],8)[..] == "1" && line(out[..],9)[..] == "hey @Amber can you look","the address and reply flag are written")
+	check(push::arrive(sealed[..],base,bases).len == 0,"the same message twice is dropped")
+	check(push::arrive(sealed[..],"https://gone.example",bases).len == 0,"a removed server is dropped")
+	a, w1 := push::judge(base,r,"d3","milo in #DM","hello",now); check(a.kind == notice::DM && notice::title(a)[..] == "milo","a direct message")
+	b, w2 := push::judge(base,r,"d3","milo in #DM","Incoming call",now); check(b.kind == notice::CALL,"a call")
+	c, w3 := push::judge(base,r,"5ea1","milo in #vault","Sent a message",now); check(c.sealed && find(notice::body(c)[..],"Encrypted") > 0,"an encrypted channel stays sealed")
+	d, w4 := push::judge(base,r,"ae7a47f7","amber in #general","mine",now); check(d.kind == 0,"my own message is quiet")
+	e, w5 := push::judge(base,r,"ae7a47f7","milo in #general","hi @Tea Club",now); check(e.kind == notice::MENTION && e.target[..] == "Tea Club","a role mention")
+	f, w6 := push::judge(base,r,"ae7a47f7","milo in #general","Started a thread on your message: yes",now); check(f.kind == notice::REPLY,"a thread reply")
+	r.level = 1; g, w7 := push::judge(base,r,"ae7a47f7","milo in #general","plain",now); check(g.kind == 0,"server mentions only hides plain"); h, w8 := push::judge(base,r,"ae7a47f7","milo in #general","@here now",now); check(h.kind == notice::MENTION,"server mentions only keeps mentions")
+	r.level = 0; r.modes[0] = 2; r.untils[0] = now/1000-7; i, w9 := push::judge(base,r,"ae7a47f7","milo in #general","after mute",now); check(i.kind == notice::CHANNEL,"a finished timed mute ends"); r.untils[0] = now/1000+77; j, wa := push::judge(base,r,"ae7a47f7","milo in #general","still muted",now); check(j.kind == 0,"a running timed mute holds")
+	notice::MUTE = now+7000; k, wb := push::judge(base,r,"d3","milo in #DM","quiet hours",now); check(k.kind == 0,"mute all holds"); notice::MUTE = 0; r.quiet = true; l, wc := push::judge(base,r,"d3","milo in #DM","do not disturb",now); check(l.kind == 0,"do not disturb holds")
+	write_file_atomic(str(HERE,"/push-facts.txt")[..],"ntfy.test\ngranted\ntrue\nhaven_dm=4\nhaven_calls=0"); write_file_atomic(str(HERE,"/fcm-token.txt")[..],"tok123"); push::refresh(); check(push::active() && push::fact(1)[..] == "granted","distributors are read")
+	push::settle(base,"s1",0); push::flush(); raw byte[>..] ~= []; read_file(str(HERE,"/push-req")[..],raw); check(starts_with(raw[..],"register\nntfy.test\n") && push::POSTS[0].tag.len == 28,"a server registers with the distributor")
+	write_file_atomic(str(HERE,"/up-ep-",push::POSTS[0].tag[..])[..],"https://ntfy.example/abc"); push::refresh(); push::DIRTY = false; push::OUT.clear(); push::settle(base,"s1",0)
+	check(push::OUT.len == 2 && push::OUT[0].name[..] == "push-subscribe" && find(push::OUT[0].data[..],"https://ntfy.example/abc") > 0 && push::OUT[1].name[..] == "unregister-fcm-token","the server is told once ready")
+	push::OUT.clear(); push::settle(base,"s1",0); check(push::OUT.len == 0,"it is told once per connection"); push::settle(base,"s1",1); check(push::OUT.len == 1 && push::OUT[0].name[..] == "set-push-scope","a changed scope is sent alone")
+	check(find(push::report(true)[..],"UP endpoints registered: 1") > 0 && find(push::report(true)[..],"haven_calls: DISABLED") > 0,"the report lists the state")
+	push::OUT.clear(); push::choose(2); check(push::OUT.len == 1 && push::OUT[0].name[..] == "push-unsubscribe" && push::POSTS[0].tag.len == 0,"choosing Google unregisters"); push::OUT.clear(); push::settle(base,"s1",0); check(push::OUT.len == 1 && push::OUT[0].name[..] == "register-fcm-token" && find(push::OUT[0].data[..],"pushKey") > 0,"Google gets the token")
+	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }
+```

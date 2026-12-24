@@ -14,10 +14,10 @@ use gfx
 use math
 use net.http
 struct BotRule { trig byte[>..] = [], rep byte[>..] = [], on bool = true, cd int = 5, last real = 0.0 }
-struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, g_seen byte[>..] = [], g_due real = 0.0, s_pk byte[>..][>..] = [], s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0, up_ep byte[>..] = [], up_st byte[>..] = [], up_sent byte[>..] = [], up_req net::Http[>..] = [] }
+struct Extra { trust byte[>..][>..] = [], lg_url byte[>..] = [], lg links::Finding = links::Finding{}, lg_back int = 0, lg_prev int = 0, lg_y int = 0, lg_tr bool = false, bots BotRule[>..] = [], b_tr byte[>..] = [], b_tl int = 0, b_rp byte[>..] = [], b_rl int = 0, b_seen int = 0, g_req net::Http[>..] = [], g_q byte[>..] = [], g_ql int = 0, g_urls byte[>..][>..] = [], g_prev byte[>..][>..] = [], g_lbl byte[>..][>..] = [], g_ld bool = false, g_seen byte[>..] = [], g_due real = 0.0, s_pk byte[>..][>..] = [], s_req net::Http[>..] = [], s_nm byte[>..][>..] = [], s_url byte[>..][>..] = [], s_ld bool = false, f_tag byte[>..] = [], locked bool = false, bg_at real = 0.0, pin_in byte[>..] = [], lock_err byte[>..] = [], tut_step int = 0 }
 init(e Extra&, dir const byte[:]):
 	e.b_tr.resize(96, 0); e.b_rp.resize(256, 0); e.g_q.resize(96, 0);
-	load_trust(e, dir); load_bots(e, dir); load_up(e, dir)
+	load_trust(e, dir); load_bots(e, dir)
 	appguard::init(dir); e.locked = appguard::ENABLED || (mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4)
 low_s(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []
@@ -138,23 +138,6 @@ is_nsfw_msg(text const byte[:]) bool:
 	if !mob_look::LOOK.hide_nsfw: return false
 	l := low_s(text)
 	find(l[..], "[nsfw]") >= 0 || find(l[..], "#nsfw") >= 0 || find(l[..], "nsfw:") >= 0
-load_up(e Extra&, dir const byte[:]):
-	b byte[>..] ~= []
-	if read_file(str(dir, "/up-endpoint.txt")[..], b): e.up_ep = str(trim(b[..]))
-	b.clear()
-	if read_file(str(dir, "/up-status.txt")[..], b): e.up_st = str(trim(b[..]))
-up_reset(e Extra&): e.up_sent.clear()
-up_sync(e Extra&, s core::Srv&, dir const byte[:]):
-	if e.up_req.len > 0 && net::http_pump(e.up_req[0]) != net::HTTP_PENDING:
-		st := e.up_req[0].status; er := str(e.up_req[0].err[..]); e.up_req.clear()
-		e.up_st = if st >= 200 && st < 300 { str("Registered") } else if st > 0 { str("Server error ", st) } else if er.len > 0 { er } else { str("Sync failed") }
-		write_file_atomic(str(dir, "/up-status.txt")[..], e.up_st[..])
-	if e.up_ep.len == 0 || s.st != core::S_LIVE || s.base.len == 0 || s.token.len == 0 || e.up_req.len > 0: return
-	key := str(s.base, "|", e.up_ep)
-	if e.up_sent[..] == key[..]: return
-	e.up_sent = key; bd byte[>..] ~= []; bd.append("{\"endpoint\":"); json::format_string(bd, e.up_ep[..]); bd.append("}")
-	e.up_req.push(sec_vault::http_open("POST", str(s.base, "/api/push/unifiedpush")[..], str("Authorization: Bearer ", s.token, "\r\nContent-Type: application/json\r\n")[..], bd[..]))
-NEXT_UP ~= 0.0
 poll_lock(e Extra&, dir const byte[:], focused bool, picking bool):
 	now := clock()
 	if !appguard::ENABLED && mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4:
@@ -163,7 +146,6 @@ poll_lock(e Extra&, dir const byte[:], focused bool, picking bool):
 			if appguard::due(e.bg_at,now,mob_look::LOOK.lock_after,picking): e.locked = true; e.pin_in.clear(); e.lock_err.clear()
 			e.bg_at = 0.0
 	appguard::poll(dir,focused,picking,e.locked,now)
-	if now >= NEXT_UP: NEXT_UP = now + 1.0; load_up(e,dir)
 draw_lock(c ui::Context, e Extra&, x f32, y f32, w f32, h f32, f_r ui::Font, f_sb ui::Font, f_lg ui::Font, dir const byte[:], sc f32, is_mob bool):
 	t := mob_look::theme(); mp0 := gfx::mouse_pos(); mp := flow::at(mp0.x, mp0.y, sc); rel := gfx::mouse_released(1)
 	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, mob_look::col_opaque(t.bg_primary))
