@@ -1,6 +1,6 @@
 # HavenHelium Architecture Map
 
-This document maps the complete source structure, compilation pipeline, runtime loop, native platform bridges, and persistence layout of **HavenHelium 9.5.0**.
+This document maps the complete source structure, compilation pipeline, runtime loop, native platform bridges, and persistence layout of **HavenHelium 9.4.5**.
 
 ## 1. System & Cross-Platform Build Pipeline
 

@@ -1,8 +1,8 @@
 # Changelog
 
-## 9.5.0
+## 9.4.5
 
-First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.3.
+First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.4.
 
 ### New
 

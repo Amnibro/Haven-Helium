@@ -65,7 +65,7 @@ cp -f "$ROOT/app/fonts/"* "$D/app/src/main/assets/fonts/"
 cp -f "$ROOT/app/certs/"* "$D/app/src/main/assets/certs/"
 echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > "$D/local.properties"
 rm -f "$D/app/build/outputs/apk/debug/app-debug.apk"
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis=arm64-v8a -Phv.code=90500 -Phv.ver=9.5.0 assembleDebug)
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis=arm64-v8a -Phv.code=90405 -Phv.ver=9.4.5 assembleDebug)
 APK="$D/app/build/outputs/apk/debug/app-debug.apk"
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
