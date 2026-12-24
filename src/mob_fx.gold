@@ -2,160 +2,435 @@ into mob_fx.he
 lang he
 namespace mob_fx
 use std, math, ui
-
 ```he
 use mob_look
-WIRE float2[13] ~= [float2{0.0, 0.0}; 13]
-WAVE float2[17] ~= [float2{0.0, 0.0}; 17]
-sd(i int) f32:
-	x := ((i * 7919 + 104729) ^ (i * 3571)) & 0x7FFF
-	(x as f32) / 32767.0
-pulse(t f32, period f32, lo f32, hi f32) f32:
-	lo + (hi - lo) * (0.5 - 0.5 * cos(6.2831853 * t / period))
-draw_ambient(c ui::Context, x f32, y f32, w f32, h f32):
-	p := mob_look::theme(); base := if p.light { 16.0 } else { 26.0 }
-	for i 7:
-		f := (i as f32) / 7.0; bh := min(h * 0.42, 240.0) / 7.0
-		a := (base * (1.0 - f) * (1.0 - f)) as int
-		if a > 0: ui::fill_rect(c, ui::rect(x, y + (i as f32) * bh, w, bh + 1.0), 0.0, mob_look::cola(p.accent, a))
+struct Dot { x f32 = 0.0, y f32 = 0.0, vx f32 = 0.0, vy f32 = 0.0, size f32 = 0.0, alpha f32 = 0.0, life f32 = 1.0, decay f32 = 0.0, hue f32 = 0.0, phase f32 = 0.0, turn f32 = 0.0, amp f32 = 0.0, angle f32 = 0.0, fade f32 = 1.0 }
+struct Rain { fall f32[>..] = [], sign int[>..] = [], born f32[>..] = [], ink u32[>..] = [], cols int = 0, rows int = 0, clock f32 = 0.0 }
+struct Board { w f32 = 0.0, h f32 = 0.0, seg f32[>..] = [], pts float2[>..] = [], cum f32[>..] = [], first int[>..] = [], pads float2[>..] = [] }
+ALL := ["crt", "matrix", "matrixbars", "nord", "darksouls", "eldenring", "bloodborne", "fallout", "ffx", "ice", "cyberpunk", "lotr", "abyss", "scripture", "chapel", "gospel", "christmas", "halloween", "thanksgiving", "glassyneon", "amni", "braid"]
+ICONS := ["📺", "Ⅿ", "▤", "❄", "🔥", "💍", "🩸", "☢️", "⚔️", "🧊", "⚡", "⚜", "🌊", "✝️", "⛪", "🕊️", "🎄", "🎃", "🦃", "💠", "✦", "〰"]
+NAMES := ["CRT", "Matrix rain", "Matrix scan bars", "Snowfall", "Embers", "Golden grace", "Blood moon", "Fallout terminal", "Spira waters", "Frost", "Glitch", "Candlelight", "Abyss", "Scripture light", "Stained glass", "Radiance", "Christmas snow & lights", "Bats & fog", "Falling leaves", "Neon grid", "Amni aurora", "Braid ribbons"]
+SIGNS := "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+NOISE := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@#$%&*!?<>{}[]=/|~^"
+TAU f32 := 6.2831853
+MARK := 46
+FACE ui::Font ~= ui::Font{0}
+DICE rng ~= rng{s: 7919 as uint}
+MP ui::Vertex[>..] ~= []
+MI u32[>..] ~= []
+OX f32 ~= 0.0
+OY f32 ~= 0.0
+EDGE f32 ~= 0.5
+UNIT f32 ~= 1.0
+NOW f32 ~= 0.0
+LAST f32 ~= -1.0
+GAP f32 ~= 0.0
+SNOW Dot[>..] ~= []
+EMBER Dot[>..] ~= []
+GRACE Dot[>..] ~= []
+BUBBLE Dot[>..] ~= []
+SPARK Dot[>..] ~= []
+MOTE Dot[>..] ~= []
+RAIN Rain ~= Rain{}
+BOARD Board ~= Board{}
+JOLT f32 ~= -99.0
+SOON f32 ~= -1.0
 VISIBLE ~= false
-draw(c ui::Context, x f32, y f32, w f32, h f32, t f32):
-	used := str(mob_look::active_fx()); fx := used[..]
-	if fx.len == 0: return
-	VISIBLE = true; draw_ambient(c, x, y, w, h)
-	if fx == "christmas":
-		for i 32:
-			spd := 0.04 + sd(i * 3) * 0.07; yy := y + ((sd(i * 5 + 1) + t * spd) % 1.0) * h
-			xx := x + sd(i * 7 + 2) * w + sin(t * 1.4 + i as f32) * 7.0
-			sz := 1.8 + sd(i * 11) * 2.6; al := (110.0 + sd(i * 13) * 110.0) as int
-			ui::fill_circle(c, ui::rect(xx - sz, yy - sz, sz * 2.0, sz * 2.0), ui::rgba(255, 255, 255, al))
-		for i 13:
-			u := (i as f32) / 12.0; WIRE[i] = float2{x + u * w, y + 3.0 + 8.0 * 4.0 * u * (1.0 - u)}
-		ui::stroke_polyline(c, WIRE[..], 1.4, ui::rgba(45, 72, 35, 210))
-		bulbs := [0xFFff3b3b as u32, 0xFF3ddc6b as u32, 0xFFffd23f as u32, 0xFF4aa8ff as u32]
-		n := clamp((w / 28.0) as int, 7, 24)
+roll() f32: rand_flt(DICE) as f32
+sd(i int) f32:
+	r ~= rng{s: ((i + 1) * 7919) as! uint}; rand_flt(r) as f32
+has(list const byte[:], name const byte[:]) bool:
+	at ~= 0
+	for i list.len + 1:
+		if i == list.len || list[i] == 44:
+			if list[at..i] == name: return true
+			at = i + 1
+	false
+count(list const byte[:]) int:
+	n ~= 0; for name ALL: n += if has(list, name) { 1 } else { 0 }
+	n
+turns(period f32) f32: NOW / (period * (2.15 - mob_look::LOOK.fx_speed))
+wrap(v f32) f32: v - floor(v)
+pulse(period f32, lo f32, hi f32) f32: lo + (hi - lo) * (0.5 - 0.5 * cos(TAU * turns(period)))
+ease(v f32) f32:
+	u := clamp(v, 0.0, 1.0); q := 2.0 - 2.0 * u
+	if u < 0.5 { 4.0 * u * u * u } else { 1.0 - q * q * q / 2.0 }
+ink(r int, g int, b int, a f32) ui::Color: ui::rgba(r, g, b, clamp((a * 255.0) as int, 0, 255))
+tint(c u32, a f32) ui::Color: mob_look::cola(c, (a * 255.0) as int)
+fade(q ui::Color, a f32) ui::Color: ui::rgba(q.r as int, q.g as int, q.b as int, clamp((q.a as f32 * a + 0.5) as int, 0, 255))
+between(a ui::Color, b ui::Color, u f32) ui::Color:
+	ui::rgba((a.r as f32 * (1.0 - u) + b.r as f32 * u) as int, (a.g as f32 * (1.0 - u) + b.g as f32 * u) as int, (a.b as f32 * (1.0 - u) + b.b as f32 * u) as int, (a.a as f32 * (1.0 - u) + b.a as f32 * u) as int)
+along(st const f32[:], cl const ui::Color[:], u f32) ui::Color:
+	if u <= st[0]: return cl[0]
+	for i 1..st.len: if u <= st[i] { return between(cl[i - 1], cl[i], (u - st[i - 1]) / max(0.0001, st[i] - st[i - 1])) }
+	cl[cl.len - 1]
+flush(c ui::Context):
+	if MI.len > 0: ui::fill_mesh(c, MP[..], MI[..])
+	MP.clear(); MI.clear()
+dot(x f32, y f32, q ui::Color) u32:
+	MP.push(ui::Vertex{float2{OX + x, OY + y}, float2{0.0, 0.0}, q}); (MP.len - 1) as! u32
+tri(a u32, b u32, d u32): MI.push(a); MI.push(b); MI.push(d)
+quad(a u32, b u32, d u32, e u32): tri(a, b, d); tri(a, d, e)
+box(x0 f32, y0 f32, x1 f32, y1 f32, q ui::Color): quad(dot(x0, y0, q), dot(x1, y0, q), dot(x1, y1, q), dot(x0, y1, q))
+disc(x f32, y f32, r f32, q ui::Color, tall f32 = 1.0):
+	if q.a == 0 || r <= 0.0: return
+	n := clamp((r * 1.7) as int + 9, 9, 40); ri := max(0.0, r - EDGE); ro := r + EDGE; clear := fade(q, 0.0); mid u32 := dot(x, y, q); base u32 := MP.len as! u32
+	for i n:
+		a := TAU * i as f32 / n as f32; cx := cos(a); cy := sin(a) * tall
+		dot(x + cx * ri, y + cy * ri, q); dot(x + cx * ro, y + cy * ro, clear)
+	for i n:
+		a u32 := base + (2 * i) as! u32; b u32 := base + (2 * ((i + 1) % n)) as! u32
+		tri(mid, a, b); quad(a, b, b + 1 as u32, a + 1 as u32)
+fan(cx f32, cy f32, pts const float2[:], q ui::Color):
+	if q.a == 0: return
+	n := pts.len; clear := fade(q, 0.0); mid u32 := dot(cx, cy, q); base u32 := MP.len as! u32
+	for i n:
+		a := pts[(i + n - 1) % n]; p := pts[i]; b := pts[(i + 1) % n]
+		tx := b.x - a.x; ty := b.y - a.y; len := max(0.0001, sqrt(tx * tx + ty * ty)); nx0 := ty / len; ny0 := -tx / len
+		s := if nx0 * (p.x - cx) + ny0 * (p.y - cy) < 0.0 { -EDGE } else { EDGE }
+		dot(p.x - nx0 * s, p.y - ny0 * s, q); dot(p.x + nx0 * s, p.y + ny0 * s, clear)
+	for i n:
+		a u32 := base + (2 * i) as! u32; b u32 := base + (2 * ((i + 1) % n)) as! u32
+		tri(mid, a, b); quad(a, b, b + 1 as u32, a + 1 as u32)
+line(x0 f32, y0 f32, x1 f32, y1 f32, wide f32, qa ui::Color, qb ui::Color, cap f32 = 0.0):
+	dx := x1 - x0; dy := y1 - y0; len := sqrt(dx * dx + dy * dy)
+	if len < 0.0001: return
+	ux := dx / len; uy := dy / len; ax := x0 - ux * cap; ay := y0 - uy * cap; bx := x1 + ux * cap; by := y1 + uy * cap
+	hi := max(0.0, wide * 0.5 - EDGE); ho := wide * 0.5 + EDGE; ca := fade(qa, 0.0); cb := fade(qb, 0.0)
+	a0 u32 := dot(ax - uy * ho, ay + ux * ho, ca); a1 u32 := dot(ax - uy * hi, ay + ux * hi, qa); a2 u32 := dot(ax + uy * hi, ay - ux * hi, qa); a3 u32 := dot(ax + uy * ho, ay - ux * ho, ca)
+	b0 u32 := dot(bx - uy * ho, by + ux * ho, cb); b1 u32 := dot(bx - uy * hi, by + ux * hi, qb); b2 u32 := dot(bx + uy * hi, by - ux * hi, qb); b3 u32 := dot(bx + uy * ho, by - ux * ho, cb)
+	quad(a0, b0, b1, a1); quad(a1, b1, b2, a2); quad(a2, b2, b3, a3)
+band(top const float2[:], low const float2[:], q ui::Color):
+	clear := fade(q, 0.0); base u32 := MP.len as! u32
+	for i top.len:
+		dot(top[i].x, top[i].y - EDGE, clear); dot(top[i].x, top[i].y + EDGE, q); dot(low[i].x, max(top[i].y + EDGE, low[i].y - EDGE), q); dot(low[i].x, low[i].y + EDGE, clear)
+	for i top.len - 1:
+		a u32 := base + (4 * i) as! u32
+		for k 3: j u32 := a + k as! u32; quad(j, j + 4 as u32, j + 5 as u32, j + 1 as u32)
+arc(cx f32, cy f32, r f32, from f32, sweep f32, wide f32, q ui::Color):
+	n := clamp((r * abs(sweep) / 5.0) as int + 3, 5, 72); hi := max(0.0, wide * 0.5 - EDGE); ho := wide * 0.5 + EDGE; clear := fade(q, 0.0); base u32 := MP.len as! u32
+	for i n + 1:
+		a := from + sweep * i as f32 / n as f32; ux := cos(a); uy := sin(a)
+		dot(cx + ux * (r - ho), cy + uy * (r - ho), clear); dot(cx + ux * (r - hi), cy + uy * (r - hi), q); dot(cx + ux * (r + hi), cy + uy * (r + hi), q); dot(cx + ux * (r + ho), cy + uy * (r + ho), clear)
+	for i n:
+		a u32 := base + (4 * i) as! u32
+		for k 3: j u32 := a + k as! u32; quad(j, j + 4 as u32, j + 5 as u32, j + 1 as u32)
+glow(cx f32, cy f32, r f32, st const f32[:], cl const ui::Color[:], a f32):
+	n := 72; rings := st.len + (if cl[cl.len - 1].a > 0 { 1 } else { 0 }); mid u32 := dot(cx, cy, fade(cl[0], a)); base u32 := MP.len as! u32
+	for j 1..rings:
+		s := r * (if j < st.len { st[j] } else { 1.5 }); q := fade(cl[min(j, cl.len - 1)], a)
+		for i n: t := TAU * i as f32 / n as f32; dot(cx + cos(t) * s, cy + sin(t) * s, q)
+	for j rings - 1:
 		for i n:
-			u := ((i as f32) + 0.5) / (n as f32); bx := x + u * w; by := y + 7.5 + 8.0 * 4.0 * u * (1.0 - u)
-			tw := pulse(t + sd(i * 17) * 3.0, 1.3 + sd(i * 19) * 0.5, 0.35, 1.0); bc u32 := bulbs[i % 4]
-			ui::fill_circle(c, ui::rect(bx - 7.0, by - 7.0, 14.0, 14.0), mob_look::cola(bc, (tw * 78.0) as int))
-			ui::fill_circle(c, ui::rect(bx - 3.0, by - 3.0, 6.0, 7.0), mob_look::cola(bc, (tw * 245.0) as int))
-		tn := clamp((w / 24.0) as int, 9, 28); by0 := y + h
-		for i tn:
-			tx := x + ((i as f32) + 0.5) * (w / (tn as f32)); th := 22.0 + sd(i * 23) * 18.0; tw0 := 11.0 + sd(i * 29) * 5.0
-			ui::fill_triangle(c, tx, by0 - th, tx - tw0, by0 - 4.0, tx + tw0, by0 - 4.0, ui::rgba(16, 48, 34, 155))
-			ui::fill_triangle(c, tx, by0 - th, tx - tw0 * 0.45, by0 - th * 0.62, tx + tw0 * 0.45, by0 - th * 0.62, ui::rgba(225, 240, 255, 110))
-		ui::fill_rect(c, ui::rect(x, by0 - 7.0, w, 7.0), 0.0, ui::rgba(220, 236, 252, 130))
-	else if fx == "ffx":
-		for i 24:
-			v := (1.0 - ((sd(i * 5) + t * (0.03 + sd(i * 7) * 0.05)) % 1.0))
-			xx := x + sd(i * 11 + 3) * w + sin(t * 1.1 + i as f32 * 0.8) * 10.0; yy := y + v * h
-			sz := 1.8 + sd(i * 13) * 2.4; a := sin(v * 3.14159)
-			ui::fill_circle(c, ui::rect(xx - sz * 2.8, yy - sz * 2.8, sz * 5.6, sz * 5.6), ui::rgba(96, 192, 240, (a * 34.0) as int))
-			ui::fill_circle(c, ui::rect(xx - sz, yy - sz, sz * 2.0, sz * 2.0), ui::rgba(140, 224, 255, (a * 115.0) as int))
-		wa := pulse(t, 4.0, 45.0, 125.0) as int
-		ui::fill_rect(c, ui::rect(x, y + h - 5.0, w, 5.0), 0.0, ui::rgba(64, 168, 224, wa))
-	else if fx == "matrix":
-		cols := clamp((w / 22.0) as int, 10, 26)
+			k0 u32 := base + (j * n + i) as! u32; k1 u32 := base + (j * n + (i + 1) % n) as! u32; up := n as! u32
+			if j == 0: tri(mid, k0, k1)
+			else: quad(k0 - up, k0, k1, k1 - up)
+fall(x0 f32, x1 f32, from f32, to f32, st const f32[:], cl const ui::Color[:], a f32):
+	for i st.len - 1:
+		y0 := from + (to - from) * st[i]; y1 := from + (to - from) * st[i + 1]; qa := fade(cl[i], a); qb := fade(cl[i + 1], a)
+		quad(dot(x0, y0, qa), dot(x1, y0, qa), dot(x1, y1, qb), dot(x0, y1, qb))
+sweep(y0 f32, y1 f32, from f32, to f32, st const f32[:], cl const ui::Color[:], a f32):
+	for i st.len - 1:
+		x0 := from + (to - from) * st[i]; x1 := from + (to - from) * st[i + 1]; qa := fade(cl[i], a); qb := fade(cl[i + 1], a)
+		quad(dot(x0, y0, qa), dot(x1, y0, qb), dot(x1, y1, qb), dot(x0, y1, qa))
+slant(x0 f32, y0 f32, x1 f32, y1 f32, ax f32, ay f32, bx f32, by f32, st const f32[:], cl const ui::Color[:], a f32, melt bool):
+	nx0 := 28; ny0 := if melt { 7 } else { 28 }; gx := bx - ax; gy := by - ay; len := gx * gx + gy * gy; base u32 := MP.len as! u32
+	for j ny0 + 1:
+		v := j as f32 / ny0 as f32; y := y0 + (y1 - y0) * v; k := if melt { a * (1.0 - v) } else { a }
+		for i nx0 + 1: x := x0 + (x1 - x0) * i as f32 / nx0 as f32; dot(x, y, fade(along(st, cl, ((x - ax) * gx + (y - ay) * gy) / len), k))
+	for j ny0: for i nx0 { p u32 := base + (j * (nx0 + 1) + i) as! u32; d u32 := p + (nx0 + 1) as! u32; quad(p, p + 1 as u32, d + 1 as u32, d) }
+scan(w f32, h f32, from f32, gap f32, thick f32, q ui::Color):
+	y ~= from + gap
+	while y < h: box(0.0, y, w, y + thick, q); y += gap + thick
+vignette(w f32, h f32, clear f32, edge ui::Color, a f32): none := fade(edge, 0.0); glow(w * 0.5, h * 0.5, max(w, h) * 0.7, [0.0, clear, 1.0], [none, none, edge], a)
+sweep_out(list Dot[>..]&): keep(list, 0.0)
+keep(list Dot[>..]&, floor_life f32):
+	i ~= 0
+	while i < list.len:
+		if list[i].life <= floor_life || list[i].y < -0.02 || list[i].y > 1.04: list[i] = copy(list[list.len - 1]); list.pop()
+		else: i += 1
+drift(list Dot[>..]&, w f32, h f32, unit f32):
+	sp := mob_look::LOOK.fx_speed * GAP
+	for i list.len: let d .= list[i]; d.phase += d.turn * sp; d.x += (d.vx + sin(d.phase) * d.amp) * sp * unit / w; d.y += d.vy * sp * unit / h
+draw_matrix(c ui::Context, w f32, h f32):
+	let r .= RAIN; cols := ceil(w / 14.0) as int; rows := ceil(h / 14.0) as int + 1
+	if r.cols != cols || r.rows != rows:
+		r.cols = cols; r.rows = rows; r.fall.clear(); r.sign.clear(); r.born.clear(); r.ink.clear()
+		for i cols: r.fall.push(roll() * -50.0)
+		r.sign.resize(cols * rows, 0); r.born.resize(cols * rows, -999.0); r.ink.resize(cols * rows, 0 as u32)
+	was := floor(r.clock); r.clock += GAP
+	for s max(0, (floor(r.clock) - was) as int):
 		for i cols:
-			cx := x + (i as f32) * (w / (cols as f32)) + 8.0
-			cy := y + ((sd(i * 13) + t * (0.14 + sd(i * 7) * 0.16)) % 1.0) * (h + 90.0) - 40.0
-			for k 5:
-				yy := cy - (k as f32) * 14.0
-				if yy >= y && yy <= y + h:
-					al := if k == 0 { 115 } else { max(12, 85 - k * 17) }
-					ui::fill_rect(c, ui::rect(cx, yy, 3.0, 9.0), 1.0, if k == 0 { ui::rgba(190, 255, 200, al) } else { ui::rgba(0, 255, 65, al) })
-		off := (t * 20.0) % 24.0; sy ~= y + off
-		while sy < y + h: ui::fill_rect(c, ui::rect(x, sy, w, 1.5), 0.0, ui::rgba(0, 255, 0, 14)); sy += 24.0
-	else if fx == "nord":
-		for i 28:
-			v := (sd(i * 3) + t * (0.04 + sd(i * 5) * 0.06)) % 1.0
-			xx := x + sd(i * 9 + 1) * w + sin(t * 1.2 + i as f32) * 8.0; yy := y + v * h
-			sz := 1.4 + sd(i * 7) * 2.2; a := (1.0 - max(0.0, (v - 0.8) / 0.2))
-			ui::fill_circle(c, ui::rect(xx - sz * 2.2, yy - sz * 2.2, sz * 4.4, sz * 4.4), ui::rgba(216, 222, 233, (a * 32.0) as int))
-			ui::fill_circle(c, ui::rect(xx - sz, yy - sz, sz * 2.0, sz * 2.0), ui::rgba(236, 239, 244, (a * 135.0) as int))
-	else if fx == "darksouls" || fx == "eldenring" || fx == "lotr":
-		gold := fx != "darksouls"
-		for i 26:
-			v := 1.0 - ((sd(i * 5) + t * (0.07 + sd(i * 7) * 0.09)) % 1.0)
-			xx := x + w * (0.15 + 0.7 * sd(i * 11)) + sin(t * 2.0 + i as f32) * 10.0; yy := y + v * h
-			sz := 1.6 + sd(i * 13) * 2.0; a := sin(v * 3.14159)
-			r := if gold { 224 } else { 235 }; g := if gold { 184 } else { 115 }; b := if gold { 68 } else { 30 }
-			ui::fill_circle(c, ui::rect(xx - sz * 2.6, yy - sz * 2.6, sz * 5.2, sz * 5.2), ui::rgba(r, g, b, (a * 42.0) as int))
-			ui::fill_circle(c, ui::rect(xx - sz, yy - sz, sz * 2.0, sz * 2.0), ui::rgba(255, if gold { 230 } else { 175 }, if gold { 130 } else { 70 }, (a * 170.0) as int))
-		ui::fill_rect(c, ui::rect(x, y + h - 8.0, w, 8.0), 0.0, ui::rgba(212, if gold { 168 } else { 95 }, 35, pulse(t, 2.2, 28.0, 72.0) as int))
-	else if fx == "abyss":
-		for i 20:
-			v := 1.0 - ((sd(i * 7) + t * (0.025 + sd(i * 3) * 0.04)) % 1.0)
-			xx := x + sd(i * 13) * w; yy := y + v * h; sz := 2.0 + sd(i * 5) * 2.6; a := sin(v * 3.14159)
-			ui::fill_circle(c, ui::rect(xx - sz * 2.8, yy - sz * 2.8, sz * 5.6, sz * 5.6), ui::rgba(26, 90, 255, (a * 28.0) as int))
-			ui::fill_circle(c, ui::rect(xx - sz, yy - sz, sz * 2.0, sz * 2.0), ui::rgba(80, 145, 255, (a * 92.0) as int))
-	else if fx == "ice":
-		pa := pulse(t, 3.8, 0.4, 0.95)
-		for i 10:
-			xx := x + sd(i * 17 + 3) * w; yy := y + sd(i * 23 + 7) * h; r := 2.0 + (i % 2) as f32
-			ui::fill_circle(c, ui::rect(xx - r * 3.0, yy - r * 3.0, r * 6.0, r * 6.0), ui::rgba(200, 235, 255, (pa * 34.0) as int))
-			ui::fill_circle(c, ui::rect(xx - r, yy - r, r * 2.0, r * 2.0), ui::rgba(220, 245, 255, (pa * 155.0) as int))
-		tw := 20.0; ix ~= x; k ~= 0
-		while ix < x + w: ih := (8.0 + (k % 3) as f32 * 3.5) * pulse(t, 3.0, 0.85, 1.15); ui::fill_triangle(c, ix, y, ix + tw, y, ix + tw * 0.5, y + ih, ui::rgba(180, 230, 255, 72)); ix += tw; k += 1
-	else if fx == "cyberpunk":
-		cyc := (t * 2.4) % 7.0
-		if cyc < 0.25:
-			for k 3:
-				gy := y + sd(((t * 10.0) as int) * 7 + k * 19) * h
-				ui::fill_rect(c, ui::rect(x, gy, w, 2.0 + (k as f32)), 0.0, if k == 0 { ui::rgba(255, 45, 111, 36) } else { ui::rgba(0, 240, 255, 32) })
-	else if fx == "bloodborne":
-		a := pulse(t, 4.2, 22.0, 52.0) as int
-		ui::fill_rect(c, ui::rect(x, y, w, 22.0), 0.0, ui::rgba(140, 10, 18, a))
-		ui::fill_rect(c, ui::rect(x, y + h - 22.0, w, 22.0), 0.0, ui::rgba(140, 10, 18, a))
-	else if fx == "fallout" || fx == "crt":
-		sy ~= y + 4.0; cl := if fx == "fallout" { ui::rgba(20, 254, 23, 9) } else { ui::rgba(0, 0, 0, 26) }
-		while sy < y + h: ui::fill_rect(c, ui::rect(x, sy, w, 1.0), 0.0, cl); sy += 4.0
-	else if fx == "halloween":
-		mx := x + w * 0.82; my := y + h * 0.14; mr := min(w, h) * 0.065
-		ui::fill_circle(c, ui::rect(mx - mr * 2.2, my - mr * 2.2, mr * 4.4, mr * 4.4), ui::rgba(246, 239, 255, 16))
-		ui::fill_circle(c, ui::rect(mx - mr, my - mr, mr * 2.0, mr * 2.0), ui::rgba(246, 239, 255, 42))
-		for b 3:
-			cyc := ((t / 15.0) + (b as f32) * 0.33) % 1.0; bx := x + (-0.08 + 1.16 * cyc) * w; by := y + h * (0.2 + (b as f32) * 0.12) + sin(cyc * 6.28318) * 14.0
-			fl := if ((t * 5.0) % 1.0) < 0.5 { 6.0 } else { 2.0 }
-			ui::fill_triangle(c, bx, by, bx - 12.0, by - fl, bx - 4.0, by + 4.0, ui::rgba(12, 4, 20, 190))
-			ui::fill_triangle(c, bx, by, bx + 12.0, by - fl, bx + 4.0, by + 4.0, ui::rgba(12, 4, 20, 190))
-		ui::fill_rect(c, ui::rect(x, y + h - 42.0, w, 42.0), 0.0, ui::rgba(169, 152, 200, pulse(t, 8.0, 12.0, 28.0) as int))
-	else if fx == "thanksgiving":
-		cols := [0xFFe8892b as u32, 0xFFc0471b as u32, 0xFFf6c453 as u32, 0xFFb5651d as u32]
-		for i 14:
-			v := (sd(i * 5) + t * (0.04 + sd(i * 9) * 0.04)) % 1.0; xx := x + sd(i * 11) * w + sin(t * 1.3 + i as f32) * 16.0; yy := y + v * h; sz := 5.0 + sd(i * 7) * 4.0
-			bc u32 := cols[i % 4]; ui::fill_circle(c, ui::rect(xx - sz, yy - sz * 0.6, sz * 2.0, sz * 1.2), mob_look::cola(bc, 130))
-	else if fx == "glassyneon":
-		p := mob_look::theme(); cy u32 := p.accent; hz := y + h * 0.72; vx := x + w * 0.5; gh := y + h - hz
-		for i 9: ui::stroke_line(c, vx, hz, vx + ((i - 4) as f32) * w * 0.28, y + h, 1.0, mob_look::cola(cy, 38))
-		fs := (t * 0.6) % 1.0
-		for j 7:
-			z := 1.0 + ((j as f32) - fs) * 0.55; yy := hz + gh / max(z, 0.4)
-			if yy >= hz && yy <= y + h: ui::stroke_line(c, x, yy, x + w, yy, 1.0, mob_look::cola(cy, 36))
-		ui::stroke_line(c, x, hz, x + w, hz, 1.2, mob_look::cola(cy, pulse(t, 5.0, 80.0, 165.0) as int))
-		dx := x + w * 0.85; dy := y + h * 0.14; dr := min(w, h) * 0.08
-		ui::stroke_circle(c, ui::rect(dx - dr, dy - dr, dr * 2.0, dr * 2.0), 1.4, mob_look::cola(cy, 44))
-		ui::stroke_circle(c, ui::rect(dx - dr * 0.65, dy - dr * 0.65, dr * 1.3, dr * 1.3), 1.2, mob_look::cola(p.text_link, 36))
-	else if fx == "amni":
-		p := mob_look::theme(); acc u32 := p.accent
-		for i 18:
-			v := 1.0 - ((sd(i * 5) + t * (0.02 + sd(i * 7) * 0.025)) % 1.0)
-			xx := x + sd(i * 11) * w + sin(t * 0.6 + i as f32) * 7.0; yy := y + v * h; sz := 1.2 + sd(i * 3) * 1.2; a := sin(v * 3.14159)
-			ui::fill_circle(c, ui::rect(xx - sz * 2.5, yy - sz * 2.5, sz * 5.0, sz * 5.0), mob_look::cola(acc, (a * 24.0) as int))
-			ui::fill_circle(c, ui::rect(xx - sz, yy - sz, sz * 2.0, sz * 2.0), mob_look::cola(acc, (a * 92.0) as int))
-		q := (t / 7.0) % 1.0; x1 := min(1.0, q / 0.5) * w; x0 := max(0.0, (q - 0.55) / 0.4) * w
-		if x1 > x0: ui::fill_rect(c, ui::rect(x + x0, y, x1 - x0, 2.0), 0.0, mob_look::cola(acc, 115))
-	else if fx == "braid":
-		p := mob_look::theme(); acc u32 := p.accent; cy := y + h * (0.42 + 0.03 * sin(t * 0.22)); amp := min(h * 0.1, w * 0.18)
-		for rb 3:
-			for s 17:
-				u := (s as f32) / 16.0; o := 6.2831853 * (u * 0.85 - t * 0.035 + (rb as f32) / 3.0)
-				WAVE[s] = float2{x + u * w, cy + amp * sin(o)}
-			ui::stroke_polyline(c, WAVE[..], 3.2, mob_look::cola(acc, 28))
-			ui::stroke_polyline(c, WAVE[..], 1.2, mob_look::cola(acc, 56))
-	else if fx == "scripture" || fx == "chapel" || fx == "gospel":
-		p := mob_look::theme(); base := pulse(t, 9.0, 5.0, if p.light { 11.0 } else { 18.0 })
-		for i 5:
-			f := (i as f32) / 5.0; rw := w * (0.28 + f * 0.14); a := (base * (1.0 - f * 0.7)) as int
-			ui::fill_rect(c, ui::rect(x + (w - rw) * 0.5, y, rw, h * 0.48), 0.0, mob_look::cola(p.accent, a))
+			row := floor(r.fall[i]) as int
+			if row >= 0 && row < rows:
+				k := i * rows + row; r.sign[k] = rand_int(DICE, MARK + 36); r.born[k] = r.clock
+				r.ink[k] = if roll() < 0.08 { 0xFFFFFFFF as u32 } else { 0xFF000000 as u32 | (((60.0 + roll() * 195.0) as int) << 8) as! u32 }
+			if r.fall[i] * 14.0 > h && roll() > 0.975: r.fall[i] = 0.0
+			r.fall[i] += (0.4 + roll() * 0.6) * mob_look::LOOK.fx_speed
+	flush(c); fh := ui::font_height(FACE)
+	for k cols * rows:
+		age := r.clock - r.born[k]; n := r.sign[k]
+		if age >= 77.0: continue
+		from := if n < MARK { n * 3 } else { MARK * 3 + n - MARK }; to := from + (if n < MARK { 3 } else { 1 }); a := 0.18 * exp(age * -0.0319); q := tint(r.ink[k], a)
+		ui::draw_text(c, ui::rect(OX + (k / rows) as f32 * 14.0, OY + (k % rows) as f32 * 14.0 - fh * 0.8, 28.0, fh), SIGNS[from..to], FACE, q, q)
+draw_scripture(w f32, h f32):
+	a := pulse(8.0, 0.03, 0.07) * 6.0; g0 := ink(200, 168, 76, 0.0); g1 := ink(200, 168, 76, 0.42)
+	sweep(0.0, h, w * 0.46, w * 0.54, [0.0, 0.5, 1.0], [g0, ink(200, 168, 76, 0.5), g0], a)
+	sweep(h * 0.27, h * 0.33, w * 0.35, w * 0.65, [0.0, 0.37, 0.63, 1.0], [g0, g1, g1, g0], a)
+	glow(w * 0.5, h * 0.38, max(w * 0.35, h * 0.3), [0.0, 1.0], [ink(200, 168, 76, 0.22), g0], a)
+draw_chapel(w f32, h f32):
+	a := pulse(12.0, 0.04, 0.07) * 6.0; none := ink(0, 0, 0, 0.0)
+	slant(0.0, 0.0, w, h, w * 0.2, 0.0, w * 0.5, h, [0.0, 1.0], [ink(138, 92, 240, 0.24), none], a, false)
+	slant(0.0, 0.0, w, h, w * 0.45, 0.0, w * 0.55, h, [0.0, 1.0], [ink(200, 80, 140, 0.22), none], a, false)
+	slant(0.0, 0.0, w, h, w * 0.8, 0.0, w * 0.5, h, [0.0, 1.0], [ink(200, 168, 76, 0.2), none], a, false)
+	glow(w * 0.5, h * 0.25, max(w * 0.45, h * 0.2), [0.0, 1.0], [ink(138, 92, 240, 0.18), none], a)
+draw_gospel(w f32, h f32):
+	a := pulse(10.0, 0.04, 0.08) * 6.0; none := ink(0, 0, 0, 0.0)
+	fall(0.0, w, 0.0, h * 0.5, [0.0, 0.3, 1.0], [ink(200, 168, 76, 0.26), ink(220, 195, 120, 0.18), none], a)
+	glow(w * 0.5, h * 0.18, max(w * 0.55, h * 0.22), [0.0, 1.0], [ink(139, 32, 50, 0.18), none], a)
+	glow(w * 0.5, h * 0.08, max(w * 0.4, h * 0.15), [0.0, 1.0], [ink(255, 255, 255, 0.22), none], a)
+draw_lotr(w f32, h f32):
+	t := wrap(turns(3.0)); a := if t < 0.25 { 0.4 + 2.4 * t } else if t < 0.5 { 1.0 - 1.6 * (t - 0.25) } else if t < 0.75 { 0.6 + 1.2 * (t - 0.5) } else { 0.9 - 2.0 * (t - 0.75) }
+	glow(w * 0.5, h, max(w, h) * 0.6, [0.0, 1.0], [ink(220, 170, 60, 0.2), ink(0, 0, 0, 0.0)], a)
+	sweep_out(SPARK)
+	while SPARK.len < 16: SPARK.push(Dot{x: 0.4 + roll() * 0.2, y: 0.85 + roll() * 0.15, vx: (roll() - 0.5) * 0.5, vy: -(0.3 + roll()), size: 2.0 + roll() * 2.0, alpha: 0.3 + roll() * 0.4, decay: 0.006 + roll() * 0.01, phase: roll() * 6.0, turn: 0.1, amp: 0.3})
+	drift(SPARK, w, h, UNIT)
+	for i SPARK.len:
+		let d .= SPARK[i]; d.life -= d.decay * mob_look::LOOK.fx_speed * GAP; x := d.x * w; y := d.y * h; v := max(0.0, d.life)
+		disc(x, y, d.size * v, ink(212, 168, 68, d.alpha * v)); disc(x, y, d.size * 2.5, ink(212, 168, 68, d.alpha * v * 0.3))
+draw_abyss(w f32, h f32):
+	vignette(w, h, 0.3, ink(0, 0, 40, 0.35), 1.0); sweep_out(MOTE)
+	while MOTE.len < 18: MOTE.push(Dot{x: roll(), y: roll(), vx: (roll() - 0.5) * 0.2, vy: -(0.1 + roll() * 0.4), size: 2.0 + roll() * 3.0, alpha: 0.1 + roll() * 0.2, decay: 0.002 + roll() * 0.003})
+	drift(MOTE, w, h, UNIT)
+	for i MOTE.len:
+		let d .= MOTE[i]; d.life -= d.decay * mob_look::LOOK.fx_speed * GAP; a := d.alpha * sin(max(0.0, d.life) * TAU * 0.5)
+		disc(d.x * w, d.y * h, d.size, ink(26, 90, 255, a)); disc(d.x * w, d.y * h, d.size * 3.0, ink(26, 90, 255, a * 0.2))
+draw_ffx(w f32, h f32):
+	b0 := ink(64, 168, 224, 0.0); t := turns(5.0) - 2.0 * floor(turns(5.0) * 0.5); s := h * (if t < 1.0 { t } else { 2.0 - t })
+	fall(0.0, w, -s, h * 2.0 - s, [0.0, 0.15, 0.3, 0.5, 0.65, 0.8, 1.0], [b0, ink(64, 168, 224, 0.1), b0, ink(64, 168, 224, 0.08), b0, ink(64, 168, 224, 0.07), b0], 1.0)
+	q := turns(3.0) - 2.0 * floor(turns(3.0) * 0.5); at := -w * 2.0 * (if q < 1.0 { q } else { 2.0 - q }); none := ink(0, 0, 0, 0.0); mid := ink(64, 168, 224, 0.6)
+	for k 2: sweep(h - 6.0, h, if k == 0 { at } else { at + w * 4.0 }, at + w * 2.0, [0.0, 0.25, 0.5, 0.75, 1.0], [none, mid, ink(100, 200, 255, 0.8), mid, none], 1.0)
+	sweep_out(BUBBLE)
+	while BUBBLE.len < 24: BUBBLE.push(Dot{x: roll(), y: 1.0 + 5.0 * UNIT / h, vx: (roll() - 0.5) * 0.3, vy: -(0.2 + roll() * 0.8), size: 1.5 + roll() * 2.0, alpha: 0.15 + roll() * 0.25, decay: 0.003 + roll() * 0.003, phase: roll() * 6.0, turn: 0.05, amp: 0.4})
+	drift(BUBBLE, w, h, UNIT)
+	for i BUBBLE.len: let d .= BUBBLE[i]; d.life -= d.decay * mob_look::LOOK.fx_speed * GAP; disc(d.x * w, d.y * h, d.size, ink(96, 192, 240, d.alpha * sin(max(0.0, d.life) * TAU * 0.5)))
+draw_ice(w f32, h f32):
+	a := pulse(4.0, 0.4, 0.9); xs := [0.1 as f32, 0.25, 0.45, 0.6, 0.75, 0.9, 0.35, 0.8]; ys := [0.25 as f32, 0.6, 0.15, 0.7, 0.35, 0.8, 0.45, 0.1]
+	for i 8:
+		r := 2.0 + (i % 2) as f32
+		disc(xs[i] * w, ys[i] * h, r, ink(200, 235, 255, (0.5 + 0.15 * (i % 3) as f32) * a)); disc(xs[i] * w, ys[i] * h, r * 3.0, ink(200, 235, 255, 0.2 * a))
+	ih := 12.0 * pulse(3.0, 1.0, 1.3); k := pulse(3.0, 0.7, 1.0); top := ink(180, 230, 255, 0.7 * k)
+	for i ceil(w / 20.0) as int:
+		x := i as f32 * 20.0; tall := ih * (0.6 + 0.2 * (i % 3) as f32); tip := ink(180, 230, 255, 0.7 * k * max(0.0, 1.0 - tall / 16.0)); none := fade(tip, 0.0)
+		a0 u32 := dot(x, 0.0, top); a1 u32 := dot(x + 20.0, 0.0, top); m u32 := dot(x + 10.0, tall, tip); tri(a0, a1, m)
+		quad(dot(x - EDGE, 0.0, none), a0, m, dot(x + 10.0 - EDGE, tall + EDGE, none)); quad(a1, dot(x + 20.0 + EDGE, 0.0, none), dot(x + 10.0 + EDGE, tall + EDGE, none), m)
+draw_snow(w f32, h f32):
+	sp := mob_look::LOOK.fx_speed; want := max(20.0, floor(w / 18.0 * max(0.5, sp)))
+	if SNOW.len as f32 < want * 1.5 && roll() < (if (SNOW.len as f32) < want { 0.35 * sp } else { 0.05 }) * GAP:
+		for i 1 + rand_int(DICE, 3): SNOW.push(Dot{x: roll(), y: (-4.0 - roll() * 40.0) / h, vx: (roll() - 0.5) * 0.6, vy: 0.6 + roll() * 1.8, size: 1.0 + roll() * 2.5, alpha: 0.3 + roll() * 0.5, phase: roll() * TAU, turn: 0.008 + roll() * 0.02, amp: 0.15 + roll() * 0.45, fade: 0.8 + roll() * 0.18})
+	drift(SNOW, w, h, 1.0); i ~= 0
+	while i < SNOW.len:
+		let d .= SNOW[i]; d.life = if d.y > d.fade { max(0.0, 1.0 - (d.y - d.fade) / (1.0 - d.fade)) } else { 1.0 }
+		if d.life <= 0.01: SNOW[i] = copy(SNOW[SNOW.len - 1]); SNOW.pop(); continue
+		a := d.alpha * d.life; disc(d.x * w, d.y * h, d.size, ink(216, 222, 233, a)); disc(d.x * w, d.y * h, d.size * 2.5, ink(216, 222, 233, a * 0.25)); i += 1
+draw_souls(w f32, h f32):
+	sp := mob_look::LOOK.fx_speed; none := ink(0, 0, 0, 0.0); fh := 10.0 * pulse(3.0, 0.8, 1.3); e0 := ink(180, 60, 5, 0.25); e1 := ink(200, 110, 20, 0.4)
+	glow(w * 0.5, h, h * 0.65, [0.0, 0.35, 0.85], [ink(180, 70, 10, 0.14), ink(140, 45, 5, 0.07), none], pulse(5.0, 0.25, 0.6))
+	sweep(h - fh, h, 0.0, w, [0.0, 0.15, 0.35, 0.5, 0.65, 0.85, 1.0], [none, e0, e1, ink(210, 140, 40, 0.5), e1, e0, none], pulse(1.5, 0.2, 0.55))
+	for i max(1, (w / 200.0 * max(0.5, sp)) as int): if EMBER.len < 35 && roll() < 0.3 * GAP { EMBER.push(Dot{x: 0.5 + (roll() - 0.5) * 0.5 + (roll() - 0.5) * 0.125, y: 1.0 + (5.0 + roll() * 10.0) / h, vx: (roll() - 0.5) * 0.35, vy: -(1.2 + roll() * 2.5), size: 0.4 + roll(), decay: 0.003 + roll() * 0.008, hue: 12.0 + roll() * 30.0, phase: roll() * TAU, turn: 0.12, amp: 0.2 + roll() * 0.4}) }
+	for i EMBER.len:
+		let d .= EMBER[i]; d.phase += d.turn * sp * GAP; d.x += (d.vx + sin(d.phase) * d.amp) * sp * GAP / w; off := abs(d.x - 0.5) * 2.0
+		d.y += d.vy * (1.0 - off * 0.4) * sp * GAP / h; d.life -= d.decay * (1.0 + off * 0.8) * GAP; v := max(0.0, d.life)
+		q u32 := mob_look::mix(mob_look::hsv(d.hue, 1.0, 1.0), 0xFFFFFFFF as u32, clamp(v * 0.35, 0.0, 1.0))
+		disc(d.x * w, d.y * h, d.size * (0.3 + v * 0.7), tint(q, v * 0.9)); disc(d.x * w, d.y * h, d.size * 3.0, tint(q, v * 0.315), 1.8)
+	sweep_out(EMBER)
+draw_grace(w f32, h f32):
+	sp := mob_look::LOOK.fx_speed
+	for i max(1, (w / 220.0 * max(0.5, sp)) as int): if GRACE.len < 40 && roll() < 0.35 * GAP { GRACE.push(Dot{x: 0.5 + (roll() - 0.5) * 0.8, y: 1.0 + (4.0 + roll() * 8.0) / h, vx: (roll() - 0.5) * 0.15, vy: -(0.6 + roll() * 1.4), size: (0.5 + roll() * 1.2) * 1.6, decay: 0.002 + roll() * 0.005, hue: 42.0 + roll() * 16.0, phase: roll() * TAU, turn: 0.03, amp: 0.05 + roll() * 0.12, angle: roll() * TAU}) }
+	drift(GRACE, w, h, 1.0)
+	for i GRACE.len:
+		let d .= GRACE[i]; d.angle += 0.004 * sp * GAP; d.life -= d.decay * GAP; v := max(0.0, d.life); sz := d.size * (0.4 + v * 0.6); x := d.x * w; y := d.y * h; ca := cos(d.angle) * sz; sa := sin(d.angle) * sz
+		q u32 := mob_look::mix(mob_look::hsv(d.hue, 0.85, 1.0), 0xFFFFFFFF as u32, clamp(v * 0.25, 0.0, 1.0)); disc(x, y, sz * 3.5, tint(q, v * 0.2125), 2.2)
+		fan(x, y, [float2{x + 1.6 * sa, y - 1.6 * ca}, float2{x + ca, y + sa}, float2{x - 1.2 * sa, y + 1.2 * ca}, float2{x - ca, y - sa}], tint(q, v * 0.85))
+	sweep_out(GRACE)
+draw_christmas(w f32, h f32):
+	long := [26.0 as f32, 17.0, 11.0]; size := [1.3 as f32, 2.0, 3.0]; al := [0.45 as f32, 0.6, 0.85]
+	for l 3:
+		off := wrap(turns(long[l]))
+		for i max(10, (w / (14 + l * 8) as f32) as int):
+			k := l * 97 + i; x := sd(k + 31) * w + sin(turns(5.0) * TAU + k as f32) * 6.0; y := wrap(sd(k) + off) * (h + 20.0) - 10.0
+			disc(x, y, size[l] * (0.7 + 0.6 * sd(k + 13)), ink(255, 255, 255, al[l] * (0.6 + 0.4 * sd(k + 7))))
+	top float2[>..] ~= []; low float2[>..] ~= []
+	for i 41: u := i as f32 / 40.0; y := 6.0 + 56.0 * u * (1.0 - u); top.push(float2{u * w, y - 0.6}); low.push(float2{u * w, y + 0.6})
+	band(top[..], low[..], ink(40, 60, 30, 0.9)); bulbs := [0xFFff3b3b as u32, 0xFF3ddc6b as u32, 0xFFffd23f as u32, 0xFF4aa8ff as u32]
+	for i (w / 28.0) as int + 2:
+		x := i as f32 * 28.0 + 14.0
+		if x > w: break
+		u := x / w; y := 11.0 + 56.0 * u * (1.0 - u); b := wrap(turns(1.1 + 0.3 * sd(i)) + sd(i + 50)); lit := if b < 0.6 { 0.25 + 1.25 * b } else { 1.0 - 0.75 * (b - 0.6) }
+		disc(x, y, 8.0, tint(bulbs[i % 4], lit * 0.35)); disc(x, y + 1.5, 3.0, tint(bulbs[i % 4], lit), 1.17)
+	f := wrap(turns(1.6)); glow(w * 0.15, h, max(w, h) * 0.45, [0.0, 0.5, 1.0], [ink(255, 140, 40, 0.22), ink(212, 42, 60, 0.08), ink(0, 0, 0, 0.0)], 0.85 + 0.15 * sin(f * TAU) * sin(f * TAU * 3.0 + 1.0))
+curve(out float2[>..]&, x f32, y f32, sx f32, sy f32, ax f32, ay f32, bx f32, by f32, dx f32, dy f32):
+	for i 7: u := (i + 1) as f32 / 7.0; v := 1.0 - u; out.push(float2{x + sx * (v * v * ax + 2.0 * u * v * bx + u * u * dx), y + sy * (v * v * ay + 2.0 * u * v * by + u * u * dy)})
+draw_halloween(w f32, h f32):
+	mx := w * 0.82; my := h * 0.12; mr := min(w, h) * 0.07; disc(mx, my, mr * 2.6, ink(246, 239, 255, 0.06)); disc(mx, my, mr, ink(246, 239, 255, 0.16)); none := ink(0, 0, 0, 0.0)
+	fy := sin(TAU * turns(9.0)) * 8.0; fall(0.0, w, h * 0.7 + fy, h, [0.0, 0.5, 1.0], [none, ink(169, 152, 200, 0.1), ink(169, 152, 200, 0.22)], 0.65 + 0.35 * (0.5 - 0.5 * cos(TAU * turns(9.0))))
+	flap := if wrap(turns(0.22)) < 0.5 { 1.0 as f32 } else { 0.78 }; wing float2[>..] ~= []
+	for b 3:
+		cyc := wrap(turns(16.0) + b as f32 * 0.33); x := (-0.1 + 0.72 * cyc + b as f32 * 0.18) * w; y := h * (0.18 + b as f32 * 0.12) - sin(cyc * TAU) * 16.0
+		a := (if cyc < 0.08 { cyc / 0.08 } else if cyc > 0.92 { (1.0 - cyc) / 0.08 } else { 1.0 }) * 0.9; sz := 9.0 + b as f32 * 3.0; sy := sz * flap; wing.clear()
+		curve(wing, x, y, sz, sy, 0.0, 0.0, -0.5, -0.7, -1.6, -0.3); curve(wing, x, y, sz, sy, -1.6, -0.3, -1.1, -0.1, -1.2, 0.3); curve(wing, x, y, sz, sy, -1.2, 0.3, -0.6, 0.0, 0.0, 0.35)
+		curve(wing, x, y, sz, sy, 0.0, 0.35, 0.6, 0.0, 1.2, 0.3); curve(wing, x, y, sz, sy, 1.2, 0.3, 1.1, -0.1, 1.6, -0.3); curve(wing, x, y, sz, sy, 1.6, -0.3, 0.5, -0.7, 0.0, 0.0)
+		fan(x, y + sy * 0.1, wing[..], ink(10, 4, 16, a))
+	tt := turns(4.5) - 2.0 * floor(turns(4.5) * 0.5); g := if tt < 1.0 { tt } else { 2.0 - tt }; gx := w * 0.86 - g * 24.0; gy := h * 0.55 - g * 18.0; gs := 16.0 as f32; body float2[>..] ~= []
+	body.push(float2{-gs, gs * 1.2}); body.push(float2{-gs, 0.0})
+	for i 11: u := (i + 1) as f32 / 12.0; v := 1.0 - u; body.push(float2{gs * (u * u * u + 3.0 * u * u * v - 3.0 * u * v * v - v * v * v), gs * -3.9 * u * v})
+	body.push(float2{gs, 0.0}); body.push(float2{gs, gs * 1.2})
+	for i 4: x0 := gs - i as f32 * gs * 0.5; body.push(float2{x0 - gs * 0.25, gs * 0.85}); if i < 3 { body.push(float2{x0 - gs * 0.5, gs * 1.2}) }
+	an := (-4.0 + 9.0 * g) * TAU / 360.0; ca := cos(an); sa := sin(an)
+	for i body.len: p := body[i]; body[i] = float2{gx + p.x * ca - p.y * sa, gy + p.x * sa + p.y * ca}
+	fan(gx + gs * 0.6 * sa, gy - gs * 0.6 * ca, body[..], ink(246, 239, 255, 0.35 + 0.35 * (1.0 - abs(g - 0.5) * 2.0)))
+	for k 2: ex := gs * (if k == 0 { -0.35 } else { 0.35 }); ey := gs * -0.1; disc(gx + ex * ca - ey * sa, gy + ex * sa + ey * ca, 2.5, ink(20, 11, 31, 0.8))
+	glow(w * 0.12, h * 0.96, max(w, h) * 0.3, [0.0, 1.0], [ink(255, 122, 26, 0.25), none], if ((turns(2.2) * 7.0) as int) % 3 == 0 { 0.55 } else { 1.0 })
+draw_harvest(w f32, h f32):
+	glow(w * 0.5, h * 1.05, max(w, h) * 0.6, [0.0, 1.0], [ink(232, 137, 43, 0.16), ink(0, 0, 0, 0.0)], 1.0)
+	cols := [0xFFe8892b as u32, 0xFFc0471b as u32, 0xFFf6c453 as u32, 0xFF9c4a1a as u32, 0xFFb5651d as u32]; leaf float2[>..] ~= []
+	for l 2:
+		off := wrap(turns(if l == 0 { 24.0 } else { 13.0 })); big := if l == 0 { 0.55 as f32 } else { 0.9 }
+		for i max(5, (w / (60 - l * 18) as f32) as int):
+			k := 200 + l * 61 + i; sw := sin(TAU * (turns(5.0) + sd(k + 3))); x := sd(k + 17) * w + sw * 18.0; y := wrap(sd(k) + off) * (h + 40.0) - 20.0; sz := (6.0 + 5.0 * sd(k + 9)) * big
+			an := (sw * 35.0 + sd(k + 5) * 360.0) * TAU / 360.0; ca := cos(an); sa := sin(an); leaf.clear()
+			curve(leaf, 0.0, 0.0, sz, sz, 0.0, -1.0, 0.9, -0.3, 0.0, 1.0); curve(leaf, 0.0, 0.0, sz, sz, 0.0, 1.0, -0.9, -0.3, 0.0, -1.0)
+			for j leaf.len: p := leaf[j]; leaf[j] = float2{x + p.x * ca - p.y * sa, y + p.x * sa + p.y * ca}
+			fan(x, y, leaf[..], tint(cols[k % 5], 0.55 + 0.4 * l as f32)); vein := ink(60, 25, 8, 0.5)
+			line(x + sz * 0.6 * sa, y - sz * 0.6 * ca, x - sz * 1.25 * sa, y + sz * 1.25 * ca, 0.8, vein, vein)
+go(b Board&, at float2&, dx f32, dy f32, main bool):
+	to := float2{at.x + dx, at.y + dy}
+	for v [at.x, at.y, to.x, to.y]: b.seg.push(v)
+	if main: b.pts.push(to); b.cum.push(b.cum[b.cum.len - 1] + sqrt(dx * dx + dy * dy))
+	at = to
+circuits(w f32, h f32):
+	b ~= Board{w: w, h: h}; r ~= rng{s: (w as int * 31 + h as int) as! uint}; u := min(7.0, w / 60.0); b.first.push(0); slots := [0.1 as f32, 0.27, 0.44, 0.6, 0.33, 0.48, 0.63]
+	for i 7:
+		s := if i >= 4 { -u } else { u }; at ~= float2{if i >= 4 { w + u } else { -u }, floor(slots[i] * h / u + 0.5) * u}; b.pts.push(at); b.cum.push(0.0)
+		dir := if rand_int(r, 2) == 1 { u } else { -u }; dg := (1 + rand_int(r, 3)) as f32
+		go(b, at, (4 + rand_int(r, 5)) as f32 * s, 0.0, true); fork := at; go(b, at, dg * s, dg * dir, true); go(b, at, (2 + rand_int(r, 4)) as f32 * s, 0.0, true)
+		if rand_int(r, 2) == 1: go(b, at, s, dir, true); go(b, at, 0.0, (2 + rand_int(r, 3)) as f32 * dir, true)
+		b.pads.push(at); b.first.push(b.cum.len)
+		if rand_flt(r) < 0.6: at = fork; go(b, at, s, -dir, false); go(b, at, (2 + rand_int(r, 3)) as f32 * s, 0.0, false); b.pads.push(fork); b.pads.push(at)
+	BOARD = b
+trace(i int, from f32, to f32, wide f32, q ui::Color, cap f32) float2:
+	end ~= float2{0.0, 0.0}
+	for j BOARD.first[i]..BOARD.first[i + 1] - 1:
+		s0 := BOARD.cum[j]; s1 := BOARD.cum[j + 1]
+		if s1 <= from || s0 >= to || s1 <= s0: continue
+		f0 := (max(from, s0) - s0) / (s1 - s0); f1 := (min(to, s1) - s0) / (s1 - s0); p := BOARD.pts[j]; dx := BOARD.pts[j + 1].x - p.x; dy := BOARD.pts[j + 1].y - p.y
+		end = float2{p.x + dx * f1, p.y + dy * f1}; line(p.x + dx * f0, p.y + dy * f0, end.x, end.y, wide, q, q, cap)
+	end
+draw_neon(w f32, h f32):
+	lt := mob_look::theme().light; k := if lt { 0.65 as f32 } else { 1.0 }; cy u32 := if lt { 0xFF0091ab as u32 } else { 0xFF00e5ff as u32 }; og u32 := if lt { 0xFFe07a12 as u32 } else { 0xFFffb05c as u32 }
+	hz := h * 0.72; gh := h - hz; dim := tint(cy, 0.0); far := tint(cy, 0.2 * k)
+	for i 21: line(w * 0.5, hz, w * 0.5 + (i - 10) as f32 * w * 0.22, h, 1.0, dim, far)
+	fs := wrap(turns(1.7))
+	for j 15: z := 1.0 + (j as f32 - fs) * 0.5; y := hz + gh / z; q := tint(cy, 0.24 * k * (0.3 + 0.7 * min(1.0, 1.0 / z)) * clamp((8.0 - z) / 7.0, 0.0, 1.0)); line(0.0, y, w, y, 1.0, q, q)
+	hp := pulse(7.0, 0.55, 1.0); fall(0.0, w, hz - 30.0, hz + 4.0, [0.0, 1.0], [ink(0, 0, 0, 0.0), tint(cy, 0.18 * k)], hp); sweep(hz - 0.5, hz + 0.5, 0.0, w, [0.0, 0.5, 1.0], [dim, tint(cy, 0.75 * k), dim], hp)
+	if BOARD.w != w || BOARD.h != h: circuits(w, h)
+	wire := tint(cy, if lt { 0.12 } else { 0.16 }); pad0 := tint(cy, if lt { 0.3 } else { 0.38 })
+	for i BOARD.seg.len / 4: line(BOARD.seg[4 * i], BOARD.seg[4 * i + 1], BOARD.seg[4 * i + 2], BOARD.seg[4 * i + 3], 1.5, wire, wire, 0.75)
+	for q BOARD.pads: disc(q.x, q.y, 2.5, pad0)
+	for i BOARD.first.len - 1:
+		cyc := wrap(turns(7.0 + 2.3 * (i % 4) as f32) + sd(340 + i))
+		if cyc > 0.27: continue
+		len := BOARD.cum[BOARD.first[i + 1] - 1]; hd := ease(cyc / 0.27) * (len + 28.0); a0 := max(0.0, hd - 28.0); b0 := min(len, hd)
+		if b0 <= a0: continue
+		trace(i, a0, b0, 4.5, tint(og, 0.2 * k), 0.0); tip := trace(i, a0, b0, 1.5, tint(og, 0.9 * k), 0.75)
+		if hd <= len: disc(tip.x, tip.y, 2.5, tint(og, 0.9 * k))
+	tl := w * 0.45
+	for i 3:
+		ph := turns(5.0 + 2.0 * i as f32) + sd(320 + i); cyc := wrap(ph); kk := floor(ph) as int
+		if cyc > 0.7: continue
+		col u32 := if i == 1 { og } else { cy }; y := hz + gh * (0.25 + 0.55 * sd(330 + i + kk * 3)); hx := ease(cyc / 0.7) * (w + tl); ltr := (kk + i) % 2 == 0; x := if ltr { hx } else { w - hx }; tail := if ltr { x - tl } else { x + tl }
+		sweep(y - 2.5, y + 2.5, tail, x, [0.0, 1.0], [tint(col, 0.0), tint(col, 1.0)], 0.2 * k); sweep(y - 0.8, y + 0.8, tail, x, [0.0, 1.0], [tint(col, 0.0), tint(col, 1.0)], 0.85 * k)
+		disc(x, y, 7.0, tint(col, 0.15 * k)); disc(x, y, 3.5, tint(col, 0.35 * k)); disc(x, y, 1.7, if lt { tint(col, 0.85 * k) } else { mob_look::col_opaque(mob_look::mix(col, 0xFFFFFFFF as u32, 0.7)) })
+	sw := w * 0.5; sh := h * 0.25; sq := wrap(turns(7.0)); none := ink(0, 0, 0, 0.0)
+	if sq < 0.45: x := -1.3 * sw + (w + 1.3 * sw + 0.5 * sh) * ease(sq / 0.45); slant(x - sh * 0.5, 0.0, x + sw * 1.25, sh, x, 0.0, x + sw, sw * 0.5, [0.0, 0.38, 0.5, 0.72, 1.0], [none, tint(cy, 0.05), if lt { tint(cy, 0.07) } else { ink(255, 255, 255, 0.08) }, tint(og, 0.04), none], 1.0, true)
+	dr := min(w, h) * 0.09; dx := w * 0.85; dy := h * 0.14; da := pulse(7.0, 0.7, 1.0) * k; deg := TAU / 360.0; cap := 0.75 / dr
+	arc(dx, dy, dr * 0.82, 0.0, TAU, 1.5, tint(cy, 0.07 * da))
+	for q 4: arc(dx, dy, dr, wrap(turns(18.0)) * TAU + (q as f32 * 90.0 + 10.0) * deg - cap, 60.0 * deg + cap * 2.0, 1.5, tint(cy, 0.22 * da))
+	for q 3: arc(dx, dy, dr * 0.65, -wrap(turns(26.0)) * TAU + q as f32 * 120.0 * deg - cap, 70.0 * deg + cap * 2.0, 1.5, tint(og, 0.18 * da))
+cue(w f32, acc u32, lt bool):
+	q := wrap(turns(7.0)); x1 := ease(q / 0.5) * w; x0 := ease((q - 0.57) / 0.38) * w
+	if x1 <= x0: return
+	st := [0.0 as f32, 0.15, 0.85, 1.0]; cl := [tint(acc, 0.0), tint(acc, 1.0), tint(acc, 1.0), tint(acc, 0.0)]; a := x0 / w; b := x1 / w
+	for j 2:
+		tall := if j == 0 { 4.0 as f32 } else { 1.0 }; k := if j == 0 { if lt { 0.07 as f32 } else { 0.1 } } else { if lt { 0.45 as f32 } else { 0.55 } }
+		for i 3:
+			u0 := max(a, st[i]); u1 := min(b, st[i + 1])
+			if u1 > u0: qa := fade(along(st[..], cl[..], u0), k); qb := fade(along(st[..], cl[..], u1), k); quad(dot(u0 * w, 0.0, qa), dot(u1 * w, 0.0, qb), dot(u1 * w, tall, qb), dot(u0 * w, tall, qa))
+draw_amni(w f32, h f32):
+	acc u32 := mob_look::theme().accent; lt := mob_look::theme().light; r := max(w, h) * 0.5; u1 := turns(21.0) * TAU; u2 := turns(27.0) * TAU; ga := if lt { 0.07 as f32 } else { 0.12 }
+	st := [0.0 as f32, 0.35, 0.7, 1.0]; cl := [tint(acc, 1.0), tint(acc, 0.5), tint(acc, 0.15), tint(acc, 0.0)]
+	glow(w * (0.5 + 0.3 * sin(u1)), h * (0.25 + 0.12 * sin(2.0 * u1 + 0.9)), r * (1.0 + 0.07 * sin(u1 + 1.7)), st[..], cl[..], ga)
+	glow(w * (0.5 + 0.34 * cos(u2 + 2.1)), h * (0.72 + 0.1 * sin(2.0 * u2)), r * (0.85 + 0.07 * sin(u2)), st[..], cl[..], ga * 0.9)
+	for i 24:
+		k := 400 + i * 3; v := wrap(sd(k) - turns(50.0 + 30.0 * sd(k + 1))); y := v * (h + 20.0) - 10.0; x := sd(k + 2) * w + sin(TAU * (turns(13.0) + sd(k + 1))) * 7.0; sz := 0.8 + 0.9 * sd(k)
+		a := (if lt { 0.3 } else { 0.45 }) * (0.55 + 0.45 * sin(TAU * (turns(3.0 + 4.0 * sd(k)) + sd(k + 2)))) * min(1.0, min(v, 1.0 - v) * 7.0) * (0.5 + 0.5 * sd(k + 1))
+		disc(x, y, sz * 3.5, tint(acc, a * 0.22)); disc(x, y, sz, tint(acc, a))
+	cue(w, acc, lt)
+draw_braid(w f32, h f32):
+	acc u32 := mob_look::theme().accent; lt := mob_look::theme().light; a := if lt { 0.07 as f32 } else { 0.1 }; cy := h * (0.4 + 0.03 * sin(TAU * turns(29.0))); amp := min(h * 0.11, w * 0.2); ph := turns(31.0)
+	top float2[>..] ~= []; low float2[>..] ~= []
+	for i 3:
+		for pass 3:
+			top.clear(); low.clear(); wf := if pass == 0 { 2.2 as f32 } else { 1.0 }
+			for s 41:
+				x := w * s as f32 / 40.0; o := TAU * (x / (w * 1.2) - ph + i as f32 / 3.0); y := cy + amp * sin(o); hw := 9.0 * wf * (0.55 + 0.45 * cos(o)); steep := amp * TAU / (w * 1.2) * cos(o); half := 0.5 * sqrt(1.0 + steep * steep)
+				if pass < 2: top.push(float2{x, y - hw}); low.push(float2{x, y + hw})
+				else: top.push(float2{x, y - half}); low.push(float2{x, y + half})
+			band(top[..], low[..], tint(acc, a * (if pass == 0 { 0.45 } else if pass == 1 { 1.0 } else { 1.3 })))
+	cue(w, acc, lt)
+draw_glitch(w f32, h f32):
+	if SOON < 0.0 || NOW < SOON - 14.0: SOON = NOW + 2.0
+	if NOW >= SOON: SOON = NOW + 6.75 + roll() * 3.375; JOLT = NOW
+	if roll() > 0.05 * GAP: return
+	cl := [ui::rgba(255, 45, 111, 32), ui::rgba(0, 240, 255, 32), ui::rgba(255, 0, 255, 32)]
+	for i 2 + rand_int(DICE, 3): y := roll() * h; box(0.0, y, w, y + 1.0 + roll() * 4.0, cl[rand_int(DICE, 3)])
+jolted(n int) bool: LAST >= 0.0 && NOW - JOLT < min(30, 10 + n * 2) as f32 * 0.05 && NOW >= JOLT && has(mob_look::active_fx(), "cyberpunk")
+jumble(s const byte[:]) byte[>..]:
+	out byte[>..] ~= []; total := min(30, 10 + s.len * 2) as f32; frame := floor((NOW - JOLT) / 0.05); from := floor(total * 0.25)
+	for i s.len: b := s[i]; out.push(if b <= 32 || b > 126 || frame >= from + i as f32 * (total - from) / s.len as f32 { b } else { NOISE[(sd(i * 131 + frame as int * 17) * NOISE.len as f32) as int % NOISE.len] })
+	out
+draw_crt(w f32, h f32):
+	dark := ink(0, 0, 0, 0.075); glow(w * 0.5, h * 0.5, max(w, h) * 0.68, [0.0, 0.2, 0.45, 0.65, 0.82, 1.0], [dark, dark, ink(0, 0, 0, 0.16), ink(0, 0, 0, 0.3), ink(0, 0, 0, 0.415), ink(0, 0, 0, 0.5)], 0.94 + 0.06 * roll())
+	slant(0.0, 0.0, w, h, 0.0, 0.0, w * 0.55, h * 0.55, [0.0, 0.64, 1.0], [ink(255, 255, 255, 0.035), ink(255, 255, 255, 0.012), ink(0, 0, 0, 0.0)], 1.0, false); scan(w, h, 0.0, 2.0, 1.0, ink(0, 0, 0, 0.18))
+draw(c ui::Context, x f32, y f32, w f32, h f32, t f32):
+	used := str(mob_look::active_fx()); fx := used[..]; form := mob_look::LOOK.braid_form
+	if w < 7.0 || h < 7.0 || (fx.len == 0 && !form): return
+	OX = x; OY = y; UNIT = 1.0 / max(1.0, ui::scale(c)); EDGE = 0.5 * UNIT; NOW = t; GAP = if LAST < 0.0 || t < LAST { 1.0 } else { min(4.0, (t - LAST) / 0.033) }; LAST = t
+	p := mob_look::theme()
+	if form: glow(w * 0.5, h * -0.05, min(w, h) * 0.95, [0.0, 1.0], [mob_look::cola(p.accent, if p.light { 20 } else { 34 }), mob_look::cola(p.accent, 0)], 1.0)
+	if fx.len > 0:
+		VISIBLE = true
+		if has(fx, "matrix"): draw_matrix(c, w, h)
+		if has(fx, "matrixbars"): scan(w, h, wrap(turns(1.5)) * 20.0 - 20.0, 18.0, 2.0, ink(0, 255, 0, 0.08))
+		if has(fx, "scripture"): draw_scripture(w, h)
+		if has(fx, "chapel"): draw_chapel(w, h)
+		if has(fx, "gospel"): draw_gospel(w, h)
+		if has(fx, "lotr"): draw_lotr(w, h)
+		if has(fx, "abyss"): draw_abyss(w, h)
+		if has(fx, "ffx"): draw_ffx(w, h)
+		if has(fx, "ice"): draw_ice(w, h)
+		if has(fx, "nord"): draw_snow(w, h)
+		if has(fx, "darksouls"): draw_souls(w, h)
+		if has(fx, "eldenring"): draw_grace(w, h)
+		if has(fx, "bloodborne"): vignette(w, h, 0.4, ink(120, 10, 10, 0.35), pulse(4.0, 0.5, 1.0))
+		if has(fx, "fallout"): vignette(w, h, 0.4, ink(0, 10, 0, 0.55), 1.0); scan(w, h, 0.0, 2.0, 2.0, ink(20, 254, 23, 0.03))
+		if has(fx, "christmas"): draw_christmas(w, h)
+		if has(fx, "halloween"): draw_halloween(w, h)
+		if has(fx, "thanksgiving"): draw_harvest(w, h)
+		if has(fx, "glassyneon"): draw_neon(w, h)
+		if has(fx, "amni"): draw_amni(w, h)
+		if has(fx, "braid"): draw_braid(w, h)
+		if has(fx, "cyberpunk"): draw_glitch(w, h)
+		if has(fx, "crt"): draw_crt(w, h)
+	flush(c)
 ```
