@@ -43,11 +43,12 @@ static void hv_categories(void) {
 	UNNotificationCategory *quiet = [UNNotificationCategory categoryWithIdentifier:@"haven_quiet" actions:@[read] intentIdentifiers:@[] options:UNNotificationCategoryOptionNone];
 	[UNUserNotificationCenter.currentNotificationCenter setNotificationCategories:[NSSet setWithObjects:full, quiet, nil]];
 }
-static void hv_push_facts(void) {
+static void hv_push_facts(BOOL asked) {
 	[UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) {
 		BOOL yes = s.authorizationStatus == UNAuthorizationStatusAuthorized || s.authorizationStatus == UNAuthorizationStatusProvisional || s.authorizationStatus == UNAuthorizationStatusEphemeral;
 		BOOL shown = s.alertSetting == UNNotificationSettingEnabled || s.lockScreenSetting == UNNotificationSettingEnabled || s.notificationCenterSetting == UNNotificationSettingEnabled;
-		hv_write_str(@"push-facts.txt", [NSString stringWithFormat:@"\n%@\n%@\nBanners=%d\nSounds=%d\nBadges=%d\n", yes ? @"granted" : @"denied", yes ? @"true" : @"false", shown, s.soundSetting == UNNotificationSettingEnabled, s.badgeSetting == UNNotificationSettingEnabled]);
+		if (asked && s.authorizationStatus == UNAuthorizationStatusDenied) hv_write_str(@"notice-denied", @"1");
+		hv_write_str(@"push-facts.txt", [NSString stringWithFormat:@"\n%@\n%@\nBanners=%d\nSounds=%d\nBadges=%d\n", yes ? @"granted" : s.authorizationStatus == UNAuthorizationStatusNotDetermined ? @"not asked" : @"denied", yes ? @"true" : @"false", shown, s.soundSetting == UNNotificationSettingEnabled, s.badgeSetting == UNNotificationSettingEnabled]);
 	}];
 }
 static void hv_token(void) {
@@ -117,7 +118,7 @@ static void hv_errand_done(BOOL ok) {
 @end
 static HvAlerts *g_alerts = nil;
 @implementation HvAlerts
-- (void)woke:(NSNotification *)n { (void)n; setenv("HN_AWAY", "0", 1); hv_clear_badge(); hv_push_facts(); }
+- (void)woke:(NSNotification *)n { (void)n; setenv("HN_AWAY", "0", 1); hv_clear_badge(); hv_push_facts(NO); }
 - (void)left:(NSNotification *)n { (void)n; setenv("HN_AWAY", "1", 1); }
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)n withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
 	(void)center;
@@ -223,12 +224,11 @@ void hv_alerts_poll(void) {
 		hv_ui(^{ g_words = words; hv_categories(); });
 	}
 	NSString *ask = hv_take(@"push-req");
-	if ([ask hasPrefix:@"facts"]) hv_push_facts();
+	if ([ask hasPrefix:@"facts"]) hv_push_facts(NO);
 	if ([ask hasPrefix:@"token"]) hv_ui(^{ hv_token(); });
 	if ([ask hasPrefix:@"permit"]) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionBadge | UNAuthorizationOptionSound completionHandler:^(BOOL yes, NSError *e) {
 		(void)e;
-		if (!yes) hv_write_str(@"notice-denied", @"1");
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ hv_push_facts(); });
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ hv_push_facts(YES); });
 		if (yes) hv_ui(^{ [UIApplication.sharedApplication registerForRemoteNotifications]; });
 	}];
 }
