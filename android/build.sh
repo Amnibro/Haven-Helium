@@ -100,7 +100,7 @@ esac; done
 rm -rf "$D/app/src/main/assets/res/dist" "$D/app/src/main/assets/fonts/NotoColorEmoji.ttf"
 mkdir -p "$D/app/src/main/assets/fonts" "$D/app/src/main/assets/certs"
 cp -f "$ROOT/app/fonts/"* "$D/app/src/main/assets/fonts/"
-cp -f "$ROOT/app/certs/"* "$D/app/src/main/assets/certs/"
+cp -f "$ROOT/app/certs/"* "$D/app/src/main/assets/certs/" && rm -f "$D/app/src/main/assets/certs/roots.pem" "$D/app/src/main/assets/certs/SOURCE.txt"
 echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > "$D/local.properties"
 KIND="$([ -f "${HV_KEYS:-}" ] && echo release || echo debug)"
 APK="$D/app/build/outputs/apk/$KIND/app-$KIND.apk"

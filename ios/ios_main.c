@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
 		struct stat st;
 		snprintf(s, sizeof s, "%s/fonts", r); setenv("HN_FONTS", s, 1);
 		snprintf(s, sizeof s, "%s/certs/roots.pem", r);
-		if (stat(s, &st) == 0 && st.st_size > 0) setenv("SSL_CERT_FILE", s, 1);
+		if (stat(s, &st) == 0 && st.st_size > 0) { snprintf(s, sizeof s, "%s/certs", r); setenv("SSL_CERT_DIR", s, 1); }
 		else if (stat("/etc/ssl/cert.pem", &st) == 0 && st.st_size > 0) setenv("SSL_CERT_FILE", "/etc/ssl/cert.pem", 1);
 	}
 	if (u) CFRelease(u);

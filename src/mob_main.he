@@ -483,7 +483,7 @@ pump_health(m Mob&):
 prepare():
 	d := dir(); make_dir(d[..]); net::tls_system_roots()
 	cd := str(d[..], "/certs"); ls byte[>..] ~= []; pem byte[>..] ~= []
-	if list_dir(cd[..], ls):
+	if envs("SSL_CERT_DIR")[..] != cd[..] && list_dir(cd[..], ls):
 		for nm in split(ls[..], '\n' as byte):
 			if ends_with(nm, ".pem") || ends_with(nm, ".crt"):
 				pem.clear()
@@ -1323,7 +1323,7 @@ focus_field(c ui::Context): ui::edit_focus(c,ui::EDIT_FIELD); ATEND = true
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32, tall bool = false, fixed bool = false) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
 	lined := LINED; flat := m.mode == 1 || (ime_k == 0 || ime_k == 3 || ime_k == 6) && (m.shkind == 6 || m.shkind == 38 || (enter && m.shkind != 4 && m.shkind != 43))
-	bg u32 := if m.shkind != 38 && (flat || lined || MONO) { t.bg_tertiary } else { t.bg_input }
+	bg u32 := if m.shkind != 38 && (flat || lined || MONO || m.dright) { t.bg_tertiary } else { t.bg_input }
 	ui::fill_rect(c, rr, mob_look::rad(rad), mob_look::col_opaque(bg))
 	if lined: ui::fill_rect(c,ui::rect(fx,fy+fh-2.0,fw,1.0),0.0,mob_look::col_opaque(t.text_muted))
 	else if !flat && !MONO: ui::stroke_rect(c, rr, mob_look::rad(rad), 1.0, mob_look::col_opaque(t.border))
@@ -1332,8 +1332,8 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	ui::layout_space_push(c, ui::rect(fx - wx + 4.0, fy - wy + 2.0, max(fw - 8.0, 20.0), max(fh - 4.0, 22.0)))
 	fl := (if enter { ui::EDIT_FIELD | ui::EDIT_SIG_ENTER } else { ui::EDIT_FIELD }) as int | (if fixed { ui::EDIT_READ_ONLY as int } else { 0 })
 	body := (enter && ime_k == 0 && (m.shkind == 0 || m.shkind == 4)) || m.shkind == 51 || m.shkind == 53
-	ft := if MONO { F_MS } else if body { m.mdf.r } else { m.f_r }
-	pushed := (body || MONO) && ui::style_push_font(c,ft)
+	ft := if MONO { F_MS } else if body { m.mdf.r } else if m.dright { F_13 } else { m.f_r }
+	pushed := (body || MONO || m.dright) && ui::style_push_font(c,ft)
 	if entry::TOUCH && held(m,rr): entry::HOLD = 1
 	entry::TINT = mob_look::col_opaque(t.accent)
 	if ATEND:
@@ -5730,63 +5730,60 @@ draw_right_drawer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y 
 	for ti 2:
 		tr := ui::rect(dx + ti as f32 * tw, y, tw, 44.0); on := m.dtab == ti
 		lb := if ti == 0 { str(lang::t("Members")) } else { str(lang::t("Friends")) }; lw := wide(m.f_sb, lb[..])
-		say(c, ui::rect(tr.x + (tr.w - lw) * 0.5, tr.y + 13.0, lw + 8.0, 18.0), lb[..], if on { m.f_sb } else { m.f_r }, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(if on { t.text_primary } else { t.text_muted }))
+		say(c, ui::rect(tr.x + (tr.w - lw) * 0.5, tr.y + 13.0, lw + 8.0, 18.0), lb[..], m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(if on { t.text_primary } else { t.text_muted }))
 		if tapped(tr): m.dtab = ti; m.rsc = 0
 	ui::fill_rect(c, ui::rect(dx, y + 44.0, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
 	if m.dtab == 1:
-		top_l := y + 52.0; lh := h - 58.0; cy ~= top_l - m.rsc as f32; fcnt ~= 0
-		push_clip(c, ui::rect(dx, top_l, dw, lh))
-		for pass 2:
-			for fi s.friends.len:
-				uk := core::find_user(s, s.friends[fi])
-				on := uk >= 0 && s.users[uk].on
-				if (pass == 0 && !on) || (pass == 1 && on): continue
-				if cy + 44.0 < top_l || cy > top_l + lh: fcnt += 1; cy += 44.0; continue
-				fallback := str("User #", s.friends[fi]); un := if uk >= 0 { s.users[uk].name[..] } else { fallback[..] }
-				av := if uk >= 0 { s.users[uk].avatar[..] } else { "" }
-				st := if uk >= 0 { s.users[uk].status[..] } else { "offline" }
-				fr := ui::rect(dx + 6.0, cy, dw - 12.0, 44.0); fcnt += 1
-				draw_avatar(c, m, dx + 14.0, cy + 7.0, 30.0, s.friends[fi], un, av)
-				say(c, ui::rect(dx + 52.0, cy + 13.0, dw - 86.0, 18.0), fit_text(m.f_r, un, dw - 86.0)[..], m.f_r, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(if on { t.text_primary } else { t.text_muted }))
-				draw_led(c,dx+dw-24.0,cy+18.0,8.0,st,on,t,t.bg_secondary)
-				if tapped(fr): core::dm(s, s.friends[fi]); m.dright = false
-				cy += 44.0
-		drag_scroll(m, 3, ui::rect(dx, top_l, dw, lh), m.rsc, max(0, (fcnt * 44) - lh as int))
-		if fcnt == 0: say(c, ui::rect(dx + 16.0, top_l + 24.0, dw - 32.0, 36.0), "No friends added yet.\nTap any member to add.", m.f_sm, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-		pop_clip(c, ui::rect(x, y, w, h)); return
+		friends::refresh(s); n := friends::ROWS.len; online := friends::ONLINE; bg u32 := t.bg_secondary; rh := max(57.0 as f32,36.0*FS+17.0)
+		label_at(c,m.f_xs,ui::rect(dx+16.0,y+57.0,dw-32.0,16.0*FS),lang::f(if n == 1 { "%1$d friend · %2$d online" } else { "%1$d friends · %2$d online" },str(n)[..],str(online)[..])[..],bg,t.text_muted)
+		top_l := y+65.0+15.0*FS; lh := h-(top_l-y)
+		if n == 0: label_at(c,F_13,ui::rect(dx+16.0,top_l+32.0,dw-32.0,18.0*FS),lang::t("No friends added yet"),bg,t.text_muted,1); return
+		push_clip(c,ui::rect(dx,top_l,dw,lh))
+		heads := (if online > 0 { 48.0 } else { 0.0 })+(if n > online { 48.0 } else { 0.0 })
+		pick,chat := friend_rows(c,m,dx,dw,top_l,top_l+lh,top_l-m.rsc as f32,rh,bg)
+		drag_scroll(m,3,ui::rect(dx,top_l,dw,lh),m.rsc,max(0,(n as f32*rh+heads+8.0-lh) as int)); pop_clip(c,ui::rect(x,y,w,h))
+		if chat > 0: core::dm(s,chat); m.dright = false
+		else if friends::REMOVE > 0: gone := friends::position(friends::REMOVE); said := lang::f("Removed %1$s",friends::ROWS[gone].name[..]); if friends::remove(s) { toast(m,said[..]) }
+		else if pick > 0: m.profid = pick; card::begin(s,pick); m.dright = false; open_sheet(m,5)
+		return
 	if m.dright: field_box(c, m, wx, wy, dx + 12.0, y + 52.0, dw - 24.0, 38.0, m.msearch[..], m.msl, lang::t("Search members"), 0, false, 8.0)
 	flt := lower_ascii(bstr(m.msearch[..], m.msl))
 	actions::people(s,flt[..])
-	on_n := actions::ONLINE.len; off_n := actions::OFFLINE.len
-	top_l := y + 98.0; lh := h - 104.0
+	on_n := actions::ONLINE.len+actions::LIVE.len; here ~= 0; rh := max(44.0 as f32,31.0*FS+12.0); hh := 18.0+15.0*FS
+	for u s.users: if u.on { here += 1 }
+	if s.users.len > 0: label_at(c,m.f_sm,ui::rect(dx+16.0,y+94.0,dw-32.0,16.0*FS),lang::f("%1$d online · %2$d total",str(here)[..],str(s.users.len)[..])[..],t.bg_secondary,t.text_muted)
+	top_l := y+98.0+16.0*FS; lh := h-(top_l-y)
 	push_clip(c, ui::rect(dx, top_l, dw, lh))
 	cy ~= top_l - m.rsc as f32; maxy ~= 0.0
-	for grp 2:
-		want := grp == 0; gn := if want { on_n } else { off_n }
+	for grp 3:
+		gn := [actions::LIVE.len,actions::ONLINE.len,actions::OFFLINE.len][grp]
 		if gn == 0: continue
-		if cy + 24.0 >= top_l && cy <= top_l + lh:
-			say(c, ui::rect(dx + 16.0, cy + 4.0, dw - 32.0, 15.0), str(if want { "ONLINE — " } else { "OFFLINE — " }, gn)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-		cy += 24.0; maxy += 24.0
-		skip := clamp(((top_l-cy)/44.0) as int,0,gn)
-		cy += skip as f32 * 44.0; maxy += skip as f32 * 44.0
+		if cy + hh >= top_l && cy <= top_l + lh:
+			say(c, ui::rect(dx + 16.0, cy + 12.0, dw - 32.0, 15.0*FS), str(["LIVE — ","ONLINE — ","OFFLINE — "][grp], gn)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+		cy += hh; maxy += hh
+		skip := clamp(((top_l-cy)/rh) as int,0,gn)
+		cy += skip as f32 * rh; maxy += skip as f32 * rh
 		for row skip..gn:
 			if cy > top_l + lh:
-				cy += (gn-row) as f32 * 44.0; maxy += (gn-row) as f32 * 44.0; break
-			i := if want { actions::ONLINE[row] } else { actions::OFFLINE[row] }
+				cy += (gn-row) as f32 * rh; maxy += (gn-row) as f32 * rh; break
+			i := if grp == 0 { actions::LIVE[row] } else if grp == 1 { actions::ONLINE[row] } else { actions::OFFLINE[row] }
 			let u .= s.users[i]
-			if cy + 44.0 >= top_l && cy <= top_l + lh:
-				ur := ui::rect(dx, cy, dw, 44.0)
+			if cy + rh >= top_l && cy <= top_l + lh:
+				ur := ui::rect(dx, cy, dw, rh); mid := cy+rh*0.5
 				if inside(mpos(), ur): ui::fill_rect(c, ur, 0.0, mob_look::col_opaque(t.bg_hover))
-				tone u32 := if u.color != 0 { (0xFF000000 as u32)|(u.color as u32) } else { 0 }; draw_avatar(c, m, dx + 16.0, cy + 6.0, 32.0, u.id, u.name[..], u.avatar[..], "", tone)
-				uc u32 := if tone != 0 { tone } else if u.on { t.text_primary } else { t.text_muted }
-				sub := if u.text.len > 0 { u.text[..] } else { u.act[..] }
-				ny := if sub.len > 0 { cy + 7.0 } else { cy + 14.0 }
-				nw_max := dw - 86.0
-				say(c, ui::rect(dx + 58.0, ny, nw_max, 18.0), fit_text(if u.on { m.f_sb } else { m.f_r }, card::nickname(u.id,u.name[..]),nw_max)[..], if u.on { m.f_sb } else { m.f_r }, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(uc))
-				if sub.len > 0: say(c, ui::rect(dx + 58.0, cy + 24.0, nw_max, 14.0), fit_text(m.f_xs, sub, nw_max)[..], m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
-				draw_led(c,dx+dw-24.0,cy+18.0,8.0,u.status[..],u.on,t,t.bg_secondary)
+				bg u32 := if inside(mpos(),ur) { t.bg_hover } else { t.bg_secondary }
+				tone u32 := if u.color != 0 { (0xFF000000 as u32)|(u.color as u32) } else { 0 }; draw_avatar(c, m, dx + 16.0, mid - 16.0, 32.0, u.id, u.name[..], u.avatar[..], "", tone)
+				if !u.on: ui::fill_rect(c,ui::rect(dx+16.0,mid-16.0,32.0,32.0),0.0,mob_look::cola(bg,153))
+				ink u32 := if tone != 0 { tone } else if u.on { t.text_primary } else { t.text_muted }; uc u32 := if u.on { ink } else { mob_look::mix(bg,ink,0.5) }
+				sub := actions::about(u); room := dw-(if u.live && u.on { 118.0 } else { 86.0 })-(if u.bot { 28.0*FS } else { 0.0 }); called := card::nickname(u.id,u.name[..])
+				ny := mid-(if sub.len > 0 { 16.0 } else { 9.0 })*FS
+				label_at(c,F_13,ui::rect(dx+58.0,ny,room,18.0*FS),called,bg,uc)
+				if u.bot: label_at(c,m.f_xs,ui::rect(dx+63.0+min(room,wide(F_13,called)),ny+2.0*FS,28.0*FS,15.0*FS),"BOT",bg,uc)
+				if sub.len > 0: label_at(c,F_10,ui::rect(dx+58.0,mid+2.0*FS,room,14.0*FS),sub[..],bg,t.text_muted)
+				if u.live && u.on: ui::fill_rect(c,ui::rect(dx+dw-49.0,mid-8.0,33.0,16.0),4.0,mob_look::col_opaque(0xFFED4245 as u32)); label_at(c,F_10,ui::rect(dx+dw-49.0,mid-7.0*FS,33.0,14.0*FS),lang::t("LIVE"),0xFFED4245 as u32,0xFFFFFFFF as u32,1)
+				else: draw_led(c,dx+dw-24.0,mid-4.0,8.0,u.status[..],u.on,t,bg)
 				if tapped(ur): m.profid = u.id; card::begin(s,u.id); m.dright = false; open_sheet(m, 5)
-			cy += 44.0; maxy += 44.0
+			cy += rh; maxy += rh
 	maxsc := max(0, (maxy - lh + 16.0) as int); drag_scroll(m, 3, ui::rect(dx, top_l, dw, lh), m.rsc, maxsc)
 	pop_clip(c, ui::rect(x, y, w, h))
 focus_editor(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
@@ -8616,11 +8613,37 @@ card_prompt(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 friends_open(m Mob&):
 	if m.at < 0 || m.at >= SERVERS.len: return
 	m.dright = false; m.dleft = false; friends::open(SERVERS[m.at]); open_sheet(m,50)
+friend_rows(c ui::Context, m Mob&, x f32, w f32, top f32, bot f32, start f32, rh f32, bg u32) int, int:
+	t := mob_look::theme(); n := friends::ROWS.len; online := friends::ONLINE; yy ~= start; pick ~= 0; chat ~= 0
+	for i n:
+		if i == 0 || i == online:
+			part := str(if i < online { "ONLINE — " } else { "OFFLINE — " },if i < online { online } else { n-online })
+			label_at(c,m.f_xs,ui::rect(x+18.0,yy+24.0-7.0*FS,w-31.0,17.0*FS),part[..],bg,t.text_muted); yy += 48.0
+		if yy > bot: break
+		if yy+rh <= top: yy += rh; continue
+		let p .= friends::ROWS[i]
+		mid := yy+rh*0.5; ax := x+16.0; ay := mid-20.0; gap := mob_look::tap(37.0); right := x+w-11.0
+		if p.avatar.len > 0: draw_avatar(c,m,ax,ay,40.0,p.id,p.name[..],p.avatar[..],p.shape[..])
+		else:
+			ui::fill_circle(c,ui::rect(ax,ay,40.0,40.0),mob_look::col_opaque(t.accent))
+			letter := upper_ascii(first_utf8(p.name[..],"?")[..])
+			label_at(c,m.f_tb,ui::rect(ax,mid-10.0*FS,40.0,21.0*FS),letter[..],t.accent,mob_look::on_accent(t),1)
+		if !p.on: ui::fill_rect(c,ui::rect(ax,ay,40.0,40.0),0.0,mob_look::cola(bg,153))
+		draw_led(c,ax+28.0,ay+28.0,12.0,p.status[..],p.on,t,bg)
+		span := max(12.0 as f32,w-83.0-2.0*gap-(if p.live { 44.0 } else { 0.0 })); name := card::nickname(p.id,p.name[..])
+		label_at(c,m.f_r,ui::rect(x+68.0,mid-(if p.note.len > 0 { 17.0 } else { 9.0 })*FS,span,19.0*FS),name,bg,if p.on { t.text_primary } else { mob_look::mix(bg,t.text_primary,0.5) })
+		if p.note.len > 0: label_at(c,m.f_sm,ui::rect(x+68.0,mid+2.0*FS,span,15.0*FS),p.note[..],bg,t.text_muted)
+		if p.live: label_at(c,m.f_xs,ui::rect(x+68.0+span,mid-8.0*FS,43.0,17.0*FS),lang::t("LIVE"),bg,t.danger,1)
+		if ibtn_clear(c,ui::rect(right-2.0*gap,mid-gap*0.5,gap,gap),11,23.0,t.text_secondary): chat = p.id
+		else if ibtn_clear(c,ui::rect(right-gap,mid-gap*0.5,gap,gap),20,23.0,t.text_muted): friends::REMOVE = p.id
+		else if tapped(ui::rect(x,yy,w-12.0-2.0*gap,rh)): pick = p.id
+		yy += rh
+	return pick, chat
 friend_prompt(c ui::Context,m Mob&,s core::Srv&,f ui::Rect):
 	i := friends::position(friends::REMOVE)
 	if i < 0: friends::REMOVE = 0; return
 	t := mob_look::theme(); bg u32 := t.bg_tertiary
-	ask := str("Remove ",friends::ROWS[i].name," from your friends list?")
+	ask := lang::f("Remove %1$s from your friends list?",friends::ROWS[i].name[..])
 	w := min(371.0,f.w-20.0); x := f.x+(f.w-w)*0.5; lh := 19.0*FS
 	body := draw_wrap(c,m.f_r,ask[..],x,f.y,w-48.0,lh,bg,t.text_primary,false)
 	h := 111.0+body+28.0*FS; y := f.y+(f.h-h)*0.5
@@ -8651,7 +8674,7 @@ friends_page(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,wx f32,wy f32):
 	ui::fill_rect(c,ui::rect(x,y+bar,w,1.0),0.0,mob_look::col_opaque(t.border))
 	if ibtn_clear(c,ui::rect(x+4.0,cy-24.0,48.0,48.0),2,21.0,t.text_primary): m.shkind = 0; return
 	label_at(c,m.f_hd,ui::rect(x+56.0,cy-11.0*FS,w*0.5-35.0,23.0*FS),lang::t("Friends"),t.bg_secondary,t.text_primary)
-	count := str(n,if n == 1 { " friend" } else { " friends" })
+	count := lang::f(if n == 1 { "%1$d friend" } else { "%1$d friends" },str(n)[..])
 	label_at(c,m.f_sm,ui::rect(x+w*0.5,cy-8.0*FS,w*0.5-16.0,17.0*FS),count[..],t.bg_secondary,t.text_muted,2)
 	area := ui::rect(x,y+bar+1.0,w,f.h-bar-1.0); rh := max(56.0 as f32,FS*33.0+14.0)
 	total := 17.0+n as f32*rh+(if online > 0 && online < n { 96.0 } else { 48.0 })
@@ -8659,31 +8682,8 @@ friends_page(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,wx f32,wy f32):
 	push_clip(c,area)
 	yy ~= area.y+8.0-friends::OFFSET as f32; pick ~= 0; chat ~= 0
 	if n == 0:
-		label_at(c,m.f_r,ui::rect(x+14.0,area.y+48.0,w-28.0,19.0*FS),"No friends yet.",bg,t.text_muted,1)
-		label_at(c,m.f_r,ui::rect(x+14.0,area.y+48.0+19.0*FS,w-28.0,19.0*FS),"Tap a member's profile to add them!",bg,t.text_muted,1)
-	for i n:
-		if i == 0 || i == online:
-			part := str(if i < online { "ONLINE — " } else { "OFFLINE — " },if i < online { online } else { n-online })
-			label_at(c,m.f_xs,ui::rect(x+18.0,yy+24.0-7.0*FS,w-31.0,17.0*FS),part[..],bg,t.text_muted); yy += 48.0
-		if yy > y+f.h: break
-		if yy+rh <= area.y: yy += rh; continue
-		let p .= friends::ROWS[i]
-		mid := yy+rh*0.5; ax := x+16.0; ay := mid-20.0; gap := mob_look::tap(37.0); right := x+w-11.0
-		if p.avatar.len > 0: draw_avatar(c,m,ax,ay,40.0,p.id,p.name[..],p.avatar[..],p.shape[..])
-		else:
-			ui::fill_circle(c,ui::rect(ax,ay,40.0,40.0),mob_look::col_opaque(t.accent))
-			letter := upper_ascii(first_utf8(p.name[..],"?")[..])
-			label_at(c,m.f_tb,ui::rect(ax,mid-10.0*FS,40.0,21.0*FS),letter[..],t.accent,mob_look::on_accent(t),1)
-		if !p.on: ui::fill_rect(c,ui::rect(ax,ay,40.0,40.0),0.0,mob_look::cola(bg,153))
-		draw_led(c,ax+28.0,ay+28.0,12.0,p.status[..],p.on,t,bg)
-		span := max(12.0 as f32,w-83.0-2.0*gap-(if p.live { 44.0 } else { 0.0 })); name := card::nickname(p.id,p.name[..])
-		label_at(c,m.f_r,ui::rect(x+68.0,mid-(if p.note.len > 0 { 17.0 } else { 9.0 })*FS,span,19.0*FS),name,bg,if p.on { t.text_primary } else { mob_look::mix(bg,t.text_primary,0.5) })
-		if p.note.len > 0: label_at(c,m.f_sm,ui::rect(x+68.0,mid+2.0*FS,span,15.0*FS),p.note[..],bg,t.text_muted)
-		if p.live: label_at(c,m.f_xs,ui::rect(x+68.0+span,mid-8.0*FS,43.0,17.0*FS),lang::t("LIVE"),bg,t.danger,1)
-		if ibtn_clear(c,ui::rect(right-2.0*gap,mid-gap*0.5,gap,gap),11,23.0,t.text_secondary): chat = p.id
-		else if ibtn_clear(c,ui::rect(right-gap,mid-gap*0.5,gap,gap),20,23.0,t.text_muted): friends::REMOVE = p.id
-		else if tapped(ui::rect(x,yy,w-12.0-2.0*gap,rh)): pick = p.id
-		yy += rh
+		ln ~= 0; for piece split(lang::t("No friends yet.\nTap a member's profile to add them!"),"\n") { label_at(c,m.f_r,ui::rect(x+14.0,area.y+48.0+ln as f32*19.0*FS,w-28.0,19.0*FS),piece,bg,t.text_muted,1); ln += 1 }
+	pick,chat = friend_rows(c,m,x,w,area.y,y+f.h,yy,rh,bg)
 	pop_clip(c,f); TAP_OK = hold
 	if chat > 0: core::dm(s,chat); m.at_chat = true; m.shkind = 0; return
 	if pick > 0: m.profid = pick; friends::PROFILE = pick; card::begin(s,pick); m.ssc = 0; GLIDE = flow::Motion{}; return

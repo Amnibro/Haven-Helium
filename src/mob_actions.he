@@ -224,6 +224,7 @@ INDEX_REV ~= -1
 INDEX_SIZE ~= 0
 PEOPLE_REV ~= -1
 PEOPLE_SIZE ~= 0
+LIVE int[>..] ~= []
 ONLINE int[>..] ~= []
 OFFLINE int[>..] ~= []
 QUERY byte[>..] ~= []
@@ -250,14 +251,26 @@ directory(s core::Srv&):
 		p := parents.get(s.chans[i].parent,-1)
 		if p >= 0: CHILDREN[p].rows.push(i)
 	tree(s)
+senior(a const core::User&, b const core::User&) bool: a.level > b.level || (a.level == b.level && before(a.name[..],b.name[..]))
+PRESENT := ["online","away","dnd","invisible","offline",""]
+about(u const core::User&) byte[>..]:
+	o byte[>..] ~= []; note ~= u.text.len > 0; mood ~= u.on && u.status[..] != "online" && u.status.len > 0; low := vfmt::lower(u.text[..])
+	for p PRESENT: if low[..] == p { note = false }
+	first ~= if mood { copy(u.status) } else { str("") }; if mood && first[0] >= 'a' && first[0] <= 'z' { first[0] -= 32 }
+	for bit [if note { u.text[..] } else { "" },u.role[..],if u.boss { "Admin" } else { "" },first[..]]: if bit.len > 0 { if o.len > 0 { o.append(" · ") }; o.append(bit) }
+	o
 people(s core::Srv&, query const byte[:]):
 	if PEOPLE_REV == s.rev && PEOPLE_SIZE == s.users.len && QUERY[..] == query && SERVER[..] == s.base[..]: return
 	PEOPLE_REV = s.rev; PEOPLE_SIZE = s.users.len; QUERY = str(query)
-	ONLINE.clear(); OFFLINE.clear()
+	LIVE.clear(); ONLINE.clear(); OFFLINE.clear()
 	for i s.users.len:
-		if query.len > 0 && find(vfmt::lower(s.users[i].name[..])[..],query) < 0: continue
-		if s.users[i].on: ONLINE.push(i)
+		if query.len > 0 && find(vfmt::lower(str(s.users[i].name[..],"\n",s.users[i].login[..],"\n",s.users[i].role[..])[..])[..],query) < 0: continue
+		if s.users[i].on && s.users[i].live: LIVE.push(i)
+		else if s.users[i].on: ONLINE.push(i)
 		else: OFFLINE.push(i)
+	sort(LIVE[..]) { a,b => senior(s.users[a],s.users[b]) }
+	sort(ONLINE[..]) { a,b => senior(s.users[a],s.users[b]) }
+	sort(OFFLINE[..]) { a,b => senior(s.users[a],s.users[b]) }
 DMREV ~= -1
 ch_label(i int, short bool = false) const byte[:]:
 	labels := [lang::t("Mark as Read"),lang::t("Notification Settings"),lang::t("Copy Channel Code"),lang::t("Copy Channel Link"),lang::t("Manage members"),lang::t("Merge into…"),lang::t("Set Topic"),lang::t("Leave Channel"),lang::t("Rename Channel"),lang::t("Delete Channel"),lang::t("Create Sub-Channel"),lang::t("Set Category"),lang::t("Set Slow Mode"),lang::t("Self-destruct timer"),lang::t("Toggle Media"),lang::t("Private channel"),lang::t("Move Up"),lang::t("Move Down"),lang::t("Add people"),lang::t("Leave group"),lang::t("Delete DM"),lang::t("Channel Type"),lang::t("Move to category…"),lang::t("Pin to top"),lang::t("Unpin"),lang::t("Manage channels"),lang::t("Show verification code")]
