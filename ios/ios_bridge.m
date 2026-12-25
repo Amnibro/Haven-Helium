@@ -185,6 +185,17 @@ static UIColor *hv_color(NSString *s) {
 	[[NSScanner scannerWithString:[s stringByReplacingOccurrencesOfString:@"#" withString:@""]] scanHexInt:&v];
 	return [UIColor colorWithRed:((v >> 16) & 255) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1.0];
 }
+static UIColor *g_ground;
+static void hv_dress(NSString *look) {
+	NSArray<NSString *> *p = [look componentsSeparatedByString:@"\n"];
+	if (p.count < 3) return;
+	if (!hv_key_window()) { hv_write_str(@"bars-req", look); return; }
+	g_ground = hv_color(p[1]);
+	for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) if ([sc isKindOfClass:[UIWindowScene class]]) for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+		w.overrideUserInterfaceStyle = [p[0] isEqualToString:@"1"] ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+		w.tintColor = hv_color(p[2]);
+	}
+}
 @interface HvScript : NSObject <WKUIDelegate, WKNavigationDelegate>
 @end
 static HvScript *g_gate;
@@ -747,7 +758,7 @@ static void hv_pick_day(NSString *ask) {
 	dial.preferredDatePickerStyle = hour ? UIDatePickerStyleWheels : UIDatePickerStyleInline;
 	dial.date = [NSDate dateWithTimeIntervalSince1970:ms / 1000.0];
 	UIViewController *page = [[UIViewController alloc] init];
-	page.view.backgroundColor = UIColor.systemBackgroundColor;
+	page.view.backgroundColor = g_ground ?: UIColor.systemBackgroundColor;
 	dial.translatesAutoresizingMaskIntoConstraints = NO;
 	[page.view addSubview:dial];
 	UILayoutGuide *safe = page.view.safeAreaLayoutGuide;
@@ -821,6 +832,8 @@ void ios_bridge_poll(void) {
 	hv_calls_poll();
 	for (NSString *skip in @[@"pip-req", @"pipok-req", @"back-grab", @"bg-task", @"ime-target", @"shield-req", @"host-req"]) hv_take(skip);
 	if (hv_take(@"widget-req")) hv_widgets();
+	NSString *look = hv_take(@"bars-req");
+	if (look) hv_ui(^{ hv_dress(look); });
 	NSString *film = hv_word_req(@"play-video");
 	if (film.length > 0) hv_ui(^{ hv_play(film); });
 	NSString *code = hv_word_req(@"auth-req");

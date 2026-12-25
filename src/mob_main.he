@@ -3472,7 +3472,7 @@ lead_draw(c ui::Context, x f32, y f32, w f32, fl int, at int, base u32):
 	t := mob_look::theme(); cy ~= y; edge := mob_look::space(6.0); line := mob_look::cola(t.border,if mob_look::LOOK.clear_edges { 179 } else { 255 })
 	if fl & 1 != 0: ui::fill_rect(c,ui::rect(x+20.0,cy+8.0,w-40.0,1.0),0.0,line)
 	if fl & 2 != 0:
-		day := tstamp::shape(tstamp::localsecs(at),'d'); tw := wide(F_11B,day[..]); fh := ui::font_height(F_11B); arm := max(0.0,(w-left_in()*2.0-tw)*0.5-mob_look::space(8.0)); mid := cy+edge+fh*0.5
+		day := tstamp::shape(tstamp::localsecs(at),'m'); tw := wide(F_11B,day[..]); fh := ui::font_height(F_11B); arm := max(0.0,(w-left_in()*2.0-tw)*0.5-mob_look::space(8.0)); mid := cy+edge+fh*0.5
 		ui::fill_rect(c,ui::rect(x+left_in(),mid,arm,1.0),0.0,line); ui::fill_rect(c,ui::rect(x+w-left_in()-arm,mid,arm,1.0),0.0,line)
 		label_at(c,F_11B,ui::rect(x+(w-tw)*0.5,cy+edge,tw+3.0,fh+2.0),day[..],base,t.text_muted); cy += fh+edge*2.0
 	if fl & 4 != 0: ui::fill_rect(c,ui::rect(x+left_in(),cy+edge,w-left_in()*2.0,1.0),0.0,line)
@@ -4804,7 +4804,8 @@ online_count(s core::Srv&) int:
 	ONLINE_CNT
 BARS byte[>..] ~= []
 bar_tint():
-	t := mob_look::theme(); want := str(if t.light { "1\n" } else { "0\n" },if mob_look::LOOK.theme[..] == "rgb" { -15132391 as i64 } else { t.bg_primary as i64 - 4294967296 })
+	t := mob_look::theme(); live := mob_look::LOOK.theme[..] == "rgb"; ground u32 := if live { 0xFF191b28 as u32 } else { t.bg_primary }; ink u32 := if live { 0xFF7c5cfc as u32 } else { t.accent }
+	want := if APPLE { str(if t.light { "1\n" } else { "0\n" },door::shade(ground),"\n",door::shade(ink)) } else { str(if t.light { "1\n" } else { "0\n" },ground as i64 - 4294967296) }
 	if want[..] != BARS[..]: BARS = copy(want); write_file_atomic(str(dir(),"/bars-req")[..],want[..])
 brand(c ui::Context, m Mob&, name const byte[:], x f32, y f32, w f32):
 	bg u32 := mob_look::theme().bg_secondary; plain ~= !APPLE && flow::FLIP <= 0.0 && !mob_fx::jolted(name.len); gap f32 := 2.7*FS; long f32 ~= 0.0; n ~= 0
@@ -9290,13 +9291,16 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 21 || kind == 34 || kind == 44: channel_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 	if kind == 1: message_menu(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 32 || kind == 33: action_modal(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
+last_channel(s core::Srv&):
+	if s.uid <= 0 || s.chans.len == 0: return
+	lc := prefs::get(s,"last_channel","")
+	if lc.len > 0 && core::find_chan(s,lc[..]) >= 0 && lc[..] != s.cur[..]: core::enter(s,lc[..])
 restore_account(c ui::Context,m Mob&):
 	if m.mode != 2 || m.restored || m.at < 0 || m.at >= SERVERS.len: return
 	active := m.at
 	if SERVERS[active].uid > 0 && SERVERS[active].chans.len > 0 && envs("HN_DEMO")[..] != "1":
 		m.restored = true; m.admin_mode = prefs::get(SERVERS[active], "mob.admin", "0")[..] == "1"; mob_look::load_pref(SERVERS[active]); access::load(dir()[..]); access::DUE = 0.0; actions::account(SERVERS[active]); settings::tile_load(SERVERS[active]); m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { m.tab }); mob_xlat::reset(SERVERS[active]); mob_look::apply_ui(c)
-		lc := prefs::get(SERVERS[active], "last_channel", "")
-		if lc.len > 0 && core::find_chan(SERVERS[active], lc[..]) >= 0 && lc[..] != SERVERS[active].cur[..]: core::enter(SERVERS[active], lc[..])
+		last_channel(SERVERS[active])
 		if !appguard::ENABLED && mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4: m.ex.locked = true; m.ex.pin_in.clear(); m.ex.lock_err.clear()
 draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if SERVERS.len == 0: m.mode = 0; return
@@ -9526,6 +9530,7 @@ main():
 			for i SERVERS.len:
 				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
 				core::pump(SERVERS[i])
+				if i == m.at && !m.restored && envs("HN_DEMO")[..] != "1": last_channel(SERVERS[i])
 				activity::pump(SERVERS[i])
 				SERVERS[i].cues.clear()
 				if i == m.at && m.mode == 2 && SERVERS[i].st == core::S_LIVE && m.busy > 0: serversync::changed(m.listing,dir()[..],SERVERS[i].base[..],true); login_reset(m, SERVERS[i].base[..]); save_srv(m)
@@ -9580,7 +9585,7 @@ main():
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || GLIDE.speed != 0.0 || now <= awake,media,!foc,still):
 			quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
 			rest(if media { 7 } else if !foc || quiet && !still { 70 } else if quiet { if now > awake+2.1 { 217 } else { 140 } } else { 14 },14); continue
-		if ANDROID: bar_tint()
+		if ANDROID || APPLE: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
 		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m

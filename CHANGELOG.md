@@ -30,6 +30,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - A forum topic that a moderator closed can be reopened only by a moderator. Servers hosted on a phone follow the same rule.
 - Forum tags stay under the top bar while you scroll, and a closed topic's check mark matches the text color.
 - With large text, your name, handle and status in the account box each have their own line of space.
+- The last open channel appears first at launch, without a glimpse of another channel.
+- On iPhone, the keyboard, date picker, alerts and status bar follow the app theme and accent color, and the line between days shows the full date.
+- Guild page documents edited more than a week ago show the day they were edited.
 - When the server refuses a new display name, Haven shows the reason and keeps the old name.
 - Report a message from its menu. Moderators get a notice, a list to resolve or dismiss, and a jump to the message. Admins can write a community policy.
 - Moderators who are not admins can open the moderation tools their role allows. Tools that need server-wide permission stay hidden from channel moderators.
