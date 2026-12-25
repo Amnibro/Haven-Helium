@@ -48,6 +48,33 @@ mine_at(base const byte[:]) int: for i MINE.len { if MINE[i].base[..] == base { 
 name_of(base const byte[:]) byte[>..]: i := mine_at(base); str(if i < 0 { "" } else { MINE[i].name[..] })
 icon_of(base const byte[:]) byte[>..]: i := mine_at(base); str(if i < 0 { "" } else { MINE[i].icon[..] })
 plain(s const byte[:]) byte[>..]: o byte[>..] ~= []; for i s.len { if s[i] >= 32 { o.push(s[i]) } }; o
+worth(tag const byte[:], low const byte[:], key const byte[:]) byte[>..]:
+	k ~= 1
+	while k+key.len < low.len:
+		if low[k..k+key.len] == key && low[k-1] <= 32:
+			i ~= k+key.len
+			while i < low.len && low[i] <= 32: i += 1
+			if i < low.len && low[i] == '=':
+				i += 1
+				while i < low.len && low[i] <= 32: i += 1
+				q := if i < low.len && (low[i] == 34 || low[i] == 39) { low[i] as int } else { 0 }; e ~= if q > 0 { i+1 } else { i }; a := e
+				while e < low.len && (if q > 0 { low[e] as int != q } else { low[e] > 32 }): e += 1
+				return str(trim(tag[a..e]))
+		k += 1
+	str("")
+page_icon(page const byte[:]) byte[>..]:
+	low := lower(page); second byte[>..] ~= []; i ~= 0
+	while i < low.len:
+		at := find(low[i..],"<"); if at < 0: break
+		a := i+at; to := find(low[a..],">"); if to < 0: break
+		e := a+to; i = e+1; link := e-a > 6 && low[a+1..a+5] == "link" && low[a+5] <= 32; meta := e-a > 6 && low[a+1..a+5] == "meta" && low[a+5] <= 32
+		if link:
+			kind := worth(low[a..e],low[a..e],"rel"); to_icon := worth(page[a..e],low[a..e],"href")
+			if find(kind[..],"icon") >= 0 && to_icon.len > 0 && !starts_with(to_icon[..],"blob:"): return to_icon
+		if meta && second.len == 0:
+			kind ~= worth(low[a..e],low[a..e],"property"); if kind.len == 0: kind = worth(low[a..e],low[a..e],"name")
+			if kind[..] == "og:image" || kind[..] == "twitter:image": second = worth(page[a..e],low[a..e],"content")
+	second
 own(base const byte[:], name const byte[:], icon const byte[:]):
 	i := mine_at(base)
 	if i >= 0: remove_at(MINE,i)

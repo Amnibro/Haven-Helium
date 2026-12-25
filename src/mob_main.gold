@@ -458,6 +458,9 @@ pump_health(m Mob&):
 			if got != net::HTTP_DONE: trust::refused(SERVERS[m.h_for].base[..],m.h_req[0].c)
 			else: to := net::http_header(m.h_req[0].head[..],"location"); trust::astray(SERVERS[m.h_for].base[..],m.h_req[0].status,to[..])
 		st := m.h_req[0].status; bd := str(m.h_req[0].body[..]); m.h_req.clear(); k := m.h_for; m.h_for = -1
+		if k >= 0 && k < SERVERS.len && m.s_htry[k] == 3:
+			found := door::page_icon(if st == 200 { bd[..] } else { "" }); if door::icon_of(SERVERS[k].base[..]).len == 0: m.s_icon[k] = if found.len > 0 { resolve_srv_url(SERVERS[k].base[..],found[..]) } else { str(SERVERS[k].base,"/favicon.svg") }; save_srv(m)
+			return
 		if st == 200 && k >= 0 && k < SERVERS.len:
 			d json::Doc ~= json::Doc{}; r, e := json::parse(bd[..], d)
 			if r >= 0:
@@ -465,9 +468,10 @@ pump_health(m Mob&):
 				ic := core::first(core::gs(d, r, "icon"), core::gs(d, r, "iconUrl"), core::gs(d, r, "serverIcon"))
 				if nm.len > 0 && door::name_of(SERVERS[k].base[..]).len == 0: SERVERS[k].alias = nm
 				if ic.len > 0 && door::icon_of(SERVERS[k].base[..]).len == 0: m.s_icon[k] = resolve_srv_url(SERVERS[k].base[..], ic[..])
-				else if m.s_icon[k].len == 0: m.s_icon[k] = str(SERVERS[k].base,"/favicon.svg")
+				else if !starts_with(m.s_icon[k][..],"data:"): m.s_htry[k] = 2
 				if nm.len > 0 || ic.len > 0: save_srv(m)
 		return
+	for i SERVERS.len: if m.s_htry[i] == 2 { m.s_htry[i] = 3; m.h_for = i; m.h_req.push(sec_vault::http_open("GET", str(SERVERS[i].base, "/")[..], "", "")); return }
 	for i SERVERS.len:
 		if m.s_htry[i] == 0 && SERVERS[i].base.len > 0 && !demo::mine(SERVERS[i].base[..]):
 			m.s_htry[i] = 1; m.h_for = i; m.h_req.push(sec_vault::http_open("GET", str(SERVERS[i].base, "/api/health")[..], "", "")); return
@@ -9397,7 +9401,7 @@ main():
 			else if ak[..] == "--haven-emoji": ARG_EMOJI = av; ai += 1
 			else if ak[..] == "--haven-vfd": fv, fok := parse_int(av[..]); if fok { vfd = fv }; ai += 1
 		ai += 1
-	images::start(); cam::MOBILE = IS_MOB
+	svg::HOME = font_base(); images::start(); cam::MOBILE = IS_MOB
 	sec_vault::STRICT_HTTPS = true; if vfd >= 0 { sec_vault::init_fd(vfd) }; sec_vault::init(); legacy::run(dir()[..]); trust::load(dir()[..])
 	prepare()
 	m.url.resize(256, 0); m.user.resize(64, 0); m.pass.resize(128, 0); m.mask.resize(128, 0); m.regtok.resize(128, 0); m.totp.resize(16, 0)
@@ -9415,7 +9419,7 @@ main():
 	BORN = clock(); dbg::begin(dir()[..],ANDROID); report::begin(dir()[..],if APPLE { "ios" } else { "android" })
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
 	front := core::Srv{kdir:dir()}; mob_look::load_pref(front); access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
-	speak := envs("HAVEN_LANG"); svg::HOME = font_base(); lang::begin(font_base()[..], dir()[..], if speak.len > 0 { speak[..] } else { envs("LANG")[..] }); dates_ask()
+	speak := envs("HAVEN_LANG"); lang::begin(font_base()[..], dir()[..], if speak.len > 0 { speak[..] } else { envs("LANG")[..] }); dates_ask()
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
 	em ~= if ARG_EMOJI.len > 0 { str(ARG_EMOJI[..]) } else { envs("HN_EMOJI") }
 	if em.len == 0:
