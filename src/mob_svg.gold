@@ -1,7 +1,7 @@
 into mob_svg.he
 lang he
 namespace svg
-use std, math
+use std, os, math, ttf
 ```he
 struct Pt { x real, y real }
 struct Sub { at i32, n i32, closed bool }
@@ -692,8 +692,10 @@ draw(n int, tag const byte[:], m Mat, p Pen):
 	if sc <= 0.0: return
 	PTS.clear(); SUBS.clear()
 	if !shape(n, tag, 0.08 / sc): return
+	paint(m, p, sc, tag == "line")
+paint(m Mat, p Pen, sc real, thin bool):
 	fill u32 := resolve(p.fill)
-	if (part(fill, 3) > 0 || p.fg >= 0) && tag != "line":
+	if (part(fill, 3) > 0 || p.fg >= 0) && !thin:
 		EDGES.clear()
 		filledges(m)
 		raster(p.rule)
@@ -737,6 +739,85 @@ popclip():
 	SAVED.resize(SAVED.len - n, 0.0 as f32)
 container(tag const byte[:]) bool: tag == "g" || tag == "svg" || tag == "a" || tag == "switch"
 unseen(tag const byte[:]) bool: tag == "defs" || tag == "clipPath" || tag == "mask" || tag == "linearGradient" || tag == "radialGradient" || tag == "style" || tag == "title" || tag == "desc" || tag == "metadata" || tag == "marker" || tag == "filter" || tag == "symbol"
+HOME byte[>..] ~= []
+FACES ttf::Info[>..] ~= []
+AT Pt ~= Pt{0.0, 0.0}
+face(k int) bool:
+	names := ["Archivo-Regular.otf", "Archivo-Bold.otf", "DejaVuSans.ttf"]
+	while FACES.len <= k:
+		b byte[>..] ~= []; read_file(str(HOME, "/", names[FACES.len])[..], b)
+		f ttf::Info ~= ttf::Info{d: b}
+		if f.d.len < 777 || !ttf::init(f): f = ttf::Info{d: []}
+		FACES.push(f)
+	FACES[k].d.len > 0
+given(at int, key const byte[:]) const byte[:]:
+	n ~= at
+	while n != 0:
+		v := prop(n, key)
+		if v.len > 0 && v != "inherit": return v
+		n = NODES[n].up as int
+	SRC[0..0]
+words(n int, out int[>..]&):
+	i ~= (NODES[n].aa + NODES[n].al) as int
+	if i < 1 || i >= SRC.len || SRC[i - 1] == '/': return
+	i += 1
+	while i < SRC.len && SRC[i] != '<' && out.len < 777:
+		c := SRC[i] as int; cp ~= c; step ~= 1
+		if blank(SRC[i]): cp = if out.len == 0 || out[out.len - 1] == 32 { 0 } else { 32 }
+		else if SRC[i] == '&':
+			e := find(SRC[i..min(SRC.len, i + 12)], ";")
+			if e > 1:
+				w := SRC[i + 1..i + e]; step = e + 1
+				if w[0] == '#':
+					hex := w.len > 1 && (w[1] == 'x' || w[1] == 'X'); cp = 0
+					for k (if hex { 2 } else { 1 })..w.len: cp = min(1114111, cp * (if hex { 16 } else { 10 }) + nib(w[k]))
+				else: cp = if w == "amp" { 38 } else if w == "lt" { 60 } else if w == "gt" { 62 } else if w == "quot" { 34 } else if w == "apos" { 39 } else { 32 }
+		else if c >= 192:
+			step = if c >= 240 { 4 } else if c >= 224 { 3 } else { 2 }; cp = c & (if step == 4 { 7 } else if step == 3 { 15 } else { 31 })
+			for k 1..step: cp = (cp << 6) | (if i + k < SRC.len { (SRC[i + k] as int) & 63 } else { 0 })
+		if cp > 0: out.push(cp)
+		i += step
+measure(v const byte[:], fallback real) real:
+	i ~= 0
+	if v.len == 0 || !(digit(v[0]) || v[0] == '.'): fallback else: num(v, i)
+outline(f ttf::Info&, g int, k real, x real, y real, tol real):
+	vs := ttf::shape(f, g); px ~= 0.0; py ~= 0.0
+	for v vs:
+		nx := x + v.x as real * k; ny := y - v.y as real * k; cx := x + v.cx as real * k; cy := y - v.cy as real * k
+		if v.t == 1: seal(); begin(nx, ny)
+		else if v.t == 2: point(nx, ny)
+		else if v.t == 3: quadratic(px, py, cx, cy, nx, ny, tol)
+		else: cubic(px, py, cx, cy, x + v.cx1 as real * k, y - v.cy1 as real * k, nx, ny, tol)
+		px = nx; py = ny
+	seal()
+recursive letters(root int, n int, m Mat, p Pen, depth int):
+	sc := sqrt(abs(m.a * m.d - m.b * m.c)); size := measure(given(n, "font-size"), 16.0)
+	if sc <= 0.0 || size <= 0.0 || depth > 16 || !p.vis: return
+	placed := attr(n, "x").len > 0 || tagname(n) == "text"
+	if attr(n, "x").len > 0: AT.x = coord(n, "x", 0.0)
+	if attr(n, "y").len > 0: AT.y = coord(n, "y", 0.0)
+	AT.x += coord(n, "dx", 0.0); AT.y += coord(n, "dy", 0.0)
+	w := given(n, "font-weight"); heavy := if w == "bold" || w == "bolder" || measure(w, 400.0) >= 600.0 { 1 } else { 0 }
+	gap := measure(given(n, "letter-spacing"), 0.0); cps int[>..] ~= []; words(n, cps)
+	if NODES[n].first == 0 && cps.len > 0 && cps[cps.len - 1] == 32: cps.pop()
+	if cps.len > 0 && face(heavy):
+		fs int[>..] ~= []; gs int[>..] ~= []; wide ~= 0.0
+		for c cps:
+			f ~= heavy; g ~= ttf::glyph_index(FACES[f], c)
+			if g == 0 && face(2): g = ttf::glyph_index(FACES[2], c); f = if g > 0 { 2 } else { heavy }
+			fs.push(f); gs.push(g); wide += ttf::hmetrics(FACES[f], g).x as real * size / ttf::ru16(FACES[f].d[..], FACES[f].head + 18) as real + gap
+		side := given(n, "text-anchor"); base := given(n, "dominant-baseline")
+		if placed: AT.x -= if side == "middle" { (wide - gap) * 0.5 } else if side == "end" { wide - gap } else { 0.0 }
+		low := AT.y + size * (if base == "middle" { 0.26 } else if base == "central" { 0.35 } else if base == "hanging" || base == "text-before-edge" { 0.75 } else { 0.0 })
+		PTS.clear(); SUBS.clear()
+		for k gs.len:
+			unit := size / ttf::ru16(FACES[fs[k]].d[..], FACES[fs[k]].head + 18) as real
+			outline(FACES[fs[k]], gs[k], unit, AT.x, low, 0.08 / sc); AT.x += ttf::hmetrics(FACES[fs[k]], gs[k]).x as real * unit + gap
+		paint(m, p, sc, false)
+	c ~= NODES[n].first as int
+	while c != 0:
+		if NODES[c].tl != 0 && tagname(c) == "tspan": letters(root, c, m, penof(root, c, p), depth + 1)
+		c = NODES[c].next
 recursive walk(root int, n int, m Mat, p Pen, depth int):
 	if depth > 16 || BUDGET <= 0 || NODES[n].tl == 0: return
 	BUDGET -= 1
@@ -761,6 +842,7 @@ recursive walk(root int, n int, m Mat, p Pen, depth int):
 		if link.len == 0: link = attr(n, "xlink:href")
 		to := lookup(TOP, hashref(link))
 		if to != 0: walk(root, to, mul(cur, Mat{1.0, 0.0, 0.0, 1.0, coord(n, "x", 0.0), coord(n, "y", 0.0)}), pen, depth + 1)
+	else if tag == "text": AT = Pt{0.0, 0.0}; letters(root, n, cur, pen, depth)
 	else: draw(n, tag, cur, pen)
 	if clipped: popclip()
 viewbox(root int) float4:

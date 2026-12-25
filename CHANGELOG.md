@@ -99,12 +99,16 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Pool, Minigolf and the town open inside the app when the server has them.
 - Utilities: calculator, stopwatch, timer that keeps running in the background and chimes when done, quick notes and a scribble pad.
 - Theme effects, animated borders and role colors match 9.4.4.
+- Settings matches 9.4.4 row for row: spacing, section headers, value colors and the Log Out button at the bottom.
+- Rounded corners, circles and avatars stay smooth at every size.
+- Server pictures in SVG format show their lettering.
 
 ### Fixed
 
 - Update reminders you put off before upgrading stay put off.
 - Role pickers no longer repeat their buttons as reactions.
 - Changing your password keeps you signed in on that phone.
+- The Android app icon waits for a call to end before it follows a new theme.
 
 ### Protected
 

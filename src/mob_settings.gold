@@ -14,7 +14,7 @@ use mob_data
 use mob_ask
 use mob_news
 use prefs
-struct Row { section int, tag byte[>..], title byte[>..], hint byte[>..], route int, y f32 = 0.0, height f32 = 0.0, lines byte[>..][>..] = [] }
+struct Row { section int, tag byte[>..], title byte[>..], hint byte[>..], route int, y f32 = 0.0, height f32 = 0.0, top f32 = 0.0, foot f32 = 0.0, lines byte[>..][>..] = [] }
 ROWS Row[>..] ~= []
 TINTS ~= true
 OPEN ~= false
@@ -28,6 +28,7 @@ OFFSET ~= 0
 SUB ~= 0
 WIDTH f32 ~= 0.0
 HEIGHT f32 ~= 0.0
+HEAD f32 ~= 25.0
 NAV f32[10] ~= [0.0; 10]
 ENDS f32[10] ~= [0.0; 10]
 SLIDE ~= false
@@ -364,6 +365,36 @@ wrap(i int, f ui::Font, text const byte[:], w f32):
 		at = cut + 1
 multi(i int) bool: i == 9 || i == 14 || i == 15
 notice(i int) bool: i == 36 || i == 39
+switched(i int) bool: toggle(i) || i == 53 || i == 73
+edge(i int) f32[3]:
+	v f32[3] ~= [0.0; 3]
+	if i == 0: v = [8.0 as f32,8.0,0.0]
+	else if i > 7 && i < 11: v = [7.0 as f32,10.0,0.0]
+	else if i == 11 || i == 53: v = [7.0 as f32,7.0,0.0]
+	else if i == 14: v = [0.0 as f32,10.0,0.0]
+	else if i == 15: v = [6.0 as f32,10.0,0.0]
+	else if i == 21 || (i > 22 && i < 26): v = [7.0 as f32,7.0,4.0]
+	else if i == 52: v = [10.0 as f32,10.0,0.0]
+	else if i == 12 || i == 13 || i == 18 || i == 19 || i == 60 || i == 61: v = [6.0 as f32,6.0,0.0]
+	else if i == 17 || i == 20 || i == 22 || (i > 25 && i < 34) || (i > 39 && i < 44): v = [0.0 as f32,0.0,4.0]
+	v
+measure(i int, fs f32):
+	n := ROWS[i].lines.len as f32; e := edge(i); big := if mob_look::LOOK.large { 8.0 as f32 } else { 0.0 as f32 }
+	if mob_look::APPLE:
+		h := n*14.0*fs; plus := max(0.0 as f32,fs-1.0)*20.0
+		ROWS[i].height = plus + (if multi(i) || i == 11 { 85.0+h+(if i == 15 { 70.0 } else { 0.0 })+(if multi(i) { big } else { 0.0 }) } else if notice(i) { h+12.0 } else if h > 0.0 { max(52.0 as f32,35.0+h) } else { 48.0 })
+		ROWS[i].top = if n > 0.0 || multi(i) { 8.0 } else { (ROWS[i].height-20.0*fs)*0.5 }
+		ROWS[i].foot = if i == 11 { ROWS[i].height-24.0 } else { 15.0+(20.0+n*14.0)*fs }
+		return
+	tall := (if n > 0.0 { 20.3+n*13.5 } else { 18.6 })*fs
+	if notice(i): ROWS[i].top = 0.7; ROWS[i].height = 4.0+(n*13.5+1.2)*fs; return
+	if i == 81: ROWS[i].height = 48.0; return
+	if i == 82: ROWS[i].top = 14.0+1.8*fs; ROWS[i].height = 24.0+(20.4+n*13.5)*fs; return
+	if i == 34: ROWS[i].top = 7.0+1.2*fs; ROWS[i].height = 11.0+21.3*fs; return
+	if multi(i): ROWS[i].top = e[0]+1.8*fs; ROWS[i].foot = e[0]+tall+8.0; ROWS[i].height = e[0]+tall+48.0+e[1]+big+(if i == 15 { 88.0 } else { 0.0 }); return
+	if i == 11: ROWS[i].top = e[0]+1.8*fs; ROWS[i].foot = e[0]+tall+14.0; ROWS[i].height = e[0]+tall+24.0+e[1]; return
+	inner := max(if i == 7 { 52.0 as f32 } else if switched(i) || n == 0.0 { 48.0 as f32 } else { 0.0 as f32 },tall)
+	ROWS[i].height = e[0]+inner+e[1]; ROWS[i].top = e[0]+(inner-tall)*0.5+1.8*fs
 order(at int) int: q := if at < 51 { at } else { at-7 }; if at > 43 && at < 51 { at+38 } else if q == 57 { 78 } else if q > 57 && q < 79 { q-1 } else { q }
 gone(i int) bool: i == 67 || (i >= 74 && i <= 80 && i != 78) || (i == 34 && ROWS[34].title.len == 0)
 layout(w f32, font ui::Font, admin bool, mode bool, fs f32 = 1.0, looks bool = true):
@@ -376,20 +407,27 @@ layout(w f32, font ui::Font, admin bool, mode bool, fs f32 = 1.0, looks bool = t
 		i := order(q); ROWS[i].height = 0.0
 		if gone(i) || (i == 54 && !appguard::ENABLED) || ((i == 63 || i == 64) && !privacy::available(i)) || (i == 52 && COLOR_IDS.len <= 1) || (i >= 48 && i <= 50 && !looks) || (i == 10 && !focus) || (i == 72 && !mode) || (ROWS[i].section == 8 && !admin): continue
 		if sec != ROWS[i].section:
-			sec = ROWS[i].section; NAV[sec] = y + 22.0; y += 53.0
+			sec = ROWS[i].section; HEAD = if mob_look::APPLE { 25.0 } else { 8.0+16.0*fs }
+			if sec == 9 && !mob_look::APPLE: y += 24.0 else: NAV[sec] = y + 22.0; y += 28.0 + HEAD
+		if !mob_look::APPLE: side := edge(i); y += side[2]
 		ROWS[i].y = y
 		ROWS[i].lines.clear()
-		sw := toggle(i) || i == 53 || i == 73
+		sw := switched(i)
 		maxw := max(77.0 as f32, w - 64.0 - (if sw { 48.0 } else { 0.0 }))
 		body := if notice(i) { str(ROWS[i].title[..]) } else { str(ROWS[i].hint[..]) }
 		wrap(i, font, body[..], maxw)
-		h := ROWS[i].lines.len as f32 * 14.0*fs
-		rh f32 := if multi(i) || i == 11 { 85.0 + h + (if i == 15 { 70.0 } else { 0.0 }) } else if notice(i) { h + 12.0 } else if h > 0.0 { max(52.0 as f32, 35.0 + h) } else { 48.0 }
-		rh += max(0.0 as f32,fs-1.0)*20.0 + (if multi(i) && mob_look::LOOK.large { 8.0 } else { 0.0 })
-		ROWS[i].height = rh; y += rh; ENDS[sec] = y + 6.0
+		measure(i,fs); y += ROWS[i].height; ENDS[sec] = y + 6.0
 		if q + 1 == ROWS.len || ROWS[order(q + 1)].section != sec: y += 6.0
-	HEIGHT = y + 44.0
+	HEIGHT = y + (if mob_look::APPLE { 68.0 } else { 48.0+13.0*fs })
 summary(i int) byte[>..]:
+	if !mob_look::APPLE:
+		if i == 37 || i == 55 || i == 58 || i == 62 || i == 63 || i == 65 || i == 66 || i == 72: return str("")
+		if i == 43: return str(lang::t("Open ›"))
+		if i == 69: return str("☕ ↗")
+		if i == 70: return str("🐛")
+		if i == 41: return str(notice::mute_label(notice::now_ms()))
+		if i == 30 && mob_look::LOOK.quick_emoji[..] == "picker": return str(lang::t("Open emoji picker")," ›")
+		if i == 52 || i == 54 || i == 64: return str(label(i,selected(i)))
 	if i == 63: return str("›")
 	if i == 56: return str(if ask::TWO < 0 { lang::t("Unknown") } else if ask::TWO == 1 { lang::t("Enabled") } else { lang::t("Disabled") })
 	if i == 4: return str(mob_look::active_label())
