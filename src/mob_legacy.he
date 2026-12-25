@@ -7,8 +7,11 @@ use sec_vault
 use mob_servers
 use mob_activity
 use json
+use crypto.hash
 struct Item { key byte[>..] = [], text byte[>..] = [], many byte[>..][>..] = [], list bool = false }
 struct Home { raw byte[>..] = [], base byte[>..] = [], name byte[>..] = [], icon byte[>..] = [], own byte[>..] = [], token byte[>..] = [], wrap byte[>..] = [], pos int = 0, uid int = 0 }
+APPLE_GAMES := ["g_checkers_wins=g_chk_wins","g_reaction_best=reaction_best","g_shippy_best=shippy_best","g_cookie_have=cookies","g_cookie_total=total_cookies","g_cookie_taps=total_clicks","g_cookie_prestige=prestige_stars"]
+BAKERY := ["cursor","grandma","farm","mine","factory","bank","temple","portal"]
 RENAME := ["theme_effects=mob.effect","fx_speed=mob.fx_speed","icon_pack=mob.icon_pack","ui_layout=mob.layout","amni_swipe_channels=mob.amni_swipe","amni_gutter=mob.gutter","swipe_direction=mob.swipe_dir","swipe_reply_mode=mob.swipe_mode","swipe_resistance=mob.swipe_res","double_tap_own=mob.dtap_own","embed_size=mob.embed_size","haven_whats_new=mob.news","my_avatar_shape=mob.av_shape","chat_density=mob.density","focus_bar_tiles=focus_bar_tiles","global_notify_mode=global_notify_mode","forum_sort=forum_sort"]
 SWITCH := ["ui_highlight_staff=mob.hl_staff","ui_edge_preview=mob.clear_edges","hide_embeds=mob.hide_embeds","hide_media=mob.hide_media","hide_nsfw=mob.hide_nsfw","emote_words=mob.emote_words","dms_first=mob.dms_first","previews_folded=mob.fold_prev","read_receipts=mob.read_rcpt","channel_read_receipts=mob.chan_rcpt","skip_launch_anim=mob.skip_anims","admin_mode=mob.admin","forum_gallery=forum_gallery","reply_ping=reply_ping","braid_form=mob.braid_form"]
 plain(v const byte[:]) byte[>..]:
@@ -264,7 +267,8 @@ own(dir const byte[:], p Item[>..]&, k Item[>..]&, pals Item[>..]&, inbox Item[>
 	ch ~= text(p,str("last_channel:",h.raw)[..])
 	if ch.len == 0: ch = text(p,str("last_channel:",h.base)[..])
 	if ch.len > 0: prefs::put(b,"last_channel",flat(ch[..])[..])
-	if yes(p,str("server_mute|",low)[..]): prefs::put(b,"server_mute","1")
+	hush := text(p,str("server_mute|",low)[..])
+	if hush[..] == "all" || hush[..] == "mentions": prefs::put(b,"server_mute",hush[..])
 	nick ~= text(p,str("nicknames_",h.raw)[..])
 	if nick.len == 0: nick = text(p,str("nicknames_",h.base)[..])
 	d json::Doc ~= json::Doc{}; r, e := json::parse(nick[..],d); c ~= core::kids(d,r)
@@ -333,8 +337,83 @@ sweep(dir const byte[:]):
 		p := str(dir,"/../cache/",d); ls byte[>..] ~= []
 		if !list_dir(p[..],ls): continue
 		for f split(ls[..],'\n'): if f.len > 0 && f[0] != '.': delete_file(str(p,"/",f)[..])
+safe(v const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for c v: if c == '&' { o.append("&amp;") } else if c == '<' { o.append("&lt;") } else if c == '>' { o.append("&gt;") } else if c == '"' { o.append("&quot;") } else if c == '\n' { o.append("&#10;") } else { o.push(c) }
+	o
+shelf(dir const byte[:], name const byte[:], list Item[>..]&):
+	o := str("<map>\n")
+	for i list.len:
+		k := safe(list[i].key[..])
+		if !list[i].list: o.append(str("<string name=\"",k,"\">",safe(list[i].text[..]),"</string>\n")[..]); continue
+		o.append(str("<set name=\"",k,"\">\n")[..])
+		for v list[i].many: o.append(str("<string>",safe(v[..]),"</string>\n")[..])
+		o.append("</set>\n")
+	o.append("</map>\n"); write_file_atomic(str(dir,"/../shared_prefs/",name,".xml")[..],o[..])
+tagged(base const byte[:]) byte[>..]: h := crypto::sha256(base); o byte[>..] ~= []; hex_encode(o,h[..8]); o
+swift(dir const byte[:]):
+	p := open(dir,"haven_apple")
+	if p.len == 0: return
+	main Item[>..] ~= []; k Item[>..] ~= []; box Item[>..] ~= []; fun Item[>..] ~= []; tls Item[>..] ~= []; hosts Item[>..] ~= []; list := homes(p)
+	for i p.len:
+		key := p[i].key[..]
+		if starts_with(key,"g_") || key == "qn_body":
+			name ~= str(key)
+			for row APPLE_GAMES: from, to := pair(row); if from[..] == key { name = to }
+			fun.push(Item{key:name,text:copy(p[i].text)})
+		else if starts_with(key,"amni_inbox|"): box.push(Item{key:str(key[11..]),text:copy(p[i].text)})
+		else if key == "link_guard_trusted_hosts": hosts.push(Item{key:str("hosts"),many:copy(p[i].many),list:true})
+		else if !starts_with(key,"ti_") && !starts_with(key,"a11y_") && !starts_with(key,"e2e_key_pins_") && !starts_with(key,"private_jwk") && !starts_with(key,"pq_seeds_") && !starts_with(key,"key_owner_"): main.push(Item{key:str(key),text:copy(p[i].text),many:copy(p[i].many),list:p[i].list})
+	shop := text(p,"g_cookie_owned")
+	for q split(shop[..],','):
+		at := find(q,":")
+		for i BAKERY.len: if at > 0 && BAKERY[i] == q[..at] { fun.push(Item{key:str("ug_",i),text:str(q[at+1..])}) }
+	for name ["private_jwk","pq_seeds_global"]: if slot(p,name) >= 0 { k.push(Item{key:str(name),text:text(p,name)}) }
+	for i list.len:
+		tag := tagged(list[i].base[..]); low := lower(list[i].base[..]); tail := str("|",low,"|",list[i].uid); pin := str("e2e_key_pins_",tag,"_",list[i].uid); ti := str("ti_",java(list[i].raw[..]),"_"); talk Item[>..] ~= []
+		for j p.len:
+			key := p[j].key[..]
+			for head ["private_jwk_","pq_seeds_","key_owner_"]:
+				if starts_with(key,str(head,tag)[..]): k.push(Item{key:str(head,java(list[i].base[..]),key[head.len+tag.len..]),text:copy(p[j].text)})
+			if starts_with(key,pin[..]):
+				rest := key[pin.len..]; name := if rest.len == 0 { "pins" } else if rest == "_pq" { "pqpins" } else if rest == "_sign" { "signpins" } else if rest == "_pqsign" { "pqsignpins" } else { "" }
+				if name.len > 0: k.push(Item{key:str(name,tail),text:copy(p[j].text)})
+			if starts_with(key,ti[..]): talk.push(Item{key:str(key[ti.len..]),text:copy(p[j].text)})
+		since := text(p,str("ti_base_",java(list[i].raw[..]))[..])
+		if since.len > 0: talk.push(Item{key:str("~baseline"),text:since})
+		if talk.len > 0: shelf(dir,str("ti_",java(list[i].raw[..]))[..],talk)
+		for row ["muted_servers=all","mentions_muted_servers=mentions"]:
+			from, to := pair(row)
+			for v many(p,from[..]): if trimmed(v[..])[..] == list[i].base[..]: main.push(Item{key:str("server_mute|",low),text:copy(to)})
+		folds := text(p,str("dm_tag_collapsed",tail)[..])
+		if folds.len > 0: main.push(Item{key:str("dm_tag_folded",tail),text:folds})
+	d json::Doc ~= json::Doc{}; r, e := json::parse(text(p,"haven_tls_pins","{}")[..],d); c ~= core::kids(d,r)
+	while c >= 0:
+		row ~= Item{key:str(json::name_of(d,c)),list:true}; q ~= core::kids(d,c)
+		while q >= 0: v, ok := json::as_string(d,q); if ok { row.many.push(v) }; q = d.nodes[q].next
+		tls.push(row); c = d.nodes[c].next
+	for row ["a11y_readable_font","a11y_high_contrast","a11y_underline_links","a11y_large_targets","a11y_lite_mode=a11y_lite","a11y_reduce_motion=a11y_motion"]:
+		at := find(row,"="); from := if at > 0 { row[..at] } else { row }; to := if at > 0 { row[at+1..] } else { row }
+		if slot(p,from) >= 0: main.push(Item{key:str(to),text:text(p,from)})
+	points := [14,15,16,17,19,21,23,28,33]; gap := text(p,"a11y_line_spacing")
+	if slot(p,"a11y_ui_text_steps") >= 0: main.push(Item{key:str("a11y_ui_scale"),text:str(points[clamp(whole(text(p,"a11y_ui_text_steps")[..])+3,0,8)] as real/17.0)})
+	if slot(p,"a11y_message_scale") >= 0: main.push(Item{key:str("a11y_msg_scale"),text:str(whole(text(p,"a11y_message_scale")[..]) as real/100.0)})
+	if gap.len > 0: main.push(Item{key:str("a11y_line_spacing"),text:str(if gap[..] == "loose" { "1.5" } else if gap[..] == "relaxed" { "1.25" } else { "1.0" })})
+	wall := str(dir,"/../../../Documents/chat_bg.jpg"); at := slot(main,"chat_bg_uri")
+	if at >= 0: main[at].text = if file_exists(wall[..]) { wall } else { str("") }
+	sent byte[>..] ~= []; old := str(dir,"/../reports.json"); mine := str(dir,"/reports.json")
+	if file_exists(old[..]) && !file_exists(mine[..]) && read_file(old[..],sent): write_file_atomic(mine[..],sent[..])
+	shelf(dir,"haven_e2e",k); shelf(dir,"haven_friends",main); shelf(dir,"amni_inbox",box); shelf(dir,"haven_games",fun); shelf(dir,"haven_tls_pins",tls); shelf(dir,"haven_link_guard",hosts)
+	tag := text(p,"app_language_tag"); lang := str(dir,"/language")
+	if tag.len > 0 && !file_exists(lang[..]): write_file_atomic(lang[..],tag[..])
+	shelf(dir,"haven_prefs",main)
+wipe(dir const byte[:]):
+	at := str(dir,"/../shared_prefs"); ls byte[>..] ~= []
+	if !list_dir(at[..],ls): return
+	for f split(ls[..],'\n'): if ends_with(f,".xml"): delete_file(str(at,"/",f)[..])
 run(dir const byte[:]) bool:
-	done := str(dir,"/legacy-import")
+	done := str(dir,"/legacy-import"); apple := file_exists(where(dir,"haven_apple")[..])
+	if apple && dir.len > 0: if file_exists(done[..]) { wipe(dir) } else { swift(dir) }
 	if dir.len == 0 || file_exists(done[..]) || !file_exists(where(dir,"haven_prefs")[..]): return false
 	p := open(dir,"haven_prefs"); k := open(dir,"haven_e2e"); pals := open(dir,"haven_friends"); inbox := open(dir,"amni_inbox"); up := open(dir,"haven_up_keys")
 	if p.len == 0: return false
@@ -342,4 +421,5 @@ run(dir const byte[:]) bool:
 	look(dir,p)
 	for i list.len: keys(dir,k,list[i]); own(dir,p,k,pals,inbox,list[i],list[i].base[..] == last[..])
 	door(dir,p,list); marks(dir,p); reach(dir,p); alerts(dir,p,up); odds(dir,p); servers(dir,p,list); sweep(dir)
-	write_file_atomic(done[..],"1")
+	write_file_atomic(done[..],"1"); if apple { wipe(dir) }
+	true

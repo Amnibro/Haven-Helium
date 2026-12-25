@@ -11,6 +11,7 @@ extern int SDL_main(int argc, char **argv);
 extern int SDL_RunApp(int argc, char **argv, int (*fn)(int, char **), void *reserved);
 extern void ios_bridge_start(const char *dir);
 extern void ios_bridge_poll(void);
+extern void ios_carry(const char *dir);
 extern void ios_vault_init(void);
 extern void ios_push_key(void);
 extern void ios_push_hooks(void);
@@ -55,6 +56,7 @@ int main(int argc, char **argv) {
 	if (u) CFRelease(u);
 	setenv("HN_NO_CHMOD", "1", 1); setenv("HN_NO_FC", "1", 1); setenv("HN_MOBILE", "1", 1);
 	ios_vault_init();
+	if (g_dir[0]) ios_carry(g_dir);
 	ios_push_key();
 	ios_push_hooks();
 	return SDL_RunApp(argc, argv, SDL_main, NULL);

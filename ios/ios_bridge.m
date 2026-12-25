@@ -537,6 +537,38 @@ static void hv_ensure_af(void) {
 	[w addSubview:g_af_user];
 	[w addSubview:g_af_pass];
 }
+static NSString *hv_xml(NSString *s) {
+	NSString *o = [s stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+	for (NSArray *r in @[@[@"<", @"&lt;"], @[@">", @"&gt;"], @[@"\"", @"&quot;"], @[@"\n", @"&#10;"]]) o = [o stringByReplacingOccurrencesOfString:r[0] withString:r[1]];
+	return o;
+}
+void ios_carry(const char *dir) {
+	@autoreleasepool {
+		NSString *base = [NSString stringWithUTF8String:dir], *box = [[base stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"shared_prefs"];
+		NSFileManager *fm = [NSFileManager defaultManager];
+		if ([fm fileExistsAtPath:[base stringByAppendingPathComponent:@"legacy-import"]]) return;
+		NSDictionary *all = [[NSUserDefaults standardUserDefaults] persistentDomainForName:[[NSBundle mainBundle] bundleIdentifier]];
+		if (!all[@"haven_servers_json"] && !all[@"server_history"] && !all[@"last_server_url"]) return;
+		NSMutableString *o = [NSMutableString stringWithString:@"<map>\n"];
+		for (NSString *k in all) {
+			id v = all[k];
+			NSString *t = nil;
+			if ([v isKindOfClass:[NSArray class]]) {
+				[o appendFormat:@"<set name=\"%@\">\n", hv_xml(k)];
+				for (id e in v) if ([e isKindOfClass:[NSString class]]) [o appendFormat:@"<string>%@</string>\n", hv_xml(e)];
+				[o appendString:@"</set>\n"];
+				continue;
+			}
+			if ([v isKindOfClass:[NSString class]]) t = v;
+			else if ([v isKindOfClass:[NSNumber class]]) t = CFGetTypeID((__bridge CFTypeRef)v) == CFBooleanGetTypeID() ? ([v boolValue] ? @"true" : @"false") : [v stringValue];
+			else if ([v isKindOfClass:[NSDictionary class]] && [NSJSONSerialization isValidJSONObject:v]) t = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:v options:0 error:nil] encoding:NSUTF8StringEncoding];
+			if (t) [o appendFormat:@"<string name=\"%@\">%@</string>\n", hv_xml(k), hv_xml(t)];
+		}
+		[o appendString:@"</map>\n"];
+		[fm createDirectoryAtPath:box withIntermediateDirectories:YES attributes:nil error:nil];
+		[[o dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[box stringByAppendingPathComponent:@"haven_apple.xml"] options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+	}
+}
 void ios_vault_init(void) {
 	NSString *svc = @"com.havenapp.helium.vault";
 	NSString *acc = @"master_key_v1";

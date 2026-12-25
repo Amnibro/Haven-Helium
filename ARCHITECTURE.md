@@ -149,7 +149,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls. Covers and burn timers (`reveal`, `expire`) and role menus (`role_pick`, `role_step`) live here and `mob_main` draws them |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked |
-| Session | `mob_legacy` | `prefs`, `sec_vault`, `pins`, `serversync` | One-time upgrade from the Kotlin app: reads its `shared_prefs/*.xml` and writes servers, logins, private keys, key pins, settings, mutes, followed threads, activity and push keys in this app's formats. Never replaces a file that exists, never deletes the old store |
+| Session | `mob_legacy` | `prefs`, `sec_vault`, `pins`, `serversync` | One-time upgrade from the Kotlin and Swift apps: reads `shared_prefs/*.xml` (on iPhone `ios_carry` exports `NSUserDefaults` to `haven_apple.xml`, `swift()` reshapes it into the Kotlin files and `wipe()` removes them afterwards) and writes servers, logins, private keys, key pins, settings, mutes, followed threads, activity and push keys in this app's formats. Never replaces a file that exists, never deletes the old store |
 | Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |
 | Session | `delivery` | — | Send queue, retry and duplicate protection |
 | Session | `prefs`, `mob_settings`, `mob_data` | `core`, `sec_vault` | Per-account preferences, settings pages, storage and account data |
@@ -266,7 +266,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `games.txt` | Key-Value | Saved games, best scores and utility settings under the key names of Haven mobile 9.4.3 (`g_sol_tab0`, `g_itd_tw`, …) |
 | `servers.json` `keys` | Sealed text | Key backup unlock key per server, written only when the vault key exists. Bound to `<url>#keys` |
 | `prefs-shared` | Key-Value | Look, behavior, reaction ranking, forum sort and notification settings, common to every server |
-| `legacy-import` | Marker | Written once the 9.4.3 upgrade import has finished |
+| `legacy-import` | Marker | Written once the 9.4.4 upgrade import has finished |
 | `prefs-<base>-<uid>` | Key-Value | Settings of one account: key pins, mutes, nicknames, direct message order, followed threads, unfinished forum posts (`forum_draft.<code>`). Older installs also hold the `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
