@@ -27,6 +27,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Voice messages: tap the microphone when the message box is empty, watch the level while you talk, then send or throw it away. They work in threads too. Audio plays inside the message with seeking and three speeds.
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
 - Dialogs, sheets and drawers reach the top and bottom edges of the screen.
+- The keyboard's Next key moves to the following box in every form, and closes the keyboard on the last one.
 - Damaged or oversized pictures are refused safely. A bad JPEG or PNG in a message can no longer close the app.
 - A forum topic that a moderator closed can be reopened only by a moderator. Servers hosted on a phone follow the same rule.
 - Forum tags stay under the top bar while you scroll, and a closed topic's check mark matches the text color.

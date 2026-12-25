@@ -1337,6 +1337,12 @@ menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub c
 	tapped(r)
 ATEND ~= false
 focus_field(c ui::Context): ui::edit_focus(c,ui::EDIT_FIELD); ATEND = true
+HOP ~= 0
+HOPNEW ~= 0
+HOPS ~= 0
+hop_step():
+	if HOP > 0 && IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	HOP = HOPNEW; HOPNEW = 0; HOPS = 0
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32, tall bool = false, fixed bool = false) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
 	lined := LINED; flat := m.mode == 1 || (ime_k == 0 || ime_k == 3 || ime_k == 6) && (m.shkind == 6 || m.shkind == 38 || (enter && m.shkind != 4 && m.shkind != 43))
@@ -1353,11 +1359,14 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	pushed := (body || MONO || m.dright) && ui::style_push_font(c,ft)
 	if entry::TOUCH && held(m,rr): entry::HOLD = 1
 	entry::TINT = mob_look::col_opaque(t.accent)
+	if HOP > 0 && HOP == HOPS && TAP_OK && !fixed: HOP = 0; focus_field(c); start_ime(m,ime_k,tall)
+	HOPS += 1
 	if ATEND:
 		ATEND = false; k := ui::ctx_get(c,"field")
 		if k >= 0 && ui::CT[k].current >= 0: let d .= ui::CT[k].ws[ui::CT[k].current].ed; d.cursor = ui::ed_ulen(buf,0,bl) as i32; d.sel_start = d.cursor; d.sel_end = d.cursor; d.sx = 0; d.sy = 0
 	ev := entry::edit(c,fl,buf,bl,ui::FILTER_DEFAULT as int,ime_k == 4,tall)
 	entry::TINT = ui::Color{0,0,0,0}
+	if !enter && !tall && !fixed && entry::USED && ev & ui::EDIT_ACTIVE != 0 && gfx::IME_TEXT.len == 0 && entry::entered(): HOPNEW = HOPS
 	if entry::PULL: m.p_down = false
 	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall)
 	if pushed: ui::style_pop_font(c)
@@ -9589,6 +9598,7 @@ main():
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
 		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),games::OPEN || ask::KIND != 0 || chan::KIND != 0 || news::OPEN || trust_up() || front_up(m) || call_busy() || (WARP.on && WARP.t < 0.65)) && !over_pop() && POP.grab < 0.0
 		reader::PEN = c; if gfx::mouse_pressed(1): m.ime_hit = false
+		hop_step()
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
 		input_frame(c)
 		mp0 := mpos()

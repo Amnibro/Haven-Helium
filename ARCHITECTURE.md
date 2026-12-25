@@ -209,7 +209,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Hosting | `mob_host`, `qr` | `core` | Hosting controls and invite code in the app |
 | Hosting | `host_*` | each other | Phone server, a separate program built from `host_main` |
 
-`t_*.gold` are standalone tests. Each one builds alone and prints a PASS line per check. `t_damage` sends thousands of damaged PNG, JPEG, WebP, GIF and SVG files through `images::process` in guarded threads and fails on any crash. Pictures over 55 million pixels are refused before decoding.
+`t_*.gold` are standalone tests. Each one builds alone and prints a PASS line per check. `t_damage` sends thousands of damaged PNG, JPEG, WebP, GIF and SVG files through `images::process` in guarded threads and fails on any crash. Pictures over 55 million pixels are refused before decoding. `field_box` moves Enter to the next field of a form through `hop_step`.
 
 Android launch: `HavenActivity.unpack` copies fonts, resources and certificates once per install. `files/unpacked` holds the install time. The `Roots` thread refreshes the phone certificates on later launches. `cover` draws the launcher logo over the surface until `ready-req` arrives. `Leave` drops the system splash at once so the logo stays still. `bars` stores `light-look` and picks the light splash on Android 13 and later. A quiet screen sleeps in `doze` on a semaphore that an SDL event watch rings.
 
