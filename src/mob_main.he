@@ -2934,7 +2934,7 @@ soon(at int) byte[>..]:
 	str("in ",n," ",unit,if n == 1 { "" } else { "s" })
 fuse_high(ms core::Msg&, k int) f32: if ms.boom > 0 || (ms.burn > 0 && !ms.burned && k != 2) { 4.0+ui::font_height(F_SN) } else { 0.0 }
 fuse(c ui::Context, m Mob&, ms core::Msg&, x f32, y f32, w f32, base u32):
-	t := mob_look::theme(); fh := ui::font_height(F_SN); hot := ms.burn > 0 && !ms.burned
+	t := mob_look::theme(); fh := ui::font_height(F_SN); hot := ms.burn > 0 && !ms.burned; SECONDS = true
 	v := if hot && ms.bat > 0 { lang::f("🔥 %ds",str(core::burn_left(ms))[..]) } else if hot { lang::f("🔥 Burns %ds after it's viewed",str(ms.burn)[..]) } else { str("🔥 ",lang::f("Self-destructing %s",soon(ms.boom)[..])) }
 	draw_line_emoji(c,m,F_SN,v[..],x,y+4.0,w,fh+3.0,base,if hot { mob_look::readable(FLAME,base) } else { t.text_muted },fh)
 struct RoleAsk { mid int = 0, role int = 0, on bool = false, name byte[>..] = [], who byte[>..] = [] }
@@ -3024,6 +3024,7 @@ SLIDE Slide ~= Slide{}
 PICKER Picker ~= Picker{}
 SHEAF Sheaf ~= Sheaf{}
 CLOCKS ~= false
+SECONDS ~= false
 F_SNB ui::Font ~= ui::Font{0}
 ink_fonts(m Mob&) md::Fonts:
 	o ~= m.mdf; o.px = m.mdf.px*(if INK.set == 1 { 1.07 } else if INK.set == 4 { 0.75 } else if INK.set == 5 { 0.82 } else if INK.set > 1 { 0.89 } else { 1.0 })
@@ -4874,6 +4875,7 @@ seen_video(s core::Srv&) int:
 video_title(v int, full bool) const byte[:]:
 	lang::t(if v > 1 && v & 1 == 1 { "Video Call" } else if v == 6 { "Camera + Screen" } else if v == 1 { if full { "Remote Stream" } else { "Remote Video" } } else if v == 4 { "Screen Share" } else if full { "Camera" } else { "Camera Preview" })
 clock_text(at real) byte[>..]:
+	SECONDS = true
 	n := max(0, at as int); h := n / 3600; q := n / 60 % 60; z := n % 60
 	str(if h > 0 { str(h, ":", if q < 10 { "0" } else { "" }) } else { str("") }, q, ":", if z < 10 { "0" } else { "" }, z)
 call_line(s core::Srv&) byte[>..]:
@@ -8355,14 +8357,14 @@ message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 		label_at(c,if focus { m.f_tb } else { m.f_r },ui::rect(x+inset,r.y+rh*0.5-10.0,w-inset-19.0,21.0),actions::label(i),bg,fg)
 		if !m.tdrag && tapped(r): menu_choice(m,s,i); break
 	pop_clip(c,frame)
-emoji_rows(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, top f32, items const byte[>..][:], selected byte[>..]&) int:
+emoji_rows(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, top f32, items const emojis::Group&, selected byte[>..]&) int:
 	t := mob_look::theme(); cw := frame.w/8.0; sz := min(31.0,cw-2.0)
 	first := max(0,((frame.y-top)/48.0) as int)*8
-	last := min(items.len,max(0,((frame.y+frame.h-top)/48.0) as int+1)*8)
+	last := min(items.ends.len,max(0,((frame.y+frame.h-top)/48.0) as int+1)*8)
 	if first >= last: return 0
 	for i first..last:
 		r := ui::rect(frame.x+(i%8) as f32*cw,top+(i/8) as f32*48.0,cw,48.0)
-		token := items[i][..]
+		token := emojis::item(items,i)
 		fav := emojis::contains(s.fav.items[..],token) >= 0
 		if fav: ui::fill_rect(c,r,0.0,mob_look::cola(t.accent,0x40))
 		draw_emoji_sprite(c,m,token,r.x+(cw-sz)*0.5,r.y+(48.0-sz)*0.5,sz,t.bg_secondary,t.text_primary)
@@ -8404,17 +8406,17 @@ emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::R
 	pop_clip(c,frame)
 	push_clip(c,body)
 	sel byte[>..] ~= []; pick ~= 0
-	if searching && p.hits.len == 0: draw_wrap(c,m.f_r,lang::f("No emoji match \"%1$s\"",p.last[..])[..],body.x+14.0,body.y+21.0,body.w-28.0,21.0*FS,t.bg_secondary,t.text_muted,true,true)
+	if searching && p.hits.ends.len == 0: draw_wrap(c,m.f_r,lang::f("No emoji match \"%1$s\"",p.last[..])[..],body.x+14.0,body.y+21.0,body.w-28.0,21.0*FS,t.bg_secondary,t.text_muted,true,true)
 	else if searching:
-		pick = emoji_rows(c,m,s,body,body.y-p.y as f32,p.hits[..],sel)
+		pick = emoji_rows(c,m,s,body,body.y-p.y as f32,p.hits,sel)
 	else:
 		for i p.groups.len:
 			gy := body.y+(p.tops[i]-p.y) as f32
 			if gy >= body.y+body.h: break
 			if i+1 < p.groups.len && p.tops[i+1] <= p.y: continue
 			if gy+35.0 > body.y: label_at(c,m.f_xs,ui::rect(x+7.0,gy+14.0,w-14.0,15.0),upper(p.groups[i].name[..])[..],t.bg_secondary,t.text_muted)
-			if p.groups[i].items.len == 0: label_at(c,m.f_sm,ui::rect(x+7.0,gy+42.0,w-14.0,22.0),"Press and hold any emoji to add it here.",t.bg_secondary,t.text_muted)
-			else: pick = emoji_rows(c,m,s,body,gy+35.0,p.groups[i].items[..],sel)
+			if p.groups[i].ends.len == 0: label_at(c,m.f_sm,ui::rect(x+7.0,gy+42.0,w-14.0,22.0),"Press and hold any emoji to add it here.",t.bg_secondary,t.text_muted)
+			else: pick = emoji_rows(c,m,s,body,gy+35.0,p.groups[i],sel)
 			if pick != 0: break
 	pop_clip(c,frame)
 	if pick == 0: return
@@ -9491,13 +9493,14 @@ main():
 		if (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"): rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else { 280 },35); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
 		MOVING = false; movie := !m.ex.locked && play_pics(m, last_frame, now)
-		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || now <= awake,media,!foc):
+		still := TAP_OK && live && !SECONDS && !CLOCKS && !mob_fx::VISIBLE && toast_now(m).len == 0 && SERVERS[m.at].typers.len == 0
+		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || now <= awake,media,!foc,still):
 			quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
-			rest(if media { 7 } else if !foc || quiet { 70 } else { 14 },14); continue
+			rest(if media { 7 } else if !foc || quiet && !still { 70 } else if quiet { 140 } else { 14 },14); continue
 		if ANDROID: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
-		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; mob_fx::FACE = m.f_m
+		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m
 		sc := scale(m); CUR_SC = sc; sa := gfx::safe_area(); mirror(c, m)
 		kb_s := envs("HN_KB"); kb_v, kb_ok := parse_flt(kb_s[..])
 		kb := if kb_ok && kb_v > 0.0 { kb_v as f32 } else { 0.0 }

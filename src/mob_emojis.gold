@@ -5,9 +5,9 @@ use std, text.case, text.utf, json
 ```he
 use mob_emojidata
 struct Row { g int, n int, e int, z int }
-struct Group { name byte[>..], items byte[>..][>..] = [] }
-struct Picker { query byte[193] = [0;193], len int = 0, last byte[>..] = [], hits byte[>..][>..] = [], groups Group[>..] = [], tops int[>..] = [], height int = 0, focus int = -1, target int = -1, locked bool = false, x int = 0, y int = 0, custom int = -1, stars byte[>..] = [], reaction bool = false }
-struct Term { key byte[>..], words byte[>..] }
+struct Group { name byte[>..], data byte[>..] = [], ends int[>..] = [] }
+struct Picker { query byte[193] = [0;193], len int = 0, last byte[>..] = [], hits Group = Group{name: str("")}, groups Group[>..] = [], tops int[>..] = [], height int = 0, focus int = -1, target int = -1, locked bool = false, x int = 0, y int = 0, custom int = -1, stars byte[>..] = [], reaction bool = false }
+struct Term { key const byte[:], words const byte[:] }
 struct Favorites { ready bool = false, items byte[>..][>..] = [] }
 TABLE byte[>..] ~= []
 ROWS Row[>..] ~= []
@@ -15,10 +15,13 @@ CATS Group[>..] ~= []
 PICS Term[>..] ~= []
 FLAGS Term[>..] ~= []
 NAMES Term[>..] ~= []
+add(g Group&, x const byte[:]): g.data.append(x); g.ends.push(g.data.len)
+item(g const Group&, i int) const byte[:]: g.data[(if i > 0 { g.ends[i-1] } else { 0 })..g.ends[i]]
+empty(g Group&): g.data.clear(); g.ends.clear()
 terms(raw const byte[:], out Term[>..]&):
 	for line split(raw,'\n'):
 		k := find(line,"\t")
-		if k > 0: out.push(Term{str(line[..k]),str(line[k+1..])})
+		if k > 0: out.push(Term{line[..k],line[k+1..]})
 init():
 	if ROWS.len > 0: return
 	TABLE = emdata::catalog()
@@ -39,10 +42,10 @@ init():
 			p ~= Group{name:str("Platforms")}
 			for i PICS.len:
 				tok := str(":",PICS[i].key,":")
-				if starts_with(PICS[i].key[..],"os_"): p.items.push(tok)
-				else: group.items.push(tok)
+				if starts_with(PICS[i].key[..],"os_"): add(p,tok[..])
+				else: add(group,tok[..])
 			CATS.push(p)
-		for item split(row[k+1..],'\t'): group.items.push(str(item))
+		for item split(row[k+1..],'\t'): add(group,item)
 		CATS.push(group)
 flag(key const byte[:]) byte[>..]:
 	out byte[>..] ~= []
@@ -155,8 +158,8 @@ found(query const byte[:], custom const byte[>..][:]) byte[>..][>..]:
 	if q.len == 0: return items
 	for i CATS.len:
 		if CATS[i].name[..] == "Platforms" || find(lower(CATS[i].name[..])[..],q) < 0: continue
-		for j CATS[i].items.len:
-			glyph := CATS[i].items[j][..]
+		for j CATS[i].ends.len:
+			glyph := item(CATS[i],j)
 			if glyph.len > 0 && glyph[0] != ':': distinct(items,glyph)
 	for i PICS.len:
 		l := replace(PICS[i].key[..],'_',' ')
@@ -167,36 +170,36 @@ found(query const byte[:], custom const byte[>..][:]) byte[>..][>..]:
 	for i custom.len: if find(text::lower(custom[i][..])[..],q) >= 0: distinct(items,str(":",custom[i],":")[..])
 	items
 section(p Picker&, group Group&):
-	p.tops.push(p.height); p.height += 35+(if group.items.len == 0 { 37 } else { ((group.items.len+7)/8)*48 })
+	p.tops.push(p.height); p.height += 35+(if group.ends.len == 0 { 37 } else { ((group.ends.len+7)/8)*48 })
 	p.groups.push(group)
 visible(items const byte[>..][:], custom const byte[>..][:], name const byte[:]) Group:
 	g ~= Group{name:str(name)}
 	for i items.len:
 		t := items[i][..]
 		if t.len > 2 && t[0] == ':' && t[t.len-1] == ':' && picture(t) < 0 && contains(custom,t[1..t.len-1]) < 0 && resolve(t)[..] == t: continue
-		g.items.push(str(t))
+		add(g,t)
 	g
 sections(p Picker&, fav Favorites&, custom const byte[>..][:], recent const byte[>..][:]):
 	init()
 	p.groups.clear(); p.tops.clear(); p.height = 0; p.custom = custom.len; p.stars = encode(fav)
 	if p.reaction:
 		g ~= visible(recent,custom,"Recent")
-		if g.items.len > 0: section(p,g)
+		if g.ends.len > 0: section(p,g)
 	stars ~= visible(fav.items[..],custom,"Favorites"); section(p,stars)
 	if custom.len > 0:
 		server ~= Group{name:str("Custom")}
-		for i custom.len: server.items.push(str(":",custom[i],":"))
+		for i custom.len: add(server,str(":",custom[i],":")[..])
 		section(p,server)
 	for i CATS.len: section(p,CATS[i])
 	p.focus = min(p.focus,p.groups.len-1); p.target = min(p.target,p.groups.len-1)
 	if p.len > 0: p.last.clear()
 jump(p Picker&, i int):
 	if p.tops.len == 0: return
-	p.len = 0; p.query[0] = 0; p.last.clear(); p.hits.clear()
+	p.len = 0; p.query[0] = 0; p.last.clear(); empty(p.hits)
 	p.target = clamp(i,0,p.tops.len-1); p.locked = true; p.y = p.tops[p.target]
 filter(p Picker&, custom const byte[>..][:]) int:
 	q := trim(p.query[..p.len])
 	if p.last[..] != q:
-		p.last = str(q); p.hits = found(q,custom); p.y = 0; p.locked = false
-	if p.last.len > 0 { ((p.hits.len+7)/8)*48 } else { p.height }
+		p.last = str(q); empty(p.hits); got := found(q,custom); for i got.len { add(p.hits,got[i][..]) }; p.y = 0; p.locked = false
+	if p.last.len > 0 { ((p.hits.ends.len+7)/8)*48 } else { p.height }
 ```
