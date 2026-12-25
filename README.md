@@ -32,26 +32,27 @@ No ads. The interface is drawn natively. A system web view opens only for inline
 
 ## Measured against the Kotlin app
 
-Release builds of Kotlin Haven `9.4.4` and this app ran on the same x86_64 Android 15 emulator with the same server, account and channel. Each figure is the range over three rounds. Launch covers 15 starts per app.
+Release builds of Kotlin Haven `9.4.4` and Helium `9.5.0` ran on the same x86_64 Android 15 emulator with the same server, account and channel. Each app had two rounds and ten starts. MB means 1,000 KB.
 
-| | Kotlin 9.4.4 | Helium | Reason |
+| | Kotlin 9.4.4 | Helium 9.5.0 | Reason |
 | --- | --- | --- | --- |
-| Late frames while scrolling | 81 of 3,935 (2.06%) | 1 of 4,031 (0.02%) | One native draw pass replaces the view tree and its layout work |
-| Processor time for the same scrolling | 1.4 to 2.7 s | 0.7 to 1.0 s | Rows are measured once and only changed frames are drawn |
-| Memory after scrolling | 83 to 101 MB | 72 to 73 MB | No Java heap growth from recycled views and images |
-| Memory in the background | 72 to 75 MB | 67 to 70 MB | Drawing buffers are released when the app is hidden |
-| Launch to first frame | 201 to 616 ms | 148 to 281 ms | Far less Java code loads and fonts unpack once per install |
-| Threads | 47 to 57 | 36 to 38 | Fewer library thread pools |
+| Late frames while scrolling | 34 of 2,657 (1.28%) | 3 of 2,764 (0.11%) | One native draw pass per frame |
+| Processor time for the same scrolling | 1.6 to 1.7 s | 0.8 s | No view tree to measure and lay out |
+| Memory after scrolling | 102 to 103 MB | 69 to 70 MB | Native memory grew 29 MB in the Kotlin app and 1 MB here |
+| Memory in the background | 77 MB | 65 to 67 MB | The Kotlin app keeps most of what scrolling added |
+| Threads | 56 to 57 | 35 to 36 | No image loader or web request thread pools |
+| Launch to first frame | 243 to 338 ms, median 298 | 168 to 362 ms, median 241 | Less Java code to load. The ranges overlap |
 | Installed app code | 67.0 MB | 47.3 MB | Smaller package |
-| Download with every processor type | 57.7 MB (4 types) | 21.5 MB (2 types) | See the next two rows |
-| Download with `arm64-v8a` and `x86_64` only | 38.8 MB | 21.5 MB | Less Java code, fewer pictures and compressed libraries |
+| Download with every processor type | 57.7 MB (4 types) | 21.5 MB (2 types) | Two of the four types account for 18.9 MB |
+| Download with `arm64-v8a` and `x86_64` only | 38.8 MB | 21.5 MB | Less Java code, smaller resources and compressed libraries |
 | Share of the download an `arm64-v8a` phone uses | 26.0 MB | 12.7 MB | Same |
-| **Memory when first opened** | **51 to 53 MB** | **56 MB** | Fonts, icons and the interface load up front |
-| **Processor use at rest on screen** | **0 to 0.1%** | **0.25 to 0.45%** of one core | The app wakes on a timer to check the connection |
-| **Processor use in the background** | **0.03%** | **0.1 to 0.2%** of one core | Same timer at a slower pace |
-| **Stored app data** | **1.7 MB** | **11.2 MB** | Fonts and certificates are kept unpacked for a faster launch |
+| **Memory 15 s after launch** | **52 MB** | **65 MB** | Fonts, emoji and interface tables load up front |
+| **Memory 40 s after launch** | **52 MB** | **54 MB** | Startup memory has been returned |
+| **Processor use at rest on screen** | **0 to 0.1%** | **0.3 to 0.35%** of one core | The app's loop checks for work about every 0.22 s |
+| **Processor use in the background** | **0.03 to 0.07%** | **0.17 to 0.2%** of one core | The loop checks about every 0.28 s |
+| **Stored app data** | **0.9 to 1.7 MB** | **11.2 MB** | Fonts and certificates stay unpacked for a faster launch |
 
-The Kotlin app is lighter in the four bold rows. The Helium app has no 32-bit build. Phones with a 32-bit system stay on Kotlin `9.4.5`.
+The Kotlin app is lighter in the five bold rows. The Helium app has no 32-bit build. Phones with a 32-bit system stay on Kotlin `9.4.5`.
 
 ## Host from a phone
 
