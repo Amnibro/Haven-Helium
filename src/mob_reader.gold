@@ -1,0 +1,160 @@
+into mob_reader.he
+lang he
+namespace reader
+use std, os, gfx, ui
+```he
+use lang
+struct Bit { x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, kind int = 0, text byte[>..] = [], full f32 = 0.0, live bool = true, edge f32 = -99.0, base f32 = 0.0 }
+struct Finger { on bool = false, kind int = 0, x f32 = 0.0, y f32 = 0.0, dx f32 = 0.0, dy f32 = 0.0, step int = 0, till real = 0.0 }
+TEXT := 0
+BUTTON := 1
+FIELD := 2
+GROUP := 3
+ICON := 4
+WORD := 5
+SHAPE := 77.0
+ON ~= false
+PEN ~= ui::Context{0}
+NEXT byte[>..] ~= []
+FORCED ~= false
+HOME byte[>..] ~= []
+MARKS Bit[>..] ~= []
+LAST byte[>..] ~= []
+SENT ~= -9.0
+LOOK ~= 0.0
+HAND ~= Finger{}
+CALLS byte[>..][>..] ~= []
+TITLES := ["000Settings","001Search","002Pinned","003Threads","004Image","005Camera","006Video","007Turn on camera","009Voice message","00AMute","00BUnmute","00CDeafen","00DDeafen","00EVoice call","00FLeave call","010Share screen","012Fullscreen","014Picture-in-picture","017Send","018Attach","019Emoji","01BFile","01CBack","01DBack","01FExpand","022Close","023Add","024Remove","026Mark all as read","02EMenu","02FMore","031Reply","032Edit","033Delete","034Copy","036Link","037Share","039Download","03ADown","03BUp","03CSave","03DRefresh","040Members","041Direct message","043Moderation","045Bots","04BOfficial","04CSelf-destruct","04DNotes","04EGames","04FTag","050Notifications","051Notifications","052Direct message","054Mentions","057Log Out","065Filter","075Move","079Calendar","07APlay","07BPause","07CStop","07DSkip","08DTheme","0B8Invite","0BAAccessibility","0BFStickers","0C0GIF","0C1Poll","0C2Sort","0C5Collapse"]
+begin(home const byte[:], forced bool): HOME = str(home); FORCED = forced; ON = forced
+at(name const byte[:]) byte[>..]: str(HOME,"/",name)
+label(cp int) byte[>..]:
+	key := to_hex(cp & 0xFFF,3)
+	for i TITLES.len: if TITLES[i].len > 3 && TITLES[i][..3] == key[..]: return lang::t(TITLES[i][3..])
+	str("")
+to_hex(v int, n int) byte[>..]:
+	o byte[>..] ~= []
+	for i n: o.push("0123456789ABCDEF"[(v >> ((n-1-i)*4)) & 15])
+	o
+mark(c ui::Context, r ui::Rect, kind int, text const byte[:] = ""):
+	if !ON || r.w <= 0.0 || r.h <= 0.0 || MARKS.len > 7000: return
+	k := ui::ctx_get(c,"reader")
+	if k < 0 || ui::CT[k].current < 0: return
+	n := MARKS.len; MARKS.push(Bit{x:r.x,y:r.y,w:r.w,h:r.h,kind:kind,text:str(text),full:r.w*r.h})
+	ui::stroke_line(c,r.x,r.y,r.x+r.w,r.y+r.h,SHAPE,ui::Color{(n >> 16) as! byte,(n >> 8) as! byte,n as! byte,0})
+tap(r ui::Rect, live bool):
+	if ON && live: mark(PEN,r,BUTTON,NEXT[..])
+	NEXT.clear()
+next(text const byte[:]): if ON { NEXT = lang::t(text) }
+exact(text const byte[:]): if ON { NEXT = str(text) }
+tally(s const byte[:]) bool:
+	i := if s.len > 1 && s[0] == '@' { 1 } else { 0 }
+	i < s.len && s[i] >= '0' && s[i] <= '9'
+call(kind int, on bool): next(if kind == 0 { if on { "Unmute" } else { "Mute" } } else if kind == 1 { if on { "Undeafen" } else { "Deafen" } } else if kind == 2 { if on { "Turn off camera" } else { "Turn on camera" } } else if kind == 3 { "Share screen" } else if kind == 4 { "Leave call" } else { "" })
+switch_at(r ui::Rect, on bool): if ON { mark(PEN,r,WORD,lang::t(if on { "ON" } else { "OFF" })[..]) }
+tell(text const byte[:]): if ON && text.len > 0 && CALLS.len < 7: CALLS.push(str(text))
+icon_of(s const byte[:]) int: if s.len == 3 && s[0] == 0xEE && s[1] >= 0x80 && s[1] <= 0x83 { 0xE000 | (((s[1] as int) & 63) << 6) | ((s[2] as int) & 63) } else { 0 }
+cut(b Bit&, clip ui::Rect) bool:
+	x0 := max(b.x,clip.x); y0 := max(b.y,clip.y); x1 := min(b.x+b.w,clip.x+clip.w); y1 := min(b.y+b.h,clip.y+clip.h)
+	b.x = x0; b.y = y0; b.w = x1-x0; b.h = y1-y0
+	b.w > 1.0 && b.h > 1.0
+holds(r const Bit&, b const Bit&) bool: b.x+b.w*0.5 >= r.x && b.x+b.w*0.5 <= r.x+r.w && b.y+b.h*0.5 >= r.y && b.y+b.h*0.5 <= r.y+r.h
+hide(list Bit[>..]&, r const Bit&): for i list.len: if list[i].live && holds(r,list[i]) && r.w*r.h > list[i].full*1.4 { list[i].live = false }
+blend(n Bit&, r const Bit&): join(n.text,r.text[..],abs(r.x-n.edge) < 2.5 && abs(r.y-n.base) < 3.0 && r.text.len > 0 && r.text[0] != ' ' && n.text.len > 0 && n.text[n.text.len-1] != ' '); n.edge = r.x+r.w; n.base = r.y
+join(o byte[>..]&, s const byte[:], tight bool = false):
+	v := trim(s)
+	if v.len == 0: return
+	if o.len > 0 && !tight: o.push(' ')
+	for i v.len: o.push(if v[i] == '\n' || v[i] == '\r' || v[i] == '\t' { ' ' as byte } else { v[i] })
+sweep(cmds const ui::Command[:], words const byte[:], w f32, h f32) Bit[>..]:
+	runs Bit[>..] ~= []; zones Bit[>..] ~= []; clip ~= ui::Rect{0.0,0.0,w,h}
+	for i cmds.len:
+		let g .= cmds[i]; b ~= Bit{x:g.x as f32,y:g.y as f32,w:g.w as f32,h:g.h as f32}
+		if g.flip > 0.0 && g.kind != ui::COMMAND_LINE: b.x = g.flip-b.x-b.w
+		b.full = b.w*b.h
+		if g.kind == ui::COMMAND_SCISSOR: clip = ui::Rect{b.x,b.y,b.w,b.h}
+		else if g.kind == ui::COMMAND_LINE && g.color.a == 0 && g.line_thickness == SHAPE as int:
+			n := (g.color.r as int) << 16 | (g.color.g as int) << 8 | g.color.b as int
+			if n < MARKS.len:
+				z ~= Bit{x:MARKS[n].x,y:MARKS[n].y,w:MARKS[n].w,h:MARKS[n].h,kind:MARKS[n].kind,text:copy(MARKS[n].text),full:MARKS[n].full}
+				if g.flip > 0.0: z.x = g.flip-z.x-z.w
+				if cut(z,clip):
+					if z.kind == WORD: runs.push(z)
+					else if z.kind != BUTTON || z.full < w*h*0.4: zones.push(z)
+		else if g.kind == ui::COMMAND_TEXT && g.count > 0 && g.color.a > 24:
+			from := g.first as int; upto := from+(g.count as int); s := words[from..upto]; cp := icon_of(s); b.h = max(1.0,min(b.h,g.height+3.0))
+			if cut(b,clip): b.kind = if cp > 0 { ICON } else { TEXT }; b.text = if cp > 0 { label(cp) } else { str(s) }; runs.push(b)
+		else if (g.kind == ui::COMMAND_RECT_FILLED && (g.color.a > 199 || (g.color.a > 48 && b.full > w*h*0.8)) || g.kind == ui::COMMAND_RECT_MULTI_COLOR && g.left.a > 199) && b.full > 4000.0 && cut(b,clip): hide(runs,b); hide(zones,b)
+	nodes(runs,zones)
+nodes(runs Bit[>..]&, zones Bit[>..]&) Bit[>..]:
+	out Bit[>..] ~= []; home int[>..] ~= []
+	for i zones.len: home.push(-1)
+	for pass 2:
+		for i runs.len:
+			if !runs[i].live || runs[i].text.len == 0 || (runs[i].kind == ICON) != (pass == 1): continue
+			best ~= -1; around ~= -1
+			for j zones.len: if zones[j].live && zones[j].kind == GROUP && holds(zones[j],runs[i]) { around = j }
+			for j zones.len: if zones[j].live && holds(zones[j],runs[i]) && (best < 0 || zones[j].w*zones[j].h < zones[best].w*zones[best].h) { best = j }
+			if best >= 0 && (zones[best].kind == FIELD || pass == 1 && (home[best] >= 0 || zones[best].kind == GROUP)): continue
+			if around >= 0 && around != best && pass == 0:
+				if home[around] < 0: home[around] = out.len; out.push(Bit{x:zones[around].x,y:zones[around].y,w:zones[around].w,h:zones[around].h,kind:GROUP})
+				blend(out[home[around]],runs[i])
+			if best >= 0 && home[best] >= 0 && zones[best].text.len > 0 && !tally(runs[i].text[..]): continue
+			if best >= 0 && home[best] >= 0: blend(out[home[best]],runs[i]); continue
+			if best >= 0:
+				home[best] = out.len
+				n ~= Bit{x:zones[best].x,y:zones[best].y,w:zones[best].w,h:zones[best].h,kind:zones[best].kind}
+				if zones[best].text.len > 0: join(n.text,zones[best].text[..])
+				if zones[best].text.len == 0 || tally(runs[i].text[..]): blend(n,runs[i])
+				out.push(n); continue
+			if pass == 1: continue
+			k := out.len-1
+			if k >= 0 && out[k].kind == TEXT && out[k].full < 0.0 && runs[i].x < out[k].x+out[k].w+14.0 && runs[i].x+runs[i].w > out[k].x-3.0 && runs[i].y >= out[k].y-3.0 && runs[i].y < out[k].y+out[k].h+runs[i].h*0.7:
+				right := max(out[k].x+out[k].w,runs[i].x+runs[i].w); low := max(out[k].y+out[k].h,runs[i].y+runs[i].h); out[k].x = min(out[k].x,runs[i].x); out[k].w = right-out[k].x; out[k].h = low-out[k].y
+				blend(out[k],runs[i]); continue
+			n ~= Bit{x:runs[i].x,y:runs[i].y,w:runs[i].w,h:runs[i].h,full:-1.0}; blend(n,runs[i]); out.push(n)
+	for j zones.len: if zones[j].live && home[j] < 0 && zones[j].text.len > 0: out.push(Bit{x:zones[j].x,y:zones[j].y,w:zones[j].w,h:zones[j].h,kind:zones[j].kind,text:copy(zones[j].text)})
+	order(out)
+before(a const Bit&, b const Bit&) bool: if abs(a.y+a.h*0.5-b.y-b.h*0.5) < min(a.h,b.h)*0.5 { a.x < b.x } else { a.y < b.y }
+order(list Bit[>..]&) Bit[>..]:
+	out Bit[>..] ~= []; left int[>..] ~= []
+	for i list.len: if trim(list[i].text[..]).len > 0: left.push(i)
+	while left.len > 0 && out.len < 140:
+		best ~= 0
+		for i left.len: if before(list[left[i]],list[left[best]]): best = i
+		k := left[best]; out.push(Bit{x:list[k].x,y:list[k].y,w:list[k].w,h:list[k].h,kind:list[k].kind,text:copy(list[k].text)}); remove_at(left,best)
+	out
+lines(list const Bit[:], sc f32) byte[>..]:
+	o byte[>..] ~= []
+	for i list.len: o.append(str(list[i].kind," ",(list[i].x*sc) as int," ",(list[i].y*sc) as int," ",(list[i].w*sc) as int," ",(list[i].h*sc) as int," ",list[i].text,"\n")[..])
+	o
+watch(now real) bool:
+	if now < LOOK: return false
+	LOOK = now+0.7; raw byte[>..] ~= []; read_file(at("reader-on")[..],raw); was := ON
+	ON = FORCED || trim(raw[..]) == "1"
+	if ON && !was: LAST.clear()
+	ON != was
+send(c ui::Context, w f32, h f32, sc f32, now real):
+	if !ON: MARKS.clear(); CALLS.clear(); return
+	if now-SENT >= 0.3 && !file_exists(at("reader-req")[..]):
+		o := lines(sweep(ui::commands(c)[..],ui::command_text(c)[..],w,h)[..],sc)
+		if o[..] != LAST[..]: write_file_atomic(at("reader-req")[..],o[..]); LAST = o; SENT = now
+	MARKS.clear()
+	if CALLS.len > 0 && !file_exists(at("speak-req")[..]): write_file_atomic(at("speak-req")[..],CALLS[0][..]); remove_at(CALLS,0)
+due(now real) bool: ON && (HAND.on || LAST.len == 0 || now-SENT < 0.7)
+touch(now real) bool:
+	if !ON: return false
+	if HAND.on:
+		if now < HAND.till: return true
+		HAND.step += 1
+		if HAND.kind == 2 && HAND.step < 8: k := HAND.step as f32/7.0; gfx::inject_mouse(HAND.x+HAND.dx*k,HAND.y+HAND.dy*k,0,true); HAND.till = now+0.017; return true
+		gfx::inject_mouse(HAND.x+HAND.dx,HAND.y+HAND.dy,1,false); HAND = Finger{}; return true
+	path := at("reader-do"); raw byte[>..] ~= []
+	if !file_exists(path[..]) || !read_file(path[..],raw): return false
+	delete_file(path[..]); part := split(trim(raw[..]),' '); v f32[>..] ~= []
+	for i part.len: if i > 0 { n, ok := parse_flt(part[i]); v.push(if ok { n as f32 } else { 0.0 as f32 }) }
+	if v.len < 2: return false
+	if part[0] == "back": gfx::inject_key("Escape",true); gfx::inject_key("Escape",false); return true
+	HAND = Finger{on:true,kind:if part[0] == "hold" { 1 } else if part[0] == "drag" && v.len > 3 { 2 } else { 0 },x:v[0],y:v[1],till:now+(if part[0] == "hold" { 0.9 } else { 0.07 })}
+	if HAND.kind == 2: HAND.dx = v[2]-v[0]; HAND.dy = v[3]-v[1]
+	gfx::inject_mouse(HAND.x,HAND.y,1,true); true
+```

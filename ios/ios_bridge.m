@@ -57,6 +57,65 @@ UIViewController *hv_top_vc(void) {
 	while (vc.presentedViewController) vc = vc.presentedViewController;
 	return vc;
 }
+@interface HVSpot : UIAccessibilityElement
+@property(nonatomic) int kind;
+@property(nonatomic) int across;
+@property(nonatomic) int down;
+@property(nonatomic) BOOL fresh;
+@end
+@implementation HVSpot
+- (BOOL)accessibilityActivate { hv_write_str(@"reader-do", [NSString stringWithFormat:@"%@ %d %d", self.kind == 3 ? @"hold" : @"tap", self.across, self.down]); return self.kind != 0; }
+- (BOOL)accessibilityPerformEscape { hv_write_str(@"reader-do", @"back 0 0"); return YES; }
+- (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)way {
+	BOOL on = way == UIAccessibilityScrollDirectionDown || way == UIAccessibilityScrollDirectionNext, back = way == UIAccessibilityScrollDirectionUp || way == UIAccessibilityScrollDirectionPrevious;
+	if (!on && !back) return NO;
+	CGFloat tall = UIScreen.mainScreen.nativeBounds.size.height;
+	hv_write_str(@"reader-do", [NSString stringWithFormat:@"drag %d %d %d %d", self.across, (int)(tall * (on ? 0.7 : 0.3)), self.across, (int)(tall * (on ? 0.3 : 0.7))]);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, nil); });
+	return YES;
+}
+@end
+static void hv_ears(void) { hv_write_str(@"reader-on", UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() ? @"1" : @"0"); }
+static void hv_spots(NSString *list) {
+	UIView *view = hv_key_window().rootViewController.view;
+	if (!view) return;
+	static NSMutableArray<HVSpot *> *spots = nil;
+	NSMutableArray<HVSpot *> *next = NSMutableArray.new;
+	CGFloat scale = view.window.screen.nativeScale;
+	for (HVSpot *old in spots) old.fresh = NO;
+	for (NSString *line in [list componentsSeparatedByString:@"\n"]) {
+		NSArray<NSString *> *part = [line componentsSeparatedByString:@" "];
+		if (part.count < 6) continue;
+		NSString *text = [[part subarrayWithRange:NSMakeRange(5, part.count - 5)] componentsJoinedByString:@" "];
+		int kind = part[0].intValue, x = part[1].intValue, y = part[2].intValue, w = part[3].intValue, h = part[4].intValue;
+		HVSpot *spot = nil;
+		for (HVSpot *old in spots) if (!old.fresh && old.kind == kind && [old.accessibilityLabel isEqualToString:text]) { spot = old; break; }
+		if (!spot) spot = [[HVSpot alloc] initWithAccessibilityContainer:view];
+		spot.fresh = YES;
+		spot.kind = kind;
+		spot.across = x + w / 2;
+		spot.down = y + h / 2;
+		spot.accessibilityLabel = text;
+		spot.accessibilityTraits = kind == 1 || kind == 2 ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+		spot.accessibilityFrameInContainerSpace = CGRectMake(x / scale, y / scale, w / scale, h / scale);
+		[next addObject:spot];
+	}
+	spots = next;
+	view.isAccessibilityElement = NO;
+	view.accessibilityElements = next;
+	UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+}
+static void hv_reader_poll(void) {
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ hv_ui(^{
+		for (NSString *name in @[UIAccessibilityVoiceOverStatusDidChangeNotification, UIAccessibilitySwitchControlStatusDidChangeNotification]) [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; hv_ears(); }];
+		hv_ears();
+	}); });
+	NSString *list = hv_take(@"reader-req");
+	if (list) hv_ui(^{ hv_spots(list); });
+	NSString *word = hv_take(@"speak-req");
+	if (word.length > 0) hv_ui(^{ UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, word); });
+}
 static NSString *hv_copy_url(NSURL *u, NSString *prefix) {
 	if (!u || !g_bdir) return @"";
 	BOOL sec = [u startAccessingSecurityScopedResource];
@@ -726,6 +785,7 @@ static void hv_beta(NSString *what) {
 void ios_bridge_poll(void) {
 	if (!g_bdir) return;
 	hv_alerts_poll();
+	hv_reader_poll();
 	hv_calls_poll();
 	for (NSString *skip in @[@"pip-req", @"pipok-req", @"back-grab", @"bg-task", @"ime-target", @"shield-req", @"host-req"]) hv_take(skip);
 	if (hv_take(@"widget-req")) hv_widgets();

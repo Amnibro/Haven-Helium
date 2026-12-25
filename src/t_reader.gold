@@ -1,0 +1,47 @@
+into t_reader.he
+lang he
+use std, os, ui
+```he
+use mob_reader
+WORDS byte[>..] ~= []
+check(ok bool, label const byte[:]):
+	print(if ok { "PASS " } else { "FAIL " }, label)
+	if !ok: exit(1)
+box(kind i32, x int, y int, w int, h int, alpha int) ui::Command:
+	g ~= default<ui::Command>(); g.kind = kind; g.x = x as i32; g.y = y as i32; g.w = w as i32; g.h = h as i32; g.color = ui::Color{9,9,9,alpha as! byte}
+	g
+words(s const byte[:], x int, y int, w int) ui::Command:
+	g ~= box(ui::COMMAND_TEXT,x,y,w,20,255); g.first = WORDS.len as i32; g.count = s.len as i32; g.height = 17.0; WORDS.append(s)
+	g
+spot(kind int, x f32, y f32, w f32, h f32, text const byte[:]) ui::Command:
+	n := reader::MARKS.len; reader::MARKS.push(reader::Bit{x:x,y:y,w:w,h:h,kind:kind,text:str(text),full:w*h}); g ~= box(ui::COMMAND_LINE,0,0,0,0,0)
+	g.line_thickness = reader::SHAPE as i32; g.color = ui::Color{(n >> 16) as! byte,(n >> 8) as! byte,n as! byte,0}
+	g
+seen(list const ui::Command[:]) byte[>..]:
+	got := reader::sweep(list[..],WORDS[..],400.0,800.0); o byte[>..] ~= []
+	for i got.len: o.append(str(got[i].kind,":",got[i].text,";")[..])
+	reader::MARKS.clear(); WORDS.clear()
+	o
+main():
+	reader::begin("/tmp",true)
+	check(reader::label(0xE001)[..] == "Search" && reader::label(0xE0C5)[..] == "Collapse" && reader::label(0xE0AB)[..] == "","icons have names")
+	check(reader::icon_of("\xEE\x80\x81") == 0xE001 && reader::icon_of("abc") == 0,"icon characters are recognized")
+	list ui::Command[>..] ~= []
+	list.push(words("\xEE\x80\x81",10,10,22)); list.push(spot(reader::BUTTON,0.0,0.0,44.0,44.0,"")); list.push(words("general",60,12,80)); list.push(words("hello",60,100,60)); list.push(words("there",60,122,60))
+	check(seen(list[..])[..] == "1:Search;0:general;0:hello there;","a button takes its icon name and lines join")
+	list.clear(); list.push(words("under",20,200,70)); list.push(box(ui::COMMAND_RECT_FILLED,0,150,400,300,255)); list.push(words("over",20,300,70))
+	check(seen(list[..])[..] == "0:over;","covered text is dropped")
+	list.clear(); list.push(words("page",20,200,70)); list.push(box(ui::COMMAND_RECT_FILLED,0,0,400,800,90)); list.push(words("Delete",20,300,70)); list.push(spot(reader::BUTTON,10.0,290.0,90.0,40.0,""))
+	check(seen(list[..])[..] == "1:Delete;","a dimmed page is dropped behind a dialog")
+	list.clear(); list.push(box(ui::COMMAND_SCISSOR,0,100,400,200,0)); list.push(words("gone",20,40,70)); list.push(words("shown",20,140,70))
+	check(seen(list[..])[..] == "0:shown;","scrolled away text is dropped")
+	list.clear(); list.push(spot(reader::GROUP,0.0,100.0,400.0,90.0,"")); list.push(words("milo",60,104,40)); list.push(words("7:42 PM",220,104,60)); list.push(words("hello",60,126,60)); list.push(spot(reader::WORD,130.0,126.0,20.0,20.0,"⚓")); list.push(words("2",70,160,10)); list.push(spot(reader::BUTTON,60.0,154.0,40.0,28.0,""))
+	check(seen(list[..])[..] == "3:milo 7:42 PM hello ⚓ 2;1:2;","a message reads as one item and keeps its buttons")
+	list.clear(); list.push(words("am",20,20,20)); list.push(words("ber",40,20,30))
+	check(seen(list[..])[..] == "0:amber;","letters drawn one by one read as a word")
+	list.clear(); list.push(words("@",20,20,20)); list.push(words("3",50,14,8)); list.push(spot(reader::BUTTON,10.0,10.0,50.0,40.0,"Mentions"))
+	check(seen(list[..])[..] == "1:Mentions 3;","a named button keeps its count")
+	list.clear(); list.push(spot(reader::FIELD,0.0,700.0,300.0,44.0,"Password")); list.push(words("••••",20,710,60))
+	check(seen(list[..])[..] == "2:Password;","a field reads its own label")
+	print("reader ok")
+```

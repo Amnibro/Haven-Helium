@@ -93,6 +93,10 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `dates-req` / `dates-res` | Bidirectional | Month and weekday names, AM and PM, first weekday and date patterns for a language tag from `DateFormatSymbols`. Kept in `dates.txt` for the next start | The same words from `NSDateFormatter` |
 | `note-act` / `note-act-res` | Bidirectional | Handled inside `Notices` | Reply, mark read and silence from a notification |
 | `shield-req` | Core → OS | Blocks screenshots with `FLAG_SECURE` | Not available |
+| `reader-on` | OS → Core | `1` while an accessibility service runs, from an `AccessibilityManager` listener | VoiceOver and Switch Control notices |
+| `reader-req` | Core → OS | Everything on screen for a screen reader, one line per item: kind, x, y, width and height in pixels, text. Kinds are 0 text, 1 button, 2 field, 3 message. Each item becomes a `ReaderSpot` view and unchanged ones stay, so focus holds | `HVSpot` accessibility elements on the root view |
+| `reader-do` | OS → Core | `tap x y` or `hold x y`, played as a touch | The same plus `drag x y x y` for scrolling and `back 0 0` for the escape gesture |
+| `speak-req` | Core → OS | `announceForAccessibility` for short notices | `UIAccessibilityAnnouncementNotification` |
 | `haptic-req` | Core → OS | `performHapticFeedback(LONG_PRESS)` | `UIImpactFeedbackGenerator(Medium)` |
 | `emoji-req` / `emoji-cache/*.rgba` | Bidirectional | Background `Canvas+Paint` color emoji rasterizer (`32×32 RGBA`) | `kqueue` angel rendering `AppleColorEmoji` via CoreText |
 | `pick-req` / `pick` + `pick.ok` | Bidirectional | `ACTION_OPEN_DOCUMENT` single/multi-file picker | ActionSheet → `PHPickerViewController` + `UIDocumentPickerViewController` |
@@ -182,6 +186,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Settings | `mob_news` | `core`, `prefs`, `sec_vault` | Release notes: version rules, Markdown, word layout and the popup after a server update |
 | Settings | `mob_log` | `prefs` | Debug recording: areas, ring of lines, automatic stop, saved recordings |
 | Settings | `mob_report` | `core`, `mob_log`, `sec_vault` | Anonymous bug reports: editable sections, encryption to the report server, sent list with replies |
+| Accessibility | `mob_reader` | `mob_main`, `lang` | Screen reader support. `tapped`, `field_box`, message rows and switches leave invisible marks in the draw list while a reader runs. `sweep` pairs the marks with the drawn words, `nodes` builds the reading list and `send` writes it. `next` and `exact` name a control that shows no words. `HN_READER=1` turns it on in a preview |
 | Settings | `mob_check` | `net`, `sec_vault` | Connection check: DNS, TCP, TLS and Haven health for each address, plain-language verdict |
 | Look | `mob_hue`, `mob_tint` | `mob_look`, `mob_images` | Color math for profile fades and avatar colors, banner color and profile theme editing |
 | Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |

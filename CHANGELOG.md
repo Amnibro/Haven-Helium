@@ -23,6 +23,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - An upload that fails goes back to the message box so you can try again.
 - High scores load from servers that send them under the older name.
 - Home-screen widgets show unread and mention counts for one server or all of them, plus a strip of your servers. They list channel names only, never message text or people's names. Placed widgets carry over from earlier versions. iPhone adds lock-screen widgets.
+- TalkBack and VoiceOver read every screen, open menus with a long press and announce notices.
 - Try Demo opens a sample server with no account.
 - Host a Haven server from an Android phone and share it with friends.
 - A hosted server sends browser notifications, sealed for each device, and honors mutes, mentions and Do Not Disturb.
