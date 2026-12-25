@@ -565,7 +565,7 @@ build_fonts(m Mob&, c ui::Context):
 	ib := if own { pf[3] } else { load_ttf(m, if rd { "AtkinsonHyperlegible-Bold.ttf" } else { "Archivo-Bold.otf" }) }
 	ic_fn := if mob_look::LOOK.icon_pack[..] == "line" { "haven_icons_line.ttf" } else if mob_look::LOOK.icon_pack[..] == "glyphs" { "haven_icons_glyphs.ttf" } else { "haven_icons_native.ttf" }
 	iic := load_ttf(m, ic_fn)
-	m.atl = ui::create_font_atlas()
+	m.atl = ui::create_font_atlas(); ui::fill_on_demand(m.atl)
 	m.f_r = add_font_ex(m, ir, 14.0 * fs * em, true, false)
 	m.f_sb = add_font_ex(m, if isb >= 0 { isb } else { ib }, 14.0 * fs * em, false, false)
 	m.f_b = add_font_ex(m, ib, 14.0 * fs * em, false, false)
@@ -946,11 +946,14 @@ scope_media(m Mob&):
 	if m.ex.s_req.len > 0: net::tls_close(m.ex.s_req[0].c)
 	m.ex.g_req.clear(); m.ex.s_req.clear(); m.ex.g_ld = false; m.ex.s_ld = false; m.ex.g_ql = 0
 	m.ex.g_urls.clear(); m.ex.g_prev.clear(); m.ex.g_lbl.clear(); m.ex.s_nm.clear(); m.ex.s_url.clear()
+MOVING ~= false
 play_pics(m Mob&, frame int, now real) bool:
 	if mob_look::LOOK.lite || mob_look::LOOK.reduce_motion || !gfx::focused(): return false
 	changed ~= false
 	for i m.pics.len:
-		if m.pics[i].st != 2 || m.pics[i].visible != frame || !CLIPS[i].frame.ok || !gif::advance(CLIPS[i], if m.pics[i].full { m.pics[i].source[..] } else { m.pics[i].movie[..] }, now): continue
+		if m.pics[i].st != 2 || m.pics[i].visible != frame || !CLIPS[i].frame.ok: continue
+		MOVING = true
+		if !gif::advance(CLIPS[i], if m.pics[i].full { m.pics[i].source[..] } else { m.pics[i].movie[..] }, now): continue
 		small byte[>..] ~= []; same := CLIPS[i].w == m.pics[i].w && CLIPS[i].h == m.pics[i].h
 		if m.pics[i].shape >= 100: whole ~= copy(CLIPS[i].pixels); images::frame(whole,CLIPS[i].w,CLIPS[i].h,m.pics[i].w,m.pics[i].shape,small)
 		else if same: small = copy(CLIPS[i].pixels)
@@ -9326,6 +9329,9 @@ surface(first bool = false) bool:
 		if ptr != 0 && !first && !gfx::s_claim(gfx::DEV, gfx::WIN): win_drop(ptr); NATIVE = 0
 	unlock_props(props)
 	NATIVE != 0
+rest(ms int, step int):
+	left ~= ms
+	while left > 0 && !gfx::stirred(): sleep_ms(min(step,left)); left -= step
 next_frame() bool:
 	if ANDROID: gfx::submit()
 	gfx::frame()
@@ -9481,11 +9487,12 @@ main():
 		seen_rev = rev; seen_mode = m.mode; seen_at = m.at; seen_focus = foc
 		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || games::GAME.len > 0 && games::PAGE.len == 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || tape::alive() && now-drawn >= 0.05 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= (if CALM { 4.0 } else { 0.031 }) || CLOCKS && now-drawn >= 0.25 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
 		if live && SERVERS[m.at].token.len > 0 && (now >= NEXTSAVE || SERVERS[m.at].tv != KEPT): NEXTSAVE = now+2.0; KEPT = SERVERS[m.at].tv; save_srv(m)
-		if (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"): sleep_ms(if media { 7 } else { 31 }); continue
+		if (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"): rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else { 280 },35); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
-		movie := !m.ex.locked && play_pics(m, last_frame, now)
+		MOVING = false; movie := !m.ex.locked && play_pics(m, last_frame, now)
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || now <= awake,media,!foc):
-			sleep_ms(if media { 7 } else if foc { 17 } else { 70 }); continue
+			quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
+			rest(if media { 7 } else if !foc || quiet { 70 } else { 14 },14); continue
 		if ANDROID: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
@@ -9531,7 +9538,7 @@ main():
 		if IS_MOB && foc && maxf == 0 && gfx::WIN != 0 && surface(): gfx::present(); gfx::submit()
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		if ev.len > 0: awake = max(awake,clock()+0.1)
-		budget := if !foc { 40 } else if media { 7 } else if ev.len > 0 || swiping || gfx::mouse_down(1) || games::GAME.len > 0 { 17 } else { 33 }
+		budget := if !foc { 40 } else if media || ev.len > 0 || swiping || gfx::mouse_down(1) { 7 } else if games::GAME.len > 0 { 14 } else { 31 }
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
