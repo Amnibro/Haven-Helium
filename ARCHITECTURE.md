@@ -27,11 +27,11 @@ flowchart TD
     HCN["Helium Compiler (hcn --c --static)"]
     Core --> HCN
 
-    subgraph Android["Android Target (arm64-v8a · API 26–36)"]
+    subgraph Android["Android Target (arm64-v8a + x86_64 · API 26–36)"]
         ANDC["CMake + NDK Clang -O2\n-Wl,-z,max-page-size=16384"]
-        ANDSO["libmain.so (6.54 MB)\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
+        ANDSO["libmain.so\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
         ANDHOST["android.gold → android.he → JVM classes\nHavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
-        APK["app-debug.apk (8.26 MB)\nzipalign -P 16 verified"]
+        APK["app-release.apk (21.2 MB for both processors)\nzipalign -P 16 verified"]
         HCN --> ANDC --> ANDSO --> APK
         ANDHOST --> APK
     end
@@ -39,7 +39,7 @@ flowchart TD
     subgraph iOS["iOS Target (arm64 · iOS 16+)"]
         IOSXG["XcodeGen + Clang -O2"]
         IOSBR["ios_main.c + ios_bridge.m\nUIKit + CoreText AppleColorEmoji\nAVKit PiP + LocalAuthentication + PHPicker + UNNotifications"]
-        IOSAPP["HavenHelium.app (7.8 MB)"]
+        IOSAPP["HavenHelium.app\nshare, push, screen share and widget extensions"]
         HCN --> IOSXG --> IOSAPP
         IOSBR --> IOSAPP
     end
@@ -53,7 +53,9 @@ flowchart TD
 ### Android component build
 The application has two Helium entry points. The NDK builds the shared UI from `src/mob_main.he`. On the build machine, Gradle uses `HCN` to compile `android/bridge/android.he` into a host executable. That program writes JVM class files for the components declared in the manifest and their callback types. Gradle packages those files into `haven-android.jar` and D8 converts them to DEX. SDLActivity and SDLSurface come from the external SDL dependency.
 
-The bridge writes `HavenActivity`, `Notices` (channels, wording, posting), `NoticeWork`, `NoticeReply` (inline reply, mark read, mute), `ShareReader`, `UnifiedPushReceiver`, `PushService` and `PushToken` (Firebase), plus the hosting and call services. The application ID is `com.havenapp.mobile` and the class namespace is `com.havenapp.helium`. Set `HV_GOOGLE` to the path of `google-services.json` to include the Firebase settings. A build without it uses UnifiedPush.
+The bridge writes `HavenActivity`, `Notices` (channels, wording, posting), `NoticeWork`, `NoticeReply` (inline reply, mark read, mute), `ShareReader`, `UnifiedPushReceiver`, `PushService` and `PushToken` (Firebase), plus the hosting and call services. The application ID is `com.havenapp.mobile` and the class namespace is `com.havenapp.helium`. Set `HV_GOOGLE` to the path of `google-services.json` to include the Firebase settings. A build without it uses UnifiedPush. Set `HV_KEYS` to the path of `keystore.properties` for a signed release build. Without it the script makes a debug build.
+
+On iPhone `ios/push`, `ios/share`, `ios/broadcast` and `ios/widgets` are separate extensions beside the app. They read the shared app group folder. `HN_PUSH_KEY` hands the app its push key from the Keychain. `ios_absent.c` satisfies the names of Android camera and media calls that the shared code mentions and never uses on iPhone.
 Edit the component definitions in `android/bridge/android.gold` and run `gold build android.gold` in that directory. The class writer resolves Android and JDK type names, method descriptors, field references, branches, and exception tables. Verify changes on Android because a successful host build alone cannot validate framework method signatures.
 ## 2. Runtime Data, Crypto & Platform Bridge Flow
 
@@ -116,9 +118,10 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
 | `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
 | `share-req` | Core → OS | `ACTION_SEND` share sheet for invite links | `UIActivityViewController` |
-| `info-req` / `info-res` | Bidirectional | Network, device, installer and push facts for reports and the connection check | The same facts from iOS |
+| `info-req` / `info-res` | Bidirectional | Network, device, installer and push facts for reports and the connection check. `calm` asks only whether battery saver is on or the phone runs hot, which slows theme effects | The same facts from iOS |
 | `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up: address, key, light or dark, texts, colors and the page | The same page in a web view |
 | `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
+| `bars-req` | Core → OS | Colors of the status and navigation bars with light or dark icons, sent when the screen edges change color | Not used |
 | `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
 | `incoming-link.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links | `openURLContexts` |
 | `incoming-share.txt` | OS → Core | `ACTION_SEND` and `ACTION_SEND_MULTIPLE` through `ShareReader`: `share`, skipped count, file count, private copies, then text. 10 files, 100 MB each | `text` or `file` from `SDL_EVENT_DROP_FILE` |
@@ -212,6 +215,15 @@ Pages: `kit_page`, `kit_card`, `kit_row`, `kit_toggle`, `kit_field` and `kit_but
 Entry flow: `draw_connect` lists saved servers and takes an address, `draw_login` signs in or registers, and `front_layers` draws what sits above them: terms, language, two-factor, new password, server editing, tours and the certificate prompt. `front_tick` decides which one is due. Only the server being opened can raise a certificate or redirect prompt.
 
 Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message into a `Topic`, `mob_main` draws `topic_card` or `topic_tile` and opens the topic as a thread. `topic_dialog` creates and edits topics. Co-hosts come from `core::Msg` topic data: `mob_forum` builds the byline, `topic_dialog` picks them from `Srv.mem`, `mob_actions` offers "Stop co-hosting", and an edit the server refuses because the text changed opens the conflict window with both versions.
+
+### Drawing, pacing and memory
+
+- `flow::render` decides whether a frame is due. Input, animation, new events and moving pictures ask for one, otherwise the loop rests.
+- While something moves the loop waits at most 7 ms and the screen's own refresh sets the pace, so 60 and 120 Hz screens both get one frame per refresh. A fixed 17 ms wait misses every other refresh at 60 Hz.
+- `rest` sleeps in short slices and returns as soon as `gfx::stirred` sees input. It rests 70 ms when the screen is still and 280 ms in the background. Calls, voice messages and running requests keep the shorter step.
+- `ui::fill_on_demand` measures every letter at start and draws a letter into the texture the first time it appears on screen. The sheet starts at 1024 × 1024 and doubles when full. Fonts of different sizes share one parsed copy of the font file.
+- Trusted root certificates stay packed as DER in one buffer (`crypto::Anchors`). `net::tls_judge` parses only the ones whose name matches the chain. `SSL_CERT_DIR` replaces the built-in set.
+- Every growing array owns at least one memory page, so thousands of tiny arrays cost far more than their contents. Prefer one packed buffer with offsets.
 
 ### Phone server
 
