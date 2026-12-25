@@ -14,6 +14,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - On iPhone, Settings scrolls under the home bar.
 - The app opens faster on Android. Fonts and certificates are unpacked once per install, and the logo stays up until the first screen is drawn.
 - The iPhone launch screen is dark like the app.
+- Light themes open on a light screen on Android 13 and later.
 - A quiet screen on Android rests until you touch it or something arrives.
 - The iPhone push report describes Apple delivery, and the profile color strip has smooth corners.
 - A server without an icon of its own shows the one from its home page, lettering included.
