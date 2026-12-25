@@ -9,7 +9,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Updating from an earlier version keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity on Android and iPhone. A muted server stays muted.
 - In the Classic layout the channel drawer stays open behind a channel's menu.
 - Large numbers in the stopwatch, calculator and games are drawn sharp.
-- Long setting names wrap onto a second line, and more labels follow the app's language. Headings capitalize accented, Greek and Cyrillic letters correctly.
+- Long setting names wrap onto a second line. Headings capitalize accented, Greek and Cyrillic letters correctly.
+- The bot studio, games list, connection check, demo server, dialogs and settings follow the app's language, with about 55,000 more translated phrases across 114 languages.
 - On iPhone, Settings scrolls under the home bar.
 - A server without an icon of its own shows the one from its home page, lettering included.
 - Theme and behavior settings apply to every server, and the sign-in page uses your theme.

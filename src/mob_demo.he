@@ -1,5 +1,6 @@
 namespace demo
 use tstamp
+use lang
 use json
 use net.sio
 BASE := "demo://haven"
@@ -17,7 +18,7 @@ mine(base const byte[:]) bool: starts_with(base, "demo://")
 q(v const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o, v); o
 roll(k Desk&, n int) int: k.seed = (k.seed * 1103515245 + 12345) & 0x7fffffff; (k.seed >> 8) % n
 line(k Desk&, id int, room int, uid int, ago int, text const byte[:], marks const byte[:] = ""):
-	l ~= Line{id: id, room: room, uid: uid, at: time() as int - ago, text: str(text)}
+	l ~= Line{id: id, room: room, uid: uid, at: time() as int - ago, text: str(lang::t(text))}
 	for one split(marks, ' '):
 		if one.len == 0: continue
 		c := find(one, ":")
@@ -25,10 +26,10 @@ line(k Desk&, id int, room int, uid int, ago int, text const byte[:], marks cons
 	k.lines.push(l)
 make(seed int) Desk:
 	k ~= Desk{wire: net::sio_local(), seed: seed & 0x7fffffff, status: str("online")}
-	k.rooms.push(Room{id: 1, code: str("ch-general"), name: str("general"), cat: str("Text Channels")})
-	k.rooms.push(Room{id: 2, code: str("ch-announcements"), name: str("announcements"), cat: str("Text Channels")})
-	k.rooms.push(Room{id: 3, code: str("ch-memes"), name: str("memes"), cat: str("Text Channels")})
-	k.rooms.push(Room{id: 4, code: str("ch-voice-lounge"), name: str("voice-lounge"), cat: str("Voice Channels"), voice: true})
+	k.rooms.push(Room{id: 1, code: str("ch-general"), name: str("general"), cat: str(lang::t("Text Channels"))})
+	k.rooms.push(Room{id: 2, code: str("ch-announcements"), name: str("announcements"), cat: str(lang::t("Text Channels"))})
+	k.rooms.push(Room{id: 3, code: str("ch-memes"), name: str("memes"), cat: str(lang::t("Text Channels"))})
+	k.rooms.push(Room{id: 4, code: str("ch-voice-lounge"), name: str("voice-lounge"), cat: str(lang::t("Voice Channels")), voice: true})
 	k.rooms.push(Room{id: 5, code: str("dm-demo-alice"), name: str("Alice"), cat: str(""), dm: true, unread: 1})
 	line(k, 100, 1, 6, 300, "Welcome to the Haven demo server! Feel free to explore channels, reactions, and themes.", "👍:234 ❤️:25")
 	line(k, 101, 1, 2, 240, "Hey everyone! Just set up E2E encryption on my account 🔒", "🔒:345 💯:6")
@@ -105,7 +106,7 @@ talk(k Desk&, now real, wait real):
 	if r < 0 || k.room == 2 || k.rooms[r].voice: return
 	who := if k.rooms[r].dm { 2 } else { 2 + roll(k, 5) }; gap := 1.5 + roll(k, 1500) as real / 1000.0
 	later(k, now + wait, k.room, "user-typing", str("{\"channelCode\":", code_of(k, k.room)[..], ",\"userId\":", who, ",\"username\":", q(PEOPLE[who])[..], "}")[..])
-	later(k, now + wait + gap, k.room, "", REPLIES[roll(k, REPLIES.len)], who)
+	later(k, now + wait + gap, k.room, "", lang::t(REPLIES[roll(k, REPLIES.len)]), who)
 text_of(d json::Doc&, n int, key const byte[:]) byte[>..]: v, ok := json::as_string(d, json::member(d, n, key)); if ok { str(v) } else { str("") }
 int_of(d json::Doc&, n int, key const byte[:]) int: v, ok := json::as_i64(d, json::member(d, n, key)); if ok { v as int } else { 0 }
 search(k Desk&, d json::Doc&, n int):
@@ -169,7 +170,7 @@ handle(k Desk&, id int, name const byte[:], args const byte[:], now real):
 	if name == "set-status": k.status = text_of(d, n, "status"); k.words = text_of(d, n, "statusText"); send(k, "status-updated", str("{\"userId\":1,\"status\":", q(k.status[..])[..], ",\"statusText\":", q(k.words[..])[..], "}")[..]); return
 	if name == "create-channel" || name == "create-sub-channel":
 		up := at_code(k, text_of(d, n, "parentCode")[..]); num := k.next; k.next += 1
-		k.rooms.push(Room{id: num, code: str("ch-demo-", num), name: text_of(d, n, "name"), cat: str("Text Channels"), parent: if up >= 0 { k.rooms[up].id } else { 0 }}); rooms(k); return
+		k.rooms.push(Room{id: num, code: str("ch-demo-", num), name: text_of(d, n, "name"), cat: str(lang::t("Text Channels")), parent: if up >= 0 { k.rooms[up].id } else { 0 }}); rooms(k); return
 	if name == "rename-channel" && r >= 0: k.rooms[r].name = text_of(d, n, "name"); rooms(k); return
 	if name == "set-channel-topic" && r >= 0: k.rooms[r].topic = text_of(d, n, "topic"); rooms(k); return
 	if name == "delete-channel" && r >= 0 && k.rooms.len > 1: remove_at(k.rooms, r); rooms(k); return
