@@ -8,27 +8,27 @@ GitHub’s Languages panel omits both source extensions in this repository. Gold
 
 | Source | Files | Purpose |
 | --- | ---: | --- |
-| [Gold and Helium](src/) | 34 pairs | Shared application and local tests |
+| [Gold and Helium](src/) | 203 pairs | 142 application modules and 61 tests |
 | [Android bindings in Gold and Helium](android/bridge/android.gold) | 1 pair | Activity, push receiver, video player, foreground service and framework callbacks |
-| [Objective-C and C](ios/) | 2 | iOS integration and app entry point |
+| [Objective-C, C and Swift](ios/) | 17 | iOS integration, app entry point, widgets, share and push extensions |
 | Shell | 2 | Local Android and iOS builds |
 
 Android builds the shared UI into `libmain.so`. A Helium program emits the Android component classes directly. The repository contains no Haven Java source. Gradle still compiles the upstream SDL Android runtime from the external SDK.
 
 The [Linguist contribution guide](https://github.com/github-linguist/linguist/blob/main/CONTRIBUTING.md#adding-a-language) describes how GitHub adds languages to its registry. The repository declares its extensions in [.gitattributes](.gitattributes).
 
-Zero WebView. Zero Firebase/Google Play Services. Zero ads.
+No ads. The interface is drawn natively. A system web view opens only for inline YouTube, sign-up human checks, server game pages and EasyBot JavaScript. Google push delivery is optional next to UnifiedPush.
 
 ## Highlights
 
 - **Voice and video routing** The client checks the server’s ICE policy before joining or rejoining. A relay-only call requires a usable IPv4 TURN endpoint over UDP. The Android emulator exchanged encrypted audio and video with the desktop client through a local TURN server. TCP-only relay configurations display an error.
-- **Tiny native footprint:** `8.26 MB` Android APK (`16 KB` `LOAD 0x4000` + `zipalign -P 16`), `7.8 MB` iOS `.app`.
-- **Mobile UI and icon coverage (68 mapped icons)** Bundled official Haven `v9.4.2` vector icon TTFs across all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), `51` theme presets + live `RGB`, `Braid` cross-theme corners, `4` avatar shapes (`Circle`, `Rounded`, `Hex`, `Diamond`), custom chat wallpaper, `Original` side-drawer layout, `Amniview` 4-tab Focus layout, and automatic `3`-pane unfolded/tablet layout (`>= 600dp`).
+- **Small native footprint:** `21.2 MB` Android APK for `arm64-v8a` and `x86_64` together (`16 KB` `LOAD 0x4000` + `zipalign -P 16`). See [measurements against the Kotlin app](#measured-against-the-kotlin-app).
+- **Mobile UI and icon coverage (68 mapped icons)** Bundled official Haven `v9.4.4` vector icon TTFs across all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), `51` theme presets + live `RGB`, `Braid` cross-theme corners, `4` avatar shapes (`Circle`, `Rounded`, `Hex`, `Diamond`), custom chat wallpaper, `Original` side-drawer layout, `Amniview` 4-tab Focus layout, and automatic `3`-pane unfolded/tablet layout (`>= 600dp`).
 - **Exact Android `sp`/`dp` scaling & gestures:** Honors system `fontScale` live (`--haven-fscale` / `scale.txt`), single tap keeps messages calm, long hold (`>= 420ms` + native Android/iOS haptic) opens Message Actions, double-tap quick-reacts (configurable emoji & own-message action), swipe left/right replies or quotes (configurable sensitivity), and channel/server long-holds open their action sheets.
 - **Complete Haven protocol & rich features:** `6` auth modes (login, register, guest, 2FA/TOTP, recovery key, forced password change), live `/api/health` server icon & name discovery, Forum Card/Gallery view + New Post composer, Guild Pages/Docs, Markdown + spoilers + polls + bot buttons + threads + search + pins + read/channel receipts, GIF search (`/api/gif/trending`, `/api/gif/search`), Sticker picker (`/api/stickers`), EmoteWords auto-wrap, local EasyBot script engine, LinkGuard phishing guard, 4-step Walkthrough, Lightbox zoom/pan/save, **native Opus/SpeexDSP/VP8/DTLS WebRTC**, **hybrid X25519 + ML-KEM/ML-DSA E2E encryption**, **server-assisted Auto-Translate** (`10` languages), **Friends**, **`69` live Server/Admin/Mod/Account panels**, and **`41` persisted preferences**.
 - **Hardened mobile security (`sec_vault.he`):** Hardware-backed JWT token vault (`AndroidKeyStore` AES-256-GCM delivered over a one-shot anonymous kernel pipe FD / iOS Keychain `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` scrubbed via `unsetenv` & `memset_s`) encrypting tokens at rest in `servers.json` (`enc1:` AES-256-GCM bound to server URL as AAD, with silent legacy migration), salted PBKDF2-HMAC-SHA256 App Lock PIN (`hvpin1$`, 10,000 iters, constant-time verify), HTTPS-by-default with LAN-only cleartext enforcement (`usesCleartextTraffic="false"` + `network_security_config.xml` + iOS ATS + Helium socket-level guard), per-server optional TOFU / SPKI SHA-256 TLS certificate pinning (`cert_pins.json`, enforced via TLS `t.want` before any request), and zero-disk-token in-RAM UnifiedPush registration.
-- **Built-in offline arcade & utilities:** All `13` playable offline mini-games (`2048`, `Snake`, `Minesweeper`, `Hexsweeper`, `Tetris`, `Connect Four`, `Checkers`, `Chess`, `Sudoku`, `Solitaire`, `Bejeweled`, `Color Blast`, `Tower Defense`) with persisted best scores + all `4` offline utilities (`Calculator`, `Quick Notes`, `Scribblepad` with PNG upload, `Stopwatch & Timer`).
-- **Native Android & iOS OS bridges:** In-app video playback (`VideoViewerActivity` / `AVPlayerViewController`) with Picture-in-Picture, Android `VoiceKeepAliveService` (`microphone|mediaProjection`), Android `MediaProjection` mobile screen sharing, Biometric/PIN App Lock (`KeyguardManager` / `LAContext`), Clipboard image paste, Gallery/Photos image save, `8` dynamic themed launcher icons, and zero-Google Android **UnifiedPush** (`UnifiedPushReceiver`).
+- **Built-in offline arcade & utilities:** `16` offline mini-games, including `2048`, `Snake`, `Minesweeper`, `Hexsweeper`, `Tetris`, `Connect Four`, `Checkers`, `Chess`, `Sudoku`, `Solitaire`, `Bejeweled`, `Color Blast` and `Tower Defense`, with persisted best scores + all `4` offline utilities (`Calculator`, `Quick Notes`, `Scribblepad` with PNG upload, `Stopwatch & Timer`).
+- **Native Android & iOS OS bridges:** In-app video playback (`VideoViewerActivity` / `AVPlayerViewController`) with Picture-in-Picture, Android `VoiceKeepAliveService` (`microphone|mediaProjection`), Android `MediaProjection` mobile screen sharing, Biometric/PIN App Lock (`KeyguardManager` / `LAContext`), Clipboard image paste, Gallery/Photos image save, `8` dynamic themed launcher icons, and Android **UnifiedPush** without Google services (`UnifiedPushReceiver`).
 
 ## Host from a phone
 
@@ -66,7 +66,7 @@ Haven-Helium/
 ├── android/              # Android Gradle wrapper, Helium Android bindings, 8 adaptive launcher icons, 16 KB build.sh
 ├── ios/                  # XcodeGen project.yml, ios_main.c, ios_bridge.m, build.sh
 ├── ARCHITECTURE.md       # Full architecture diagrams, module map, IPC protocol & storage schema
-├── PARITY_AUDIT.md       # Complete item-by-item audit vs Haven Android v9.4.2-alpha-mobile
+├── PARITY_AUDIT.md       # Item-by-item audit vs the original Haven Android app
 └── LICENSE
 ```
 
@@ -74,10 +74,10 @@ Haven-Helium/
 
 ### Prerequisites
 - Helium compiler (`hcn`) and runtime header (`hrt.h`)
-- Android requires JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `unzip`, `goose_gfx` (SDL3 + Nuklear), and prebuilt `arm64-v8a` static libraries (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`). Place the libvpx 1.15.0 source under `$HV_BUILD/src/libvpx-1.15.0`. Place the SQLite amalgamation (`sqlite3.c`, `sqlite3.h`) under `$HV_BUILD/src/sqlite`. The default build root is `~/.cache/haven-helium-android`.
+- Android requires JDK 17, Android SDK (API 36), NDK r27+, CMake, Ninja, `unzip`, `goose_gfx` (SDL3 + Nuklear), and prebuilt static libraries for `arm64-v8a` and `x86_64` (`harfbuzz`, `freetype`, `png16`, `opus`, `speexdsp`). Place the libvpx 1.15.0 source under `$HV_BUILD/src/libvpx-1.15.0`. Place the SQLite amalgamation (`sqlite3.c`, `sqlite3.h`) under `$HV_BUILD/src/sqlite`. The default build root is `~/.cache/haven-helium-android`.
 - For iOS: macOS with Xcode 16+, `xcodegen`, and `arm64` static libraries.
 
-### Android (`arm64-v8a`, `16 KB` aligned)
+### Android (`arm64-v8a` and `x86_64`, `16 KB` aligned)
 ```bash
 HCN=/path/to/hcn HRT=/path/to/hrt.h ./android/build.sh
 ```
@@ -113,4 +113,4 @@ HN_DEMO=1 HN_FONTS=../app/fonts ../build/haven-mobile-linux
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System & cross-platform build map, module graph, native file-IPC bridge spec, and persistence schema.
-- [PARITY_AUDIT.md](PARITY_AUDIT.md) — Exhaustive zero-surprises audit of every icon (`68/68`), layout, toggle (`41` prefs), game (`13`), utility (`4`), security control, and OS bridge vs original Haven Android `v9.4.2-alpha-mobile`.
+- [PARITY_AUDIT.md](PARITY_AUDIT.md) — Audit of icons, layouts, preferences, games, utilities, security controls and OS bridges vs the original Haven Android app.

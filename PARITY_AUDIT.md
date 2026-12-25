@@ -1,6 +1,6 @@
-# HavenHelium 9.4.5 vs Original Haven Android (`v9.4.2-alpha-mobile`) — Parity Audit
+# HavenHelium 9.4.5 vs Original Haven Android — Parity Audit
 
-This matrix maps **HavenHelium 9.4.5** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Device behavior requires separate checks.
+This matrix maps **HavenHelium 9.4.5** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Changes from `v9.4.3` and `v9.4.4` were ported from their source and are listed in the [changelog](CHANGELOG.md). Device behavior requires separate checks.
 
 ## Android composer, December 21
 
