@@ -97,7 +97,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Games hub with 16 offline games that save where you left off, records per game, and a level of difficulty where it applies.
 - Pool, Minigolf and the town open inside the app when the server has them.
 - Utilities: calculator, stopwatch, timer that keeps running in the background and chimes when done, quick notes and a scribble pad.
-- Theme effects, animated borders and role colors match 9.4.3.
+- Theme effects, animated borders and role colors match 9.4.4.
 
 ### Fixed
 
