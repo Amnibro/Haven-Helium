@@ -221,11 +221,13 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 - `flow::render` decides whether a frame is due. Input, animation, new events and moving pictures ask for one, otherwise the loop rests.
 - While something moves the loop waits at most 7 ms and the screen's own refresh sets the pace, so 60 and 120 Hz screens both get one frame per refresh. A fixed 17 ms wait misses every other refresh at 60 Hz.
 - `rest` sleeps in short slices and returns as soon as `gfx::stirred` sees input. It rests 70 ms when the screen is still, 140 ms once nothing has moved for a while and 280 ms in the background. A chat with nothing moving is redrawn every 3.7 seconds. `SECONDS` marks a frame that shows a running countdown or clock and keeps the one-second redraw. Calls, voice messages and running requests keep the shorter step.
-- `ui::fill_on_demand` measures every letter at start and draws a letter into the texture the first time it appears on screen. The sheet starts at 1024 × 1024 and doubles when full. Fonts of different sizes share one parsed copy of the font file.
+- `ui::fill_on_demand` looks up, measures and draws a letter the first time it appears on screen. The sheet starts at 1024 × 1024 and doubles when full. Fonts of different sizes share one parsed copy of the font file.
 - The app turns off the motion sensor and controller polling that SDL starts by default. Both kept waking the processor.
 - A press is judged by where the finger landed and where it lifted, read from the event list. A lift more than 10 units away is a swipe even when both arrive in one frame. A touch on a coasting list only stops it.
 - Trusted root certificates stay packed as DER in one buffer (`crypto::Anchors`). `net::tls_judge` parses only the ones whose name matches the chain. `SSL_CERT_DIR` replaces the built-in set.
-- Every growing array owns at least two memory pages (8 KB), so thousands of tiny arrays cost far more than their contents. Prefer one packed buffer with offsets. `lang` keeps every translation in one buffer and `mob_emojis` keeps each emoji group in one buffer with end positions.
+- Phone builds (`HR_ALIAS`) store byte arrays up to 1 KB in small heap slots. A growing text keeps its outgrown slots until the array is released, so earlier views stay valid. Larger arrays and arrays of other types own at least two memory pages (8 KB) and a file handle, so thousands of tiny ones cost far more than their contents. Prefer one packed buffer with offsets.
+- `HR_CHK` with AddressSanitizer builds a checked app that stops on a stale view or a write to an outgrown slot.
+- `tidy` returns recycled arrays with `hr_trim` and free heap pages with `mallopt` once a screen settles or the app goes to the background. `lang` keeps every translation in one buffer and `mob_emojis` keeps each emoji group in one buffer with end positions.
 
 ### Phone server
 

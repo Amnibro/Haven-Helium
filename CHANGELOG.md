@@ -113,11 +113,15 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 - Fonts load one letter at a time, so memory holds the letters on screen instead of whole alphabets.
 - Picture and font working copies are released as soon as they are used. Pictures off screen are released shortly after the app goes to the background.
+- Short texts share memory instead of taking a full page each.
 - The app rests between frames when nothing moves and stops the motion sensor when no effect needs it.
 
 ### Fixed
 
 - Update reminders you put off before upgrading stay put off.
+- Your name, handle and status stay readable at the largest text sizes.
+- Pictures from friends appear in the conversation as they arrive. A fast swipe across one scrolls instead of opening it.
+- Leftover files from the earlier app are cleared after the upgrade.
 - Role pickers no longer repeat their buttons as reactions.
 - Changing your password keeps you signed in on that phone.
 - The Android app icon waits for a call to end before it follows a new theme.
