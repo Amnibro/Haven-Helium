@@ -307,12 +307,12 @@ offered(now int) bool: !NEVER && notice::VIA != 2 && APPS.len == 0 && FACTS.len 
 age(ms int) byte[>..]: s := ms/1000; if s < 60 { str(s,"s") } else if s < 3600 { str(s/60,"m") } else if s < 86400 { str(s/3600,"h") } else { str(s/86400,"d") }
 since(at int, now int) byte[>..]: if at > 0 { str(age(now-at)[..]," ago") } else { str("never") }
 fact(i int) byte[>..]: if i < FACTS.len { copy(FACTS[i]) } else { str("") }
-report(live bool) byte[>..]:
-	now := notice::now_ms(); up := active(); o := str("Transport mode: ",notice::VIAS[notice::VIA]," → ",if up { "SELF-HOSTED (UnifiedPush)" } else { "Google FCM" },"\nDistributors installed: ")
-	if APPS.len == 0: o.append("(none — install ntfy for self-hosted push)")
+report(live bool, apple bool = false) byte[>..]:
+	now := notice::now_ms(); up := active(); o := str("Transport mode: ",notice::VIAS[notice::VIA]," → ",if apple { "APNs via Firebase" } else if up { "SELF-HOSTED (UnifiedPush)" } else { "Google FCM" },if apple { "" } else { "\nDistributors installed: " })
+	if APPS.len == 0 && !apple: o.append("(none — install ntfy for self-hosted push)")
 	for i APPS.len: o.append(str(if i > 0 { ", " } else { "" },APPS[i][..])[..])
 	o.push('\n')
-	if HOST.len > 0: o.append(str("Server-recommended push host: ",HOST[..],if HINT.len > 0 { " — " } else { "" },HINT[..],"\n  (set this as your ntfy default server for fully self-hosted delivery)\n")[..])
+	if HOST.len > 0 && !apple: o.append(str("Server-recommended push host: ",HOST[..],if HINT.len > 0 { " — " } else { "" },HINT[..],"\n  (set this as your ntfy default server for fully self-hosted delivery)\n")[..])
 	if up: o.append(str("UP endpoints registered: ",places(),"\n")[..])
 	if up && places() == 0: o.append("  No endpoint yet. Open the distributor app once, let it run in the background (no battery limit), then tap Re-register.\n")
 	o.append(str("Socket now: ",if live { "LIVE (app session)" } else { "down" },"\n\nFCM token:\n  ")[..])
@@ -325,14 +325,14 @@ report(live bool) byte[>..]:
 	raw byte[>..] ~= []; read_file(str(HOME,"/push-last.txt")[..],raw); bits := split(raw[..],'\n')
 	at, ok := parse_int(if bits.len > 2 { bits[2] } else { "0" })
 	o.append(str("Last push received: ",since(if ok { at } else { 0 },now)[..],"\n  status=",if bits.len > 2 { bits[0] } else { "(none yet)" },"\n  detail=",if bits.len > 2 { bits[1] } else { "" },"\n\n")[..])
-	perm := fact(1); o.append(str("OS notification permission: ",if perm[..] == "granted" { "Granted" } else if perm[..] == "denied" { "DENIED — pushes blocked at OS level" } else { "N/A (pre-Android 13)" },"\nApp notifications enabled: ",fact(2)[..],"\nNotification channels:\n")[..])
+	perm := fact(1); o.append(str("OS notification permission: ",if perm[..] == "granted" { "Granted" } else if perm[..] == "denied" { "DENIED — pushes blocked at OS level" } else if apple { "Not requested yet" } else { "N/A (pre-Android 13)" },if apple { "\nAlerts:\n" } else { "\nApp notifications enabled: " },if apple { "" } else { fact(2)[..] },if apple { "" } else { "\nNotification channels:\n" })[..])
 	for i FACTS.len:
 		if i < 3 || FACTS[i].len == 0: continue
 		eq := find(FACTS[i][..],"=")
-		if eq > 0: rank := str(FACTS[i][eq+1..]); o.append(str("  ",FACTS[i][..eq],": ",if rank[..] == "0" { "DISABLED in OS settings" } else if rank[..] == "none" { "MISSING" } else { "OK (importance=" },if rank[..] == "0" || rank[..] == "none" { "" } else { rank[..] },if rank[..] == "0" || rank[..] == "none" { "" } else { ")" },"\n")[..])
+		if eq > 0: rank := str(FACTS[i][eq+1..]); o.append(str("  ",FACTS[i][..eq],": ",if rank[..] == "0" { if apple { "DISABLED in iOS settings" } else { "DISABLED in OS settings" } } else if rank[..] == "none" { "MISSING" } else if apple { "OK" } else { "OK (importance=" },if apple || rank[..] == "0" || rank[..] == "none" { "" } else { rank[..] },if apple || rank[..] == "0" || rank[..] == "none" { "" } else { ")" },"\n")[..])
 	left := notice::MUTE-now
 	quiet := if notice::MUTE <= 0 { str("Off") } else if left <= 0 { str("Off (expired)") } else { str(age(left)[..]," remaining") }
-	o.append(str("\nmute_until: ",quiet[..],"\n\nAlso under Push delivery › Diagnostics.")[..])
+	o.append(str("\nmute_until: ",quiet[..],if apple { "" } else { "\n\nAlso under Push delivery › Diagnostics." })[..])
 	o
 struct Errand { base byte[>..] = [], token byte[>..] = [], code byte[>..] = [], text byte[>..] = [], root int = 0, read bool = false, born real = 0.0, me int = 0, asked bool = false, sent bool = false, line net::Sio[>..] = [] }
 RUNNING Errand[>..] ~= []

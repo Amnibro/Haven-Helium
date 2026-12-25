@@ -99,6 +99,11 @@ extern "libandroid.so?" {
 }
 extern "libSDL3.so.0" {
 	win_props(w uint) u32 = "SDL_GetWindowProperties";
+	bell_new(n u32) uint = "SDL_CreateSemaphore";
+	bell_ring(s uint) = "SDL_SignalSemaphore";
+	bell_hush(s uint) bool = "SDL_TryWaitSemaphore";
+	bell_wait(s uint, ms i32) bool = "SDL_WaitSemaphoreTimeout";
+	event_watch(f uint, s uint) bool = "SDL_AddEventWatch";
 	lock_props(p u32) bool = "SDL_LockProperties";
 	unlock_props(p u32) = "SDL_UnlockProperties";
 	prop_ptr(p u32, k uint, d uint) uint = "SDL_GetPointerProperty";
@@ -6422,11 +6427,11 @@ push_dialog(c ui::Context, m Mob&, f ui::Rect, kind int):
 		if pick == 1 && push::APPS.len == 0: m.ssc = 0; open_sheet(m,65); return
 		m.shkind = 0; toast(m,lang::t("Saved. Haven is registering for push again.")); return
 	if kind == 64:
-		body := push::report(m.at >= 0 && m.at < SERVERS.len && live_io(SERVERS[m.at])); iw := min(497.0,f.w-28.0)-40.0; labels := [lang::t("Transport…"),lang::t("Reset push state"),lang::t("Re-register")]; wide ~= 21.0 as f32
-		for k 3: wide += wide(m.f_sb,labels[k])+28.0
+		body := push::report(m.at >= 0 && m.at < SERVERS.len && live_io(SERVERS[m.at]),APPLE); iw := min(497.0,f.w-28.0)-40.0; first := if APPLE { 1 } else { 0 }; labels := [lang::t("Transport…"),lang::t("Reset push state"),lang::t("Re-register")]; wide ~= 21.0 as f32
+		for k first..3: wide += wide(m.f_sb,labels[k])+28.0
 		stack := wide > iw+40.0; foot := if stack { 146.0 as f32 } else { 70.0 as f32 }; full := draw_wrap(c,m.f_m,body[..],0.0,0.0,iw,18.0*FS,0,0,false)+14.0; h := min(full,f.h-foot-89.0); r := dialog_box(c,m,f,lang::t("Push diagnostics"),54.0+h+foot)
 		area := ui::rect(r.x+20.0,r.y+54.0,iw,h); drag_scroll(m,717,area,m.ssc,max(0,(full-h) as int)); push_clip(c,area); draw_wrap(c,m.f_m,body[..],area.x,area.y+7.0-m.ssc as f32,iw,18.0*FS,bg,t.text_secondary); pop_clip(c,f); x ~= r.x+7.0; by ~= r.y+r.h-foot+14.0; hit ~= -1
-		for k 3:
+		for k first..3:
 			w := wide(m.f_sb,labels[k])+28.0; spot := if stack { ui::rect(r.x+r.w-w-7.0,by,w,42.0) } else if k == 2 { ui::rect(r.x+r.w-w-7.0,by,w,44.0) } else { ui::rect(x,by,w,44.0) }
 			if hbtn(c,m,spot,labels[k],bg,t.accent,7.0,true): hit = k
 			if stack { by += 43.0 } else { x += w }
@@ -8492,10 +8497,15 @@ cover_image(c ui::Context, m Mob&, p int, r ui::Rect):
 	w := m.pics[p].w as f32; h := m.pics[p].h as f32; k := max(r.w/w,r.h/h); sw := r.w/k; sh := r.h/k; m.pics[p].visible = m.fno
 	ui::draw_image(c,r,ui::subimage_id(m.pics[p].tex.id,m.pics[p].w as u16,m.pics[p].h as u16,ui::rect((w-sw)*0.5,(h-sh)*0.5,sw,sh)),ui::rgb(255,255,255))
 round_off(c ui::Context, r ui::Rect, rad f32, bg u32, low u32 = 0):
+	vs ui::Vertex[>..] ~= []; ids u32[>..] ~= []; z := float2{0.0,0.0}
 	for k 4:
-		right := k%2 == 1; down := k > 1; x := if right { r.x+r.w } else { r.x }; y := if down { r.y+r.h } else { r.y }; sx f32 := if right { -1.0 } else { 1.0 }; sy f32 := if down { -1.0 } else { 1.0 }; ex := x-sx*0.7; ey := y-sy*0.7; paint := mob_look::col_opaque(if down && low != 0 { low } else { bg }); px ~= ex; py ~= y+sy*rad
-		for i 7:
-			a := (i+1) as f32*0.2243995; nx := x+sx*(rad-rad*cos(a)); ny := y+sy*(rad-rad*sin(a)); tri := [float2{ex,ey},float2{px,py},float2{nx,if i == 6 { ey } else { ny }}]; ui::fill_polygon(c,tri[..],paint); px = nx; py = ny
+		right := k%2 == 1; down := k > 1; x := if right { r.x+r.w } else { r.x }; y := if down { r.y+r.h } else { r.y }; sx f32 := if right { -1.0 } else { 1.0 }; sy f32 := if down { -1.0 } else { 1.0 }; mx := x+sx*rad; my := y+sy*rad
+		paint := mob_look::col_opaque(if down && low != 0 { low } else { bg }); clear := ui::Color{paint.r,paint.g,paint.b,0}; b := vs.len as u32
+		vs.push(ui::Vertex{float2{x-sx*0.7,y-sy*0.7},z,paint}); vs.push(ui::Vertex{float2{x-sx*0.7,my},z,paint}); vs.push(ui::Vertex{float2{mx,y-sy*0.7},z,paint})
+		for i 8: a := i as f32*0.2243995; u := sx*cos(a); v := sy*sin(a); vs.push(ui::Vertex{float2{mx-u*(rad+0.21),my-v*(rad+0.21)},z,paint}); vs.push(ui::Vertex{float2{mx-u*(rad-0.21),my-v*(rad-0.21)},z,clear})
+		ids.append([b,b+1,b+3,b,b+17,b+2])
+		for i 7: n := b+3+(i*2) as u32; ids.append([b,n,n+2,n,n+1,n+3,n,n+3,n+2])
+	ui::fill_mesh(c,vs[..],ids[..])
 fade_box(c ui::Context, r ui::Rect, stops const u32[:], bg u32, alpha f32):
 	n := stops.len-1
 	for i n:
@@ -9370,6 +9380,7 @@ ANDROID ~= false
 APPLE ~= false
 NATIVE uint ~= 0
 WINKEY byte[>..] ~= []
+COVERED ~= false
 surface(first bool = false) bool:
 	if !ANDROID: return true
 	props u32 := win_props(gfx::WIN)
@@ -9379,13 +9390,23 @@ surface(first bool = false) bool:
 		if ptr != 0: win_hold(ptr)
 		if NATIVE != 0:
 			gfx::submit(); gfx::s_unclaim(gfx::DEV, gfx::WIN); win_drop(NATIVE)
-		NATIVE = ptr
+		NATIVE = ptr; COVERED = ptr != 0
 		if ptr != 0 && !first && !gfx::s_claim(gfx::DEV, gfx::WIN): win_drop(ptr); NATIVE = 0
 	unlock_props(props)
 	NATIVE != 0
+BELL uint ~= 0
+ring(s uint, e uint) bool: bell_ring(s); true
+doze(ms int):
+	if BELL == 0: BELL = bell_new(0 as u32); event_watch(c_callback(ring),BELL)
+	end := clock()+ms as real/1000.0; left ~= ms
+	while left > 0:
+		while bell_hush(BELL): continue
+		if gfx::stirred(false): return
+		bell_wait(BELL,left as i32); left = ((end-clock())*1000.0) as int
 rest(ms int, step int):
+	if ANDROID: doze(ms); return
 	left ~= ms
-	while left > 0 && !gfx::stirred(!ANDROID): sleep_ms(min(step,left)); left -= step
+	while left > 0 && !gfx::stirred(): sleep_ms(min(step,left)); left -= step
 next_frame() bool:
 	if ANDROID: gfx::submit()
 	gfx::frame()
@@ -9549,7 +9570,7 @@ main():
 		still := TAP_OK && live && !SECONDS && !CLOCKS && !mob_fx::VISIBLE && toast_now(m).len == 0 && SERVERS[m.at].typers.len == 0
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || GLIDE.speed != 0.0 || now <= awake,media,!foc,still):
 			quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
-			rest(if media { 7 } else if !foc || quiet && !still { 70 } else if quiet { 140 } else { 14 },14); continue
+			rest(if media { 7 } else if !foc || quiet && !still { 70 } else if quiet { if now > awake+2.1 { 217 } else { 140 } } else { 14 },14); continue
 		if ANDROID: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
@@ -9597,7 +9618,9 @@ main():
 		reader::send(c,gfx::SW as f32/sc,gfx::SH as f32/sc,sc,now)
 		ui::render(c, gfx::screen())
 		emo::rest(ink::EM)
-		if IS_MOB && foc && maxf == 0 && gfx::WIN != 0 && surface(): gfx::present(); gfx::submit()
+		if IS_MOB && foc && maxf == 0 && gfx::WIN != 0 && surface():
+			gfx::present(); gfx::submit()
+			if COVERED: COVERED = false; write_file_atomic(str(dir(),"/ready-req")[..],"1")
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		if ev.len > 0: awake = max(awake,clock()+0.1)
 		budget := if !foc { 40 } else if media || ev.len > 0 || swiping || gfx::mouse_down(1) || GLIDE.speed != 0.0 || now <= awake { 7 } else if games::GAME.len > 0 { 14 } else { 31 }

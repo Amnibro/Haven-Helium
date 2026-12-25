@@ -122,6 +122,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `captcha-req` / `captcha-res` | Bidirectional | Human check page for servers that ask for one at sign-up: address, key, light or dark, texts, colors and the page | The same page in a web view |
 | `file-req` | Core → OS | Shares `image-out` as a named text file | `UIActivityViewController` |
 | `bars-req` | Core → OS | Colors of the status and navigation bars with light or dark icons, sent when the screen edges change color | Not used |
+| `ready-req` | Core → OS | Sent after the first frame on a new surface. Takes the launcher logo off the screen | Not used |
 | `panel-req` | Core → OS | Opens the Wi-Fi or network settings | Opens Settings |
 | `incoming-link.txt` | OS → Core | `ACTION_VIEW` `haven://` deep links | `openURLContexts` |
 | `incoming-share.txt` | OS → Core | `ACTION_SEND` and `ACTION_SEND_MULTIPLE` through `ShareReader`: `share`, skipped count, file count, private copies, then text. 10 files, 100 MB each | `text` or `file` from `SDL_EVENT_DROP_FILE` |
@@ -209,6 +210,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Hosting | `host_*` | each other | Phone server, a separate program built from `host_main` |
 
 `t_*.gold` are standalone tests. Each one builds alone and prints a PASS line per check.
+
+Android launch: `HavenActivity.unpack` copies fonts, resources and certificates once per install. `files/unpacked` holds the install time. The `Roots` thread refreshes the phone certificates on later launches. `cover` draws the launcher logo over the surface until `ready-req` arrives. A quiet screen sleeps in `doze` on a semaphore that an SDL event watch rings.
 
 Pages: `kit_page`, `kit_card`, `kit_row`, `kit_toggle`, `kit_field` and `kit_button` in `mob_main` lay out full-screen pages from top to bottom. `report_page`, `record_page` and `check_page` use them. `mono_view` shows logs.
 

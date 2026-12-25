@@ -12,6 +12,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Long setting names wrap onto a second line. Headings capitalize accented, Greek and Cyrillic letters correctly.
 - The bot studio, games list, connection check, demo server, dialogs and settings follow the app's language, with about 55,000 more translated phrases across 114 languages.
 - On iPhone, Settings scrolls under the home bar.
+- The app opens faster on Android. Fonts and certificates are unpacked once per install, and the logo stays up until the first screen is drawn.
+- A quiet screen on Android rests until you touch it or something arrives.
+- The iPhone push report describes Apple delivery, and the profile color strip has smooth corners.
 - A server without an icon of its own shows the one from its home page, lettering included.
 - Theme and behavior settings apply to every server, and the sign-in page uses your theme.
 - An unfinished forum post is saved until you post it or cancel it.
