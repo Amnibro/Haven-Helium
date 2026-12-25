@@ -22,6 +22,7 @@ OWNS Own[>..] ~= []
 BOARDS Board[>..] ~= []
 MARK byte[>..] ~= []
 DIRTY ~= false
+SURE byte[>..][>..] ~= []
 OPENED ~= false
 norm(url const byte[:]) byte[>..]:
 	u := trim(url); n ~= u.len
@@ -194,7 +195,7 @@ look_line() byte[>..]:
 	o
 hue(text const byte[:]) u32: n, ok := parse_int(text); if ok { n as! u32 } else { 0xFF000000 as u32 }
 load(dir const byte[:]):
-	HOME = str(dir); OWNS.clear(); BOARDS.clear(); raw byte[>..] ~= []; OPENED = read_file(str(dir,"/widget/look")[..],raw)
+	HOME = str(dir); SURE.clear(); OWNS.clear(); BOARDS.clear(); raw byte[>..] ~= []; OPENED = read_file(str(dir,"/widget/look")[..],raw)
 	if !OPENED: return
 	lines := split(raw[..],'\n'); f := split(lines[0],'\t')
 	if f.len == 10: LOOK = Look{base:hue(f[0]),tint:hue(f[1]),deep:hue(f[2]),edge:hue(f[3]),ink:hue(f[4]),soft:hue(f[5]),dim:hue(f[6]),accent:hue(f[7]),on:hue(f[8]),round:count_of(f[9])}
@@ -235,11 +236,14 @@ arrived(server const byte[:], code const byte[:], place const byte[:], dm bool, 
 read(server const byte[:], code const byte[:]): k := board_of(server); if k >= 0 { b ~= copy(BOARDS[k]); clear(b,code); store(b) }
 wanted(server const byte[:], url const byte[:]) bool:
 	if HOME.len == 0 || server.len == 0: return false
+	note := str(server,"\n",url)
+	for s SURE: if s[..] == note[..] { return false }
 	at := file_of("i",server); raw byte[>..] ~= []; read_file(at[..],raw)
 	if url.len == 0:
-		if raw.len > 0: delete_file(at[..]); delete_file(str(at[..],".png")[..]); DIRTY = true
-		return false
-	raw[..] != url
+		if raw.len > 0: SURE.clear(); delete_file(at[..]); delete_file(str(at[..],".png")[..]); DIRTY = true
+		SURE.push(note); return false
+	if raw[..] != url: return true
+	SURE.push(note); false
 halve(img const byte[:], n int) byte[>..]:
 	half := n/2; o byte[>..] ~= []; o.resize(half*half*4,0)
 	for y half:
@@ -270,6 +274,6 @@ icon(server const byte[:], url const byte[:], w int, h int, px const byte[:]):
 	while n > 170 && n%2 == 0: img = halve(img[..],n); n = n/2
 	out ~= pack(img[..],n)
 	while out.len >= HEAVY && n > 40 && n%2 == 0: img = halve(img[..],n); n = n/2; out = pack(img[..],n)
-	at := file_of("i",server); make_dir(str(HOME,"/widget")[..])
+	SURE.clear(); at := file_of("i",server); make_dir(str(HOME,"/widget")[..])
 	if out.len > 0 && write_file_atomic(str(at[..],".png")[..],out[..]): write_file_atomic(at[..],url); DIRTY = true
 ```

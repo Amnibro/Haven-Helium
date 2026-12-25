@@ -109,12 +109,19 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Rounded corners, circles and avatars stay smooth at every size.
 - Server pictures in SVG format show their lettering.
 
+### Lighter
+
+- Fonts load one letter at a time, so memory holds the letters on screen instead of whole alphabets.
+- Picture and font working copies are released as soon as they are used. Pictures off screen are released shortly after the app goes to the background.
+- The app rests between frames when nothing moves and stops the motion sensor when no effect needs it.
+
 ### Fixed
 
 - Update reminders you put off before upgrading stay put off.
 - Role pickers no longer repeat their buttons as reactions.
 - Changing your password keeps you signed in on that phone.
 - The Android app icon waits for a call to end before it follows a new theme.
+- Long lines of Chinese, Japanese and Korean text wrap inside settings pages.
 
 ### Protected
 
