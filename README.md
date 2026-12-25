@@ -8,7 +8,7 @@ GitHub’s Languages panel omits both source extensions in this repository. Gold
 
 | Source | Files | Purpose |
 | --- | ---: | --- |
-| [Gold and Helium](src/) | 203 pairs | 142 application modules and 61 tests |
+| [Gold and Helium](src/) | 204 pairs | 142 application modules and 62 tests |
 | [Android bindings in Gold and Helium](android/bridge/android.gold) | 1 pair | Activity, push receiver, video player, foreground service and framework callbacks |
 | [Objective-C, C and Swift](ios/) | 17 | iOS integration, app entry point, widgets, share and push extensions |
 | Shell | 2 | Local Android and iOS builds |
