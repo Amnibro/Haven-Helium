@@ -28,6 +28,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
 - Dialogs, sheets and drawers reach the top and bottom edges of the screen.
 - A forum topic that a moderator closed can be reopened only by a moderator. Servers hosted on a phone follow the same rule.
+- Forum tags stay under the top bar while you scroll, and a closed topic's check mark matches the text color.
+- With large text, your name, handle and status in the account box each have their own line of space.
 - When the server refuses a new display name, Haven shows the reason and keeps the old name.
 - Report a message from its menu. Moderators get a notice, a list to resolve or dismiss, and a jump to the message. Admins can write a community policy.
 - Moderators who are not admins can open the moderation tools their role allows. Tools that need server-wide permission stay hidden from channel moderators.

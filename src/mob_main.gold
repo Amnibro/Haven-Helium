@@ -4452,7 +4452,7 @@ tag_row(c ui::Context, m Mob&, tags forum::Tag[>..]&, picks byte[>..][>..]&, are
 	total ~= x0*2.0; hit ~= str("")
 	for v tags: total += tag_wide(m,forum::label(v)[..])+7.0
 	if clear: total += tag_wide(m,lang::t("✕ Clear"))
-	drag_scroll(m,id,area,sc,max(0,ceil(total-area.w) as int),true); push_clip(c,area); x ~= area.x+x0-sc as f32
+	drag_scroll(m,id,area,sc,max(0,ceil(total-area.w) as int),true); view ~= if CLIP_ON { overlap(area,ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H)) } else { area }; view.h = max(view.h,0.0); push_clip(c,view); x ~= area.x+x0-sc as f32
 	for v tags:
 		name := forum::label(v); w := tag_wide(m,name[..])
 		if tag_chip(c,m,ui::rect(x,area.y+1.0,w,area.h-2.0),name[..],forum::has(picks,v.name[..]),base): hit = copy(v.name)
@@ -5721,13 +5721,13 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 			if j == 0: host_open(m)
 			else: open_sheet(m,board::PAGE)
 		top_c += 36.0
-	fh_foot := 100.0; fy := y + h - fh_foot
+	more := account_more(m); fh_foot := 100.0+more; fy := y + h - fh_foot
 	draw_chan_tree(c, m, s, dx, top_c, dw, max(40.0, fy - top_c), true, x, y, w, h)
 	ui::fill_rect(c, ui::rect(dx, fy, dw, fh_foot), 0.0, mob_look::col_opaque(t.bg_primary))
 	ui::fill_rect(c, ui::rect(dx, fy, dw, 1.0), 0.0, mob_look::col_opaque(t.border))
 	account_bar(c,m,s,dx+10.0,fy+8.0,dw-16.0,t.bg_primary)
 	groups := group::supported(s); admin := actions::administrator(s); helps := admin || patrol::helper(s); count := 3+(if groups { 1 } else { 0 })+(if helps { 1 } else { 0 })
-	bw := (dw-16.0)/count as f32; by := fy+56.0; xx ~= dx+8.0
+	bw := (dw-16.0)/count as f32; by := fy+56.0+more; xx ~= dx+8.0
 	glyphs := [7,50,51,23,24]; emoji := ["👥","📝","🎮","⚙️","🛡️"]
 	for j 5:
 		if (j == 0 && !groups) || (j == 4 && !helps): continue
@@ -6319,13 +6319,14 @@ flip_admin(m Mob&, s core::Srv&):
 	actions::CREV = -1; m.admin_mode = !m.admin_mode; prefs::set(s,"mob.admin",if m.admin_mode { "1" } else { "0" })
 jump_settings(m Mob&, section int):
 	open_sheet(m,12); settings::JUMP = section
+account_more(m Mob&) f32: if FS > 1.0 { floor(max(0.0,ui::font_height(m.f_sb)+ui::font_height(m.f_xs)*2.0-46.0)) } else { 0.0 }
 account_bar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, bg u32):
 	t := mob_look::theme(); k := core::find_user(s,s.uid); name := if k >= 0 && s.users[k].name.len > 0 { s.users[k].name[..] } else { s.me[..] }; nw := max(57.0,w-133.0)
 	draw_avatar(c,m,x+4.0,y+4.0,36.0,s.uid,s.me[..],user_avatar(s,s.uid,""),"",if APPLE { 0 as u32 } else { t.accent }); draw_led(c,x+30.0,y+30.0,12.0,m.mystat[..],s.st == core::S_LIVE,t,bg)
 	custom := trim(bstr(m.pstat[..],m.psl)); line := if s.st != core::S_LIVE { lang::t("Connecting…") } else if custom.len > 0 { custom } else { lang::t("Set status") }
-	air := clamp(ui::font_height(m.f_xs)-14.0,0.0,4.0); draw_line_emoji(c,m,m.f_sb,name,x+48.0,y+1.0-air,nw,18.0,bg,t.text_primary)
-	label_at(c,m.f_xs,ui::rect(x+48.0,y+17.0,nw,14.0),s.me[..],bg,t.text_muted)
-	draw_line_emoji(c,m,m.f_xs,line,x+48.0,y+30.0+air*0.7,nw,14.0,bg,if custom.len > 0 { t.text_secondary } else { t.text_muted })
+	tall := account_more(m) > 0.0; fb := ui::font_height(m.f_sb); fx := ui::font_height(m.f_xs); top := if tall { y+fb } else { y+17.0 }; low := if tall { y+fb+fx } else { y+30.0 }; draw_line_emoji(c,m,m.f_sb,name,x+48.0,if tall { y } else { y+1.0 },nw,max(18.0,fb+1.0),bg,t.text_primary)
+	label_at(c,m.f_xs,ui::rect(x+48.0,top,nw,max(14.0,fx+1.0)),s.me[..],bg,t.text_muted)
+	draw_line_emoji(c,m,m.f_xs,line,x+48.0,low,nw,max(14.0,fx+1.0),bg,if custom.len > 0 { t.text_secondary } else { t.text_muted })
 	reader::next("Profile"); if tapped(ui::rect(x,y,44.0,47.0)): m.dleft = false; jump_settings(m,4); return
 	if tapped(ui::rect(x+44.0,y,nw+7.0,47.0)): m.dleft = false; open_sheet(m,14); return
 	n := s.unseen.entries.len; q := ui::rect(x+w-80.0,y+2.0,40.0,40.0)
@@ -6345,12 +6346,12 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	icons := [0xE08D,0xE050,0xE094,0xE0BA,0xE046,0xE03C,0xE02A,0xE000,0xE04E,0xE05E,0xE045,0xE040,0xE097,0xE043,0xE000,0xE044,0xE023]
 	sections := [0,3,1,-1,5,6,7,-1]
 	groups := [lang::t("Settings"),lang::t("Tools"),lang::t("Server tools")]; ends := [8,13,17]
-	x := frame.x+14.0; w := frame.w-28.0; helps := admin || patrol::helper(s); height := if helps { 750 } else { 633 }
+	x := frame.x+14.0; w := frame.w-28.0; helps := admin || patrol::helper(s); more := account_more(m); height := (if helps { 750 } else { 633 })+more as int
 	drag_scroll(m,4,frame,m.hsc,max(0,height-frame.h as int)); m.hsc = min(m.hsc,max(0,height-frame.h as int))
-	yy ~= frame.y+14.0-m.hsc as f32; card := ui::rect(x,yy,w,113.0)
+	yy ~= frame.y+14.0-m.hsc as f32; card := ui::rect(x,yy,w,113.0+more)
 	ui::fill_rect(c,card,rad,mob_look::col_opaque(t.bg_hover)); ui::stroke_rect(c,card,rad,1.0,mob_look::col_opaque(t.border))
 	account_bar(c,m,s,x+10.0,yy+10.0,w-17.0,t.bg_hover)
-	mob_icons::draw(c,0xE032,x+36.0,yy+83.0,17.0,t.text_primary); label_at(c,m.f_tb,ui::rect(x+65.0,yy+72.0,w-82.0,23.0),lang::t("Edit profile"),t.bg_hover,t.text_primary)
+	yy += more; mob_icons::draw(c,0xE032,x+36.0,yy+83.0,17.0,t.text_primary); label_at(c,m.f_tb,ui::rect(x+65.0,yy+72.0,w-82.0,23.0),lang::t("Edit profile"),t.bg_hover,t.text_primary)
 	if tapped(ui::rect(x+10.0,yy+57.0,w-17.0,52.0)): jump_settings(m,4)
 	yy += 113.0; at ~= 0; cw := (w-24.0)*0.25
 	for g 3:
