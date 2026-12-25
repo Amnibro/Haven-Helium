@@ -349,7 +349,7 @@ setbuf(buf byte[:], len int&, s const byte[:]):
 	if n < buf.len: buf[n] = 0
 	len = n
 bstr(buf const byte[:], len int) const byte[:]: buf[0..clamp(len, 0, buf.len)]
-toast(m Mob&, txt const byte[:]): reader::tell(txt); m.note = str(txt); m.noted = clock() + max(3.0,min(7.0,txt.len as real*0.055))
+toast(m Mob&, words const byte[:]): txt := lang::t(words); reader::tell(txt); m.note = str(txt); m.noted = clock() + max(3.0,min(7.0,txt.len as real*0.055))
 toast_now(m Mob&) const byte[:]: if m.note.len > 0 && clock() < m.noted { m.note[..] } else if SERVERS.len > 0 && m.at < SERVERS.len && SERVERS[m.at].note.len > 0 { SERVERS[m.at].note[..] } else { "" }
 sync_smeta(m Mob&):
 	while m.s_icon.len < SERVERS.len: m.s_icon.push(str(""))
@@ -2049,8 +2049,9 @@ thread_index(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	y := frame.y+frame.h-h; board := ui::rect(x,y,w,h)
 	if tapped(frame) && !inside(mpos(),board): thread_close(m,s); return
 	ui::fill_rect(c,frame,0.0,mob_look::cola(0,131)); ui::fill_rect(c,board,23.0,mob_look::col_opaque(bg))
-	label_at(c,m.f_b,ui::rect(x+16.0,y+18.0,w-171.0,25.0),lang::t("Threads"),bg,t.text_primary)
-	if mark && hbtn(c,m,ui::rect(x+w-159.0,y+5.0,145.0,43.0),lang::t("Mark all as read"),bg,t.accent,7.0,true): core::feed_seen(s); return
+	label_at(c,m.f_b,ui::rect(x+16.0,y+18.0,w-26.0-(if mark { max(145.0 as f32,wide(m.f_sb,lang::t("Mark all as read"))+22.0) } else { 0.0 }),25.0),lang::t("Threads"),bg,t.text_primary)
+	seen := max(145.0 as f32,wide(m.f_sb,lang::t("Mark all as read"))+22.0)
+	if mark && hbtn(c,m,ui::rect(x+w-14.0-seen,y+5.0,seen,43.0),lang::t("Mark all as read"),bg,t.accent,7.0,true): core::feed_seen(s); return
 	ty ~= y+50.0; left := x+16.0; cw := min(119.0,(w-41.0)*0.5)
 	if tabs:
 		first := thread_chip(c,m,left,ty,cw,lang::t("This channel"),!s.feed.all)
@@ -2525,7 +2526,7 @@ news_ask(c ui::Context, m Mob&, f ui::Rect):
 		for q 2:
 			row := ui::rect(r.x,r.y+17.0+hh+q as f32*48.0,r.w,48.0); on := notice::DAILY == (q == 1); cy := row.y+24.0
 			reader::switch_at(ui::rect(r.x+20.0,cy-10.0,20.0,20.0),on); ui::fill_circle(c,ui::rect(r.x+20.0,cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted })); ui::fill_circle(c,ui::rect(r.x+22.0,cy-8.0,16.0,16.0),mob_look::col_opaque(bg)); if on { ui::fill_circle(c,ui::rect(r.x+25.0,cy-5.0,10.0,10.0),mob_look::col_opaque(t.accent)) }
-			label_at(c,m.f_r,ui::rect(r.x+57.0,cy-ui::font_height(m.f_r)*0.5,iw-37.0,ui::font_height(m.f_r)+3.0),if q == 0 { "Weekly (recommended)" } else { "Daily" },bg,t.text_primary)
+			label_at(c,m.f_r,ui::rect(r.x+57.0,cy-ui::font_height(m.f_r)*0.5,iw-37.0,ui::font_height(m.f_r)+3.0),lang::t(if q == 0 { "Weekly (recommended)" } else { "Daily" }),bg,t.text_primary)
 			if tapped(row): notice::DAILY = q == 1
 		ow := wide(m.f_sb,lang::t("OK"))+35.0
 		if hbtn(c,m,ui::rect(r.x+r.w-ow-14.0,r.y+r.h-56.0,ow,44.0),lang::t("OK"),bg,t.accent,7.0,true): notice::CHOSEN = true; notice::save(); FRONT.ask = 0
@@ -4054,7 +4055,7 @@ cal_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect):
 	if note.len > 0: y += 17.0+draw_wrap(c,m.f_r,note[..],f.x+17.0,y+17.0,f.w-34.0,20.0*FS,bg,if cal::STATE == 2 { t.danger } else { t.text_muted },true,true)+17.0
 	for a cal::AGENDA:
 		if goal.len > 0 && goal[..] == a.key[..]: CALGOAL = max(0.0,y-top)
-		v := cal::split_key(a.key[..]); line := upper(tstamp::shape(tstamp::days(v.y,v.m,v.d)*86400,'a')[..]); label_at(c,m.f_xs,ui::rect(f.x+17.0,y+14.0,f.w-34.0,sh+2.0),line[..],bg,t.text_muted); y += 21.0+sh
+		v := cal::split_key(a.key[..]); line := lang::caps(tstamp::shape(tstamp::days(v.y,v.m,v.d)*86400,'a')[..]); label_at(c,m.f_xs,ui::rect(f.x+17.0,y+14.0,f.w-34.0,sh+2.0),line[..],bg,t.text_muted); y += 21.0+sh
 		for j a.list:
 			y += 2.0; h := cal_row(c,m,cal::EVS[j],f.x+10.0,y,f.w-20.0)
 			if over && tapped(ui::rect(f.x+10.0,y,f.w-20.0,h)): open = cal::EVS[j].id
@@ -4425,7 +4426,7 @@ tag_nth(raw const byte[:], i int) byte[>..]:
 	str("")
 tag_find(m Mob&, s core::Srv&, name const byte[:]): lookup_start(m,s); lookup_insert(m,s,3,name); m.dleft = false
 tag_line(c ui::Context, m Mob&, raw const byte[:], x f32, y f32, w f32, draw bool, base u32, pick int&) f32:
-	t := mob_look::theme(); word := upper(lang::t("Tags")); lead := 18.0+wide(m.f_xs,word[..])+8.0; ch := ui::font_height(m.f_sm)+10.0; xx ~= x+lead; yy ~= y+7.0; i ~= 0
+	t := mob_look::theme(); word := lang::caps(lang::t("Tags")); lead := 18.0+wide(m.f_xs,word[..])+8.0; ch := ui::font_height(m.f_sm)+10.0; xx ~= x+lead; yy ~= y+7.0; i ~= 0
 	if draw: mob_icons::draw(c,0xE04F,x+7.0,yy+ch*0.5,14.0,t.text_muted); label_at(c,m.f_xs,ui::rect(x+18.0,yy+(ch-ui::font_height(m.f_xs))*0.5,lead-14.0,ui::font_height(m.f_xs)+2.0),word[..],base,t.text_muted)
 	for v split(raw,'\n'):
 		cw := min(w,tag_wide(m,v)); if xx+cw > x+w && xx > x: xx = x; yy += ch+7.0
@@ -5546,7 +5547,7 @@ dm_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 	ui::fill_rect(c,frame,0.0,ui::rgba(0,0,0,155))
 	if !inside(mpos(),box) && tapped(frame): m.shkind = 0; return
 	ui::fill_rect(c,box,29.0,mob_look::col_opaque(bg))
-	label_at(c,m.f_hd,ui::rect(x+24.0,y+20.0,w-48.0,24.0),if sorting { "Sort DMs" } else if editing { "New category" } else { "Move to category…" },bg,t.text_primary)
+	label_at(c,m.f_hd,ui::rect(x+24.0,y+20.0,w-48.0,24.0),lang::t(if sorting { "Sort DMs" } else if editing { "New category" } else { "Move to category…" }),bg,t.text_primary)
 	if hbtn(c,m,ui::rect(x+w-(if editing { 158.0 } else { 91.0 }),y+h-48.0,79.0,43.0),lang::t("Cancel"),t.bg_hover,t.text_primary,22.0,true): m.shkind = 0; return
 	if editing:
 		field_box(c,m,frame.x,frame.y,x+24.0,y+51.0,w-48.0,44.0,m.cname[..],m.cnl,"Category name",0,false,11.0)
@@ -5560,7 +5561,7 @@ dm_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 	for i n:
 		cell := ui::rect(area.x,area.y+i as f32*64.0-m.ssc as f32,area.w,64.0)
 		if cell.y+cell.h <= area.y || cell.y >= area.y+area.h: continue
-		txt := if sorting { actions::sort_title(i) } else if i < actions::CATEGORIES.len { actions::CATEGORIES[i][..] } else if i == actions::CATEGORIES.len { "New category" } else { "Remove from category" }
+		txt := if sorting { actions::sort_title(i) } else if i < actions::CATEGORIES.len { actions::CATEGORIES[i][..] } else if i == actions::CATEGORIES.len { lang::t("New category") } else { lang::t("Remove from category") }
 		current := !sorting && i < actions::CATEGORIES.len && txt == val[..]
 		inset := if current { 30.0 as f32 } else { 1.0 as f32 }
 		if current: mob_icons::draw(c,0xE025,x+23.0,cell.y+32.0,22.0,t.text_primary)
@@ -5869,7 +5870,7 @@ server_options(c ui::Context, m Mob&, frame ui::Rect, notify bool):
 	t := mob_look::theme(); bg u32 := t.bg_tertiary
 	plain := if notify || i == m.at { 3 } else { 4 }; more := if notify { 0 } else if SERVERS[i].base == hosting::base() { 1 } else if hosting::has(SERVERS[i].base[..]) { 2 } else { 0 }; n := plain+(if more > 0 { 1 } else { 0 })
 	labels := [lang::t("Move Up"),lang::t("Move Down"),lang::t("Notifications"),lang::t("Remove from this device")]
-	choices := [lang::t("All messages"),"Mute except @mentions","Mute server (DMs still come through)"]
+	choices := [lang::t("All messages"),lang::t("Mute except @mentions"),lang::t("Mute server (DMs still come through)")]
 	modes := ["off","mentions","all"]
 	w := min(470.0,frame.w-54.0)
 	rh := if notify { 50.0 as f32 } else { 64.0 as f32 }
@@ -6131,7 +6132,7 @@ pop_draw(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	drag := if POP.grab >= 0.0 { min(0.0,mp.y-POP.grab) } else { 0.0 as f32 }; ry := y+7.0-(1.0-p)*(bh+34.0)+drag; r := ui::rect(x+(w-bw)*0.5,ry,bw,bh); POP.x = r.x; POP.y = r.y; POP.w = r.w; POP.h = r.h
 	bg u32 := t.bg_tertiary; ui::fill_rect(c,ui::rect(r.x-1.0,r.y+3.0,r.w+2.0,r.h),19.0,mob_look::cola(0,70)); ui::fill_rect(c,r,18.0,mob_look::col_opaque(bg)); ui::stroke_rect(c,r,18.0,1.5,mob_look::col_opaque(ink))
 	type_badge(c,m,POP.note.kind,r.x+30.0,r.y+bh*0.5,36.0); cy ~= r.y+12.0
-	label_at(c,m.f_xs,ui::rect(r.x+tx,cy,tw,ch+2.0),upper(notice::chip(POP.note.kind))[..],bg,mob_look::readable(ink,bg)); cy += ch+3.0
+	label_at(c,m.f_xs,ui::rect(r.x+tx,cy,tw,ch+2.0),lang::caps(notice::chip(POP.note.kind))[..],bg,mob_look::readable(ink,bg)); cy += ch+3.0
 	label_at(c,m.f_sb,ui::rect(r.x+tx,cy,tw,hh+3.0),head[..],bg,t.text_primary); cy += hh+4.0
 	label_at(c,m.f_sm,ui::rect(r.x+tx,cy,tw,lh),body[..cut],bg,t.text_secondary)
 	if two: label_at(c,m.f_sm,ui::rect(r.x+tx,cy+lh,tw,lh),trim(body[cut..]),bg,t.text_secondary)
@@ -6191,11 +6192,11 @@ activity_row(c ui::Context, m Mob&, a activity::Item&, r ui::Rect, title const b
 activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	t := mob_look::theme(); x := f.x; y := f.y; w := f.w; h := f.h
 	if s.inbox_data.last < 0.0: activity::start(s)
-	label_at(c,m.f_lg,ui::rect(x+18.0,y+24.0,w-162.0,34.0),lang::t("Activity"),t.bg_primary,t.text_primary)
-	button := ui::rect(x+w-144.0,y+20.0,126.0,38.0)
+	label_at(c,m.f_lg,ui::rect(x+18.0,y+24.0,w-36.0-max(126.0 as f32,wide(m.f_sb,lang::t("Mark all read"))+48.0),34.0),lang::t("Activity"),t.bg_primary,t.text_primary)
+	all := max(126.0 as f32,wide(m.f_sb,lang::t("Mark all read"))+48.0); button := ui::rect(x+w-18.0-all,y+20.0,all,38.0)
 	ui::fill_rect(c,button,20.0,mob_look::col_opaque(t.bg_tertiary))
 	mob_icons::draw(c,27,button.x+21.0,y+39.0,17.0,t.text_primary)
-	label_at(c,m.f_sb,ui::rect(button.x+34.0,y+30.0,91.0,21.0),lang::t("Mark all read"),t.bg_tertiary,t.text_primary)
+	label_at(c,m.f_sb,ui::rect(button.x+34.0,y+30.0,all-35.0,21.0),lang::t("Mark all read"),t.bg_tertiary,t.text_primary)
 	if tapped(button): toast(m,if activity::read_all(s) { lang::t("All channels marked read") } else { lang::t("Connecting…") })
 	activity_filters(c,m,s.inbox_data,ui::rect(x,y+72.0,w,37.0))
 	activity::rebuild(s)
@@ -6770,7 +6771,7 @@ edit_profile(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,i int):
 		settings::choose(-1); ui::edit_unfocus(c); return
 	t := mob_look::theme(); bg u32 := t.bg_secondary
 	many := i == 51; w := min(497.0,f.w-28.0); x := f.x+(f.w-w)*0.5; px := x+20.0; pw := w-40.0
-	title := if many { "Links" } else if i == 44 { lang::t("Display Name") } else { lang::t("Bio (190 chars max)") }
+	title := if many { lang::t("Links") } else if i == 44 { lang::t("Display Name") } else { lang::t("Bio (190 chars max)") }
 	hint := "Up to 5 links to your other accounts or sites. Addresses must start with https://"
 	lh := 17.0*FS; head := draw_wrap(c,m.f_hd,title,px,0.0,pw,24.0*FS,bg,t.text_primary,false)+31.0
 	info := if many { 9.0+draw_wrap(c,m.f_sm,hint,px,0.0,pw,lh,bg,t.text_muted,false) } else { 0.0 }
@@ -6799,7 +6800,7 @@ edit_profile(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,i int):
 		gap := min(43.0 as f32,pw/5.0); width := if lead { pw-3.0*gap-5.0 } else { pw }
 		if identity::FOCUS == n: focus_field(c); start_ime(m,if url { 7 } else { 0 },false); identity::FOCUS = -1
 		let field .= identity::FIELDS[n]
-		event := field_box(c,m,f.x,f.y,px,top,width,ht,field.buf[..],field.n,if url { "https://" } else if lead { "Label" } else { "" },if url { 7 } else { 0 },!many,9.0)
+		event := field_box(c,m,f.x,f.y,px,top,width,ht,field.buf[..],field.n,if url { "https://" } else if lead { lang::t("Label") } else { "" },if url { 7 } else { 0 },!many,9.0)
 		lim := if many { if url { 300 } else { 32 } } else if i == 46 { 190 } else { 64 }
 		if field.n > lim: field.n = links::limit(field.buf[..field.n],lim)
 		if !many && event & ui::EDIT_COMMITTED != 0: submit = true
@@ -7052,9 +7053,9 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 	t := mob_look::theme(); bg u32 := t.bg_secondary; y := area.y; x := area.x + 8.0; w := area.w - 16.0; h := area.h
 	sw := settings::switched(i)
 	multi := settings::multi(i); hint := settings::ROWS[i].lines.len
-	ty := y + settings::ROWS[i].top
+	ty := y + settings::ROWS[i].top; rise := max(0,settings::ROWS[i].heads.len-1) as f32*20.0*FS
 	if i == 81 && !APPLE:
-		btn := ui::rect(area.x-8.0,y+6.0,area.w+16.0,h-12.0); ui::fill_rect(c,btn,mob_look::rad(4.0),mob_look::col_opaque(t.bg_tertiary)); fh := ui::font_height(m.f_sb); spaced(c,m.f_sb,ui::rect(btn.x,btn.y+(btn.h-fh)*0.5,btn.w,fh+3.0),upper(settings::ROWS[i].title[..])[..],1.25*FS,t.bg_tertiary,t.danger,1)
+		btn := ui::rect(area.x-8.0,y+6.0,area.w+16.0,h-12.0); ui::fill_rect(c,btn,mob_look::rad(4.0),mob_look::col_opaque(t.bg_tertiary)); fh := ui::font_height(m.f_sb); spaced(c,m.f_sb,ui::rect(btn.x,btn.y+(btn.h-fh)*0.5,btn.w,fh+3.0),lang::caps(settings::ROWS[i].title[..])[..],1.25*FS,t.bg_tertiary,t.danger,1)
 		if tapped(btn): settings_do(c,m,i)
 		return
 	typed := settings::alert_kind(i); inset := if typed > 0 { 34.0 as f32 } else { 0.0 as f32 }
@@ -7069,7 +7070,7 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 			if tapped(ui::rect(x+w-64.0-sw2,y,sw2+14.0,h)): SYSROW = i
 	else if !multi && !settings::notice(i) && i != 34 && i != 81 && i != 82:
 		v := if i == 44 || i == 46 || i == 51 { identity::summary(i) } else if i == 45 { str(identity::status_label(m.mystat[..])) } else if i >= 48 && i <= 50 { tint::summary(i) } else if i == 57 { str(key_badge(SERVERS[m.at])) } else if i == 71 && !APPLE { record_state() } else if i == 66 && !APPLE && SERVERS[m.at].blocked.len > 0 { str(SERVERS[m.at].blocked.len) } else { settings::summary(i) }
-		dot := i == 4 || i == 6 || i == 49; vf := if APPLE || i == 54 || i == 56 || i == 57 || i == 64 || i == 66 { m.f_sm } else if i == 16 { m.f_r } else { F_13 }; em := 13.0*FS; art := i == 30 || i == 69 || i == 70; rw := min(w * 0.57,(if art { line_width(vf,v[..],em) } else { wide(vf,v[..]) }) + 4.0); mid := ty+ui::font_height(m.f_r)*0.5; vy := mid-ui::font_height(vf)*0.5; shift := if i == 49 && !APPLE { 28.0 as f32 } else { 0.0 as f32 }
+		dot := i == 4 || i == 6 || i == 49; vf := if APPLE || i == 54 || i == 56 || i == 57 || i == 64 || i == 66 { m.f_sm } else if i == 16 { m.f_r } else { F_13 }; em := 13.0*FS; art := i == 30 || i == 69 || i == 70; rw := min(w * 0.57,(if art { line_width(vf,v[..],em) } else { wide(vf,v[..]) }) + 4.0); mid := ty+(ui::font_height(m.f_r)+rise)*0.5; vy := mid-ui::font_height(vf)*0.5; shift := if i == 49 && !APPLE { 28.0 as f32 } else { 0.0 as f32 }
 		if i == 50 && tint::TOP >= 0: hue::tune(tint::TOP,tint::LOW); chip := ui::rect(x+w-34.0,mid-10.0,34.0,20.0); fade_box(c,chip,hue::CARD[..],bg,1.0); round_off(c,chip,mob_look::rad(8.0),bg)
 		if dot: ui::fill_circle(c,if shift > 0.0 { ui::rect(x+w-20.0,mid-10.0,20.0,20.0) } else { ui::rect(x+w-rw-22.0,mid-9.0,18.0,18.0) },mob_look::col_opaque(if i == 49 { hue::solid(tint::shown(tint::PICKED)) } else { t.accent }))
 		if art: draw_line_emoji(c,m,vf,v[..],x+w-rw+4.0,vy,rw+12.0,ui::font_height(vf)+3.0,bg,value_ink(i,v[..]),em) else: label_at(c,vf,ui::rect(x+w-rw-shift,vy,rw,ui::font_height(vf)+3.0),v[..],bg,value_ink(i,v[..]),2)
@@ -7084,10 +7085,12 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 				xx += bw
 		else: label_at(c,m.f_tb,ui::rect(x,ty,lw,22.0*FS),v[..],bg,fg)
 	else if !APPLE && (i == 32 || i == 33): draw_line_emoji(c,m,m.f_r,str(if i == 32 { "🎮 " } else { "🤖 " },if i == 33 { "EasyBot Studio" } else { settings::ROWS[i].title[..] })[..],x,ty,lw,20.0*FS,bg,fg,14.0*FS)
+	else if rise > 0.0:
+		for head, k settings::ROWS[i].heads: label_at(c,m.f_r,ui::rect(x+inset,ty+k as f32*20.0*FS,lw-inset,20.0*FS),head[..],bg,fg)
 	else if !settings::notice(i): label_at(c,if i == 82 { m.f_sb } else { m.f_r },ui::rect(x+inset,ty,lw-inset,20.0*FS),settings::ROWS[i].title[..],bg,fg)
 	if typed > 0: type_badge(c,m,typed,x+12.0,y+h*0.5,24.0)
 	for j hint:
-		yy := ty + ((if settings::notice(i) { 0.0 } else { 19.3 }) + j as f32 * (if APPLE { 14.0 } else { 13.5 }))*FS + (if i == 82 && !APPLE { 3.0 } else { 0.0 })
+		yy := ty + rise + ((if settings::notice(i) { 0.0 } else { 19.3 }) + j as f32 * (if APPLE { 14.0 } else { 13.5 }))*FS + (if i == 82 && !APPLE { 3.0 } else { 0.0 })
 		label_at(c,m.f_sm,ui::rect(x,yy,w,14.0*FS),settings::ROWS[i].lines[j][..],bg,t.text_muted)
 	if multi:
 		n := settings::count(i); sel := settings::selected(i); bw := (w - (n-1) as f32 * 7.0) / n as f32; by := y + settings::ROWS[i].foot
@@ -7888,7 +7891,7 @@ check_page(c ui::Context, m Mob&, f ui::Rect):
 		if last:
 			if kit_button(c,m,"Turn Wi-Fi off",false,true,10.0): phone_page(m,"wifi")
 			if kit_button(c,m,"Continue",false,true,10.0): facts_ask(3)
-			if kit_button(c,m,"Skip",false,true,10.0): probe::skip()
+			if kit_button(c,m,lang::t("Skip"),false,true,10.0): probe::skip()
 		KX -= 24.0; KW += 24.0; KY += 12.0; kit_shut(12.0)
 	KY += 8.0
 	if kit_button(c,m,"Run again",false,!busy,10.0): probe::begin(base[..],true); facts_ask(2)
@@ -8025,7 +8028,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	nav := if h >= 600.0 && w >= 720.0 && w > h { 240.0 as f32 } else { 0.0 as f32 }
 	area := ui::rect(x+nav,y+53.0,w-nav,max(1.0,h-53.0))
 	admin := actions::administrator(s)
-	tint::refresh(SERVERS[m.at]); settings::layout(area.w,m.f_sm,admin,m.admin_mode,FS,tint::ON)
+	tint::refresh(SERVERS[m.at]); settings::layout(area.w,m.f_sm,m.f_r,admin,m.admin_mode,FS,tint::ON)
 	limit := max(0,(settings::HEIGHT-area.h) as int)
 	if settings::JUMP >= 0 && settings::JUMP < settings::NAV.len: settings::OFFSET = max(0,settings::NAV[settings::JUMP] as int - 8); settings::JUMP = -1
 	settings_scroll(m,89,area,settings::OFFSET,limit)
@@ -8040,7 +8043,8 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 			label_at(c,m.f_sb,ui::rect(r.x+12.0,ny+13.0,r.w-24.0,22.0),settings::heading(j),t.bg_primary,if on { t.accent } else { t.text_muted })
 			if tapped(r): settings::OFFSET = clamp(settings::NAV[j] as int - 8,0,limit)
 			ny += 48.0
-	push_clip(c,area)
+	low := if APPLE { max(h,gfx::SH as f32/CUR_SC-y) } else { h }
+	push_clip(c,ui::rect(area.x,area.y,area.w,low-53.0))
 	ax := area.x + 16.0; aw := area.w - 32.0
 	if by + 85.0 > area.y:
 		av := user_avatar(s,s.uid,"")
@@ -8052,15 +8056,15 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 		label_at(c,m.f_hd,ui::rect(ax+80.0,by+27.0,aw-80.0,24.0),name,t.bg_primary,t.text_primary)
 		label_at(c,m.f_sm,ui::rect(ax+80.0,by+51.0,aw-80.0,18.0),str("@",s.me)[..],t.bg_primary,t.text_muted)
 	for j settings::NAV.len:
-		if settings::NAV[j] < 0.0 || by+settings::ENDS[j] < area.y || by+settings::NAV[j] > y+h: continue
+		if settings::NAV[j] < 0.0 || by+settings::ENDS[j] < area.y || by+settings::NAV[j] > y+low: continue
 		top := by+settings::NAV[j]; card := ui::rect(ax,top+settings::HEAD,aw,by+settings::ENDS[j]-top-settings::HEAD)
-		if j < 9 && APPLE: label_at(c,m.f_sm,ui::rect(ax+6.0,top,aw-12.0,17.0),upper(settings::heading(j))[..],t.bg_primary,t.text_muted)
-		if j < 9 && !APPLE: spaced(c,F_12B,ui::rect(ax+6.0,top+FS,aw-12.0,17.0*FS),upper(settings::heading(j))[..],0.96*FS,t.bg_primary,t.text_muted)
+		if j < 9 && APPLE: label_at(c,m.f_sm,ui::rect(ax+6.0,top,aw-12.0,17.0),lang::caps(settings::heading(j))[..],t.bg_primary,t.text_muted)
+		if j < 9 && !APPLE: spaced(c,F_12B,ui::rect(ax+6.0,top+FS,aw-12.0,17.0*FS),lang::caps(settings::heading(j))[..],0.96*FS,t.bg_primary,t.text_muted)
 		ui::fill_rect(c,card,14.0,mob_look::col_opaque(t.bg_secondary))
 		ui::stroke_rect(c,card,14.0,1.0,mob_look::col_opaque(t.border))
 	for i settings::ROWS.len:
 		ry := by + settings::ROWS[i].y; rh := settings::ROWS[i].height
-		if rh <= 0.0 || ry + rh < area.y || ry > y+h: continue
+		if rh <= 0.0 || ry + rh < area.y || ry > y+low: continue
 		settings_row(c,m,i,ui::rect(ax+8.0,ry,aw-16.0,rh))
 	label_at(c,F_11,ui::rect(ax,by+settings::HEIGHT-(if APPLE { 52.0 } else { 40.0+14.0*FS }),aw,15.0*FS),lang::f("Haven Mobile v%1$s",core::VERSION)[..],t.bg_primary,t.text_muted,1)
 	pop_clip(c,ui::rect(x,y,w,h)); modal := !TAP_OK; TAP_OK = old
@@ -8147,7 +8151,7 @@ chan_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 			continue
 		if top+v.h < y || top > y+room: continue
 		row := ui::rect(r.x,top,r.w,v.h)
-		if v.sort == chan::HEAD: label_at(c,m.f_xs,ui::rect(x,top+10.0,w,sh),upper(v.head[..])[..],bg,t.text_muted)
+		if v.sort == chan::HEAD: label_at(c,m.f_xs,ui::rect(x,top+10.0,w,sh),lang::caps(v.head[..])[..],bg,t.text_muted)
 		else if v.sort == chan::TEXT: draw_wrap(c,if v.bold { m.f_sb } else if v.dim { m.f_sm } else { m.f_r },v.head[..],x,top,w,if v.dim { sh } else { lh },bg,if v.dim { t.text_muted } else { t.text_primary })
 		else if v.sort == chan::ICONS:
 			per := max(1,floor(w/47.0) as int)
@@ -8451,8 +8455,8 @@ emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::R
 			gy := body.y+(p.tops[i]-p.y) as f32
 			if gy >= body.y+body.h: break
 			if i+1 < p.groups.len && p.tops[i+1] <= p.y: continue
-			if gy+35.0 > body.y: label_at(c,m.f_xs,ui::rect(x+7.0,gy+14.0,w-14.0,15.0),upper(p.groups[i].name[..])[..],t.bg_secondary,t.text_muted)
-			if p.groups[i].ends.len == 0: label_at(c,m.f_sm,ui::rect(x+7.0,gy+42.0,w-14.0,22.0),"Press and hold any emoji to add it here.",t.bg_secondary,t.text_muted)
+			if gy+35.0 > body.y: label_at(c,m.f_xs,ui::rect(x+7.0,gy+14.0,w-14.0,15.0),lang::caps(p.groups[i].name[..])[..],t.bg_secondary,t.text_muted)
+			if p.groups[i].ends.len == 0: label_at(c,m.f_sm,ui::rect(x+7.0,gy+42.0,w-14.0,22.0),lang::t("Press and hold any emoji to add it here."),t.bg_secondary,t.text_muted)
 			else: pick = emoji_rows(c,m,s,body,gy+35.0,p.groups[i],sel)
 			if pick != 0: break
 	pop_clip(c,frame)

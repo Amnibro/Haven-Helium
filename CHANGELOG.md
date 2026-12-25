@@ -8,6 +8,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 - Updating from an earlier version keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity on Android and iPhone. A muted server stays muted.
 - In the Classic layout the channel drawer stays open behind a channel's menu.
+- Long setting names wrap onto a second line, and more labels follow the app's language. Headings capitalize accented, Greek and Cyrillic letters correctly.
+- On iPhone, Settings scrolls under the home bar.
 - Theme and behavior settings apply to every server, and the sign-in page uses your theme.
 - An unfinished forum post is saved until you post it or cancel it.
 - A forum topic can have co-hosts who edit it with you. Topics show who last edited them, and a co-host can step down at any time.
