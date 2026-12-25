@@ -22,7 +22,8 @@ parts() {
 W="$C/$ABI-deps"
 DEPS="$W/lib"
 [ -f "$DEPS/ready" ] && return 0
-mkdir -p "$DEPS" "$W/spx/speex" "$W/spx/obj"
+mkdir -p "$DEPS" "$W/spx/obj"
+cp -rf "$G/speexdsp-SpeexDSP-1.2.1/include/speex" "$W/spx/"
 part png "$C/src/libpng" -DPNG_SHARED=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF -DCMAKE_INSTALL_PREFIX="$W/png-inst"
 cmake --install "$W/png"
 cp -f "$W/png-inst/lib/libpng16.a" "$DEPS/"
@@ -33,7 +34,7 @@ cp -f "$W/hb/libharfbuzz.a" "$DEPS/"
 part opus "$G/opus" -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF
 cp -f "$W/opus/libopus.a" "$DEPS/"
 printf '%s\n' '#ifndef __SPEEX_TYPES_H__' '#define __SPEEX_TYPES_H__' '#include <stdint.h>' 'typedef int16_t spx_int16_t;' 'typedef uint16_t spx_uint16_t;' 'typedef int32_t spx_int32_t;' 'typedef uint32_t spx_uint32_t;' '#endif' > "$W/spx/speex/speexdsp_config_types.h"
-for s in buffer fftwrap filterbank jitter mdf preprocess resample scal smallft; do "$X/$TRI-clang" -O2 -fPIC -w -DFLOATING_POINT -DUSE_SMALLFT -DEXPORT= -DUSE_ALLOCA -I"$W/spx" -I"$W/spx/speex" -I"$G/speexdsp-SpeexDSP-1.2.1/include" -c "$G/speexdsp-SpeexDSP-1.2.1/libspeexdsp/$s.c" -o "$W/spx/obj/$s.o"; done
+for s in buffer fftwrap filterbank jitter mdf preprocess resample scal smallft; do "$X/$TRI-clang" -O2 -fPIC -w -DFLOATING_POINT -DUSE_SMALLFT -DEXPORT= -DUSE_ALLOCA -I"$W/spx" -I"$W/spx/speex" -c "$G/speexdsp-SpeexDSP-1.2.1/libspeexdsp/$s.c" -o "$W/spx/obj/$s.o"; done
 "$X/llvm-ar" rcs "$DEPS/libspeexdsp.a" "$W"/spx/obj/*.o
 touch "$DEPS/ready"
 }
