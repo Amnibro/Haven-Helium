@@ -13,6 +13,7 @@ use prefs
 use math
 use ui
 use json
+use text
 use net.sio
 struct Row { section int, tag byte[>..], title byte[>..], hint byte[>..], route int, y f32 = 0.0, height f32 = 0.0, top f32 = 0.0, foot f32 = 0.0, lines byte[>..][>..] = [], heads byte[>..][>..] = [] }
 ROWS Row[>..] ~= []
@@ -352,17 +353,22 @@ apply(i int, k int):
 ADMIN ~= false
 MODE ~= false
 FOCUS ~= false
-wrap(f ui::Font, text const byte[:], w f32) byte[>..][>..]:
+spaceless(cp int) bool: (cp >= 0x0E00 && cp <= 0x0EFF) || (cp >= 0x1000 && cp <= 0x109F) || (cp >= 0x1780 && cp <= 0x17FF) || (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF9F)
+clinging(cp int) bool: cp == 0x3001 || cp == 0x3002 || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0x30FB || cp == 0x30FC || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF1A || cp == 0xFF1F
+wrap(f ui::Font, body const byte[:], w f32) byte[>..][>..]:
 	out byte[>..][>..] ~= []; at ~= 0
-	while at < text.len:
+	while at < body.len:
 		end ~= at; cut ~= at
-		while end < text.len:
-			stop := find(text[end..text.len], " ")
-			next := if stop < 0 { text.len } else { end + stop }
-			if cut > at && ui::text_width(f, text[at..next]) > w: break
-			cut = next; end = next + 1
-		if cut > at: out.push(str(text[at..cut]))
-		at = cut + 1
+		while end < body.len:
+			cp, n := text::utf8_next(body,end); last ~= cp as int; next ~= if body[end] == ' ' { end } else { max(end+1,text::grapheme_end(body,end)) }
+			while next < body.len && body[next] != ' ':
+				cq, k := text::utf8_next(body,next)
+				if (spaceless(last) || spaceless(cq as int)) && !clinging(cq as int): break
+				last = cq as int; next = max(next+1,text::grapheme_end(body,next))
+			if cut > at && ui::text_width(f, body[at..next]) > w: break
+			cut = next; end = if next < body.len && body[next] == ' ' { next + 1 } else { next }
+		if cut > at: out.push(str(body[at..cut]))
+		at = if cut < body.len && body[cut] == ' ' { cut + 1 } else { max(cut,at+1) }
 	out
 multi(i int) bool: i == 9 || i == 14 || i == 15
 notice(i int) bool: i == 36 || i == 39

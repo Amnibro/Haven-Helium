@@ -6,7 +6,9 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/event.h>
+#include <malloc/malloc.h>
 #include <CoreFoundation/CoreFoundation.h>
+int mallopt(int key, int value) { (void)key; (void)value; return malloc_zone_pressure_relief(NULL, 0) > 0; }
 extern int SDL_main(int argc, char **argv);
 extern int SDL_RunApp(int argc, char **argv, int (*fn)(int, char **), void *reserved);
 extern void ios_bridge_start(const char *dir);
