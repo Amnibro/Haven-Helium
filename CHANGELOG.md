@@ -1,8 +1,8 @@
 # Changelog
 
-## 9.4.5
+## 9.4.6
 
-First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.4.
+First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.5.
 
 ### New
 
@@ -27,6 +27,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Voice messages: tap the microphone when the message box is empty, watch the level while you talk, then send or throw it away. They work in threads too. Audio plays inside the message with seeking and three speeds.
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
 - Dialogs, sheets and drawers reach the top and bottom edges of the screen.
+- A forum topic that a moderator closed can be reopened only by a moderator. Servers hosted on a phone follow the same rule.
+- When the server refuses a new display name, Haven shows the reason and keeps the old name.
 - Report a message from its menu. Moderators get a notice, a list to resolve or dismiss, and a jump to the message. Admins can write a community policy.
 - Moderators who are not admins can open the moderation tools their role allows. Tools that need server-wide permission stay hidden from channel moderators.
 - Encryption keys belong to the account they were made for. Signing in as someone else on the same server never uses them.

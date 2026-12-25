@@ -88,7 +88,7 @@ payload() byte[>..]:
 send(s core::Srv&, data const byte[:], ev const byte[:], ack const byte[:]) bool:
 	if !same(s) || s.st != core::S_LIVE || s.ss.len == 0: ERROR = str("Reconnect to save changes."); return false
 	if WAIT >= 0: return false
-	s.want = str(ack); WAIT = s.gotn; SENT = clock(); net::sio_emit(s.ss[0],ev,data); true
+	s.want = str(ack); s.denied.clear(); WAIT = s.gotn; SENT = clock(); net::sio_emit(s.ss[0],ev,data); true
 save(s core::Srv&) bool:
 	if WAIT >= 0 || !same(s): return false
 	ERROR.clear()
@@ -110,5 +110,6 @@ pump(s core::Srv&) int:
 	if !same(s): load(s); return -1
 	if WAIT < 0: return 0
 	if s.gotn != WAIT: s.want.clear(); load(s); return 1
-	if s.st != core::S_LIVE || s.ss.len == 0 || clock()-SENT >= 7.0: s.want.clear(); WAIT = -1; ERROR = str("Could not save changes. Try again.")
+	if s.denied.len > 0: s.want.clear(); WAIT = -1; ERROR = copy(s.denied); return 0
+	if s.st != core::S_LIVE || s.ss.len == 0 || clock()-SENT >= 7.0: s.want.clear(); WAIT = -1; ERROR = str(lang::t("No response from the server. Check your connection and try again."))
 	0

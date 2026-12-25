@@ -1,6 +1,6 @@
 # HavenHelium Architecture Map
 
-This document maps the complete source structure, compilation pipeline, runtime loop, native platform bridges, and persistence layout of **HavenHelium 9.4.5**.
+This document maps the complete source structure, compilation pipeline, runtime loop, native platform bridges, and persistence layout of **HavenHelium 9.4.6**.
 
 ## 1. System & Cross-Platform Build Pipeline
 
@@ -211,7 +211,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 
 `t_*.gold` are standalone tests. Each one builds alone and prints a PASS line per check.
 
-Android launch: `HavenActivity.unpack` copies fonts, resources and certificates once per install. `files/unpacked` holds the install time. The `Roots` thread refreshes the phone certificates on later launches. `cover` draws the launcher logo over the surface until `ready-req` arrives. A quiet screen sleeps in `doze` on a semaphore that an SDL event watch rings.
+Android launch: `HavenActivity.unpack` copies fonts, resources and certificates once per install. `files/unpacked` holds the install time. The `Roots` thread refreshes the phone certificates on later launches. `cover` draws the launcher logo over the surface until `ready-req` arrives. `Leave` drops the system splash at once so the logo stays still. `bars` stores `light-look` and picks the light splash on Android 13 and later. A quiet screen sleeps in `doze` on a semaphore that an SDL event watch rings.
 
 Pages: `kit_page`, `kit_card`, `kit_row`, `kit_toggle`, `kit_field` and `kit_button` in `mob_main` lay out full-screen pages from top to bottom. `report_page`, `record_page` and `check_page` use them. `mono_view` shows logs.
 

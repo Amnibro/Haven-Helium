@@ -1,6 +1,6 @@
-# HavenHelium 9.4.5 vs Original Haven Android — Parity Audit
+# HavenHelium 9.4.6 vs Original Haven Android — Parity Audit
 
-This matrix maps **HavenHelium 9.4.5** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Changes from `v9.4.3` and `v9.4.4` were ported from their source and are listed in the [changelog](CHANGELOG.md). Device behavior requires separate checks.
+This matrix maps **HavenHelium 9.4.6** to the Android **Haven Mobile `v9.4.2-alpha-mobile`** sources. The original status labels describe source coverage. Changes from `v9.4.3` and `v9.4.4` were ported from their source and are listed in the [changelog](CHANGELOG.md). Device behavior requires separate checks.
 
 ## Android composer, December 21
 
@@ -169,7 +169,7 @@ All `3` official icon fonts (`haven_icons_native.ttf`, `haven_icons_line.ttf`, `
 
 ## 2. Layout & Screen Matrix
 
-| Original `v9.4.2` Screen / XML | HavenHelium `9.4.5` Equivalent | Status |
+| Original `v9.4.2` Screen / XML | HavenHelium `9.4.6` Equivalent | Status |
 |---|---|---|
 | `activity_splash.xml` | Instant native launch + optional server-switch animation (`mob.skip_anims`) | Mapped |
 | `activity_connect.xml` | `draw_connect` (Hex-H logo, saved server pills, URL input, Community/Local buttons) | Mapped |

@@ -1,4 +1,4 @@
-# HavenHelium (`9.4.5`)
+# HavenHelium (`9.4.6`)
 
 **[Helium](https://github.com/Amnibro/helium) powers Haven’s mobile client.** The [shared application modules](src/) are written in Helium through Gold. They handle chat, accounts, calls, rendering, games and settings for Android and iOS. The same application runs in the Linux SDL3 preview.
 

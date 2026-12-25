@@ -191,7 +191,9 @@ topic_meta():
 	fresh ~= false
 	helper := !mine && !boss && cohost(id, UID)
 	if !mine && !boss && !helper: err("You don't have permission to edit this topic"); return
-	if helper && isbool("closed") && pb("closed") != (mark_num(id, "closed") != 0): err("Only the author or a moderator can close or reopen this topic"); return
+	closing := isbool("closed") && pb("closed") != (mark_num(id, "closed") != 0)
+	if helper && closing: err("Only the author or a moderator can close or reopen this topic"); return
+	if closing && !boss && has(q("SELECT 1 FROM messages WHERE id=?1 AND closed<>0 AND closed_by<>user_id", id)): err("A moderator closed this topic, so only a moderator can reopen it"); return
 	if !boss:
 		no := muted(UID)
 		why := if no.len > 0 { copy(no) } else if !may(UID, "edit_own_messages", cid) { copy("You don't have permission to edit messages") } else if kept(id) { copy("This message is protected. Unprotect it first.") } else { copy("") }
@@ -204,13 +206,13 @@ topic_meta():
 	if flip_ && !nsfw_free(id, cid, pb("nsfw")): err(NOT_NSFW); return
 	if helper && has(q("SELECT 1 FROM messages WHERE id=?1 AND (COALESCE(title,'')<>?2 OR COALESCE(tags,'[]')<>?3)", id, title[..], tags[..])): credit(id); fresh = true
 	run(q("UPDATE messages SET title=NULLIF(?2,''),tags=NULLIF(?3,'[]') WHERE id=?1", id, title[..], tags[..]))
-	if isbool("closed"): run(q("UPDATE messages SET closed=?2 WHERE id=?1", id, pb("closed")))
+	if closing: run(q("UPDATE messages SET closed=?2,closed_by=CASE WHEN ?2<>0 THEN ?3 END WHERE id=?1", id, pb("closed"), UID))
 	if nulled("requestStatus") || picked(STATES, ps("requestStatus")): run(q("UPDATE messages SET request_status=NULLIF(?2,'') WHERE id=?1", id, ps("requestStatus")))
 	if nulled("topicKind") || picked(KINDS, ps("topicKind")): run(q("UPDATE messages SET topic_kind=NULLIF(?2,'') WHERE id=?1", id, ps("topicKind")))
 	jobs := nd("subtasks")
 	if jobs >= 0 && json::kind(RQ, jobs) == json::K_ARR: run(q("UPDATE messages SET subtasks=NULLIF(?2,'[]') WHERE id=?1", id, task_list(jobs)[..]))
 	if flip_: nsfw_save(id, pb("nsfw"))
-	now := row(q("SELECT title,CASE WHEN json_valid(tags) THEN tags ELSE '[]' END AS tags$j,COALESCE(closed,0) AS closed$b,COALESCE(nsfw,0) AS nsfw$b,request_status,topic_kind,CASE WHEN json_valid(subtasks) THEN subtasks ELSE '[]' END AS subtasks$j FROM messages WHERE id=?1", id))
+	now := row(q("SELECT title,CASE WHEN json_valid(tags) THEN tags ELSE '[]' END AS tags$j,COALESCE(closed,0) AS closed$b,CASE WHEN closed<>0 AND closed_by<>user_id THEN 'true' END AS closedByMod$r,COALESCE(nsfw,0) AS nsfw$b,request_status,topic_kind,CASE WHEN json_valid(subtasks) THEN subtasks ELSE '[]' END AS subtasks$j FROM messages WHERE id=?1", id))
 	code := code_of(cid)
 	emit(chan_room(code), "topic-updated", str("{\"channelCode\":", qs(code), ",\"messageId\":", id, ",", now[1..]))
 	if fresh: tell_hosts(id, code[..])
