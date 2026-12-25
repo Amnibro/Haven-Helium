@@ -1250,12 +1250,14 @@ drag_scroll(m Mob&, id int, area ui::Rect, sc int&, maxsc int, horizontal bool =
 	over := TAP_OK && inside(mp,area)
 	mw := if over { -gfx::mouse_wheel() * 47.0 } else { 0.0 }
 	if (gfx::mouse_pressed(1) && over) || mw != 0.0:
-		GLIDE = flow::Motion{owner:id,last:at}
-		if gfx::mouse_pressed(1): m.mdrag = id; m.my0 = at; m.msc0 = sc
+		from := if mw != 0.0 { at } else if horizontal { m.p_x0 } else { m.p_y0 }
+		DID_DRAG = DID_DRAG || (mw == 0.0 && GLIDE.owner == id && abs(GLIDE.speed) > 1.0)
+		GLIDE = flow::Motion{owner:id,last:from}
+		if gfx::mouse_pressed(1): m.mdrag = id; m.my0 = from; m.msc0 = sc
 	sc = clamp(sc,0,maxsc)
 	if GLIDE.owner != id: return
 	GLIDE.seen = true
-	if m.mdrag == id && gfx::mouse_down(1):
+	if m.mdrag == id && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && at != GLIDE.last):
 		dy := at - m.my0
 		if abs(dy) > 7.0 || m.tdrag:
 			m.tdrag = true; DID_DRAG = true; sc = clamp(m.msc0 - (dy as int),0,maxsc)
@@ -4656,8 +4658,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0
-	if can && !SLIDE.on && gfx::mouse_pressed(1) && inside(mp, area): m.mdrag = 1; m.my0 = mp.y; m.mlasty = mp.y; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
-	if m.mdrag == 1 && gfx::mouse_down(1):
+	if can && !SLIDE.on && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): DID_DRAG = DID_DRAG || abs(m.mvel) > 1.0; m.mdrag = 1; m.my0 = m.p_y0; m.mlasty = m.p_y0; m.msc0 = m.msc; m.mvel = 0.0; m.sw_dx = 0.0
+	if m.mdrag == 1 && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && mp.y != m.mlasty):
 		dx := mp.x - m.p_x0; dy := mp.y - m.my0; m.mvel = flow::sample(m.mvel,m.mlasty-mp.y,m.dt_ms); m.mlasty = mp.y
 		if peel_home(m,s,x,w,dx,dy): m.mvel = 0.0
 		else if swiping(m,x,w,dx,dy):
@@ -9512,7 +9514,11 @@ main():
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
 		input_frame(c)
 		mp0 := mpos()
-		if gfx::mouse_pressed(1): m.p_down = true; m.p_at = clock(); m.sw_start = m.p_at; m.p_x0 = mp0.x; m.p_y0 = mp0.y; m.p_held = false; m.sw_fired = false
+		for e gfx::events():
+			if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != 1: continue
+			spot := flow::at(e.x,e.y,CUR_SC)
+			if e.down: m.p_down = true; m.p_at = clock(); m.sw_start = m.p_at; m.p_x0 = spot.x; m.p_y0 = spot.y; m.p_held = false; m.sw_fired = false
+			else if abs(spot.x-m.p_x0) > 10.0 || abs(spot.y-m.p_y0) > 10.0: DID_DRAG = true
 		if m.p_down && gfx::mouse_down(1) && (abs(mp0.x - m.p_x0) > 10.0 || abs(mp0.y - m.p_y0) > 10.0): m.p_at = clock() + 99.0
 		if !gfx::mouse_down(1): m.p_down = false
 		GLIDE.seen = false
@@ -9526,7 +9532,7 @@ main():
 		else if m.mode == 1: draw_login(c, m, sx, sy, sw, sh)
 		else if SERVERS.len > 0: draw_main(c, m, sx, sy, sw, sh)
 		if !GLIDE.seen && GLIDE.owner != 0: GLIDE = flow::Motion{}; m.mdrag = 0
-		if gfx::mouse_released(1): m.mdrag = 0
+		if gfx::mouse_released(1) && !gfx::mouse_down(1): m.mdrag = 0
 		if m.srv_shift != 0: move_server(m,m.srv_act,m.srv_act+m.srv_shift); m.srv_shift = 0
 		if !m.dleft || m.shkind > 0 || m.srv_edit >= 0 && !DID_DRAG && gfx::mouse_released(1): m.srv_edit = -1
 		warp_tick(m,dt); games_tick(m,foc)
