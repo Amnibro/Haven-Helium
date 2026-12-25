@@ -1,4 +1,4 @@
-# HavenHelium (`9.4.6`)
+# HavenHelium (`9.5.0`)
 
 **[Helium](https://github.com/Amnibro/helium) powers Haven’s mobile client.** The [shared application modules](src/) are written in Helium through Gold. They handle chat, accounts, calls, rendering, games and settings for Android and iOS. The same application runs in the Linux SDL3 preview.
 
@@ -22,13 +22,36 @@ No ads. The interface is drawn natively. A system web view opens only for inline
 ## Highlights
 
 - **Voice and video routing** The client checks the server’s ICE policy before joining or rejoining. A relay-only call requires a usable IPv4 TURN endpoint over UDP. The Android emulator exchanged encrypted audio and video with the desktop client through a local TURN server. TCP-only relay configurations display an error.
-- **Small native footprint:** `21.2 MB` Android APK for `arm64-v8a` and `x86_64` together (`16 KB` `LOAD 0x4000` + `zipalign -P 16`). See [measurements against the Kotlin app](#measured-against-the-kotlin-app).
+- **Small native footprint:** `21.5 MB` Android APK for `arm64-v8a` and `x86_64` together (`16 KB` `LOAD 0x4000` + `zipalign -P 16`). See [measurements against the Kotlin app](#measured-against-the-kotlin-app).
 - **Mobile UI and icon coverage (68 mapped icons)** Bundled official Haven `v9.4.4` vector icon TTFs across all `4` icon packs (`Native`, `Line`, `Glyphs`, `Emoji`), `51` theme presets + live `RGB`, `Braid` cross-theme corners, `4` avatar shapes (`Circle`, `Rounded`, `Hex`, `Diamond`), custom chat wallpaper, `Original` side-drawer layout, `Amniview` 4-tab Focus layout, and automatic `3`-pane unfolded/tablet layout (`>= 600dp`).
 - **Exact Android `sp`/`dp` scaling & gestures:** Honors system `fontScale` live (`--haven-fscale` / `scale.txt`), single tap keeps messages calm, long hold (`>= 420ms` + native Android/iOS haptic) opens Message Actions, double-tap quick-reacts (configurable emoji & own-message action), swipe left/right replies or quotes (configurable sensitivity), and channel/server long-holds open their action sheets.
 - **Complete Haven protocol & rich features:** `6` auth modes (login, register, guest, 2FA/TOTP, recovery key, forced password change), live `/api/health` server icon & name discovery, Forum Card/Gallery view + New Post composer, Guild Pages/Docs, Markdown + spoilers + polls + bot buttons + threads + search + pins + read/channel receipts, GIF search (`/api/gif/trending`, `/api/gif/search`), Sticker picker (`/api/stickers`), EmoteWords auto-wrap, local EasyBot script engine, LinkGuard phishing guard, 4-step Walkthrough, Lightbox zoom/pan/save, **native Opus/SpeexDSP/VP8/DTLS WebRTC**, **hybrid X25519 + ML-KEM/ML-DSA E2E encryption**, **server-assisted Auto-Translate** (`10` languages), **Friends**, **`69` live Server/Admin/Mod/Account panels**, and **`41` persisted preferences**.
 - **Hardened mobile security (`sec_vault.he`):** Hardware-backed JWT token vault (`AndroidKeyStore` AES-256-GCM delivered over a one-shot anonymous kernel pipe FD / iOS Keychain `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` scrubbed via `unsetenv` & `memset_s`) encrypting tokens at rest in `servers.json` (`enc1:` AES-256-GCM bound to server URL as AAD, with silent legacy migration), salted PBKDF2-HMAC-SHA256 App Lock PIN (`hvpin1$`, 10,000 iters, constant-time verify), HTTPS-by-default with LAN-only cleartext enforcement (`usesCleartextTraffic="false"` + `network_security_config.xml` + iOS ATS + Helium socket-level guard), per-server optional TOFU / SPKI SHA-256 TLS certificate pinning (`cert_pins.json`, enforced via TLS `t.want` before any request), and zero-disk-token in-RAM UnifiedPush registration.
 - **Built-in offline arcade & utilities:** `16` offline mini-games, including `2048`, `Snake`, `Minesweeper`, `Hexsweeper`, `Tetris`, `Connect Four`, `Checkers`, `Chess`, `Sudoku`, `Solitaire`, `Bejeweled`, `Color Blast` and `Tower Defense`, with persisted best scores + all `4` offline utilities (`Calculator`, `Quick Notes`, `Scribblepad` with PNG upload, `Stopwatch & Timer`).
 - **Native Android & iOS OS bridges:** In-app video playback (`VideoViewerActivity` / `AVPlayerViewController`) with Picture-in-Picture, Android `VoiceKeepAliveService` (`microphone|mediaProjection`), Android `MediaProjection` mobile screen sharing, Biometric/PIN App Lock (`KeyguardManager` / `LAContext`), Clipboard image paste, Gallery/Photos image save, `8` dynamic themed launcher icons, and Android **UnifiedPush** without Google services (`UnifiedPushReceiver`).
+
+## Measured against the Kotlin app
+
+Release builds of Kotlin Haven `9.4.4` and this app ran on the same x86_64 Android 15 emulator with the same server, account and channel. Each figure is the range over three rounds. Launch covers 15 starts per app.
+
+| | Kotlin 9.4.4 | Helium | Reason |
+| --- | --- | --- | --- |
+| Late frames while scrolling | 81 of 3,935 (2.06%) | 1 of 4,031 (0.02%) | One native draw pass replaces the view tree and its layout work |
+| Processor time for the same scrolling | 1.4 to 2.7 s | 0.7 to 1.0 s | Rows are measured once and only changed frames are drawn |
+| Memory after scrolling | 83 to 101 MB | 72 to 73 MB | No Java heap growth from recycled views and images |
+| Memory in the background | 72 to 75 MB | 67 to 70 MB | Drawing buffers are released when the app is hidden |
+| Launch to first frame | 201 to 616 ms | 148 to 281 ms | Far less Java code loads and fonts unpack once per install |
+| Threads | 47 to 57 | 36 to 38 | Fewer library thread pools |
+| Installed app code | 67.0 MB | 47.3 MB | Smaller package |
+| Download with every processor type | 57.7 MB (4 types) | 21.5 MB (2 types) | See the next two rows |
+| Download with `arm64-v8a` and `x86_64` only | 38.8 MB | 21.5 MB | Less Java code, fewer pictures and compressed libraries |
+| Share of the download an `arm64-v8a` phone uses | 26.0 MB | 12.7 MB | Same |
+| **Memory when first opened** | **51 to 53 MB** | **56 MB** | Fonts, icons and the interface load up front |
+| **Processor use at rest on screen** | **0 to 0.1%** | **0.25 to 0.45%** of one core | The app wakes on a timer to check the connection |
+| **Processor use in the background** | **0.03%** | **0.1 to 0.2%** of one core | Same timer at a slower pace |
+| **Stored app data** | **1.7 MB** | **11.2 MB** | Fonts and certificates are kept unpacked for a faster launch |
+
+The Kotlin app is lighter in the four bold rows. The Helium app has no 32-bit build. Phones with a 32-bit system stay on Kotlin `9.4.5`.
 
 ## Host from a phone
 

@@ -1,6 +1,6 @@
 # HavenHelium Architecture Map
 
-This document maps the complete source structure, compilation pipeline, runtime loop, native platform bridges, and persistence layout of **HavenHelium 9.4.6**.
+This document maps the complete source structure, compilation pipeline, runtime loop, native platform bridges, and persistence layout of **HavenHelium 9.5.0**.
 
 ## 1. System & Cross-Platform Build Pipeline
 
@@ -31,7 +31,7 @@ flowchart TD
         ANDC["CMake + NDK Clang -O2\n-Wl,-z,max-page-size=16384"]
         ANDSO["libmain.so\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
         ANDHOST["android.gold → android.he → JVM classes\nHavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
-        APK["app-release.apk (21.2 MB for both processors)\nzipalign -P 16 verified"]
+        APK["app-release.apk (21.5 MB for both processors)\nzipalign -P 16 verified"]
         HCN --> ANDC --> ANDSO --> APK
         ANDHOST --> APK
     end

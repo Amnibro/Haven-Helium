@@ -105,7 +105,7 @@ echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > "$D/local.properties"
 KIND="$([ -f "${HV_KEYS:-}" ] && echo release || echo debug)"
 APK="$D/app/build/outputs/apk/$KIND/app-$KIND.apk"
 rm -f "$APK"
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90406 -Phv.ver=9.4.6 "assemble${KIND^}")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90500 -Phv.ver=9.5.0 "assemble${KIND^}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"
