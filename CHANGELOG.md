@@ -8,6 +8,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 - Updating from an earlier version keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity on Android and iPhone. A muted server stays muted.
 - In the Classic layout the channel drawer stays open behind a channel's menu.
+- Large numbers in the stopwatch, calculator and games are drawn sharp.
 - Long setting names wrap onto a second line, and more labels follow the app's language. Headings capitalize accented, Greek and Cyrillic letters correctly.
 - On iPhone, Settings scrolls under the home bar.
 - A server without an icon of its own shows the one from its home page, lettering included.
@@ -21,7 +22,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
 - Dialogs, sheets and drawers reach the top and bottom edges of the screen.
 - Report a message from its menu. Moderators get a notice, a list to resolve or dismiss, and a jump to the message. Admins can write a community policy.
-- Moderators who are not admins can open the moderation tools their role allows.
+- Moderators who are not admins can open the moderation tools their role allows. Tools that need server-wide permission stay hidden from channel moderators.
 - Encryption keys belong to the account they were made for. Signing in as someone else on the same server never uses them.
 - Two-step sign-in keeps its window open, explains a wrong or expired code and takes backup codes.
 - An upload that fails goes back to the message box so you can try again.

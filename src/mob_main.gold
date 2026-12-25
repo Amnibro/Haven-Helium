@@ -572,6 +572,7 @@ build_fonts(m Mob&, c ui::Context):
 	m.f_sm = add_font_ex(m, ir, 11.5 * fs * em, true, false)
 	m.f_xs = add_font_ex(m, if isb >= 0 { isb } else { ib }, 10.5 * fs * em, false, false)
 	m.f_lg = add_font_ex(m, ib, 22.0 * fs * em, false, true); m.f_lr = add_font_ex(m, ir, 22.0 * fs * em, false, false)
+	F_NUM = if ib < 0 { m.f_lg } else { ui::add_font_from_memory(m.atl,m.fkeep[ib][..],42.0*fs*em,ui::FontConfig{fallback_glyph: 0x30 as u32},COUNTING[..]) }
 	m.f_menu = add_font_ex(m,ir,22.0*fs*em,false,false)
 	m.f_item = add_font_ex(m,ir,16.0*fs*em,false,false); F_13 = add_font_ex(m,ir,13.0*fs*em,true,false); F_NI = add_font_ex(m,ii,12.0*fs*ms*em,false,false); F_NB = add_font_ex(m,if isb >= 0 { isb } else { ib },12.0*fs*ms*em,false,false); F_NT = add_font_ex(m,ii,10.5*fs*ms*em,false,false); F_11 = add_font_ex(m,ir,11.0*fs*em,true,false); F_11B = add_font_ex(m,ib,11.0*fs*em,true,false); F_10 = add_font_ex(m,ir,10.0*fs*em,true,false)
 	for i 3: F_BRAND[i] = if ib < 0 { m.f_lg } else { ui::add_font_from_memory(m.atl,m.fkeep[ib][..],(28.0+i as f32*2.0)*fs*em,ui::FontConfig{fallback_glyph: 0x48 as u32},MARKS[..]) }
@@ -588,7 +589,7 @@ build_fonts(m Mob&, c ui::Context):
 	tm := fs*ms*em; slant := load_ttf(m,"DejaVuSansMono-Oblique.ttf")
 	m.mdf = md::Fonts{r:body,b:strong,i:m.f_i,m:m.f_m,x:add_font_ex(m,if slant >= 0 { slant } else { imo },14.0*fs*ms*1.164,false,false),h1:add_font_ex(m,ib,21.0*tm,false,false),h2:add_font_ex(m,ib,17.5*tm,false,false),h3:add_font_ex(m,ib,15.4*tm,false,false),sub:add_font_ex(m,ir,10.5*tm,false,false),cap:add_font_ex(m,imo,11.9*fs*ms*1.164,false,true),cr:add_font_ex(m,ir,13.02*tm,true,false),cb:add_font_ex(m,ib,13.02*tm,false,false),px:14.0*fs*ms}
 	ui::bake(m.atl,access::raster(sc,fs,ms,rd)); ui::borrow(true)
-	for f [F_TT, F_SNB, m.f_sb, m.f_b, m.f_tb, m.f_hd, m.f_xs, m.f_lg, strong, m.mdf.h1, m.mdf.h2, m.mdf.h3, m.mdf.cb]: ui::set_strong(f,true)
+	for f [F_TT, F_SNB, m.f_sb, m.f_b, m.f_tb, m.f_hd, m.f_xs, m.f_lg, F_NUM, strong, m.mdf.h1, m.mdf.h2, m.mdf.h3, m.mdf.cb]: ui::set_strong(f,true)
 	clear_layout(m)
 	if c.id != 0:
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
@@ -2114,7 +2115,7 @@ games_tick(m Mob&, foc bool):
 games_draw(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, r ui::Rect):
 	clear := games_clear(m); asked := cookie::B.ask == 1; was := TAP_OK; live := clear && !asked
 	if HIGHS != s.rev: HIGHS = s.rev; games_tops(s)
-	play::frame(c,play::Fonts{m.f_r,m.f_sb,m.f_lr,m.f_lg,FS},mpos(),m.dt_ms,live); games::frame(r); TAP_OK = live
+	play::frame(c,play::Fonts{m.f_r,m.f_sb,m.f_lr,m.f_lg,F_NUM,FS},mpos(),m.dt_ms,live); games::frame(r); TAP_OK = live
 	for box utils::BOXES:
 		if box.slot == 0: field_box(c,m,wx,wy,box.r.x,box.r.y,box.r.w,box.r.h,utils::NOTE,utils::NOTEL,lang::t("Jot ideas, links, lists…"),0,false,8.0,true)
 		else if box.slot == 1: field_box(c,m,wx,wy,box.r.x,box.r.y,box.r.w,box.r.h,utils::MINS,utils::MINSL,lang::t("min"),6,false,8.0)
@@ -2423,6 +2424,8 @@ F_16M ui::Font ~= ui::Font{0}
 F_NI ui::Font ~= ui::Font{0}
 F_NB ui::Font ~= ui::Font{0}
 F_NT ui::Font ~= ui::Font{0}
+F_NUM ~= ui::Font{0}
+COUNTING u32[2] := [0x2B as u32, 0x3A as u32]
 F_BRAND ui::Font[3] ~= [ui::Font{0}; 3]
 SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
@@ -8249,7 +8252,8 @@ channel_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 	if grid && ibtn_clear(c,ui::rect(x+w-54.0,y+11.0,44.0,44.0),20,20.0,t.text_secondary): m.shkind = 0; return
 	area := ui::rect(x+12.0,y+54.0,w-24.0,h-63.0); drag_scroll(m,95,area,m.ssc,max(0,(need-area.h) as int)); push_clip(c,area)
 	cw := area.w/ncol as f32
-	notifications := [lang::t("All Messages"),lang::t("Mentions Only"),lang::t("Mute for 1 Hour"),lang::f("Mute for %1$d Hours","8")[..],lang::f("Mute for %1$d Hours","24")[..],lang::t("Mute Until I Turn It Off")]
+	eight := lang::f("Mute for %1$d Hours","8"); whole := lang::f("Mute for %1$d Hours","24")
+	notifications := [lang::t("All Messages"),lang::t("Mentions Only"),lang::t("Mute for 1 Hour"),eight[..],whole[..],lang::t("Mute Until I Turn It Off")]
 	tiles := [lang::t("All"),lang::t("Mentions"),lang::t("1 hour"),lang::t("8 hours"),lang::t("24 hours"),lang::t("Off")]
 	glyph := [0xE050,0xE01A,0xE076,0xE076,0xE076,0xE051,0xE050]
 	def := s.chans[k].deflevel
