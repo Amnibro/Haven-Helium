@@ -36,7 +36,7 @@ S_LINK := 2
 S_LIVE := 3
 S_AUTH := 4
 PAGE := 80
-struct Chan { tid int = 0, blog bool = false, level_rev int = -1, badge int = 0, starred bool = false, deflevel int = 0, mature bool = false, temporary bool = false, js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, override_ro bool = false, media_ok bool = true, text_ok bool = true, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, enc bool = false }
+struct Chan { vw Voice[>..] = [], tid int = 0, blog bool = false, level_rev int = -1, badge int = 0, starred bool = false, deflevel int = 0, mature bool = false, temporary bool = false, js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, override_ro bool = false, media_ok bool = true, text_ok bool = true, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, enc bool = false }
 struct React { emoji byte[>..] = [], n int = 0, mine bool = false, who byte[>..] = [] }
 struct Tap { ack int = -1, mid int = 0, id byte[>..] = [], value byte[>..] = [], at real = 0.0 }
 struct Pick { ack int = -1, role int = 0, on bool = false, at real = 0.0 }
@@ -1856,7 +1856,7 @@ refresh_channels(s Srv&, d json::Doc&, n int):
 		v ~= chan_of(d,c,s.uid); z ~= head[channel_slot(v.code[..],head.len)]
 		while z >= 0 && s.chans[z].code[..] != v.code[..]: z = link[z]
 		if z >= 0:
-			v.starred = s.chans[z].starred; v.draft = s.chans[z].draft; v.ment = if v.unread > 0 { s.chans[z].ment } else { 0 }; v.latest = max(v.latest,s.chans[z].latest); v.vc = s.chans[z].vc; v.vn = s.chans[z].vn
+			v.starred = s.chans[z].starred; v.draft = s.chans[z].draft; v.ment = if v.unread > 0 { s.chans[z].ment } else { 0 }; v.latest = max(v.latest,s.chans[z].latest); v.vc = s.chans[z].vc; v.vn = s.chans[z].vn; v.vw = s.chans[z].vw
 		s.unseen.latest = max(s.unseen.latest,v.latest)
 		ids := json::member(d,c,"unreadMentionIds")
 		if !v.dm && v.code[..] != s.cur[..] && ids >= 0 && notification(s,v.code[..],v.dm,v.deflevel) < 2:
@@ -2456,9 +2456,12 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		for i s.vst.len { if vu_at(s, s.vst[i].id) < 0 { s.vst[i].camon = false; s.vst[i].scron = false; s.vst[i].hide = false; s.vst[i].hidec = false; s.vst[i].watch = false; s.vst[i].sentk = 0; s.vst[i].got = false } }
 		for i s.vu.len { z5 = vst_at(s, s.vu[i].id) }
 	if nm == "voice-count-update" || nm == "voice-users-update":
-		cc := if nm == "voice-count-update" { gs(d, n, "code") } else { gs(d, n, "channelCode") }; k := find_chan(s, cc[..]); u ~= kids(d, json::member(d, n, "users")); names byte[>..] ~= []; cnt ~= 0
-		while u >= 0: names.append(if cnt > 0 { ", " } else { "" }); names.append(gs(d, u, "username")[..]); cnt += 1; u = d.nodes[u].next
-		if k >= 0: s.chans[k].vc = cnt; s.chans[k].vn = names; s.rev += 1
+		cc := if nm == "voice-count-update" { gs(d, n, "code") } else { gs(d, n, "channelCode") }; k := find_chan(s, cc[..]); u ~= kids(d, json::member(d, n, "users")); names byte[>..] ~= []; vw Voice[>..] ~= []; cnt ~= 0; within := in_call(s) && s.call[0].code[..] == cc[..]
+		while u >= 0:
+			uid := gi(d, u, "id"); uname := gs(d, u, "username")
+			if within || uid != s.uid: names.append(if cnt > 0 { ", " } else { "" }); names.append(uname[..]); vw.push(Voice{id: uid, name: uname, mute: gb(d, u, "isMuted"), deaf: gb(d, u, "isDeafened"), listen: gb(d, u, "isListening")}); cnt += 1
+			u = d.nodes[u].next
+		if k >= 0 && (cnt > 0 || !within): s.chans[k].vc = cnt; s.chans[k].vn = names; s.chans[k].vw = vw; s.rev += 1
 		return
 	if nm == "voice-existing-users" && s.call.len > 0 && s.call[0].on && gs(d, n, "channelCode")[..] == s.call[0].code[..]:
 		u ~= kids(d, json::member(d, n, "users"))
@@ -2616,7 +2619,13 @@ rings_step(s Srv&, now real):
 		i -= 1
 		if now >= s.rings[i].until: cc := copy(s.rings[i].code); ring_end(s, cc[..], true)
 call_leave(s Srv&):
-	if in_call(s): s.cues.push(str("voice_leave"))
+	if in_call(s):
+		s.cues.push(str("voice_leave")); ck := find_chan(s, s.call[0].code[..])
+		if ck >= 0:
+			q ~= s.chans[ck].vw.len
+			while q > 0:
+				q -= 1
+				if s.chans[ck].vw[q].id == s.uid: remove_at(s.chans[ck].vw, q); s.chans[ck].vc = max(0, s.chans[ck].vc - 1)
 	if s.call.len > 0: rtc::leave(s.call[0]); call_flush(s); mus_off(s); s.vu.clear(); s.vst.clear(); s.hushed.clear(); s.nostream = false; s.rev += 1
 call_mute(s Srv&):
 	if !in_call(s) || s.call[0].listen: return
