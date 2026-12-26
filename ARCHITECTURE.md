@@ -6,40 +6,47 @@ This document maps the complete source structure, compilation pipeline, runtime 
 
 ```mermaid
 flowchart TD
-    subgraph Core["Self-Contained Helium Core (src/)"]
+    subgraph Core["Self-Contained Helium Core (src/ · 204 pairs: 142 modules, 62 tests)"]
         MM["mob_main.he\nUI, Gestures, Forum, Navigation, Sheets"]
-        ML["mob_look.he\n51 Themes, Density, Scale, 41 Prefs"]
-        MI["mob_icons.he\n68 Vector TTF Glyphs + Hex-H"]
-        MF["mob_fx.he\nTheme Ambient & Particle FX"]
-        MX["mob_xlat.he\nAuto-Translate Queue & Toggle"]
-        ME["mob_extra.he\nLinkGuard, EmoteWords, GIF/Stickers, App Lock, UnifiedPush"]
-        SV["sec_vault.he\nAES-256-GCM Token Vault, PBKDF2 PIN, Strict HTTPS, SPKI TOFU Pinning"]
-        MU["mob_utils.he\nCalculator, Quick Notes, Scribblepad PNG, Stopwatch & Timer"]
-        MG["mob_games.he\n16 Offline Games, Web Game List + Records"]
+        ML["mob_look.he + lang.he\n51 Themes, Scale, 47 mob.* Prefs\n112 UI Languages (115 tables in words.txt)"]
+        MI["mob_icons.he + mob_fx.he + mob_svg.he\n68 Vector TTF Glyphs, Theme FX, SVG Rasterizer"]
+        MX["mob_xlat.he + mob_extra.he + mob_reader.he\nAuto-Translate, LinkGuard, EmoteWords, GIF/Stickers\nTalkBack & VoiceOver Trees"]
+        MN["mob_legacy.he + mob_demo.he + mob_outbox.he\nmob_push.he + mob_widget.he + mob_tape.he\nMigration, Demo, Outbox, Push, Widgets, Voice Messages"]
+        MP["mob_cal.he + mob_guild.he + mob_patrol.he\nmob_flag.he + mob_bots.he + mob_easybot.he + mob_embed.he\nCalendar, Docs/Brackets, Mod, Reports, Bots, Previews"]
+        SV["sec_vault.he + mob_pins.he\nAES-256-GCM Token Vault, PBKDF2 PIN\nStrict HTTPS, SPKI TOFU & Key-Change Alarms"]
+        MU["mob_utils.he + mob_games.he + mob_webgame.he\n4 Utilities, 16 Offline Game Modules + Reaction Race\nInline Server Web Games"]
         CR["core.he\nSocket.IO, REST, State, Channels, Auth"]
         MD["md.he + vfmt.he + emo.he + gif.he\nMessage text engine, Emoji Atlas, Animated GIF"]
         E2E["e2e.he + grp.he + dsa.he\nX25519 + ML-KEM + ML-DSA + Group Epochs"]
         RTC["rtc.he + dtls.he + vpx.he + cam.he + gnm.he + snd.he\nNative Opus / SpeexDSP / VP8 / DTLS WebRTC"]
-        MM --> ML & MI & MF & MX & ME & SV & MU & MG & CR & MD
+        HM["host_main.he + 28 host_*.he + mob_push.he\nOn-Phone Haven Server & Push Runner"]
+        MM --> ML & MI & MX & MN & MP & SV & MU & CR & MD
         CR --> SV & E2E & RTC
+        HM --> CR
     end
 
     HCN["Helium Compiler (hcn --c --static)"]
+    INP["android/input_runtime.gold + jni_utf.gold\nStaged input-lib ($HV_BUILD/arm64-95/input-lib)"]
     Core --> HCN
+    INP -->|"mob_main.he build"| HCN
 
     subgraph Android["Android Target (arm64-v8a + x86_64 · API 26–36)"]
         ANDC["CMake + NDK Clang -O2\n-Wl,-z,max-page-size=16384"]
         ANDSO["libmain.so\nSDL3 + Nuklear + FreeType + HarfBuzz\nOpus + SpeexDSP + libvpx"]
-        ANDHOST["android.gold → android.he → JVM classes\nHavenActivity + VideoViewerActivity\nVoiceKeepAliveService + UnifiedPushReceiver\n8 Adaptive Themed Launcher Icons"]
+        ANDHOSTSO["libhavenhost.so (PIE)\nOn-Phone Server + SQLite\nCloudflare HTTP/2 Tunnel + HAVEN_PUSH"]
+        ANDHOST["android.gold → android.he → JVM classes\nHavenActivity + VideoViewerActivity + VoiceKeepAliveService\nHostService + Notices/NoticeReply + UnifiedPushReceiver/PushService\nWidgets + Updates + 51 Adaptive Themed Launcher Icons"]
+        VP8CHK["android/verify_vp8.gold\nBaseline ARM64 libvpx Flag Check"]
         APK["app-release.apk (21.5 MB for both processors)\nzipalign -P 16 verified"]
         HCN --> ANDC --> ANDSO --> APK
+        HCN --> ANDC --> ANDHOSTSO --> APK
         ANDHOST --> APK
+        APK --> VP8CHK
     end
 
-    subgraph iOS["iOS Target (arm64 · iOS 16+)"]
+    subgraph iOS["iOS Target (arm64 · iOS 16+, Widgets iOS 17+)"]
         IOSXG["XcodeGen + Clang -O2"]
-        IOSBR["ios_main.c + ios_bridge.m\nUIKit + CoreText AppleColorEmoji\nAVKit PiP + LocalAuthentication + PHPicker + UNNotifications"]
-        IOSAPP["HavenHelium.app\nshare, push, screen share and widget extensions"]
+        IOSBR["ios_main.c + ios_bridge.m + ios_alerts.m\nios_calls.m + ios_absent.c + ios_widgets.swift\nUIKit + CoreText AppleColorEmoji + AVKit PiP\nLocalAuthentication + PHPicker + UNNotifications"]
+        IOSAPP["Haven.app (com.amniscient.haven)\nHavenShare + HavenPush + HavenBroadcast + HavenWidgets"]
         HCN --> IOSXG --> IOSAPP
         IOSBR --> IOSAPP
     end
@@ -51,11 +58,11 @@ flowchart TD
 ```
 
 ### Android component build
-The application has two Helium entry points. The NDK builds the shared UI from `src/mob_main.he`. On the build machine, Gradle uses `HCN` to compile `android/bridge/android.he` into a host executable. That program writes JVM class files for the components declared in the manifest and their callback types. Gradle packages those files into `haven-android.jar` and D8 converts them to DEX. SDLActivity and SDLSurface come from the external SDL dependency.
+`android/build.sh` compiles two Helium native outputs with the NDK. It builds the shared UI from `src/mob_main.he` into `libmain.so` using the staged input library generated by `android/input_runtime.gold` and `android/jni_utf.gold` under `$HV_BUILD/arm64-95/input-lib`, and builds the on-phone server / background push runner from `src/host_main.he` (linked with SQLite) into `libhavenhost.so`. Run `android/verify_vp8.gold` against the packaged APK to verify its baseline ARM64 `libvpx` flags. On the build machine, Gradle uses `HCN` to compile `android/bridge/android.he` into a host executable that writes JVM class files for the components declared in the manifest and their callback types. Gradle packages those files into `haven-android.jar` and D8 converts them to DEX. `SDLActivity` and `SDLSurface` come from the external SDL dependency.
 
-The bridge writes `HavenActivity`, `Notices` (channels, wording, posting), `NoticeWork`, `NoticeReply` (inline reply, mark read, mute), `ShareReader`, `UnifiedPushReceiver`, `PushService` and `PushToken` (Firebase), plus the hosting and call services. The application ID is `com.havenapp.mobile` and the class namespace is `com.havenapp.helium`. Set `HV_GOOGLE` to the path of `google-services.json` to include the Firebase settings. A build without it uses UnifiedPush. Set `HV_KEYS` to the path of `keystore.properties` for a signed release build. Without it the script makes a debug build.
+The bridge emits `HavenActivity` (`SafeSurface`, `HavenEdit`, `HavenConnection`, `Dispatch`), `VideoViewerActivity`, `VoiceKeepAliveService`, `HostService`, `HostWakeReceiver`, `Notices`, `NoticeWork`, `NoticeReply` (inline reply, mark read, mute), `ShareReader`, `UnifiedPushReceiver`, `PushService` and `PushToken` (Firebase), `CameraOutput`, `Updates` (Play in-app updates), `Widgets`, and `WidgetHome` (`HavenWidgetProvider`, `HavenWidgetSmallProvider`, `ServerWidget`, `WidgetChoice`, `HavenWidgetConfigActivity`). `AndroidManifest.xml` declares all `51` `com.havenapp.mobile.icons.Icon*` adaptive themed launcher activity aliases. The application ID is `com.havenapp.mobile` and the class namespace is `com.havenapp.helium`. Set `HV_GOOGLE` to the path of `google-services.json` to include the Firebase settings; a build without it uses UnifiedPush. Set `HV_KEYS` to the path of `keystore.properties` for a signed release build; without it the script makes a debug build.
 
-On iPhone `ios/push`, `ios/share`, `ios/broadcast` and `ios/widgets` are separate extensions beside the app. They read the shared app group folder. `HN_PUSH_KEY` hands the app its push key from the Keychain. `ios_absent.c` satisfies the names of Android camera and media calls that the shared code mentions and never uses on iPhone.
+On iPhone, `ios/project.yml` (project `HavenHelium.xcodeproj`, scheme `Haven`) builds `Haven.app` (`com.amniscient.haven`) together with four separate app extensions: `HavenShare` (`ios/share/`), `HavenPush` (`ios/push/`), `HavenBroadcast` (`ios/broadcast/`, ReplayKit screen share) and `HavenWidgets` (`ios/widgets/`, WidgetKit iOS 17+). They share the `group.com.amniscient.haven` app group folder. `HN_PUSH_KEY` hands the app its push key from the Keychain. `ios_absent.c` satisfies the names of Android camera and media calls that the shared code mentions and never uses on iPhone.
 Edit the component definitions in `android/bridge/android.gold` and run `gold build android.gold` in that directory. The class writer resolves Android and JDK type names, method descriptors, field references, branches, and exception tables. Verify changes on Android because a successful host build alone cannot validate framework method signatures.
 ## 2. Runtime Data, Crypto & Platform Bridge Flow
 
@@ -65,14 +72,17 @@ flowchart LR
     CORE["core.he + mob_xlat.he + mob_extra.he\nNon-Blocking HTTP/WS Pump"]
     E2["e2e.he / grp.he / dsa.he\nSeal & Unseal DM / Group Payloads"]
     UI["mob_main.he + mob_games.he + mob_utils.he\nSDL3 GPU + Nuklear Immediate UI"]
-    DISK["Private App Storage\nservers.json (AES-256-GCM enc1 tokens) · vault.key (Keystore-wrapped)\ncert_pins.json (SPKI SHA-256 TOFU) · friends.json · easybots.json\ntrusted_hosts.json · quick_notes.json · games.txt\nprefs-shared · prefs-* (PBKDF2 PIN) · e2e-* · emoji-cache/ · certs/ · fonts/"]
+    DISK["Private App Storage\nservers.json (enc1 tokens) · vault.key · cert_pins.json\ndoor.txt · notice.txt · push.txt · widget/ · haven-host/\nprefs-shared · prefs-* · e2e-* · easybots.json · games.txt\nemoji-cache/ · tapes/ · certs/ · fonts/"]
     BR["Native Platform Bridge\nAndroid Helium bindings / iOS ios_bridge.m"]
+    HOST["libhavenhost.so (Android)\nHostService SQLite + Cloudflare Tunnel\n& HAVEN_PUSH Background Push Runner"]
 
     SRV <-->|"TLS + JWT + Socket.IO"| CORE
     CORE <--> E2
     CORE <--> UI
     UI <--> DISK
     UI <-->|"Atomic File IPC"| BR
+    HOST <--> DISK
+    BR <--> HOST
 ```
 
 ## 3. Native File-IPC Bridge Protocol
@@ -82,7 +92,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | File | Direction | Android (`android/bridge/android.gold` + Services) | iOS (`ios_bridge.m` / `ios_main.c`) |
 |---|---|---|---|
 | `scale.txt` | OS → Core | Written on `onConfigurationChanged` (`density\nfontScale\n`) | Screen scale via `UIScreen.mainScreen.scale` |
-| `glyph-req` | Core → OS | Draws letters the app fonts lack with the system text engine | CoreText |
+| `glyph-req` / `glyph-out` | Bidirectional | Draws letters the app fonts lack with the system text engine and returns atomic bitmap output in `glyph-out` for `letters` | CoreText → `glyph-out` |
 | `script-req` | Core → OS | Runs EasyBot code in a hidden web page. Three lines: `fresh` or `keep`, the call and the page. The page answers through `prompt('haven-bot', …)` into `script-res` | WKWebView |
 | `page-req` | Core → OS | Shows a server game page inside the app. `open`, `move` or `close`, the address, left, top, right and bottom in ten-thousandths of the window, a size mark and the background color. A zero box hides the page and pauses it. Scores come back as `game score` lines in `page-res` | WKWebView |
 | `tone-req` | Core → OS | Plays the notification sound once when a timer ends | System alert sound |
@@ -111,9 +121,13 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `scr-req` → `shot.jpg` | Bidirectional | `VoiceKeepAliveService` (`mediaProjection`) + `MediaProjectionManager` + `ImageReader` → JPEG stream for `cam.he` | Desktop/Android VP8 capture path |
 | `auth-req` / `auth-res` | Bidirectional | `KeyguardManager.createConfirmDeviceCredentialIntent` → `ok`/`cancel` | `LAContext` (`LAPolicyDeviceOwnerAuthentication` Face ID / Touch ID / Passcode) → `ok`/`cancel` |
 | `icon-want.txt` | Core → OS | Icon name for the current theme. `onStop` enables the matching `com.havenapp.mobile.icons.Icon*` alias and disables the others | Not used |
-| `up-req` / `up-endpoint.txt` / `up-status.txt` | Bidirectional | Zero-Google `UnifiedPushReceiver` saves endpoint only (no JWT on disk); Helium `mob_extra::up_sync` registers `/api/push/unifiedpush` from RAM | Local `UNUserNotificationCenter` |
+| `push-req` / `fcm-token.txt` / `up-tok-<tag>` / `up-ep-<tag>` / `push-facts.txt` | Bidirectional | `push-req` triggers notification permission (`permit`), diagnostics (`facts` → `push-facts.txt`), Firebase token fetch (`token` → `fcm-token.txt`), and UnifiedPush registration/unregistration (`register` / `unregister` with 28-hex-char per-server `up-tok-<tag>` validated by `UnifiedPushReceiver` into `up-ep-<tag>`). Closed-app pushes run `libhavenhost.so` with `HAVEN_PUSH` | APNs/Firebase token fetch → `fcm-token.txt`, diagnostics → `push-facts.txt`, and `HavenPush` `NotificationService` decryption |
+| `rec-req` / `rec-res` / `rec-level` + `voice-rec.m4a` | Bidirectional | Voice-message M4A recording (`start`, `stop`, `level`, `cancel`) via `MediaRecorder`, writing peak amplitude to `rec-level` and audio to `voice-rec.m4a` | `AVAudioRecorder` → `voice-rec.m4a` and `rec-level` |
+| `sound-req` / `sound-res` | Bidirectional | Inline voice-message playback, seeking, and `1.0×` / `1.5×` / `2.0×` speed via `MediaPlayer` | `AVAudioPlayer` |
+| `awake-req` | Core → OS | Keeps the screen awake (`FLAG_KEEP_SCREEN_ON`) while recording a voice message | `idleTimerDisabled` |
+| `widget-req` + `widget/*` | Core → OS | Applies home-screen widget drawing plans under `widget/` via `Widgets.refresh` | Copies `widget/feed` into `group.com.amniscient.haven` and reloads `WidgetCenter` timelines (`HavenWidgets`) |
 | `notify-req` | Core → OS | `NotificationManager` (`NotificationChannel("haven_msg")`) | `UNUserNotificationCenter` local notification |
-| `af-state.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` credential bridge | Hidden `UITextField` (`username` / `password` contentType) |
+| `af-state.txt` / `af-fill.txt` / `af-commit` | Bidirectional | Virtual `AutofillManager` credential bridge, delivering filled credentials via `af-fill.txt` | Hidden `UITextField` (`username` / `password` contentType) → `af-fill.txt` |
 | `back-grab` / `back-press` / `bg-task` | Bidirectional | `OnBackInvokedCallback` (API 33+) + `dispatchKeyEvent` → pop overlay or `moveTaskToBack` | Native iOS edge swipe gestures |
 | `perm-req` | Core → OS | Requests `RECORD_AUDIO` / `CAMERA` runtime permission | Handled via `Info.plist` usage descriptions |
 | `host-req` | Core → OS | Starts or stops `HostService`, which runs `libhavenhost.so` | Not available |
@@ -134,6 +148,8 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 
 ## 4. Module Map (`src/`)
 
+`src/` contains `204` `.gold`/`.he` pairs: `142` application modules (`113` client and shared modules plus `29` `host_*` phone-server modules) and `62` standalone `t_*` tests.
+
 `mob_main` owns the frame loop and draws every screen. The `mob_*` modules hold the rules and state it draws. `core` owns servers and events and never draws.
 
 | Area | Module | Uses | Responsibility |
@@ -147,8 +163,9 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `say`, `wide` in `mob_main` | `md`, `emo` | The one text painter and its measure. Both split out emoji and draw them from the color atlas `EM`, so labels, menus and messages match |
 | Shell | `plain_faces` in `mob_main` | `text/still` | Original layout and 3-Pane use the system font of the phone. `still::face` cuts five fixed weights out of its variable font once and keeps them as `face-*.ttf`. Focus uses Archivo and the readable option uses Atkinson. `EM` and `md::LH` carry the line height of the chosen font |
 | Shell | Message rows in `mob_main` | `mob_look`, `core` | `row_flags` decides divider, date line, break line and group end. `fold_of` turns them into spacing. `msg_height` and `msg_row` both read `fold_of`, so measuring and drawing always agree. `band_ink` colors official posts, `bubble` draws joined bubbles, `spine_of` fades avatar link lines |
-| Shell | `lang` | — | 112 languages from `app/fonts/words.txt`, `t` and `f` lookups, right-to-left flag  `caps()` upper-cases display text for Latin, Greek, Cyrillic and Armenian. |
+| Shell | `lang` | — | 112 selectable languages (`115` locale tables in `app/fonts/words.txt`), `t` and `f` lookups, right-to-left flag. `caps()` upper-cases display text for Latin, Greek, Cyrillic and Armenian |
 | Session | `core` | `delivery`, `rtc`, crypto and rule modules | Socket.IO and REST client, servers, channels, messages, threads, forums, uploads, calls. Covers and burn timers (`reveal`, `expire`) and role menus (`role_pick`, `role_step`) live here and `mob_main` draws them |
+| Session | `mob_demo` | `lang`, `tstamp` | Offline `demo://haven` sample server (**Try Demo**) running over local in-memory Socket.IO with seeded text and voice rooms, DMs, reactions and timed replies |
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked. `page_icon` reads a server's icon from its home page |
 | Session | `mob_legacy` | `prefs`, `sec_vault`, `pins`, `serversync` | One-time upgrade from the Kotlin and Swift apps: reads `shared_prefs/*.xml` (on iPhone `ios_carry` exports `NSUserDefaults` to `haven_apple.xml`, `swift()` reshapes it into the Kotlin files and `wipe()` removes them afterwards) and writes servers, logins, private keys, key pins, settings, mutes, followed threads, activity and push keys in this app's formats. Never replaces a file that exists, never deletes the old store |
 | Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |
@@ -194,9 +211,10 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Settings | `mob_check` | `net`, `sec_vault` | Connection check: DNS, TCP, TLS and Haven health for each address, plain-language verdict |
 | Look | `mob_hue`, `mob_tint` | `mob_look`, `mob_images` | Color math for profile fades and avatar colors, banner color and profile theme editing |
 | Media | `mob_images`, `mob_viewer` | `emo`, `gif`, `mob_location` | Background download and decode, avatar and card shapes for still and moving pictures, upload slimming, photo viewer |
+| Media | `mob_svg` | `ttf` | Vector SVG parser and scanline rasterizer (paths, transforms, linear and radial gradients, strokes and `<text>` lettering) for server icons and vector images |
 | Media | `emo`, `gif`, `mob_emojis`, `mob_emojidata` | — | Emoji atlas, animation, picker data |
 | Media | `mob_location` | `vfmt` | Removes location data, reads photo rotation |
-| Extras | `mob_extra` | `mob_look` | Link guard, GIFs, stickers, UnifiedPush |
+| Extras | `mob_extra` | `mob_look` | Link guard, EmoteWords, GIFs, stickers, app lock state |
 | Extras | `mob_games` | `mob_play`, every game module | Games hub: list, records, page frame, opening, saving and closing a game |
 | Extras | `mob_webgame` | `mob_trust`, `sec_vault` | Finds the arcade and town pages of a server, places them and reads their scores. Hidden for servers with a hand-accepted certificate and for plain HTTP on Android |
 | Extras | `mob_play`, `mob_sparks` | `mob_look`, `mob_ink` | Kit for games and utilities: saved values, touch, text, buttons, chips, confirm box. Sparks, damage numbers, beams and shake |
@@ -204,6 +222,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Extras | `mob_utils` | `mob_play` | Calculator, stopwatch, timer, notes, scribble pad |
 | Look | `mob_ink` | `emo`, `lang` | Text painter for every label: all scripts, right-to-left, emoji in the line |
 | Calls | `rtc` | `dtls`, `gnm`, `vpx`, `mic`, `cam`, `shr` | Voice, video and screen share. `core::link_sync` marks a person after 17 seconds without a connection and tells their app, `snags` writes the warning and its details, `spare_relay` adds the public relay on mobile data |
+| Calls | `lnk` | — | External link transport stub interface (`Link`) referenced by `core` |
 | Calls | `snd` | `rtc` | Notification sounds |
 | Crypto | `e2e`, `grp`, `dsa` | — | X25519 with ML-KEM for DMs, group epochs, ML-DSA signatures |
 | Hosting | `mob_host`, `qr` | `core` | Hosting controls and invite code in the app |
@@ -270,12 +289,17 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `quick_notes.json` | JSON Array | Offline Quick Notes scratchpad entries |
 | `games.txt` | Key-Value | Saved games, best scores and utility settings under the key names of Haven mobile 9.4.3 (`g_sol_tab0`, `g_itd_tw`, …) |
 | `servers.json` `keys` | Sealed text | Key backup unlock key per server, written only when the vault key exists. Bound to `<url>#keys` |
-| `prefs-shared` | Key-Value | Look, behavior, reaction ranking, forum sort and notification settings, common to every server |
+| `prefs-shared` | Key-Value | Device-wide `mob.*` look and behavior settings (most of the `47` `mob.*` preferences), reaction ranking, forum sort and notification settings, common to every server |
 | `legacy-import` | Marker | Written once the 9.4.4 upgrade import has finished |
-| `prefs-<base>-<uid>` | Key-Value | Settings of one account: key pins, mutes, nicknames, direct message order, followed threads, unfinished forum posts (`forum_draft.<code>`). Older installs also hold the `41` `mob.*` UI/accessibility/chat/privacy/security/OS preferences (salted PBKDF2 `mob.lock_pin`, `mob.cert_pin`) + `xlat.*` translation prefs |
+| `prefs-<base>-<uid>` | Key-Value | Settings of one account: key pins, mutes, nicknames, direct message order, followed threads, unfinished forum posts (`forum_draft.<code>`), per-account `mob.dm_*` and `mob.friend_cards`, plus older installs' salted PBKDF2 `mob.lock_pin`, `mob.cert_pin` and `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
-| `up-endpoint.txt` / `up-status.txt` | Plaintext | Zero-Google UnifiedPush registration endpoint & status |
+| `notice.txt` | Key-Value | Notification switches, timed mutes, update reminders, and custom activity apps |
+| `dates.txt` | Text | Cached localized month/weekday names, AM/PM labels, first weekday, and date patterns from the OS |
+| `push.txt`, `push-room-*`, `push-seen.txt`, `push-facts.txt`, `fcm-token.txt`, `up-tok-*`, `up-ep-*` | Text / Key-Value | Push key material, per-server push rules, seen notification IDs, push diagnostics, optional FCM/APNs token, and per-server UnifiedPush tags/endpoints |
+| `widget/` | Plans / Feed | Android widget drawing plans (`all`, `none`, `p<hash>`, `servers`, `choices`) and iOS `widget/feed` mirrored to `group.com.amniscient.haven` |
+| `tapes/` & `voice-rec.m4a` | M4A Audio | Cached voice-message audio files and active voice recording buffer |
+| `unpacked` & `light-look` | Markers | Android install timestamp for one-time asset extraction and Android 13+ light/dark splash theme flag |
 | `certs/` | PEM | Bundled root CA certificates + optional custom server certificates |
-| `fonts/` | OTF / TTF | Archivo, Atkinson Hyperlegible, DejaVuSans, DejaVuSansMono (upright and oblique) for code, and `haven_icons_{native,line,glyphs}.ttf` |
+| `fonts/` | OTF / TTF / Text / PNG | Archivo, Atkinson Hyperlegible, DejaVuSans, DejaVuSansMono (upright and oblique), `haven_icons_{native,line,glyphs}.ttf`, `words.txt` (`115`-locale translation pack), `terms.txt`, and platform/flag badge PNGs (`emoji_*.png`) |
 | `emoji-cache/` | Raw RGBA | On-demand OS-rendered `32×32` color emoji bitmaps |
 | `haven-host/` | SQLite + files | Phone server: `haven.db`, `uploads/`, `key`, `tunnel.json`, `status.json` for the app and `on` while hosting is enabled |
