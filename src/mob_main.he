@@ -1282,10 +1282,10 @@ mpos() float2: p := gfx::mouse_pos(); flow::at(p.x, p.y, CUR_SC)
 inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
 haptic(): if IS_MOB { write_file_atomic(str(dir(), "/haptic-req")[..], "1") }
 tapped(r ui::Rect) bool: reader::tap(r,TAP_OK); TAP_OK && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
-held(m Mob&, r ui::Rect) bool:
 PRESSED float2 ~= float2{0.0, 0.0}
 BEYOND ~= false
 shut(f ui::Rect, r ui::Rect) bool: BEYOND = if gfx::mouse_pressed(1) { !inside(PRESSED,r) } else { BEYOND }; tapped(f) && BEYOND && !inside(mpos(),r)
+held(m Mob&, r ui::Rect) bool:
 	if TAP_OK && m.p_down && !m.p_held && !m.tdrag && !DID_DRAG && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H))) && clock() - m.p_at >= 0.42:
 		m.p_held = true; DID_DRAG = true; haptic(); return true
 	false
@@ -1325,23 +1325,22 @@ draw_line_emoji(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32
 	if st < s.len && cx < end_x - 8.0:
 		seg := fit_text(f, s[st..s.len], max(4.0, end_x - cx))
 		say(c, ui::rect(cx, y, end_x - cx, h), seg[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
-hit_r(r ui::Rect) ui::Rect:
-	if !mob_look::LOOK.large: return r
-	nw := max(r.w, 48.0); nh := max(r.h, 48.0)
+hit_r(r ui::Rect, gw f32 = 0.0, gh f32 = 0.0) ui::Rect:
+	least := if mob_look::LOOK.large { 48.0 as f32 } else { 0.0 as f32 }; nw := max(r.w,max(least,gw)); nh := max(r.h,max(least,gh))
 	ui::rect(r.x - (nw - r.w) * 0.5, r.y - (nh - r.h) * 0.5, nw, nh)
 chan_row_h() f32: max(FS*21.0+12.0,mob_look::tap(if mob_look::LOOK.density[..] == "compact" { 37.0 } else if mob_look::LOOK.density[..] == "spacious" { 51.0 } else { 44.0 }))
-ibtn(c ui::Context, r ui::Rect, kind int, sz f32, bg u32, fg u32, rad f32) bool:
+ibtn(c ui::Context, r ui::Rect, kind int, sz f32, bg u32, fg u32, rad f32, gw f32 = 0.0, gh f32 = 0.0) bool:
 	t := mob_look::theme(); hov := inside(mpos(), r)
 	fill u32 := if hov { mob_look::mix(bg, if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 0.08) } else { bg }
 	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(fill))
 	mob_icons::draw(c, kind, r.x + r.w * 0.5, r.y + r.h * 0.5, sz, fg)
-	tapped(hit_r(r))
+	tapped(hit_r(r,gw,gh))
 ibtn_clear(c ui::Context, r ui::Rect, kind int, sz f32, fg u32) bool:
 	t := mob_look::theme(); hov := inside(mpos(), r)
 	if hov: ui::fill_rect(c, r, mob_look::rad(min(r.w, r.h) * 0.5), mob_look::cola(if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 22))
 	mob_icons::draw(c, kind, r.x + r.w * 0.5, r.y + r.h * 0.5, sz, fg)
 	tapped(hit_r(r))
-hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad f32, bold bool, mark int = 0) bool:
+hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad f32, bold bool, mark int = 0, gh f32 = 0.0) bool:
 	t := mob_look::theme(); hov := inside(mpos(), r)
 	fill u32 := if hov { mob_look::mix(bg, if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 0.08) } else { bg }
 	ui::fill_rect(c, r, min(mob_look::rad(rad),r.h*0.5-0.5), mob_look::col_opaque(fill))
@@ -1350,7 +1349,7 @@ hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad
 	x := r.x+max(5.0,(r.w-tw-space)*0.5)
 	if mark > 0: mob_icons::draw(c,mark,x+7.0,r.y+r.h*0.5,14.0,fg)
 	say(c, ui::rect(x+space, r.y + max(2.0, (r.h - ui::font_height(f)) * 0.5), r.w - 8.0, 22.0), lb[..], f, mob_look::col_opaque(fill), mob_look::col_opaque(mob_look::status_ink(fg,fill)))
-	tapped(r)
+	tapped(if gh > 0.0 { hit_r(r,0.0,gh) } else { r })
 obtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], fg u32, br u32, rad f32) bool:
 	t := mob_look::theme(); bg u32 := if inside(mpos(), r) { t.bg_hover } else { t.bg_card }
 	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(bg)); ui::stroke_rect(c, r, mob_look::rad(rad), 1.0, mob_look::col_opaque(br))
@@ -1939,8 +1938,8 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX: THREADSCROLL = maxsc
 	LASTTHREAD = s.sparent; THREADMAX = maxsc
 	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
-	down := maxsc-THREADSCROLL > 120; arrow := ui::rect(x+w-52.0,area.y+area.h-52.0,38.0,38.0)
-	can := TAP_OK && inside(mpos(),area) && !(down && inside(mpos(),arrow))
+	down := maxsc-THREADSCROLL > 120; arrow := ui::rect(x+w-57.0,area.y+area.h-57.0,40.0,40.0)
+	can := TAP_OK && inside(mpos(),area) && !(down && inside(mpos(),hit_r(arrow)))
 	if enabled && TAP_OK && m.sw_id > 0 && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,x,w,mpos().x-m.p_x0,mpos().y-m.p_y0):
 		if swipe_fire(m,mpos().x-m.p_x0,w):
 			quote := mob_look::LOOK.swipe_mode[..] == "quote"
@@ -1960,7 +1959,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 		ry = top+sizes[j]
 	if ROWHIT.profile > 0: card::begin(s,ROWHIT.profile)
 	if m.follow.len > 0: link := copy(m.follow); m.follow.clear(); core::follow(s,link[..])
-	if down && ibtn(c,arrow,12,18.0,t.accent,mob_look::on_accent(t),19.0) && TAP_OK: THREADSCROLL = maxsc; GLIDE = flow::Motion{}
+	if down && ibtn(c,arrow,12,18.0,t.accent,mob_look::on_accent(t),20.0) && TAP_OK: THREADSCROLL = maxsc; GLIDE = flow::Motion{}
 	pop_clip(c,frame)
 	if !enabled: draw_wrap(c,m.f_sm,lang::t("This channel is read-only. Only members allowed to post here can reply or start a thread."),x+12.0,bottom,w-24.0,17.0,t.bg_tertiary,t.text_muted); return
 	if count > 0: draw_tray(c,m,s,1,x,bottom-84.0,w,frame)
@@ -2489,9 +2488,9 @@ F_NB ui::Font ~= ui::Font{0}
 F_NT ui::Font ~= ui::Font{0}
 F_NUM ~= ui::Font{0}
 COUNTING u32[2] := [0x2B as u32, 0x3A as u32]
+F_BRAND ui::Font[3] ~= [ui::Font{0}; 3]
 F_PLAY ui::Font[7] ~= [ui::Font{0}; 7]
 F_PLAYB ui::Font[7] ~= [ui::Font{0}; 7]
-F_BRAND ui::Font[3] ~= [ui::Font{0}; 3]
 SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
 struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
@@ -2855,17 +2854,25 @@ draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if mbtn(c,m,ui::rect(fx+half+12.0,yy,half,48.0),"🛠 Dev",flat_btn(t),t.text_primary,12.0): setbuf(m.url,m.ul,door::MAKER); connect_go(m)
 	yy += 54.0; yy += max(ih,draw_wrap(c,m.f_sm,lang::t("Join the public Haven community"),fx,yy,half,ih,bg,t.text_muted,true,true))
 	if can_host(): yy += 14.0; if mbtn(c,m,ui::rect(fx,yy,cw,48.0),if hosting::made() { lang::t("🏠 My Server") } else { lang::t("🏠 Host a Server") },flat_btn(t),t.success,12.0) { host_open(m) }; yy += 48.0
-	yy += 18.0; names := [str(lang::t("🔍 Try Demo")),str(lang::t("🎨 Themes")),str(lang::t("Report a Bug"))]; wide f32[3] ~= [0.0 as f32; 3]; sum ~= 0.0 as f32
-	for i 3: wide[i] = line_width(m.f_r,names[i][..],16.0*FS)+17.0; sum += wide[i]
-	at ~= cx-sum*0.5
+	yy += 18.0; names := [str(lang::t("🔍 Try Demo")),str(lang::t("🎨 Themes")),str(lang::t("Report a Bug"))]; wide f32[3] ~= [0.0 as f32; 3]; ends ~= [0,0,0]; row0 ~= 0; sum ~= 0.0 as f32
 	for i 3:
+		wide[i] = line_width(m.f_r,names[i][..],16.0*FS)+17.0
+		if i > row0 && sum+wide[i] > w-40.0: row0 = i; sum = 0.0
+		sum += wide[i]; for j row0..3: ends[j] = i
+	at ~= 0.0 as f32
+	for i 3:
+		if i == 0 || ends[i] != ends[i-1]:
+			if i > 0: yy += 44.0
+			sum = 0.0; for j i..ends[i]+1: sum += wide[j]
+			at = cx-sum*0.5
 		r := ui::rect(at,yy,wide[i],44.0); at += wide[i]
 		mixed(c,m,m.f_r,ui::rect(r.x-7.0,r.y,r.w+14.0,r.h),names[i][..],bg,if i == 0 { t.success } else { t.text_secondary },16.0*FS)
-		if i < 2: ui::fill_circle(c,ui::rect(r.x+r.w-1.5,r.y+20.5,3.0,3.0),mob_look::col_opaque(t.text_muted))
+		if i < ends[i]: ui::fill_circle(c,ui::rect(r.x+r.w-1.5,r.y+20.5,3.0,3.0),mob_look::col_opaque(t.text_muted))
 		if tapped(r): if i == 0 { demo_start(m) } else if i == 1 { open_sheet(m,9) } else { report_open(m,"") }
 	yy += 44.0; yy += draw_wrap(c,m.f_sm,lang::t("Try Demo needs no server. Themes previews the look before you sign in."),fx,yy,cw,17.0*FS,bg,t.text_muted,true,true)
-	yy += 24.0+slack; ask := lang::t("Don't have a server?"); set := lang::t("Set Up Haven →"); aw := wide(F_13,ask); bw := wide(m.f_sb,set); lx := cx-(aw+bw+9.0)*0.5; row := ui::rect(lx+aw+2.0,yy,bw+14.0,44.0)
-	label_at(c,F_13,ui::rect(lx,yy+(44.0-ui::font_height(F_13))*0.5,aw+2.0,ui::font_height(F_13)+3.0),ask,bg,t.text_secondary); label_at(c,m.f_sb,ui::rect(lx+aw+9.0,yy+(44.0-ui::font_height(m.f_sb))*0.5,bw+2.0,ui::font_height(m.f_sb)+3.0),set,bg,t.accent)
+	yy += 24.0+slack; ask := lang::t("Don't have a server?"); set := lang::t("Set Up Haven →"); aw := wide(F_13,ask); bw := wide(m.f_sb,set); apart := aw+bw+9.0 > w-40.0; lx := cx-(if apart { aw } else { aw+bw+9.0 })*0.5; if apart { label_at(c,F_13,ui::rect(lx,yy+7.0,aw+2.0,ui::font_height(F_13)+3.0),ask,bg,t.text_secondary); yy += ui::font_height(F_13)+7.0 }; row := ui::rect(if apart { cx-bw*0.5-7.0 } else { lx+aw+2.0 },yy,bw+14.0,44.0)
+	if !apart: label_at(c,F_13,ui::rect(lx,yy+(44.0-ui::font_height(F_13))*0.5,aw+2.0,ui::font_height(F_13)+3.0),ask,bg,t.text_secondary)
+	label_at(c,m.f_sb,ui::rect(row.x+7.0,yy+(44.0-ui::font_height(m.f_sb))*0.5,bw+2.0,ui::font_height(m.f_sb)+3.0),set,bg,t.accent)
 	if tapped(row): open_url_now(m,"https://ancsemi.github.io/Haven/")
 	yy += 44.0; center(c,m.f_sm,lang::t("Free • Self-hosted • 5 min setup"),fx,yy,cw,ih,bg,t.text_muted); yy += ih+32.0
 	was := FRONT.tall; FRONT.tall = yy-y-slack*2.0+FRONT.sc as f32; if abs(was-FRONT.tall) > 0.7 { AGAIN = true }
@@ -4778,6 +4785,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	card::account(s)
 	ROWHIT = Rowhit{}
 	cy ~= if tot < h { y + h - tot + top_p } else { y + top_p - m.msc - flow::snap(m.mvel.pull) }
+	perch := if s.mid { ui::rect(x+w-144.0,y+h-46.0,132.0,34.0) } else if maxsc-m.msc > 120 { ui::rect(x+w-57.0,y+h-57.0,40.0,40.0) } else { ui::rect(x,y,0.0,0.0) }; under := perch.w > 0.0 && inside(mp,hit_r(perch,0.0,44.0))
 	start_row := flow::first(ROWS, y - cy); cy += flow::top(ROWS, start_row)
 	for i start_row..s.msgs.len:
 		let ms .= s.msgs[i]
@@ -4788,12 +4796,12 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		if core::collapsed(s,ms):
 			r := ui::rect(x+16.0,cy,w-32.0,mh)
 			label_at(c,m.f_sm,ui::rect(r.x,cy+11.0,r.w,20.0),lang::t("Blocked message"),t.bg_primary,t.text_muted)
-			if can && tapped(r): s.revealed.push(ms.id); s.rev += 1
+			if can && !under && tapped(r): s.revealed.push(ms.id); s.rev += 1
 			cy += mh; continue
-		picking := actions::selecting(s); keep := TAP_OK; if picking: TAP_OK = false
-		SPINE = if mob_look::LOOK.clear_edges { spine_of(s,i,hd) } else { Spine{} }; msg_row(c,m,s,ms,x,w,y,h,cy,mh,room,hd,fl,can && !picking,t.bg_primary,false,if i+1 < s.msgs.len { spill(row_flags(s,i+1,starts(s,i+1))) } else { 0.0 })
+		picking := actions::selecting(s); keep := TAP_OK; if picking || under: TAP_OK = false
+		SPINE = if mob_look::LOOK.clear_edges { spine_of(s,i,hd) } else { Spine{} }; msg_row(c,m,s,ms,x,w,y,h,cy,mh,room,hd,fl,can && !picking && !under,t.bg_primary,false,if i+1 < s.msgs.len { spill(row_flags(s,i+1,starts(s,i+1))) } else { 0.0 })
 		TAP_OK = keep; spot := ui::rect(x,cy,w,mh)
-		if picking && can && mpos().y > y+4.0 && mpos().y < y+h-4.0-m.ac_h && (held(m,spot) || !m.tdrag && tapped(spot)):
+		if picking && can && !under && mpos().y > y+4.0 && mpos().y < y+h-4.0-m.ac_h && (held(m,spot) || !m.tdrag && tapped(spot)):
 			if actions::SELECT.len >= 200 && !actions::marked(ms.id): toast(m,lang::t("You can select up to 200 messages at a time."))
 			else if ms.id > 0 && !ms.burned: actions::mark(s,ms.id)
 		if rcpt > 0 && ms.id == lo_id:
@@ -4806,9 +4814,9 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if ROWHIT.thread > 0: core::thread(s, ROWHIT.thread)
 	if ROWHIT.jump > 0: core::jump(s, ROWHIT.jump)
 	if s.mid:
-		if hbtn(c, m, ui::rect(x + w - 144.0, y + h - 46.0, 132.0, 34.0), "Jump to Present", t.accent, mob_look::on_accent(t), 17.0, true): core::present(s); m.stick = true
-	else if maxsc - m.msc > 120:
-		if ibtn(c, ui::rect(x + w - 52.0, y + h - 52.0, 38.0, 38.0), 12, 18.0, t.accent, mob_look::on_accent(t), 19.0): m.mvel = flow::Motion{}; flow::leap(LEAP,m.msc,maxsc,h*3.0,calm()); m.stick = !LEAP.on; AGAIN = true
+		if hbtn(c, m, perch, "Jump to Present", t.accent, mob_look::on_accent(t), 17.0, true, 0, 44.0): core::present(s); m.stick = true
+	else if perch.w > 0.0:
+		if ibtn(c, perch, 12, 18.0, t.accent, mob_look::on_accent(t), 20.0, 0.0, 44.0): m.mvel = flow::Motion{}; flow::leap(LEAP,m.msc,maxsc,h*3.0,calm()); m.stick = !LEAP.on; AGAIN = true
 	if ENTER+0.22 > flow::NOW: msg_ground(c,m,t,x,y,w,h,0.65-0.65*door::ease(flow::NOW,ENTER,0.22))
 	pop_clip(c, ui::rect(wx, wy, ww, wh))
 toggle_burn(m Mob&, dm bool):
@@ -4968,8 +4976,8 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		ui::fill_rect(c, ui::rect(x, my + 33.0, w, 1.0), 0.0, mob_look::col_opaque(t.border))
 		mob_icons::draw(c, 33, x + 20.0, my + 17.0, 15.0, t.accent)
 		say(c, ui::rect(x + 36.0, my + 8.0, w - 134.0, 18.0), fit_text(m.f_sm, if s.mus.title.len > 0 { s.mus.title[..] } else { "Playing music" }, w - 134.0)[..], m.f_sm, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
-		if hbtn(c, m, ui::rect(x + w - 92.0, my + 4.0, 48.0, 26.0), if s.mus.play { lang::t("Pause") } else { lang::t("Play") }, t.bg_tertiary, t.text_primary, 7.0, false): core::mus_ctl(s, !s.mus.play)
-		if ibtn(c, ui::rect(x + w - 40.0, my + 4.0, 32.0, 26.0), 20, 14.0, t.bg_tertiary, t.danger, 7.0): core::mus_stop(s)
+		if hbtn(c, m, ui::rect(x + w - 97.0, my + 4.0, 48.0, 26.0), if s.mus.play { lang::t("Pause") } else { lang::t("Play") }, t.bg_tertiary, t.text_primary, 7.0, false, 0, 34.0): core::mus_ctl(s, !s.mus.play)
+		if ibtn(c, ui::rect(x + w - 40.0, my + 4.0, 32.0, 26.0), 20, 14.0, t.bg_tertiary, t.danger, 7.0, 44.0, 34.0): core::mus_stop(s)
 		extra += 34.0
 	bh + extra
 struct Stage { on bool = false, since real = 0.0, full bool = false, open bool = false, more bool = false, show real = 0.0, focus int = 0, pick int = 0, outs byte[>..][>..] = [], out byte[>..] = [], asked real = 0.0, base byte[>..] = [], code byte[>..] = [], due real = 0.0, ringing bool = false, pop bool = false, pop_ok bool = false, lsc f32 = 0.0, snag int = 0 }
@@ -5851,7 +5859,7 @@ strip_badges(c ui::Context, m Mob&, i int, sr ui::Rect):
 		glyph := if j == 0 { if core::server_level(SERVERS[i]) == 0 { 0xE050 } else { 0xE051 } } else if j == 1 { 0xE022 } else if j == 2 { 0xE01D } else { 0xE01E }
 		ui::fill_circle(c,r,mob_look::col_opaque(if j == 1 { t.danger } else { t.accent }))
 		mob_icons::draw(c,glyph,r.x+size*0.5,r.y+size*0.5,12.0,0xffffff)
-		if !tapped(r): continue
+		if !tapped(ui::rect(sr.x+(if j%2==0 { -5.0 } else { sr.w*0.5 }),sr.y+(if j<2 { -10.0 } else { sr.h*0.5 }),sr.w*0.5+5.0,sr.h*0.5+10.0)): continue
 		m.srv_act = i; m.srv_edit = -1
 		if j == 0: open_sheet(m,49)
 		else if j == 1: m.remove_server = i
@@ -7450,8 +7458,8 @@ gallery_card(c ui::Context, m Mob&, r ui::Rect, i int):
 theme_gallery(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); frame := ui::rect(x,y,w,h)
 	ui::fill_rect(c,frame,0.0,mob_look::col_opaque(t.bg_primary))
-	if ibtn_clear(c,ui::rect(x+2.0,y+2.0,44.0,44.0),20,27.0,t.text_secondary): m.shkind = 0; m.sh_p = 0.0; GLIDE = flow::Motion{}; return
-	label_at(c,m.f_hd,ui::rect(x+49.0,y+14.0,w-57.0,24.0),lang::t("Themes"),t.bg_primary,t.text_primary)
+	if ibtn_clear(c,ui::rect(x+4.0,y+4.0,44.0,44.0),20,20.0,t.text_secondary): m.shkind = 0; m.sh_p = 0.0; GLIDE = flow::Motion{}; return
+	label_at(c,m.f_hd,ui::rect(x+51.0,y+15.0,w-59.0,24.0),lang::t("Themes"),t.bg_primary,t.text_primary)
 	ph := if h < 530.0 { 0.0 as f32 } else { clamp((h+y+24.0)*0.30,200.0,300.0) }
 	if ph > 0.0: gallery_preview(c,m,ui::rect(x+18.0,y+54.0,w-36.0,ph)); ui::push_scissor(c,frame)
 	ty := y+ph+70.0
