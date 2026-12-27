@@ -1466,8 +1466,8 @@ mute_preferences(s Srv&, raw const byte[:]):
 	active := if raw == "all" || raw == "mentions" { raw } else { "off" }
 	if pending.len == 0 || pending[..] == active: server_mute(s,active)
 	else: server_mute(s,pending[..],true)
-unalert(s Srv&, code const byte[:], root int = 0):
-	line := notice::clear(s.base[..],code,root); k := s.alerts.len
+unalert(s Srv&, code const byte[:], root int = 0, msg int = 0):
+	line := if msg > 0 { notice::gone(s.base[..],code,msg) } else { notice::clear(s.base[..],code,root) }; k := s.alerts.len
 	for q k: if notice::covers(line[..],notice::address(s.base[..],s.alerts[k-1-q])[..]): remove_at(s.alerts,k-1-q)
 alert(s Srv&, k int, m Msg&, mention bool, mine bool = false, root int = 0):
 	if m.uid == s.uid || k < 0 || k >= s.chans.len || blocked_user(s,m.uid): return
@@ -2157,6 +2157,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 				val := prefs::get(s,str("explicit.",key)[..],"")
 				if val[..] == "on" || val[..] == "off": receipt_pref(s,key,val[..] == "on",false)
 		s.rev += 1; return
+	if nm == "channel-deleted" && gs(d,n,"code").len > 0: unalert(s,gs(d,n,"code")[..])
 	if nm == "channel-created" || nm == "channel-deleted" || nm == "channel-renamed": net::sio_emit(s.ss[0], "get-channels", ""); return
 	if nm == "message-history":
 		if !activity::seed(s,d,n,1): history(s,d,n)
@@ -2209,12 +2210,14 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		cc := gs(d, n, "channelCode")
 		mid := gi(d,n,"messageId")
 		if mid > 0: activity::change(s.inbox_data,cc[..],mid,nm == "message-edited",gs(d,n,"content")[..])
+		if nm == "message-deleted" && mid > 0: unalert(s,cc[..],0,mid)
 		flip := s.pip.len > 0 && cc[..] == s.pip[..]
 		if flip: swap_pip(s)
 		amend(s, d, n, nm)
 		if flip: swap_pip(s); s.pipgen += 1
 		return
 	if nm == "channel-messages-cleared":
+		unalert(s,gs(d,n,"code")[..])
 		activity::change(s.inbox_data,gs(d,n,"code")[..],0)
 		if gs(d, n, "code")[..] == s.cur[..]: enter(s, s.cur[..]); note(s, lang::t("🧹 Channel messages were auto-cleared"))
 		return
@@ -2247,6 +2250,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "slow-mode-updated": s.rev += 1; return
 	if nm == "messages-purged" || nm == "user-messages-purged":
+		s.sweep = clock()+0.7
 		if gs(d, n, "channelCode")[..] != s.cur[..]: return
 		uid := gi(d, n, "userId")
 		cut := if nm == "messages-purged" && json::member(d, n, "before") >= 0 { iso(gs(d, n, "before")[..]) } else { 0 }
