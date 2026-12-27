@@ -1283,11 +1283,13 @@ held(m Mob&, r ui::Rect) bool:
 	false
 push_clip(c ui::Context, r ui::Rect): ui::push_scissor(c, r); CLIP_ON = true; CLIP_X = r.x; CLIP_Y = r.y; CLIP_W = r.w; CLIP_H = r.h
 pop_clip(c ui::Context, r ui::Rect): ui::push_scissor(c, r); CLIP_ON = false
+struct Slide { on bool = false, mid int = 0, id byte[>..] = [], at int = 0 }
+SLIDE Slide ~= Slide{}
 GLIDE ~= flow::Motion{}
 drag_scroll(m Mob&, id int, area ui::Rect, sc f32&, maxsc int, horizontal bool = false):
 	mp := mpos()
 	at := if horizontal { mp.x } else { mp.y }
-	over := TAP_OK && inside(mp,area)
+	over := TAP_OK && !settings::SLIDE && !SLIDE.on && !SCRUB && inside(mp,area)
 	mw := if over { -gfx::mouse_wheel() * 47.0 } else { 0.0 }
 	sc = clamp(sc,0.0,maxsc as f32); span := if horizontal { area.w } else { area.h }; still := mob_look::LOOK.reduce_motion
 	if gfx::mouse_pressed(1) && over:
@@ -1300,7 +1302,7 @@ drag_scroll(m Mob&, id int, area ui::Rect, sc f32&, maxsc int, horizontal bool =
 		if abs(dy) > 7.0 || m.tdrag || GLIDE.caught: m.tdrag = true; DID_DRAG = true; flow::haul(sc,GLIDE,m.msc0,dy,maxsc,still); sc += flow::snap(GLIDE.pull)
 		return
 	if m.mdrag == id: m.mdrag = 0; flow::loose(GLIDE,still)
-	if m.mdrag != 0 || settings::SLIDE: GLIDE = flow::Motion{}; return
+	if m.mdrag != 0 || settings::SLIDE || SLIDE.on || SCRUB: GLIDE = flow::Motion{}; return
 	flow::roll(sc,GLIDE,maxsc,m.dt_ms,mw,still); sc += flow::snap(GLIDE.pull)
 	if !flow::alive(GLIDE): GLIDE.owner = 0
 draw_line_emoji(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, max_w f32, h f32, bg u32, fg u32, em f32 = 14.0):
@@ -1877,7 +1879,7 @@ thread_row(c ui::Context, m Mob&, s core::Srv&, msg core::Msg&, x f32, y f32, w 
 	hidden := veil(m,msg) > 0
 	disp := if msg.burned || hidden { cover(m,msg) } else { mob_xlat::shown(msg.id,msg.text[..]) }
 	jumbo := !msg.burned && is_jumbo(disp) > 0
-	height := if jumbo { 42.0 } else { z := md_ensure(m,msg,disp,tw); m.lh[z] }
+	height := if jumbo { 42.0 } else { z := md_ensure(m,msg,disp,tw); m.lh[z]+body_slack() }
 	h := max(53.0,height+32.0)
 	if !paint: return h
 	if !pin: draw_avatar(c,m,x+36.0,y+7.0,36.0,msg.uid,msg.user[..],user_avatar(s,msg.uid,msg.avatar[..]))
@@ -1993,7 +1995,7 @@ pin_popup(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, ms core::Msg&) in
 	t := mob_look::theme(); w := min(frame.w-22.0,537.0); x := frame.x+(frame.w-w)*0.5
 	hidden := veil(m,ms) > 0
 	body := if ms.burned || hidden { cover(m,ms) } else if ms.text.len > 0 { ms.text[..] } else { lang::t("(no text)") }
-	tw := w-48.0; z := md_ensure(m,ms,body,tw); lines := max(27.0,m.lh[z]); ah := min(frame.h*0.5,lines)
+	tw := w-48.0; z := md_ensure(m,ms,body,tw); lines := max(27.0,m.lh[z]+body_slack()); ah := min(frame.h*0.5,lines)
 	h := min(frame.h-11.0,215.0+ah); y := frame.y+(frame.h-h)*0.5; card := ui::rect(x,y,w,h)
 	if shut(frame,card): return 1
 	ui::fill_rect(c,frame,0.0,mob_look::cola(0,149)); ui::fill_rect(c,card,4.0,mob_look::col_opaque(t.bg_tertiary))
@@ -2042,7 +2044,7 @@ pin_sheet(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 		slot := ui::rect(x,ry,w,top+heights[i]-ry)
 		before := m.nsfw_ok.len; PINHIT = false
 		thread_row(c,m,s,s.side[i],x,ry,w,true,true)
-		if s.pin_access && ibtn_clear(c,ui::rect(x+w-77.0,ry+slot.h*0.5-21.0,41.0,42.0),20,17.0,t.text_muted) && inside(mpos(),area): drop = i
+		if s.pin_access && ibtn_clear(c,ui::rect(x+w-57.0,ry+slot.h*0.5-21.0,41.0,42.0),20,17.0,t.text_muted) && inside(mpos(),area): drop = i
 		else if !PINHIT && before == m.nsfw_ok.len && tapped(slot) && inside(mpos(),area): jump = s.side[i].id
 	pop_clip(c,frame)
 	if drop >= 0: core::unpin_row(s,drop)
@@ -3110,14 +3112,12 @@ poll_count(ms core::Msg&) int: if ms.poll.len <= 2 { 0 } else { core::poll_n(ms)
 struct Deck { mid int = 0, h int = 0, p bots::Parts = bots::Parts{}, texts core::Msg[>..] = [], waits uint[>..] = [], used int = 0 }
 struct Brush { deck int = 0, n int = 0, mid int = 0, paint bool = false, hit bool = false, bg u32 = 0, inner bool = false }
 struct Ink { on bool = false, color u32 = 0, set int = 0, mul f32 = 1.0 }
-struct Slide { on bool = false, mid int = 0, id byte[>..] = [], at int = 0 }
 struct Picker { mid int = 0, k bots::Control = bots::Control{}, on bool[>..] = [], sc f32 = 0.0, title byte[>..] = [] }
 struct Sheaf { base byte[>..] = [], f bots::Form = bots::Form{}, bufs byte[>..][>..] = [], lens int[>..] = [], flaw byte[>..] = [], ack int = -1, at real = 0.0, sc f32 = 0.0, focus bool = false }
 struct Laid { x f32[>..] = [], y f32[>..] = [], w f32 = 0.0, h f32 = 0.0 }
 DECKS Deck[>..] ~= []
 DECKSEQ ~= -1000
 INK Ink ~= Ink{}
-SLIDE Slide ~= Slide{}
 PICKER Picker ~= Picker{}
 SHEAF Sheaf ~= Sheaf{}
 CLOCKS ~= false
@@ -3238,7 +3238,9 @@ bot_slider(c ui::Context, m Mob&, s core::Srv&, b Brush&, w bots::Widget&, x f32
 	ink u32 := if w.off { t.text_muted } else { t.accent }; sx := x+14.0; span := 119.0; cy := y+h*0.5; kx := sx+span*at as f32/top as f32
 	ui::fill_rect(c,ui::rect(sx,cy-1.0,span,2.0),1.0,mob_look::col_opaque(t.border_light)); ui::fill_rect(c,ui::rect(sx,cy-1.0,kx-sx,2.0),1.0,mob_look::col_opaque(ink)); ui::fill_circle(c,ui::rect(kx-7.0,cy-7.0,14.0,14.0),mob_look::col_opaque(ink))
 	label_at(c,F_SN,ui::rect(x+154.0,y+(h-ui::font_height(F_SN))*0.5,wide-151.0,ui::font_height(F_SN)+3.0),num[..],b.bg,t.text_secondary)
-	if !w.off && TAP_OK && gfx::mouse_pressed(1) && inside(mpos(),ui::rect(x,y,147.0,h)) && (!CLIP_ON || inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H))): SLIDE = Slide{on:true,mid:b.mid,id:copy(w.id)}; m.p_down = false; m.sw_id = 0
+	in_clip := !CLIP_ON || inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H)); track := ui::rect(x,y,147.0,h)
+	if !w.off && TAP_OK && gfx::mouse_pressed(1) && in_clip && abs(mpos().x-kx) <= 24.0 && inside(mpos(),track): SLIDE = Slide{on:true,mid:b.mid,id:copy(w.id)}; GLIDE = flow::Motion{}; m.mdrag = 0; m.p_down = false; m.sw_id = 0
+	else if !w.off && !SLIDE.on && in_clip && tapped(track): b.hit = true; core::bot_click(s,b.mid,w.id[..],"value",str(bots::value_at(w,clamp(floor((mpos().x-sx)/span*top as f32+0.5) as int,0,top)))[..])
 	if SLIDE.on && SLIDE.mid == b.mid && SLIDE.id[..] == w.id[..]:
 		SLIDE.at = clamp(floor((mpos().x-sx)/span*top as f32+0.5) as int,0,top); b.hit = true
 		if !gfx::mouse_down(1): SLIDE.on = false; core::bot_click(s,b.mid,w.id[..],"value",str(bots::value_at(w,SLIDE.at))[..])
@@ -3833,7 +3835,9 @@ sound_card(c ui::Context, m Mob&, s core::Srv&, line const byte[:], card core::C
 		fast := tape::rate(); cw := max(44.0,wide(m.f_xs,fast)+20.0); chip := ui::rect(r.x+r.w-12.0-cw,fy,cw,fh); ui::fill_rect(c,chip,mob_look::rad(11.0),mob_look::col_opaque(t.bg_secondary))
 		say(c,ui::rect(chip.x+(cw-wide(m.f_xs,fast))*0.5,fy+(fh-15.0*fscale())*0.5,cw,17.0*fscale()),fast,m.f_xs,mob_look::col_opaque(t.bg_secondary),mob_look::col_opaque(t.text_primary))
 		if tapped(chip): tape::faster(); return true
-		if TAP_OK && gfx::mouse_pressed(1) && inside(mpos(),ui::rect(lx-7.0,sy,room+14.0,24.0)) && (!CLIP_ON || inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H))): SCRUB = true; m.p_down = false; m.sw_id = 0
+		kx := lx+7.0+(room-14.0)*part; in_clip := !CLIP_ON || inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H)); track := ui::rect(lx-7.0,sy,room+14.0,24.0)
+		if TAP_OK && gfx::mouse_pressed(1) && in_clip && abs(mpos().x-kx) <= 24.0 && inside(mpos(),track): SCRUB = true; GLIDE = flow::Motion{}; m.mdrag = 0; m.p_down = false; m.sw_id = 0
+		else if !SCRUB && in_clip && tapped(track): tape::seek((clamp((mpos().x-lx-7.0)/(room-14.0),0.0,1.0)*total as f32) as int); return true
 		if SCRUB:
 			SCRUBAT = (clamp((mpos().x-lx-7.0)/(room-14.0),0.0,1.0)*total as f32) as int
 			if !gfx::mouse_down(1): SCRUB = false; tape::seek(SCRUBAT)
@@ -4099,7 +4103,7 @@ cal_row(c ui::Context, m Mob&, e cal::Ev&, x f32, y f32, w f32) f32:
 	fill u32 := if TAP_OK && inside(mpos(),r) && gfx::mouse_down(1) && !m.tdrag { mob_look::mix(t.bg_secondary,t.text_primary,0.07) } else { t.bg_secondary }
 	ui::fill_rect(c,r,mob_look::rad(14.0),mob_look::col_opaque(fill)); ui::stroke_rect(c,r,mob_look::rad(14.0),1.0,mob_look::col_opaque(t.border)); ui::fill_rect(c,ui::rect(x+10.0,y+10.0,4.0,h-20.0),2.0,mob_look::col_opaque(cal_tint(e.color[..])))
 	when := cal::span(e,false); label_at(c,m.f_sm,ui::rect(x+24.0,y+10.0,tw,sh+2.0),when[..],fill,t.text_muted); draw_wrap(c,m.f_sb,e.title[..],x+24.0,y+13.0+sh,tw,lh,fill,t.text_primary)
-	if place.len > 0: draw_line_emoji(c,m,m.f_sm,place[..],x+24.0,y+16.0+sh+tt,tw+10.0,sh+2.0,fill,t.text_muted,13.0*FS)
+	if place.len > 0: draw_line_emoji(c,m,m.f_sm,fit_text(m.f_sm,place[..],tw)[..],x+24.0,y+16.0+sh+tt,tw,sh+2.0,fill,t.text_muted,13.0*FS)
 	if gw > 0.0: label_at(c,m.f_sm,ui::rect(x+w-14.0-gw,y+(h-sh)*0.5,gw,sh+2.0),going[..],fill,t.text_muted,2)
 	h
 cal_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect):
@@ -4357,8 +4361,8 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		av := user_avatar(s, ms.uid, ms.avatar[..])
 		draw_avatar(c, m, ax, ay, 36.0, ms.uid, ms.user[..], av, "", if ms.paint != 0 { (0xFF000000 as u32)|(ms.paint as u32) } else { 0 }, if focus { 12.0 } else { 0.0 })
 		if can && tapped(ui::rect(ax, ay, 36.0, 36.0)) && !ms.hook: m.profid = ms.uid; ROWHIT.profile = ms.uid; open_sheet(m, 5); hit_sub = true
-	replied := ms.reply > 0 && fl & 128 == 0; rh := if replied { reply_bar(c,m,s,ms,tx,ry+(if APPLE && hd { tbox(14.0)+mob_look::space(4.0) } else { 0.0 }),tw,base,true) } else { 0.0 as f32 }
-	if replied && can && tapped(ui::rect(tx,ry+(if APPLE && hd { tbox(14.0) } else { 0.0 }),tw,rh)): ROWHIT.jump = ms.reply; hit_sub = true
+	rby := ry+(if APPLE && hd { tbox(14.0)+mob_look::space(4.0) } else { 0.0 }); replied := ms.reply > 0 && fl & 128 == 0; rh := if replied { reply_bar(c,m,s,ms,tx,rby,tw,base,true) } else { 0.0 as f32 }
+	if replied && can && tapped(ui::rect(tx,rby,tw,rh)): ROWHIT.jump = ms.reply; hit_sub = true
 	if !APPLE: ry += rh
 	if hd:
 		shown := if ms.hook { ms.user[..] } else { card::nickname(ms.uid,ms.user[..]) }; f := if APPLE { m.f_sb } else { m.f_b }; hh := tbox(14.0); mid := ry+(hh-ui::font_height(f))*0.5; end := x+w-(if side { 20.0 as f32 } else { left_in() })
@@ -4482,7 +4486,7 @@ clamp_text(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, w f
 		while p < s.len && (s[p] == ' ' || s[p] == '\n'): p += 1
 		if p >= s.len: break
 		e := if n == most-1 { s.len } else { p+wrap_edge(f,s[p..],w) }
-		if paint: draw_line_emoji(c,m,f,s[p..e],x,y+n as f32*lh,w,lh+3.0,bg,fg,ui::font_height(f)*0.93)
+		if paint: line := if n == most-1 { replace(replace(s[p..e],"\r","")[..],"\n"," ") } else { str(s[p..e]) }; draw_line_emoji(c,m,f,line[..],x,y+n as f32*lh,w,lh+3.0,bg,fg,ui::font_height(f)*0.93)
 		n += 1; p = e
 	n as f32*lh
 topic_open(m Mob&, s core::Srv&, id int): m.msgid = id; core::thread(s,id); open_sheet(m,4)
@@ -4759,7 +4763,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0; still := mob_look::LOOK.reduce_motion
-	if can && !SLIDE.on && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): m.mdrag = 1; m.my0 = m.p_y0; m.msc0 = m.msc; flow::grab(m.mvel,1,m.p_y0,h); DID_DRAG = DID_DRAG || m.mvel.caught; m.sw_dx = 0.0
+	if can && !SLIDE.on && !SCRUB && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): m.mdrag = 1; m.my0 = m.p_y0; m.msc0 = m.msc; flow::grab(m.mvel,1,m.p_y0,h); DID_DRAG = DID_DRAG || m.mvel.caught; m.sw_dx = 0.0
 	if m.mdrag == 1 && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && mp.y != m.mvel.last):
 		dx := mp.x - m.p_x0; dy := mp.y - m.my0; m.mvel.last = mp.y; flow::track(m.mvel,mp.y)
 		if peel_home(m,s,x,w,dx,dy): m.mvel = flow::Motion{}
@@ -5230,7 +5234,7 @@ call_screen(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	if v != 0:
 		st := ui::rect(body.x, body.y, body.w, body.h - foot - 140.0)
 		if !STAGE.full: draw_stage(c, m, s, ui::rect(st.x + 2.0, st.y + 2.0, st.w - 4.0, st.h - 4.0), 0)
-		ui::stroke_rect(c, st, 3.0, 2.0, mob_look::col_opaque(t.accent))
+		round_off(c,ui::rect(st.x+1.0,st.y+1.0,st.w-2.0,st.h-2.0),21.0,t.bg_primary); ui::stroke_rect(c, st, 22.0, 2.0, mob_look::col_opaque(t.accent))
 		if focus > 0:
 			whom := if focus == s.uid { str(lang::t("You")) } else { core::uname(s, focus) }; tag := lang::f(if screen { "%1$s · screen" } else { "%1$s · camera" }, whom[..]); tw := min(st.w - 24.0, wide(m.f_sm, tag[..]) + 40.0); pr := ui::rect(st.x + 14.0, st.y + st.h - 44.0, tw, 30.0)
 			ui::fill_rect(c, pr, 15.0, ui::rgba(5, 6, 8, 184)); ui::fill_circle(c, ui::rect(pr.x + 12.0, pr.y + 11.0, 8.0, 8.0), mob_look::col_opaque(t.danger)); veil_text(c, m.f_sm, ui::rect(pr.x + 27.0, pr.y + 7.0, tw - 34.0, 18.0), fit_text(m.f_sm, tag[..], tw - 34.0)[..])
@@ -5700,12 +5704,12 @@ dm_pill(c ui::Context, m Mob&, r ui::Rect, glyph int, title const byte[:]) bool:
 	tapped(r)
 dm_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	t := mob_look::theme(); actions::dm_order(s)
-	label_at(c,m.f_lg,ui::rect(f.x+18.0,f.y+24.0,f.w-185.0,34.0),lang::t("DMs"),t.bg_primary,t.text_primary)
 	title := actions::sort_title(actions::DMMODE); width := wide(m.f_sb,title)+49.0
-	if dm_pill(c,m,ui::rect(f.x+f.w-18.0-width,f.y+20.0,width,38.0),46,title): open_sheet(m,45); return
+	label_at(c,m.f_lg,ui::rect(f.x+18.0,f.y+24.0,max(40.0,f.w-44.0-width),34.0),lang::t("DMs"),t.bg_primary,t.text_primary)
+	if dm_pill(c,m,ui::rect(f.x+f.w-18.0-width,f.y+20.0,width,38.0),46,title): open_sheet(m,45)
 	opt := [lang::t("Notes to self"),lang::t("New group"),lang::t("Friends")]; glyphs := [0xE04D,7,0xE041]
 	scroll := ui::rect(f.x+18.0,f.y+72.0,f.w-36.0,37.0)
-	need ~= 0.0
+	need ~= -7.0 as f32
 	for i opt.len: need += wide(m.f_sb,opt[i])+54.0
 	drag_scroll(m,118,scroll,m.dm_offset,max(0,ceil(need-scroll.w) as int),true)
 	push_clip(c,scroll); dx ~= scroll.x-m.dm_offset as f32
@@ -7260,9 +7264,10 @@ access_page(c ui::Context,m Mob&,frame ui::Rect):
 		draw_wrap(c,m.f_tb,access::title(i),ax,ty,maxw-(if i < 2 { 53.0*fs } else { 0.0 }),th,bg,if i == 9 { t.danger } else { t.text_primary })
 		if hints[i] > 0.0: draw_wrap(c,m.f_sm,access::desc(i),ax,ty+texts[i]+4.0,maxw,sh,bg,t.text_secondary)
 		if i < 2:
-			sx := ax+15.0; span := aw-30.0; mid := yy+hh-23.0; track := ui::rect(ax,mid-21.0,aw,39.0); mp := mpos()
-			if TAP_OK && gfx::mouse_pressed(1) && inside(mp,track) && inside(mp,area):
+			sx := ax+15.0; span := aw-30.0; mid := yy+hh-23.0; track := ui::rect(ax,mid-21.0,aw,39.0); mp := mpos(); cur := sx+span*settings::selected(i+1) as f32/12.0
+			if TAP_OK && gfx::mouse_pressed(1) && abs(mp.x-cur) <= 24.0 && inside(mp,track) && inside(mp,area):
 				access::SLIDER = i; GLIDE = flow::Motion{}; m.mdrag = 0
+			else if access::SLIDER < 0 && inside(mp,area) && tapped(track): settings::apply(i+1,clamp(((mp.x-sx)*12.0/span+0.5) as int,0,12)); a11y_save(c,m)
 			if access::SLIDER == i:
 				access::STEP = clamp(((mp.x-sx)*12.0/span+0.5) as int,0,12)
 				if !gfx::mouse_down(1):
@@ -7383,9 +7388,9 @@ settings_row(c ui::Context, m Mob&, i int, area ui::Rect):
 		ui::fill_rect(c,ui::rect(sx,sy,width,2.0),1.0,mob_look::col_opaque(t.border_light))
 		if knob > 0.0: ui::fill_rect(c,ui::rect(sx,sy,knob,2.0),1.0,mob_look::col_opaque(t.accent))
 		ui::fill_circle(c,ui::rect(sx+knob-7.0,sy-6.0,14.0,14.0),mob_look::col_opaque(t.accent))
-		in_clip := !CLIP_ON || (mpos().y > CLIP_Y && mpos().y < CLIP_Y+CLIP_H); track := ui::rect(x,sy-18.0,w,36.0); mp := mpos()
+		in_clip := !CLIP_ON || inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H)); track := ui::rect(x,sy-18.0,w,36.0); mp := mpos()
 		if TAP_OK && gfx::mouse_pressed(1) && in_clip && abs(mp.x-(sx+knob)) <= 24.0 && inside(mp,track): settings::SLIDE = true; GLIDE = flow::Motion{}; m.mdrag = 0
-		else if in_clip && tapped(track): mob_look::LOOK.gutter = floor(clamp(least+(mp.x-sx)*(most-least)/width,least,most)+0.5) as f32; settings_save(c,m)
+		else if !settings::SLIDE && in_clip && tapped(track): mob_look::LOOK.gutter = floor(clamp(least+(mp.x-sx)*(most-least)/width,least,most)+0.5) as f32; settings_save(c,m)
 		if settings::SLIDE:
 			mob_look::LOOK.gutter = floor(clamp(least+(mp.x-sx)*(most-least)/width,least,most)+0.5) as f32
 			if !gfx::mouse_down(1): settings::SLIDE = false; settings_save(c,m)
@@ -8259,8 +8264,9 @@ board_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 			y += draw_wrap(c,face,title[..],x,y+(if board::ROWS[i].on { 7.0 } else { 0.0 }),cw,17.0*FS,bg,ink)+(if board::ROWS[i].on { 14.0 } else { 7.0 })
 		else if kind == board::SLIDE:
 			v := board::shown(board::ROWS[i]); label_at(c,m.f_r,ui::rect(x,y+7.0,cw-91.0,20.0*FS),title[..],bg,t.text_primary); label_at(c,m.f_sm,ui::rect(x+cw-84.0,y+8.0,84.0,18.0*FS),v[..],bg,t.accent,2); y += 9.0+20.0*FS
-			track := ui::rect(x,y,cw,48.0); lo := board::ROWS[i].lo; hi := board::ROWS[i].hi; step := board::ROWS[i].step; room := cw-22.0
-			if TAP_OK && gfx::mouse_pressed(1) && inside(mp,track) && ask::KIND == 0 && chan::KIND == 0: board::GRIP = i; m.mdrag = 0
+			track := ui::rect(x,y,cw,48.0); lo := board::ROWS[i].lo; hi := board::ROWS[i].hi; step := board::ROWS[i].step; room := cw-22.0; cur := x+11.0+room*((board::ROWS[i].at-lo) as f32/(hi-lo) as f32)
+			if TAP_OK && gfx::mouse_pressed(1) && abs(mp.x-cur) <= 24.0 && inside(mp,track) && ask::KIND == 0 && chan::KIND == 0: board::GRIP = i; GLIDE = flow::Motion{}; m.mdrag = 0
+			else if board::GRIP < 0 && ask::KIND == 0 && chan::KIND == 0 && tapped(track): part := clamp((mp.x-x-11.0)/room,0.0,1.0); board::ROWS[i].at = clamp(lo+floor(part*((hi-lo)/step) as f32+0.5) as int*step,lo,hi); board::drop(s,i)
 			if board::GRIP == i:
 				part := clamp((mp.x-x-11.0)/room,0.0,1.0); board::ROWS[i].at = clamp(lo+floor(part*((hi-lo)/step) as f32+0.5) as int*step,lo,hi)
 				if !gfx::mouse_down(1): board::GRIP = -1; board::drop(s,i)
@@ -8324,7 +8330,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 		if av.len > 0: draw_avatar(c,m,ax,by+16.0,64.0,s.uid,s.me[..],av)
 		else:
 			ui::fill_circle(c,ui::rect(ax,by+16.0,64.0,64.0),mob_look::col_opaque(t.accent))
-			label_at(c,m.f_lg,ui::rect(ax,by+35.0,64.0,29.0),first_utf8(s.me[..],"?")[..],t.accent,mob_look::on_accent(t),1)
+			fh0 := ui::font_height(m.f_lg); label_at(c,m.f_lg,ui::rect(ax,by+16.0+(64.0-fh0)*0.5,64.0,fh0+4.0),first_utf8(s.me[..],"?")[..],t.accent,mob_look::on_accent(t),1)
 		u := core::find_user(s,s.uid); name := if u >= 0 && s.users[u].name.len > 0 { s.users[u].name[..] } else { s.me[..] }
 		label_at(c,m.f_hd,ui::rect(ax+80.0,by+27.0,aw-80.0,24.0),name,t.bg_primary,t.text_primary)
 		label_at(c,m.f_sm,ui::rect(ax+80.0,by+51.0,aw-80.0,18.0),str("@",s.me)[..],t.bg_primary,t.text_muted)
@@ -8622,7 +8628,7 @@ message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 			for j actions::ITEMS.len:
 				if actions::ITEMS[j] == i: tiles.push(i)
 	t := mob_look::theme(); nr := actions::ITEMS.len-tiles.len; rh := if focus { 51.0 as f32 } else { 44.0 as f32 }
-	said := if ACT.marked { core::office(ACT.js[..]) } else { str("") }; more := if said.len > 0 { 19.0 as f32 } else { 0.0 }; head := (if focus { 207.0 as f32 } else { 63.0 as f32 })+more
+	said := if ACT.marked { core::office(ACT.js[..]) } else { str("") }; more := if said.len > 0 { 19.0 as f32 } else { 0.0 }; head := (if focus { if tiles.len > 0 { 207.0 as f32 } else { 127.0 as f32 } } else { 63.0 as f32 })+more
 	w := if focus { min(510.0,frame.w) } else { min(frame.w-22.0,578.0) }
 	h := min(frame.h*0.88,head+nr as f32*rh+11.0); x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*(if focus { 1.0 } else { 0.5 })
 	box := ui::rect(x,y,w,h); bg u32 := t.bg_tertiary
@@ -8641,9 +8647,9 @@ message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	if ibtn_clear(c,ui::rect(qx+qstep,y+9.0,qstep,44.0),23,20.0,t.text_secondary): open_sheet(m,33)
 	ui::fill_rect(c,ui::rect(x+16.0,y+59.0,w-32.0,1.0),0.0,mob_look::col_opaque(t.border))
 	if focus:
-		draw_avatar(c,m,x+19.0,y+75.0,37.0,ACT.uid,ACT.user[..],ACT.avatar[..])
+		draw_avatar(c,m,x+19.0,y+75.0,37.0,ACT.uid,ACT.user[..],user_avatar(s,ACT.uid,ACT.avatar[..]),"",0,12.0)
 		label_at(c,m.f_sb,ui::rect(x+68.0,y+72.0,w-90.0,19.0),ACT.user[..],bg,t.text_primary)
-		label_at(c,m.f_sm,ui::rect(x+68.0,y+94.0,w-90.0,19.0),notice::flat(ACT.text[..],177)[..],bg,t.text_muted)
+		preview := if ACT.burned || veil(m,ACT) > 0 { str(cover(m,ACT)) } else { notice::flat(mob_xlat::shown(ACT.id,ACT.text[..]),177) }; label_at(c,m.f_sm,ui::rect(x+68.0,y+94.0,w-90.0,19.0),preview[..],bg,t.text_muted)
 		for j tiles.len:
 			i := tiles[j]; cw := (w-28.0)/tiles.len as f32; r := ui::rect(x+14.0+cw*j as f32,y+127.0+more,cw-4.0,67.0)
 			ui::fill_rect(c,r,12.0,mob_look::col_opaque(t.bg_secondary))
@@ -9070,7 +9076,7 @@ member_card(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		if m.pics[p].st == 2 && m.pics[p].h > 0: cover_image(c,m,p,strip); round_off(c,strip,round,high,near)
 		if tapped(strip): view_url(m,s,card::INFO.banner[..])
 	yy += band+12.0; face := user_avatar(s,id,card::INFO.avatar[..]); draw_avatar(c,m,left,yy+(head-56.0)*0.5,56.0,id,name,face,card::INFO.shape[..],mob_look::avatar_col(name,true))
-	draw_led(c,left+42.0,yy+(head-56.0)*0.5+42.0,11.0,if online { card::INFO.status[..] } else { "offline" },online,t,t.bg_tertiary)
+	draw_led(c,left+42.0,yy+(head-56.0)*0.5+42.0,11.0,if online { card::INFO.status[..] } else { "offline" },online,t,bg)
 	if face.len > 0 && tapped(ui::rect(left,yy,56.0,head)): view_url(m,s,face)
 	ty ~= yy+(head-text)*0.5; label_at(c,m.f_hd,ui::rect(left+68.0,ty,pw-68.0,fn1+2.0),name,bg,strong); ty += fn1+2.0
 	if card::INFO.handle.len > 0: label_at(c,m.f_sm,ui::rect(left+68.0,ty,pw-68.0,fn2+2.0),str("@",card::INFO.handle)[..],bg,faint); ty += fn2+2.0
@@ -9375,7 +9381,7 @@ lookup_bar(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wy f32):
 			label_at(c,m.f_sm,ui::rect(r.x,r.y+7.0,bw,19.0),caption[..],fill,fg,1)
 			if i != 8 && tapped(r) && inside(mpos(),row): action = i
 		lx += bw+5.0
-	pop_clip(c,f); drag_scroll(m,107,row,m.asc,max(0,(lx+m.asc as f32-f.x-f.w+7.0) as int))
+	pop_clip(c,f); drag_scroll(m,107,row,m.asc,max(0,(lx+m.asc as f32-f.x-f.w+7.0) as int),true)
 	if action < 0: return
 	if action < 8: lookup_filter(m,s,action); return
 	s.pager.order = action-9; m.ssc = 0; core::search(s,m.search[0..m.sl])
@@ -9383,10 +9389,10 @@ lookup_row(c ui::Context, m Mob&, s core::Srv&, msg core::Msg&, body ui::Rect, y
 	t := mob_look::theme(); w := body.w-32.0; x := body.x+16.0
 	hidden := veil(m,msg) > 0
 	blocked := core::blocked_user(s,msg.uid)
-	display := if blocked { lang::t("Blocked message") } else if hidden { cover(m,msg) } else { msg.text[..] }
-	z := md_ensure(m,msg,display,w)
-	none ~= -1; tag_h := if msg.atags.len > 0 && !blocked { tag_line(c,m,msg.atags[..],0.0,0.0,w,false,0,none) } else { 0.0 }
-	height := 35.0+max(19.0,m.lh[z])+tag_h
+	display := if blocked { lang::t("Blocked message") } else if msg.burned || hidden { cover(m,msg) } else { mob_xlat::shown(msg.id,msg.text[..]) }
+	z := md_ensure(m,msg,display,w); body_h := max(19.0,m.lh[z]+body_slack())
+	none ~= -1; tag_h := if msg.atags.len > 0 && !blocked && !msg.burned && !hidden { tag_line(c,m,msg.atags[..],0.0,0.0,w,false,0,none) } else { 0.0 }
+	height := 35.0+body_h+tag_h
 	if y+height < body.y || y >= body.y+body.h: return height
 	bg u32 := t.bg_primary; nw := min(w*0.41,wide(m.f_sb,msg.user[..])+3.0)
 	k := core::find_user(s,msg.uid)
@@ -9394,11 +9400,11 @@ lookup_row(c ui::Context, m Mob&, s core::Srv&, msg core::Msg&, body ui::Rect, y
 	detail := str(fmt_time(msg.at),if msg.cname.len > 0 { str("   #",msg.cname) } else { str("") })
 	label_at(c,m.f_xs,ui::rect(x+nw+7.0,y+10.0,w-nw-7.0,17.0),detail[..],bg,t.text_muted)
 	r := ui::rect(body.x,y,body.w,height)
-	if hidden && !blocked && tapped(r): m.nsfw_ok.push(msg.id)
-	else if !hidden && !blocked && held(m,r): gfx::set_clipboard(msg.text[..]); toast(m,lang::t("Copied"))
+	if hidden && !blocked && tapped(r): unveil(m,s,msg)
+	else if !hidden && !msg.burned && !blocked && held(m,r): gfx::set_clipboard(msg.text[..]); toast(m,lang::t("Copied"))
 	used ~= draw_md_body(c,m,s,msg,display,x,y+27.0,w,bg)
 	if tag_h > 0.0:
-		tag_line(c,m,msg.atags[..],x,y+27.0+max(19.0,m.lh[z]),w,true,bg,none)
+		tag_line(c,m,msg.atags[..],x,y+27.0+body_h,w,true,bg,none)
 		if none >= 0 && inside(mpos(),body): used = true; tag_find(m,s,tag_nth(msg.atags[..],none)[..]); return height
 	if !blocked && !hidden && !used && inside(mpos(),body) && tapped(r): return -height
 	height
