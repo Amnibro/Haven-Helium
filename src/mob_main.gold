@@ -2531,16 +2531,32 @@ draw_toast(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		look := str(" · ",lang::t("Review")); if m.at >= 0 && m.at < SERVERS.len && tn.len > look.len && tn[tn.len-look.len..] == look[..]: flags_open(m,SERVERS[m.at])
 		m.note.clear(); m.noted = 0.0
 		if m.at >= 0 && m.at < SERVERS.len: SERVERS[m.at].note.clear()
+struct Veil { old gfx::Texture = gfx::Texture{0}, page int = -9, w int = 0, h int = 0, at real = 0.0, span real = 0.0 }
+VEIL Veil ~= Veil{}
+veil_turn(page int, now real) bool:
+	turn := page != VEIL.page; fade := turn && page >= 0 && VEIL.page >= 0 && !calm() && gfx::scrtex(VEIL.old,4,3,1,gfx::SW,gfx::SH)
+	if fade: shown := gfx::SCR; gfx::SCR = VEIL.old; VEIL.old = shown; VEIL.w = gfx::SW; VEIL.h = gfx::SH; VEIL.at = now; VEIL.span = if VEIL.page > 7 { 0.4 } else { 0.25 }
+	else if VEIL.old.id != 0 && (turn || now-VEIL.at >= VEIL.span || VEIL.w != gfx::SW || VEIL.h != gfx::SH): gfx::release(VEIL.old); VEIL.old = gfx::Texture{0}
+	VEIL.page = page
+	VEIL.old.id != 0
+emblem(c ui::Context, cx f32, cy f32, u f32, col ui::Color):
+	for i 6: p := HEX_AT[i]; q := HEX_AT[(i+1)%6]; ui::stroke_line(c,cx+p.x*u,cy+p.y*u,cx+q.x*u,cy+q.y*u,4.0*u,col); ui::fill_circle(c,ui::rect(cx+(p.x-2.0)*u,cy+(p.y-2.0)*u,4.0*u,4.0*u),col)
+	for p [float2{-9.0,-10.0},float2{-9.0,10.0},float2{9.0,-10.0},float2{9.0,10.0}]: ui::fill_circle(c,ui::rect(cx+(p.x-2.5)*u,cy+(p.y-2.5)*u,5.0*u,5.0*u),col)
+	ui::fill_rect(c,ui::rect(cx-11.5*u,cy-10.0*u,5.0*u,20.0*u),0.0,col); ui::fill_rect(c,ui::rect(cx+6.5*u,cy-10.0*u,5.0*u,20.0*u),0.0,col); ui::fill_rect(c,ui::rect(cx-9.0*u,cy-2.5*u,18.0*u,5.0*u),0.0,col)
+HEX_AT float2[6] ~= [float2{0.0,-28.0},float2{24.0,-14.0},float2{24.0,14.0},float2{0.0,28.0},float2{-24.0,14.0},float2{-24.0,-14.0}]
+front_last(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
+	if splash_up(): splash_draw(c,m,x,y,w,h)
+	if VEIL.old.id != 0: ui::draw_image(c,ui::rect(0.0,0.0,gfx::SW as f32/CUR_SC,gfx::SH as f32/CUR_SC),ui::image_id(VEIL.old.id),ui::rgba(255,255,255,(255.0-255.0*door::ease(clock(),VEIL.at,VEIL.span)) as int))
 splash_draw(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
-	t := clock()-FRONT.born; night u32 := 0xFF1a1a2e; violet u32 := 0xFF6b4fdb; cx := x+w*0.5; top := y+(h-194.0*FS)*0.5
+	t := clock()-FRONT.born; k := mob_look::theme(); night u32 := k.bg_primary; cx := gfx::SW as f32/CUR_SC*0.5; cy := gfx::SH as f32/CUR_SC*0.5; u := 288.0*gfx::display_scale()/CUR_SC/108.0; under := cy+max(98.0 as f32,34.0*u)
 	ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::col_opaque(night))
-	glow := door::ease(t,0.3,0.9)*0.6; size := (0.6 as f32)+(0.4 as f32)*door::spring(t,0.2,0.7)
-	for i 17: r := 150.0-i as f32*8.5; ui::fill_circle(c,ui::rect(cx-r,top+48.0*FS-r,r*2.0,r*2.0),mob_look::col_opaque(mob_look::mix(night,violet,glow*(i+1) as f32*0.024)))
-	mob_icons::draw_hex_logo(c,cx,top+48.0*FS,40.0*FS*size,mob_look::mix(night,violet,door::ease(t,0.2,0.7)))
-	rise := door::ease(t,0.6,0.5); brand(c,F_BRAND[2],cx,top+116.0*FS+30.0*(1.0-rise),7.0*FS,ui::rgba(255,255,255,(255.0*rise) as int))
-	tag := lang::t("Your Private Space"); tw := wide(m.f_r,tag); say(c,ui::rect(cx-tw*0.5,top+163.0*FS,tw+5.0,21.0*FS),tag,m.f_r,ui::Color{0,0,0,0},mob_look::cola(0xFF9998a8,(255.0*door::ease(t,0.9,0.4)) as int))
-	ver := str("v",core::VERSION); vw := wide(m.f_sm,ver[..]); say(c,ui::rect(cx-vw*0.5,y+h-40.0-15.0*FS,vw+5.0,17.0*FS),ver[..],m.f_sm,ui::Color{0,0,0,0},mob_look::cola(0xFF5a5a6e,(255.0*door::ease(t,1.0,0.4)) as int))
-	globe := ui::rect(x+w-56.0,y+11.0,44.0,44.0); reader::next("Language"); draw_emoji_sprite(c,m,"🌐",globe.x+12.0,globe.y+12.0,20.0,night,0xFFFFFFFF)
+	glow := door::ease(t,0.0,0.9)*0.6
+	for i 27: r := 204.0-i as f32*7.5; near := (i+1) as f32/27.0; ui::fill_circle(c,ui::rect(cx-r,cy-r,r*2.0,r*2.0),mob_look::col_opaque(mob_look::mix(night,k.accent,glow*near*near*0.41)))
+	emblem(c,cx,cy,u,mob_look::col_opaque(k.accent))
+	rise := door::ease(t,0.3,0.5); brand(c,F_BRAND[2],cx,under+30.0*(1.0-rise),7.0*FS,mob_look::cola(k.text_primary,(255.0*rise) as int))
+	tag := lang::t("Your Private Space"); tw := wide(m.f_r,tag); say(c,ui::rect(cx-tw*0.5,under+47.0*FS,tw+5.0,21.0*FS),tag,m.f_r,ui::Color{0,0,0,0},mob_look::cola(k.text_secondary,(255.0*door::ease(t,0.7,0.4)) as int))
+	ver := str("v",core::VERSION); vw := wide(m.f_sm,ver[..]); foot := y+h-40.0-15.0*FS; if foot > under+70.0*FS { say(c,ui::rect(cx-vw*0.5,foot,vw+5.0,17.0*FS),ver[..],m.f_sm,ui::Color{0,0,0,0},mob_look::cola(k.text_muted,(255.0*door::ease(t,0.9,0.4)) as int)) }
+	globe := ui::rect(x+w-56.0,y+11.0,44.0,44.0); reader::next("Language"); draw_emoji_sprite(c,m,"🌐",globe.x+12.0,globe.y+12.0,20.0,night,k.text_primary)
 	TAP_OK = true
 	if tapped(globe): FRONT.born = 0.0; FRONT.ask = LANGS; FRONT.psc = 0
 langs_dialog(c ui::Context, m Mob&, f ui::Rect):
@@ -2851,7 +2867,7 @@ draw_connect(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 			r := ui::rect(ix,under+2.0+i as f32*44.0,iw,44.0); label_at(c,m.f_r,ui::rect(r.x+14.0,r.y+(44.0-ui::font_height(m.f_r))*0.5,iw-28.0,ui::font_height(m.f_r)+3.0),door::PAST[rows[i]][..],t.bg_card,t.text_primary)
 			if tapped(r): m.ime_hit = true; ATEND = true; setbuf(m.url,m.ul,door::PAST[rows[i]][..])
 	front_layers(c,m,x,y,w,h); draw_toast(c,m,x,y,w,h)
-	if splash_up(): splash_draw(c,m,x,y,w,h)
+	front_last(c,m,x,y,w,h)
 	ui::layout_space_end(c); ui::end(c)
 login_submit(m Mob&):
 	u := str(bstr(m.user[..], m.nl)); p := str(trim(bstr(m.pass[..], m.pl))); base := origin(bstr(m.url[..], m.ul)); FRONT.stuck = false
@@ -2928,7 +2944,7 @@ draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		yy += 40.0
 	yy += 24.0; FRONT.ltall = yy-y-slack+FRONT.lsc as f32; if abs(was-FRONT.ltall) > 0.7 { AGAIN = true }; reveal(FRONT.lsc,seat.x as int,seat.y,52.0,y,h)
 	front_layers(c,m,x,y,w,h); draw_toast(c,m,x,y,w,h)
-	if splash_up(): splash_draw(c,m,x,y,w,h)
+	front_last(c,m,x,y,w,h)
 	ui::layout_space_end(c); ui::end(c)
 trust_dialog(c ui::Context, m Mob&, f ui::Rect):
 	t := mob_look::theme(); r0 := copy(trust::LINE[0]); kind := trust::KIND; title := trust::title(r0); body := trust::body(r0); iw := min(497.0,f.w-28.0)-40.0; lh := 21.0*FS
@@ -4658,6 +4674,11 @@ peel_home(m Mob&, s core::Srv&, x f32, w f32, dx f32, dy f32) bool:
 	m.tdrag = true; DID_DRAG = true; m.sw_id = 0; m.mvel = flow::Motion{}
 	if dx > w/3.0 || (dx > 52.0 && dx > 900.0*(clock()-m.sw_start)): m.at_chat = false; m.mdrag = 0; m.p_down = false
 	true
+LEAP flow::Leap ~= flow::Leap{}
+ENTER real ~= -1.0
+msg_ground(c ui::Context, m Mob&, t mob_look::Pal&, x f32, y f32, w f32, h f32, part f32):
+	ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.bg_primary,(255.0*part) as int))
+	if m.bg_tex.id != 0: ui::draw_image(c,ui::rect(x,y,w,h),ui::image_id(m.bg_tex.id),ui::rgba(255,255,255,(255.0*part) as int)); ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.bg_primary,((if t.light { 195.0 } else { 205.0 })*part) as int))
 draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f32, wy f32, ww f32, wh f32):
 	stamps(s); t := mob_look::theme(); bg := mob_look::col_opaque(t.bg_primary)
 	push_clip(c, ui::rect(x, y, w, h))
@@ -4669,9 +4690,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		if m.bg_path.len > 0:
 			raw byte[>..] ~= []; px byte[>..] ~= []; sz int[>..] ~= []
 			if read_file(m.bg_path[..], raw) && images::dec_pic(raw[..], px, sz) && sz.len == 2 && sz[0] > 0 && sz[1] > 0: m.bg_tex = gfx::texture2d(sz[0], sz[1]); gfx::update_texture(m.bg_tex, px[..])
-	if m.bg_tex.id != 0:
-		ui::draw_image(c, ui::rect(x, y, w, h), ui::image_id(m.bg_tex.id), ui::rgb(255, 255, 255))
-		ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, mob_look::cola(t.bg_primary, if t.light { 195 } else { 205 }))
+	if m.bg_tex.id != 0: msg_ground(c,m,t,x,y,w,h,1.0)
 	ck_f := core::find_chan(s, s.cur[..])
 	if ck_f >= 0 && s.chans[ck_f].dm: ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.accent,18))
 	if ck_f >= 0 && s.chans[ck_f].mode == 2: ROWS.rev = -1; cal_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh)); return
@@ -4719,7 +4738,9 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if jump >= 0:
 		m.msc = max(0, (top_p + flow::top(ROWS, jump) - h * 0.35) as int); s.lit = s.jump; s.litat = clock() + 2.2; s.jump = 0; m.stick = false; m.mvel = flow::Motion{}
 	else if m.stick || !same || (appended && at_bottom) || (!appended && ROWS.lastmax != maxsc && pinned && !s.mid):
-		m.msc = maxsc; m.stick = false; m.mvel = flow::Motion{}
+		m.msc = maxsc; m.stick = false; m.mvel = flow::Motion{}; LEAP.on = false
+	if !same && !calm(): ENTER = flow::NOW; AGAIN = true
+	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
 		lid := core::last_id(s)
@@ -4773,7 +4794,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if s.mid:
 		if hbtn(c, m, ui::rect(x + w - 144.0, y + h - 46.0, 132.0, 34.0), "Jump to Present", t.accent, mob_look::on_accent(t), 17.0, true): core::present(s); m.stick = true
 	else if maxsc - m.msc > 120:
-		if ibtn(c, ui::rect(x + w - 52.0, y + h - 52.0, 38.0, 38.0), 12, 18.0, t.accent, mob_look::on_accent(t), 19.0): m.stick = true; m.msc = maxsc; m.mvel = flow::Motion{}
+		if ibtn(c, ui::rect(x + w - 52.0, y + h - 52.0, 38.0, 38.0), 12, 18.0, t.accent, mob_look::on_accent(t), 19.0): m.mvel = flow::Motion{}; flow::leap(LEAP,m.msc,maxsc,h*3.0,calm()); m.stick = !LEAP.on; AGAIN = true
+	if ENTER+0.22 > flow::NOW: msg_ground(c,m,t,x,y,w,h,0.65-0.65*door::ease(flow::NOW,ENTER,0.22))
 	pop_clip(c, ui::rect(wx, wy, ww, wh))
 toggle_burn(m Mob&, dm bool):
 	m.burn_s = if m.burn_s != 0 { 0 } else if dm { 30 } else { -1 }
@@ -9569,7 +9591,7 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if NESTED && m.shkind == 0: thread_back(m)
 	call_layers(c,m,ui::rect(x,y,w,h)); warp_draw(c,m,x,y,w,h)
 	draw_toast(c,m,x,y,w,h); pop_draw(c,m,x,y,w,h); if !POP.on && m.mode == 2 { update_bar(c,m,ui::rect(x,y,w,h)) }
-	if splash_up(): splash_draw(c,m,x,y,w,h)
+	front_last(c,m,x,y,w,h)
 	ui::layout_space_end(c); ui::end(c)
 init_demo(m Mob&):
 	now := time() as int
@@ -9808,6 +9830,7 @@ main():
 		if ANDROID || APPLE: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
+		if veil_turn(if maxf > 0 || m.ex.locked { -1 } else { m.mode+(if splash_up() { 10 } else { 0 }) },now): awake = max(awake,now+0.1)
 		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m
 		sc := scale(m); CUR_SC = sc; sa := entry::steady(gfx::safe_area(),gfx::mouse_down(1) || gfx::mouse_released(1)); mirror(c, m)
 		kb_s := envs("HN_KB"); kb_v, kb_ok := parse_flt(kb_s[..])
