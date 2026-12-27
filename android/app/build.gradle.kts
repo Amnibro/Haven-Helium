@@ -31,6 +31,11 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
+val checkPush by tasks.registering {
+    val ready = googleClient != null || System.getenv("HV_NO_PUSH") == "1"
+    doLast { if (!ready) throw GradleException("Push cannot work in this build. Point HV_GOOGLE at the google-services.json that lists $appId, or set HV_NO_PUSH=1 to build without push.") }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkPush) }
 val bridgeDir = layout.buildDirectory.dir("helium")
 val compileBridge by tasks.registering(Exec::class) {
     workingDir("../bridge")
