@@ -55,10 +55,6 @@ unb64u(s const byte[:]) byte[>..]:
 	while raw.len % 4 != 0: raw.push('=')
 	if !base64::decode(o,raw[..]): o.clear()
 	o
-trimmed(base const byte[:]) byte[>..]:
-	n ~= base.len
-	while n > 0 && base[n-1] == '/': n -= 1
-	str(base[..n])
 line_of(name const byte[:]) byte[>..]: raw byte[>..] ~= []; read_file(str(HOME,"/",name)[..],raw); str(trim(raw[..]))
 load(dir const byte[:]):
 	HOME = str(dir); PUB.clear(); AUTH.clear(); PRIV.clear(); HOST.clear(); HINT.clear(); SNOOZE = 0; NEVER = false; POSTS.clear(); TURNED = 0
@@ -111,15 +107,15 @@ open(payload const byte[:]) byte[>..], bool:
 	return str(text[..n]), true
 note(status const byte[:], detail const byte[:]): write_file_atomic(str(HOME,"/push-last.txt")[..],str(status,"\n",detail,"\n",notice::now_ms(),"\n")[..])
 post_of(base const byte[:]) int:
-	b := trimmed(base)
+	b := notice::bare(base)
 	for i POSTS.len: if POSTS[i].base[..] == b[..]: return i
 	-1
-room_file(base const byte[:]) byte[>..]: str(HOME,"/push-room-",hash(trimmed(base)[..]) as int)
+room_file(base const byte[:]) byte[>..]: str(HOME,"/push-room-",hash(notice::bare(base)[..]) as int)
 snapshot(base const byte[:], r Room&):
 	o := str("me=",r.me[..],"\nuid=",r.uid,"\nquiet=",r.quiet as int,"\nlevel=",r.level,"\nscope=",r.scope,"\n")
 	for one r.roles: o.append(str("role=",one[..],"\n")[..])
 	for i r.codes.len: o.append(str("room=",r.codes[i][..],"|",r.sorts[i],"|",r.modes[i],"|",r.untils[i],"\n")[..])
-	at := trimmed(base)
+	at := notice::bare(base)
 	for i NAMES.len:
 		if NAMES[i][..] != at[..]: continue
 		if SAVED[i][..] == o[..]: return
@@ -155,27 +151,59 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 	for one r.roles: if notice::tagged(low[..],one[..]): return copy(one), true
 	return str(""), false
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
-claim(key const byte[:], now int) bool:
-	at := str(HOME,"/push-seen.txt"); raw byte[>..] ~= []; keep byte[>..] ~= []; me := str(hash(key) as int); seen ~= false; read_file(at[..],raw)
+struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0 }
+GOOGLE := 0
+UNIFIED := 1
+LIVE := 2
+SCREEN := 3
+STALE := 77000
+print_of(s const byte[:]) int: ((hash(s) as int) & 0xFFFFFFFFFFFF) | 1
+gist(text const byte[:]) int:
+	s ~= trim(text); if starts_with(s,"Started a thread on your message:"): s = trim(s[33..])
+	if s.len == 0 || envelope(s) || find(s,"▒") >= 0 || starts_with(s,"Sent a") || starts_with(s,"🔒") || starts_with(s,"🔥") || starts_with(s,"NSFW content hidden"): return 0
+	low := sec_vault::low_s(s); o byte[>..] ~= []
+	for one low: if o.len < 40 && (one >= 128 || one >= 'a' && one <= 'z' || one >= '0' && one <= '9'): o.push(one)
+	print_of(if o.len > 0 { o[..] } else { s })
+room_key(base const byte[:], code const byte[:]) int: print_of(str(sec_vault::url_host(base)[..],"|",code)[..])
+marks(name const byte[:], now int, into Mark[>..]&):
+	raw byte[>..] ~= []; read_file(str(HOME,"/",name)[..],raw)
 	for line split(raw[..],'\n'):
-		cut := find(line," ")
-		if cut <= 0: continue
-		when, ok := parse_int(line[cut+1..])
-		if !ok || now-when > 45000 || when > now: continue
-		if line[..cut] == me[..]: seen = true
-		keep.append(line); keep.push('\n')
-	if !seen: keep.append(str(me[..]," ",now,"\n")[..]); write_file_atomic(at[..],keep[..])
-	!seen
-claim_key(base const byte[:], code const byte[:], text const byte[:]) byte[>..]: str(sec_vault::url_host(base)[..],"|",code,"|",notice::flat(text,40)[..])
+		n int[>..] ~= []
+		for part split(line,' '): v, ok := parse_int(part); if ok: n.push(v)
+		if n.len == 6 && n[3] <= now && now-n[3] < (if n[4] == SCREEN { STALE } else { 72*notice::HOUR }): into.push(Mark{n[0],n[1],n[2],n[3],n[4],n[5]})
+near(a Mark&, b Mark&) bool:
+	both := a.sent > 0 && b.sent > 0; reach := if a.route == SCREEN || b.route == SCREEN || both && (a.text == 0 || b.text == 0) { 7000 } else { 45000 }
+	abs(a.at-b.at) <= reach || both && abs(a.sent-b.sent) <= reach
+claim(m Mark&) int:
+	mine Mark[>..] ~= []; all Mark[>..] ~= []; own := if m.route >= LIVE { "live-seen.txt" } else { "push-seen.txt" }; marks(own,m.at,mine)
+	for one mine: if m.raw != 0 && one.raw == m.raw: return max(1,one.at)
+	while mine.len > 69: remove_at(mine,0)
+	mine.push(m); o byte[>..] ~= []
+	for one mine: o.append(str(one.room," ",one.text," ",one.sent," ",one.at," ",one.route," ",one.raw,"\n")[..])
+	write_file_atomic(str(HOME,"/",own)[..],o[..])
+	marks(if m.route >= LIVE { "push-seen.txt" } else { "live-seen.txt" },m.at,all)
+	for one mine: all.push(one)
+	list Mark[>..] ~= []; used int[>..] ~= []
+	while all.len > 0:
+		k ~= 0
+		for i all.len: if all[i].at < all[k].at || all[i].at == all[k].at && all[i].route < all[k].route: k = i
+		one := all[k]; remove_at(all,k); if one.room != m.room: continue
+		way := 1 << min(one.route,LIVE); hit ~= -1
+		for loose 2: for i list.len: if hit < 0 && (used[i] & way) == 0 && near(list[i],one) && (list[i].text == one.text || loose == 1 && (list[i].text == 0 || one.text == 0)): hit = i
+		if one.at == m.at && one.route == m.route && one.text == m.text && one.raw == m.raw: return if hit < 0 { 0 } else { max(1,list[hit].at) }
+		if hit < 0: list.push(one); used.push(way)
+		else: used[hit] = used[hit] | way
+	0
 home_of(code const byte[:], bases byte[>..][>..]&) int:
 	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
 	if bases.len == 1 { 0 } else { -1 }
-judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body const byte[:], now int) notice::Note, byte[>..]:
+judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body const byte[:], now int, sent int = 0, route int = UNIFIED, raw int = 0) notice::Note, byte[>..]:
 	none ~= notice::Note{}; cut ~= -1; t := trim(title); s := trim(body)
 	for i t.len: if starts_with(t[i..]," in #") && i > 0: cut = i
 	who := str(if cut > 0 { trim(t[..cut]) } else { t }); place := str(if cut > 0 { trim(t[cut+5..]) } else { t[..0] })
 	at := seat(r,code); sort := if at >= 0 { r.sorts[at] } else if place[..] == "DM" { DIRECT } else { PLAIN }; dm := sort == DIRECT || sort == CROWD
 	target, hit := called(r,s)
+	born := if sent > 0 { min(sent,now) } else { now }
 	ring := s == "Incoming call" && (dm || at < 0 && place.len > 0 && sec_vault::low_s(place[..])[..] == sec_vault::low_s(who[..])[..])
 	kind := if ring { notice::CALL } else if !dm && starts_with(s,"Started a thread on your message:") { notice::REPLY } else if sort == CROWD { notice::GROUP } else if dm { notice::DM } else if hit { notice::MENTION } else { notice::CHANNEL }
 	if notice::muted(now): return none, str("global mute")
@@ -185,18 +213,18 @@ judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body
 	if !dm && !ring && r.level > (if loud { 1 } else { 0 }): return none, str("server mute")
 	mode := if at < 0 { r.scope } else if r.modes[at] == 2 && r.untils[at] > 0 && r.untils[at]*1000 <= now { 0 } else { r.modes[at] }
 	if !ring && (mode >= 2 || mode == 1 && !loud && !dm): return none, str("filter mode=",mode)
-	if !claim(claim_key(base,code,if envelope(s) || sort == SEALED { s[..0] } else { s })[..],now): return none, str("duplicate transport")
-	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring { str("") } else { str(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED}, str("")
-arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&) byte[>..]:
+	if claim(Mark{room_key(base,code),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}) > 0: return none, str("duplicate transport")
+	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { str(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED}, str("")
+arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED) byte[>..]:
 	now := notice::now_ms(); d json::Doc ~= json::Doc{}; plain, unlocked := open(raw); n, e := json::parse(if unlocked { plain[..] } else { raw },d)
 	if n < 0: note("up_parse_error",str("len=",raw.len)[..]); return str("")
 	code := gs(d,n,"channelCode"); title := gs(d,n,"title"); body := gs(d,n,"body")
 	at := if hint.len > 0 { -1 } else { home_of(code[..],bases) }
-	base := if hint.len > 0 { trimmed(hint) } else if at >= 0 { copy(bases[at]) } else { str("") }
+	base := if hint.len > 0 { notice::bare(hint) } else if at >= 0 { copy(bases[at]) } else { str("") }
 	known ~= false
 	for one bases: if one[..] == base[..]: known = true
 	if !known: note("signed_out",str("ch=",code[..])[..]); return str("")
-	r, ok := recall(base[..]); one, why := judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now)
+	r, ok := recall(base[..]); one, why := judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else { 0 })
 	if one.kind == 0: note("suppressed",why[..]); return str("")
 	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
 	if one.kind != notice::CALL:
@@ -221,9 +249,10 @@ serve() bool:
 	if lines[1] == "reply":
 		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); ok := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
 		write_stdout(if ok { "sent" } else { "failed" }); if ok { widget::load(dir[..]); widget::read(base[..],code[..]); widget::settle() }; return ok
-	for i POSTS.len: bases.push(copy(POSTS[i].base)); if lines[2].len > 0 && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
-	if lines[2].len > 0 && hint.len == 0: return false
-	out := arrive(body[..],hint[..],bases); write_stdout(out); true
+	google := lines[2].len == 0 || starts_with(lines[2],"at="); sent, timed := parse_int(if google && lines[2].len > 3 { lines[2][3..] } else { "0" })
+	for i POSTS.len: bases.push(copy(POSTS[i].base)); if !google && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
+	if !google && hint.len == 0: return false
+	out := arrive(body[..],hint[..],bases,if timed { max(0,sent) } else { 0 },if google { GOOGLE } else { UNIFIED }); write_stdout(out); true
 pass(base const byte[:]) byte[>..]:
 	raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
 	if !read_file(str(HOME,"/servers.json")[..],raw): return str("")
@@ -246,7 +275,7 @@ tell(base const byte[:], name const byte[:], data const byte[:]): OUT.push(Word{
 settle(base const byte[:], line const byte[:], scope int):
 	if HOME.len == 0 || !keys(): return
 	at ~= post_of(base); now := clock()
-	if at < 0: at = POSTS.len; POSTS.push(Post{base:trimmed(base)}); save()
+	if at < 0: at = POSTS.len; POSTS.push(Post{base:notice::bare(base)}); save()
 	up := active(); want := if up { copy(POSTS[at].place) } else { copy(TOKEN) }
 	if up && POSTS[at].tag.len == 0: POSTS[at].tag = str(sec_vault::to_hex(crypto::random_bytes(14)[..])[..]); write_file_atomic(str(HOME,"/up-tok-",POSTS[at].tag[..])[..],POSTS[at].base[..]); save()
 	if want.len == 0:
@@ -278,7 +307,7 @@ choose(k int):
 renew(): DIRTY = true; for i POSTS.len { POSTS[i].asked = -100.0 }; ask("facts\n")
 learn(base const byte[:], token const byte[:]):
 	if ASK.len > 0 || token.len == 0: return
-	ASK.push(sec_vault::http_open("GET",str(trimmed(base)[..],"/api/push-info")[..],str("Authorization: Bearer ",token,"\r\n")[..],""))
+	ASK.push(sec_vault::http_open("GET",str(notice::bare(base)[..],"/api/push-info")[..],str("Authorization: Bearer ",token,"\r\n")[..],""))
 listen():
 	if ASK.len == 0 || net::http_pump(ASK[0]) == net::HTTP_PENDING: return
 	if ASK[0].status == 200:

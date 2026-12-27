@@ -6,6 +6,7 @@ use os
 use net.sio
 FAILS ~= 0
 check(ok bool, name const byte[:]): if !ok { FAILS += 1; print(str("FAIL ",name)) }
+say(s core::Srv&, code const byte[:], id int, uid int, text const byte[:]): core::on_event(s,"new-message",str("[{\"channelCode\":\"",code,"\",\"message\":{\"id\":",id,",\"user_id\":",uid,",\"username\":\"milo\",\"content\":\"",text,"\",\"created_at\":\"2025-12-27T12:00:00Z\"}}]")[..])
 main() int:
 	notice::load("/nowhere/at/all"); now := 1000000000000
 	check(!notice::muted(now) && notice::mute_label(now)[..] == "Off","starts unmuted")
@@ -33,7 +34,20 @@ main() int:
 	notice::MUTED[activity::REPLY] = true; notice::VIA = 1; notice::CHOSEN = true; notice::HOME = str("notice.txt"); check(notice::save(),"saved")
 	notice::load("."); check(notice::MUTED[activity::REPLY] && !notice::MUTED[activity::DM] && notice::VIA == 1 && notice::CHOSEN && notice::DAILY && notice::APPS.len == 2 && notice::APPS[1][..] == "VS Code" && notice::ASKED == 90501,"kept across starts")
 	delete_file("notice.txt")
-	s core::Srv ~= core::Srv{base:str("https://a.b"),me:str("amber"),uid:1,..}
+	slash := notice::address("https://a.b/",n); check(notice::part(slash[..],"server")[..] == "https://a.b" && notice::place_key("https://a.b/",n)[..] == notice::place_key("https://a.b",n)[..],"a trailing slash changes nothing")
+	place := "c1?server=https://a.b&thread=7&message=9"
+	check(notice::covers("c1?server=https://a.b",place) && !notice::covers("c2?server=https://a.b",place) && !notice::covers("c1?server=https://b.b",place),"one channel")
+	check(notice::covers("c1?server=https://a.b&thread=7",place) && !notice::covers("c1?server=https://a.b&thread=77",place) && !notice::covers("c1?server=https://a.b&thread=7","c1?server=https://a.b&message=9"),"one thread")
+	base := "https://a.b"; one ~= notice::Note{kind:notice::CHANNEL,code:str("c1"),place:str("general"),sender:str("Milo"),text:str("hi"),msg:5}; two ~= copy(one); two.code = str("c2"); two.msg = 7
+	notice::WAITING.clear(); notice::CLEARS.clear(); notice::post(base,one); notice::post(base,two); notice::clear(base,"c1",0,now); check(notice::WAITING.len == 1 && notice::CLEARS.len == 1,"a read channel drops its waiting alert and keeps the others")
+	check(notice::swept(base,one,now-7) && !notice::swept(base,one,now+7) && !notice::swept(base,two,now-7),"a read is remembered with its time")
+	notice::clear(base,"c1",0,now); check(notice::CLEARS.len == 1,"the same clear is sent once");
+	run_command("rm -rf notice-out && mkdir notice-out"); notice::post(base,two); notice::send("notice-out"); slipped byte[>..] ~= []; read_file("notice-out/notify-req",slipped); rows := split(slipped[..],'\n'); check(rows.len == 15 && rows[12] == "0" && rows[13] == "0","a hidden app posts with time and mode")
+	two.when = 1234567; two.mode = notice::SWAP; swap := split(notice::slip(base,two)[..],'\n'); check(swap[12] == "1234567" && swap[13] == "1","time and mode are written")
+	missed := notice::Note{kind:notice::CALL,code:str("d3"),place:str("Milo"),sender:str("Milo"),text:str("Missed call from Milo"),late:true}; check(notice::plain(missed)[..] == "Missed call from Milo" && notice::body(missed)[..] == "Missed call from Milo","a missed call says so")
+	run_command("rm -rf notice-out")
+	s core::Srv ~= core::Srv{base:str(base),me:str("amber"),uid:1,..}; s.chans.push(core::Chan{name:str("general"),code:str("c1"),latest:5}); s.chans.push(core::Chan{name:str("random"),code:str("c2"),latest:9}); s.chans.push(core::Chan{name:str("milo"),code:str("d3"),dm:true,latest:3})
+	say(s,"c1",11,2,"hello"); say(s,"c2",12,2,"there"); say(s,"d3",13,2,"direct"); check(s.alerts.len == 3 && s.alerts[0].msg == 11 && s.alerts[0].when == 1766836800000,"new messages alert with their own time")
 	core::settle(s,false,false); core::seen(s); check(s.away && s.owed,"a hidden app does not mark messages read"); core::settle(s,true,true); check(!s.away && !s.owed,"it does so once it is looked at")
 	s.st = core::S_LIVE; s.ss.push(net::Sio{..}); core::focus(s,false); check(s.looked == 0,"the server hears that nobody is looking"); core::focus(s,true); check(s.looked == 1,"and that somebody is"); s.ss.clear()
 	print(if FAILS == 0 { "PASS notification words, timed mute, reminders and activity list" } else { "FAILED" })

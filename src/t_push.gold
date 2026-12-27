@@ -9,6 +9,8 @@ check(ok bool, name const byte[:]): print(if ok { "ok " } else { "FAIL " }, name
 BAD ~= 0
 HERE := "/tmp/hvn-home/push-test"
 line(s const byte[:], n int) byte[>..]: bits := split(s,'\n'); if n < bits.len { str(bits[n]) } else { str("") }
+wipe(): delete_file(str(HERE,"/push-seen.txt")[..]); delete_file(str(HERE,"/live-seen.txt")[..])
+got(code const byte[:], text const byte[:], route int, at int, sent int) bool: push::claim(push::Mark{push::room_key("https://one.example/",code),push::gist(text),sent,at,route,0}) == 0
 main() int:
 	base := "https://one.example"; other := "https://two.example"; now := notice::now_ms()
 	run_command(str("rm -rf ",HERE," && mkdir -p ",HERE)[..]); notice::load(HERE); push::load(HERE)
@@ -30,7 +32,7 @@ main() int:
 	d, w4 := push::judge(base,r,"ae7a47f7","amber in #general","mine",now); check(d.kind == 0,"my own message is quiet")
 	e, w5 := push::judge(base,r,"ae7a47f7","milo in #general","hi @Tea Club",now); check(e.kind == notice::MENTION && e.target[..] == "Tea Club","a role mention")
 	f, w6 := push::judge(base,r,"ae7a47f7","milo in #general","Started a thread on your message: yes",now); check(f.kind == notice::REPLY,"a thread reply")
-	r.level = 1; g, w7 := push::judge(base,r,"ae7a47f7","milo in #general","plain",now); check(g.kind == 0,"server mentions only hides plain"); h, w8 := push::judge(base,r,"ae7a47f7","milo in #general","@here now",now); check(h.kind == notice::MENTION,"server mentions only keeps mentions")
+	r2 := copy(r); r.level = 1; g, w7 := push::judge(base,r,"ae7a47f7","milo in #general","plain",now); check(g.kind == 0,"server mentions only hides plain"); h, w8 := push::judge(base,r,"ae7a47f7","milo in #general","@here now",now); check(h.kind == notice::MENTION,"server mentions only keeps mentions")
 	r.level = 0; r.modes[0] = 2; r.untils[0] = now/1000-7; i, w9 := push::judge(base,r,"ae7a47f7","milo in #general","after mute",now); check(i.kind == notice::CHANNEL,"a finished timed mute ends"); r.untils[0] = now/1000+77; j, wa := push::judge(base,r,"ae7a47f7","milo in #general","still muted",now); check(j.kind == 0,"a running timed mute holds")
 	notice::MUTE = now+7000; k, wb := push::judge(base,r,"d3","milo in #DM","quiet hours",now); check(k.kind == 0,"mute all holds"); notice::MUTE = 0; r.quiet = true; l, wc := push::judge(base,r,"d3","milo in #DM","do not disturb",now); check(l.kind == 0,"do not disturb holds")
 	write_file_atomic(str(HERE,"/push-facts.txt")[..],"ntfy.test\ngranted\ntrue\nhaven_dm=4\nhaven_calls=0"); write_file_atomic(str(HERE,"/fcm-token.txt")[..],"tok123"); push::refresh(); check(push::active() && push::fact(1)[..] == "granted","distributors are read")
@@ -40,5 +42,24 @@ main() int:
 	push::OUT.clear(); push::settle(base,"s1",0); check(push::OUT.len == 0,"it is told once per connection"); push::settle(base,"s1",1); check(push::OUT.len == 1 && push::OUT[0].name[..] == "set-push-scope","a changed scope is sent alone")
 	check(find(push::report(true)[..],"UP endpoints registered: 1") > 0 && find(push::report(true)[..],"haven_calls: DISABLED") > 0,"the report lists the state")
 	push::OUT.clear(); push::choose(2); check(push::OUT.len == 1 && push::OUT[0].name[..] == "push-unsubscribe" && push::POSTS[0].tag.len == 0,"choosing Google unregisters"); push::OUT.clear(); push::settle(base,"s1",0); check(push::OUT.len == 1 && push::OUT[0].name[..] == "register-fcm-token" && find(push::OUT[0].data[..],"pushKey") > 0,"Google gets the token")
+	wipe(); t := now-7*notice::HOUR
+	check(got("a","hello",push::LIVE,t,t) && !got("a","hello",push::GOOGLE,t+900,t+300) && !got("a","hello",push::UNIFIED,t+7000,0),"one message by two routes alerts once")
+	wipe(); check(got("a","hello",push::GOOGLE,t,t) && !got("a","hello",push::LIVE,t+2000,t),"the order does not matter")
+	wipe(); check(got("a","lol",push::LIVE,t,t) && got("a","lol",push::LIVE,t+3000,t+3000) && !got("a","lol",push::GOOGLE,t+3500,t) && !got("a","lol",push::GOOGLE,t+4000,t+3000) && got("a","lol",push::GOOGLE,t+7000,t+7000),"the same words written again alert again")
+	wipe(); check(got("a","hello",push::LIVE,t,t) && got("b","hello",push::GOOGLE,t,t) && got("a","other",push::GOOGLE,t,t),"another channel or text is another message")
+	wipe(); check(got("a","**Hello** there, `you`",push::LIVE,t,t) && !got("a","Hello there, you",push::GOOGLE,t+500,t),"formatting does not split a message")
+	wipe(); check(got("a","the end is ||sad||",push::LIVE,t,t) && !got("a","the end is ▒▒▒▒",push::UNIFIED,t+500,0),"a hidden spoiler does not split a message")
+	wipe(); check(got("d","Sent a message",push::UNIFIED,t,0) && !got("d","dinner at 7?",push::LIVE,t+2000,t),"a locked push and its opened text are one message")
+	wipe(); check(got("d","dinner",push::LIVE,t,t) && got("d","tonight",push::LIVE,t+100,t+100) && !got("d","Sent a message",push::GOOGLE,t+500,t) && !got("d","Sent a message",push::GOOGLE,t+700,t+100) && got("d","Sent a message",push::GOOGLE,t+9000,t+9000),"locked pushes are counted one by one")
+	wipe(); check(got("a","seen it",push::SCREEN,t,t) && !got("a","seen it",push::GOOGLE,t+3000,t) && got("a","seen it",push::GOOGLE,t+20000,t+20000),"a message on screen is not alerted and a later one is")
+	wipe(); check(got("a","seen it",push::SCREEN,t,t) && got("a","seen it",push::LIVE,t+900,t+900),"the same words after leaving the room alert")
+	wipe(); check(got("a","late",push::LIVE,t,t) && !got("a","late",push::GOOGLE,t+notice::HOUR,t+400),"a push held back for an hour is recognized"); check(got("a","late",push::GOOGLE,t+notice::HOUR+7,t+notice::HOUR),"the same words an hour later alert")
+	wipe(); check(push::claim(push::Mark{push::room_key(base,"a"),0,0,t,push::UNIFIED,77}) == 0 && push::claim(push::Mark{push::room_key(base,"a"),0,0,t+notice::HOUR,push::UNIFIED,77}) > 0,"a payload delivered twice is dropped")
+	wipe(); check(got("a","tie",push::GOOGLE,t,0) && !got("a","tie",push::LIVE,t,t),"a tie alerts once"); wipe(); check(got("a","tie",push::LIVE,t,t) || got("a","tie",push::GOOGLE,t,0),"a tie is never lost")
+	wipe(); for q 100: push::claim(push::Mark{q,q,t,t+q,push::LIVE,0})
+	kept push::Mark[>..] ~= []; push::marks("live-seen.txt",t+100,kept); check(kept.len == 70,"the memory stays small"); kept.clear(); push::marks("live-seen.txt",t+100*notice::HOUR,kept); check(kept.len == 0,"old entries are forgotten")
+	wipe(); ra, wd := push::judge(base,r2,"d3","milo in #DM","Incoming call",now,now-notice::HOUR,push::GOOGLE); check(ra.kind == notice::CALL && ra.text[..] == "Missed call from milo" && ra.when == now-notice::HOUR && ra.mode == notice::PUSHED,"an old ring is a missed call with its own time")
+	rb, we := push::judge(base,r2,"d3","milo in #DM","who is this",now,now-7,push::GOOGLE); rc, wf := push::judge(base,r2,"zzz","stranger in #nowhere","hi",now); check(rb.kind == notice::DM && rb.when == now-7 && rc.kind == notice::CHANNEL && rc.when == now,"new and unknown messages alert")
+	delete_file(str(HERE,"/push-seen.txt")[..]); bare byte[>..] ~= str("{\"title\":\"milo in #general\",\"body\":\"held back\",\"channelCode\":\"ae7a47f7\"}"); held := push::arrive(bare[..],"",bases,now-2*notice::HOUR,push::GOOGLE); check(line(held[..],1)[..] == "milo: held back" && line(held[..],12)[..] == str(now-2*notice::HOUR)[..] && line(held[..],13)[..] == "3","a held push alerts with its own time when the server cannot be asked")
 	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }
 ```

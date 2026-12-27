@@ -8,8 +8,12 @@ DM := 4
 CHANNEL := 5
 CALL := 6
 GROUP := 7
-struct Note { kind int = 0, code byte[>..] = [], place byte[>..] = [], sender byte[>..] = [], text byte[>..] = [], uid int = 0, root int = 0, msg int = 0, lead byte[>..] = [], target byte[>..] = [], sealed bool = false, late bool = false }
+struct Note { kind int = 0, code byte[>..] = [], place byte[>..] = [], sender byte[>..] = [], text byte[>..] = [], uid int = 0, root int = 0, msg int = 0, lead byte[>..] = [], target byte[>..] = [], sealed bool = false, late bool = false, when int = 0, mode int = 0 }
 struct Seen { key byte[>..] = [], at int = 0 }
+NEW := 0
+SWAP := 1
+HUSHED := 2
+PUSHED := 3
 HOME byte[>..] ~= []
 MUTE int ~= 0
 DAILY ~= false
@@ -21,6 +25,7 @@ MUTED bool[8] ~= [false; 8]
 APPS byte[>..][>..] ~= []
 ACTIVE byte[>..] ~= []
 RECENT Seen[>..] ~= []
+SWEPT Seen[>..] ~= []
 WAITING byte[>..][>..] ~= []
 CLEARS byte[>..][>..] ~= []
 TERMS byte[>..] ~= []
@@ -101,7 +106,11 @@ title(n Note&) byte[>..]:
 body(n Note&) byte[>..]:
 	line := if n.kind == CALL && n.text.len == 0 { str(lang::t("Incoming call")) } else if n.sealed { str(lang::t("🔒 Encrypted message")) } else { flat(n.text[..],240) }
 	if n.kind == DM || n.kind == CALL || n.sender.len == 0 { line } else { str(n.sender[..],": ",line[..]) }
-place_key(server const byte[:], n Note&) byte[>..]: str(server,"|",n.code[..],if n.root > 0 { str("#",n.root) } else { str("") },if n.kind == MENTION || n.kind == REPLY { "|@" } else { "" })
+bare(server const byte[:]) byte[>..]:
+	n ~= server.len
+	while n > 0 && server[n-1] == '/': n -= 1
+	str(server[..n])
+place_key(server const byte[:], n Note&) byte[>..]: str(bare(server)[..],"|",n.code[..],if n.root > 0 { str("#",n.root) } else { str("") },if n.kind == MENTION || n.kind == REPLY { "|@" } else { "" })
 repeated(server const byte[:], n Note&, now int) bool:
 	if n.msg <= 0: return false
 	k := RECENT.len
@@ -111,7 +120,7 @@ repeated(server const byte[:], n Note&, now int) bool:
 	RECENT.push(Seen{key,now}); if RECENT.len > 77 { remove_at(RECENT,0) }
 	false
 address(server const byte[:], n Note&) byte[>..]:
-	o := str(n.code[..],"?server=",server)
+	o := str(n.code[..],"?server=",bare(server)[..])
 	if n.root > 0: o.append(str("&thread=",n.root)[..])
 	if n.msg > 0: o.append(str("&message=",n.msg)[..])
 	if n.kind == CALL: o.append("&call=1")
@@ -125,26 +134,40 @@ part(link const byte[:], key const byte[:]) byte[>..]:
 	str("")
 number(link const byte[:], key const byte[:]) int: v := part(link,key); n, ok := parse_int(v[..]); if ok { n } else { 0 }
 room(link const byte[:]) byte[>..]: at := find(link,"?"); str(if at < 0 { link } else { link[..at] })
-slip(server const byte[:], n Note&) byte[>..]: str(flat(title(n)[..],120)[..],"\n",body(n)[..],"\n",address(server,n)[..],"\n",channel(n.kind),"\n",chip(n.kind),"\n",(accent(n.kind) & 0xFFFFFF) as int,"\n",flat(n.sender[..],70)[..],"\n",place_key(server,n)[..],"\n",(!n.sealed && n.kind != CALL && !direct(n.kind)) as int,"\n",plain(n)[..],"\n",name_of(base(n.kind)),"\n",label(n.kind),"\n")
-plain(n Note&) byte[>..]: if n.kind == CALL { str(lang::t("Incoming call")) } else if n.sealed { str(lang::t("🔒 Encrypted message")) } else { flat(n.text[..],240) }
+slip(server const byte[:], n Note&) byte[>..]: str(flat(title(n)[..],120)[..],"\n",body(n)[..],"\n",address(server,n)[..],"\n",channel(n.kind),"\n",chip(n.kind),"\n",(accent(n.kind) & 0xFFFFFF) as int,"\n",flat(n.sender[..],70)[..],"\n",place_key(server,n)[..],"\n",(!n.sealed && n.kind != CALL && !direct(n.kind)) as int,"\n",plain(n)[..],"\n",name_of(base(n.kind)),"\n",label(n.kind),"\n",n.when,"\n",n.mode,"\n")
+plain(n Note&) byte[>..]: if n.kind == CALL && n.text.len == 0 { str(lang::t("Incoming call")) } else if n.sealed { str(lang::t("🔒 Encrypted message")) } else { flat(n.text[..],240) }
 terms():
 	o ~= str(lang::t("Messages"),"\n",lang::t("Direct messages"),"\n",lang::t("Direct and group messages sent to you"),"\n",lang::t("Mentions & replies"),"\n",lang::t("When someone @mentions you, a role you hold, @everyone or @here, or replies to you"),"\n",lang::t("Threads"),"\n",lang::t("New replies in threads you follow"),"\n",lang::t("Channel messages"),"\n",lang::t("Other new messages in your channels"),"\n",lang::t("Calls"),"\n",lang::t("Incoming voice calls"),"\n")
 	o.append(str(lang::t("You"),"\n",lang::t("Reply"),"\n",lang::t("Reply…"),"\n",lang::t("Sending: %1$s"),"\n",lang::t("Couldn't send. Tap to open and finish your reply."),"\n",lang::t("Send"),"\n",lang::t("Mark read"),"\n",lang::t("Unlock Haven"),"\n")[..])
 	if HOME.len < 11 || TERMS[..] == o[..]: return
 	if write_file_atomic(str(HOME[..HOME.len-11],"/notice-words.txt")[..],o[..]): TERMS = o
-clear(server const byte[:], code const byte[:]):
-	key := str(code,"?server=",server)
-	for one CLEARS: if one[..] == key[..]: return
-	if CLEARS.len < 77: CLEARS.push(key)
+covers(line const byte[:], place const byte[:]) bool:
+	server := part(place,"server")
+	if server[..] != part(line,"server")[..]: return false
+	if room(line)[..] != room(place)[..]: return false
+	number(line,"thread") == 0 || number(place,"thread") == number(line,"thread")
+drop(line const byte[:]):
+	k := WAITING.len
+	for q k: bits := split(WAITING[k-1-q][..],'\n'); if bits.len > 2 && covers(line,bits[2]) { remove_at(WAITING,k-1-q) }
+	for one CLEARS: if one[..] == line: return
+	if CLEARS.len < 77: CLEARS.push(str(line))
+clear(server const byte[:], code const byte[:], root int = 0, now int = 0) byte[>..]:
+	key := address(server,Note{code:str(code),root:root,..}); drop(key[..])
+	if SWEPT.len > 77: remove_at(SWEPT,0)
+	SWEPT.push(Seen{copy(key),if now > 0 { now } else { now_ms() }}); key
+swept(server const byte[:], n Note&, since int) bool:
+	key := address(server,n)
+	for one SWEPT: if one.at >= since && covers(one.key[..],key[..]): return true
+	false
 post(server const byte[:], n Note&):
 	WAITING.push(slip(server,n))
 	if WAITING.len > 24: remove_at(WAITING,0)
 send(dir const byte[:]) bool:
-	gone := str(dir,"/seen-req")
-	if CLEARS.len > 0 && !file_exists(gone[..]):
+	read := str(dir,"/seen-req")
+	if CLEARS.len > 0 && !file_exists(read[..]):
 		o byte[>..] ~= []
 		for one CLEARS: o.append(one[..]); o.push('\n')
-		write_file_atomic(gone[..],o[..]); CLEARS.clear()
+		write_file_atomic(read[..],o[..]); CLEARS.clear()
 	if WAITING.len == 0: return false
 	at := str(dir,"/notify-req")
 	if file_exists(at[..]): return false
