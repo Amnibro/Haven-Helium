@@ -34,7 +34,7 @@ first(r Rows&, offset f32) int:
 	a
 top(r Rows&, i int) f32: if i <= 0 { 0.0 } else { r.ends[i - 1] }
 follow(mode const byte[:], previous int, pos int) bool: mode == "always" || (mode != "manual" && pos >= previous - 90)
-struct Motion { owner int = 0, last f32 = 0.0, speed f32 = 0.0, seen bool = false, caught bool = false, on bool = false, room f32 = 0.0, slack f32 = 0.0, reach f32 = 0.0, span f32 = 0.0, age f32 = 0.0, part f32 = 0.0, rest f32 = 0.0, push f32 = 0.0, pull f32 = 0.0, kick f32 = 0.0, t real[7] = [0.0; 7], p f32[7] = [0.0; 7], n int = 0 }
+struct Motion { owner int = 0, last f32 = 0.0, speed f32 = 0.0, seen bool = false, caught bool = false, on bool = false, room f32 = 0.0, slack f32 = 0.0, reach f32 = 0.0, span f32 = 0.0, age f32 = 0.0, part f32 = 0.0, rest f32 = 0.0, push f32 = 0.0, pull f32 = 0.0, kick f32 = 0.0, t real[7] = [0.0; 7], p f32[7] = [0.0; 7], n int = 0, calm real = 0.0, rests int = 0 }
 NOW real ~= 0.0
 DOTS f32 ~= 1.0
 snap(v f32) f32: floor(v * DOTS + 0.5) / DOTS
@@ -53,15 +53,16 @@ glide(a f32) f32:
 	x := (lo + hi) * 0.5; u := 1.0 - x
 	3.0 * x * u * (u * 0.5 + x) + x * x * x
 track(g Motion&, at f32):
-	if g.n > 0 && g.p[(g.n - 1) % 7] == at: return
-	g.t[g.n % 7] = NOW; g.p[g.n % 7] = at; g.n += 1
+	if g.n > 0 && g.p[(g.n - 1) % 7] == at: g.calm = NOW; g.rests += 1; return
+	g.t[g.n % 7] = NOW; g.p[g.n % 7] = at; g.n += 1; g.rests = 0
 lift(g Motion&) f32:
 	k := min(g.n,7)
-	if k < 2 || NOW - g.t[(g.n - 1) % 7] > 0.04: return 0.0
+	if k < 2: return 0.0
+	now := g.t[(g.n - 1) % 7]; if g.rests > 1 && g.calm - now > 0.04: return 0.0
 	st ~= 0.0; sp ~= 0.0; stt ~= 0.0; stp ~= 0.0; m ~= 0.0
 	for i k:
-		j := (g.n - 1 - i) % 7; t := g.t[j] - NOW
-		if t >= -0.1: p := (g.p[j] - g.p[(g.n - 1) % 7]) as real; st += t; sp += p; stt += t * t; stp += t * p; m += 1.0
+		j := (g.n - 1 - i) % 7; t := g.t[j] - now
+		if t >= -0.1 || i == 1: p := (g.p[j] - g.p[(g.n - 1) % 7]) as real; st += t; sp += p; stt += t * t; stp += t * p; m += 1.0
 	d := m * stt - st * st
 	if m < 2.0 || d <= 0.0 { 0.0 } else { clamp(-((m * stp - st * sp) / d) as f32,-8000.0,8000.0) }
 fling(g Motion&, v f32):
