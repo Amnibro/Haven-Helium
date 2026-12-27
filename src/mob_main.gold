@@ -1181,7 +1181,9 @@ link_face(m Mob&, g md::Tag&):
 	code := copy(to.channel); tail := if to.message > 0 { str(" › ",lang::t("message")) } else { str("") }
 	k := if at == m.at && code.len > 0 { core::find_chan(SERVERS[at],code[..]) } else { -1 }
 	if k >= 0: g.shown = str(if SERVERS[at].chans[k].dm { "@" } else { "#" },SERVERS[at].chans[k].name,tail); return
-	sync_smeta(m); g.id = at+1; g.val = str("server"); g.shown = str(if SERVERS[at].alias.len > 0 { SERVERS[at].alias[..] } else { links::parts(SERVERS[at].base[..]).host[..] },tail)
+	sync_smeta(m); g.id = at+1; g.val = str("server")
+	if SERVERS[at].alias.len > 0: g.shown = str(SERVERS[at].alias[..],tail)
+	else: host := links::parts(SERVERS[at].base[..]); g.shown = str(host.host[..],tail)
 emote_url(m Mob&, v const byte[:]) byte[>..]:
 	if starts_with(v,"<"):
 		z := split(v[1..v.len-1],':'); ci := cust_idx(m,z[1])
@@ -2464,6 +2466,7 @@ SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
 struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc int = 0, sc int = 0, lsc int = 0, csc int = 0, psc int = 0, tour int = 0, step int = 0, skip bool = false, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
 FRONT Front ~= Front{}
+THANKS ~= false
 splash_up() bool: FRONT.born > 0.0 && clock()-FRONT.born < door::AGE
 gate_up(m Mob&) bool: !door::AGREED && m.mode < 2 && hosting::JOIN.len == 0 && envs("HN_DEMO")[..] != "1"
 front_up(m Mob&) bool: FRONT.ask != 0 || FRONT.tour != 0 || gate_up(m) || splash_up()
@@ -2889,11 +2892,16 @@ draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if tapped(ui::rect(fx,yy,fw,hh)): check_open(m)
 	yy += hh; label_at(c,F_13,ui::rect(fx,yy+(48.0-ui::font_height(F_13))*0.5,fw,ui::font_height(F_13)+3.0),lang::t("Report a Bug"),bg,t.text_muted,1)
 	if tapped(ui::rect(fx,yy,fw,48.0)): report_open(m,"")
-	yy += 64.0; ui::fill_rect(c,ui::rect(cx-70.0,yy,140.0,1.0),0.0,mob_look::col_opaque(t.border)); yy += 7.0; links := [lang::t("More by the Developer"),lang::t("Support development")]
+	yy += 64.0; ui::fill_rect(c,ui::rect(cx-70.0,yy,140.0,1.0),0.0,mob_look::col_opaque(t.border)); yy += 7.0; links := [lang::t("More by the Developer"),lang::t("Support the Developer")]
 	for i 2:
 		label_at(c,m.f_sm,ui::rect(fx,yy+(40.0-ui::font_height(m.f_sm))*0.5,fw,ui::font_height(m.f_sm)+3.0),links[i],bg,if i == 0 { t.text_muted } else { t.danger },1)
-		if tapped(ui::rect(fx,yy,fw,40.0)): open_url_now(m,if i == 0 { "https://amni-scient.com" } else { "https://ko-fi.com/amnibro" })
+		if tapped(ui::rect(fx,yy,fw,40.0)):
+			if i == 0: open_url_now(m,"https://amni-scient.com")
+			else: THANKS = !THANKS
 		yy += 40.0
+	if THANKS:
+		if hbtn(c,m,ui::rect(fx,yy,fw,43.0),lang::t("Support on Ko-fi"),t.accent,mob_look::on_accent(t),11.0,true): open_url_now(m,"https://ko-fi.com/amnibro")
+		yy += 55.0; yy += support_names(c,m,bg,fx,yy,fw,true)
 	yy += 24.0; FRONT.ltall = yy-y-slack+FRONT.lsc as f32
 	front_layers(c,m,x,y,w,h); draw_toast(c,m,x,y,w,h)
 	if splash_up(): splash_draw(c,m,x,y,w,h)
@@ -6563,12 +6571,28 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 				else: amni_tool(m,j-4)
 			if col == 3 || j+1 == ends[g]: yy += 82.0
 		at = ends[g]
+support_names(c ui::Context,m Mob&,bg u32,x f32,y f32,w f32,paint bool) f32:
+	t := mob_look::theme(); at ~= y
+	at += draw_wrap(c,m.f_sb,lang::t("Supporter leaderboard"),x,at,w,23.0*FS,bg,t.accent,paint)+5.0
+	at += draw_wrap(c,m.f_sm,lang::t("Thank you for keeping our apps free. To join the board, include 'Credit me as' and your display name with your Ko-fi gift."),x,at,w,19.0*FS,bg,t.text_secondary,paint)+11.0
+	n ~= 0
+	for line,i split(embed_file("leaderboard.txt"),10):
+		cols := split(line,9)
+		if i == 0 || cols.len != 3: continue
+		credit := str("#",cols[0],"    ",cols[1],"    ·    ",cols[2],if cols[2]=="1" { " gift" } else { " gifts" })
+		at += draw_wrap(c,m.f_r,credit[..],x,at,w,23.0*FS,bg,t.text_primary,paint)+11.0; n += 1
+	if n == 0: at += draw_wrap(c,m.f_sm,lang::t("No public names yet."),x,at,w,21.0*FS,bg,t.text_muted,paint)
+	at-y
 support_sheet(c ui::Context, m Mob&, f ui::Rect):
-	t := mob_look::theme(); w := min(640.0,f.w); h := 194.0; x := f.x+(f.w-w)*0.5; y := f.y+f.h-h*ease_out(m.sh_p); box := ui::rect(x,y,w,h+28.0); bg u32 := t.bg_tertiary
+	t := mob_look::theme(); w := min(640.0,f.w); bg u32 := t.bg_tertiary; tall := support_names(c,m,bg,0.0,0.0,w-42.0,false)
+	h := min(f.h-9.0,201.0+tall); x := f.x+(f.w-w)*0.5; y := f.y+f.h-h*ease_out(m.sh_p); box := ui::rect(x,y,w,h+28.0)
 	if m.shkind != 0 && tapped(f) && !inside(mpos(),box): m.shkind = 0; return
 	ui::fill_rect(c,f,0.0,mob_look::cola(0,(147.0*m.sh_p) as int)); ui::fill_rect(c,box,28.0,mob_look::col_opaque(bg)); ui::stroke_rect(c,box,28.0,1.0,mob_look::col_opaque(t.border_light))
-	ui::fill_rect(c,ui::rect(x+w*0.5-19.0,y+10.0,38.0,5.0),2.5,mob_look::col_opaque(t.border_light)); label_at(c,m.f_hd,ui::rect(x+21.0,y+30.0,w-42.0,27.0),lang::t("Support"),bg,t.text_primary)
-	labels := [lang::t("Report a bug"),lang::t("Donate"),lang::t("More apps"),lang::t("About")]; icons := [0xE087,0xE082,0xE056,0xE02A]; cw := (w-52.0)*0.25
+	ui::fill_rect(c,ui::rect(x+w*0.5-19.0,y+10.0,38.0,5.0),2.5,mob_look::col_opaque(t.border_light)); label_at(c,m.f_hd,ui::rect(x+21.0,y+30.0,w-42.0,27.0),lang::t("Support the Developer"),bg,t.text_primary)
+	area := ui::rect(x+21.0,y+157.0,w-42.0,max(1.0,h-191.0))
+	drag_scroll(m,177,area,m.ssc,max(0,(tall-area.h) as int+1)); push_clip(c,area)
+	support_names(c,m,bg,area.x,area.y-m.ssc as f32,area.w,true); pop_clip(c,f)
+	labels := [lang::t("Report a bug"),lang::t("Ko-fi"),lang::t("More apps"),lang::t("About")]; icons := [0xE087,0xE082,0xE056,0xE02A]; cw := (w-52.0)*0.25
 	for i 4:
 		if !tool_tile(c,m,ui::rect(x+14.0+(cw+8.0)*i as f32,y+73.0,cw,74.0),icons[i],labels[i],t.accent,true) || m.shkind == 0: continue
 		m.shkind = 0
@@ -6853,7 +6877,8 @@ settings_do(c ui::Context, m Mob&, i int):
 		settings::choose(i); return
 	if i == 48 && tint::BANNER.len == 0: pick_file(m,2); return
 	if i == 49 || i == 50: tint::begin(i); settings::choose(i); return
-	if i == 68 || i == 69: open_url_now(m, if i == 68 { "https://amni-scient.com" } else { "https://ko-fi.com/amnibro" }); return
+	if i == 68: open_url_now(m,"https://amni-scient.com"); return
+	if i == 69: open_sheet(m,58); return
 	if i == 4: open_sheet(m,9); return
 	if i == 81: FRONT.ask = SIGNOUT; return
 	if i == 5: fx_open()
@@ -8238,6 +8263,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	nav := if h >= 600.0 && w >= 720.0 && w > h { 240.0 as f32 } else { 0.0 as f32 }
 	area := ui::rect(x+nav,y+53.0,w-nav,max(1.0,h-53.0))
 	admin := actions::administrator(s)
+	if settings::WIDTH == 0.0 && settings::ROWS.len > 69 && settings::ROWS[69].tag[..]=="btn_donate": settings::ROWS[69].title = str(lang::t("Support the Developer"))
 	tint::refresh(SERVERS[m.at]); settings::layout(area.w,m.f_sm,m.f_r,admin,m.admin_mode,FS,tint::ON)
 	limit := max(0,(settings::HEIGHT-area.h) as int)
 	if settings::JUMP >= 0 && settings::JUMP < settings::NAV.len: settings::OFFSET = max(0,settings::NAV[settings::JUMP] as int - 8); settings::JUMP = -1
