@@ -1314,19 +1314,19 @@ drag_scroll(m Mob&, id int, area ui::Rect, sc f32&, maxsc int, horizontal bool =
 	flow::roll(sc,GLIDE,maxsc,m.dt_ms,mw,still); sc += flow::snap(GLIDE.pull)
 	if !flow::alive(GLIDE): GLIDE.owner = 0
 draw_line_emoji(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, max_w f32, h f32, bg u32, fg u32, em f32 = 14.0):
-	cx ~= x; end_x := x + max_w; i ~= 0; st ~= 0
+	cx ~= x; end_x := x + max_w; i ~= 0; st ~= 0; ink u32 := mob_look::status_ink(fg,bg)
 	while i < s.len && cx < end_x - 10.0:
 		g := md::emoji(s, i, s.len)
 		if g > 0:
 			if i > st:
 				seg := fit_text(f, s[st..i], max(4.0, end_x - cx)); sw := wide(f, seg[..])
-				say(c, ui::rect(cx, y, sw + 4.0, h), seg[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(fg)); cx += sw
-			if cx + em + 1.0 <= end_x: draw_emoji_sprite(c, m, s[i..i + g], cx + 1.0, y+ui::font_height(f)*0.07, em, bg, fg); cx += em + 2.0
+				say(c, ui::rect(cx, y, sw + 4.0, h), seg[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(ink)); cx += sw
+			if cx + em + 1.0 <= end_x: draw_emoji_sprite(c, m, s[i..i + g], cx + 1.0, y+ui::font_height(f)*0.07, em, bg, ink); cx += em + 2.0
 			i += g; st = i; continue
 		i += 1
 	if st < s.len && cx < end_x - 8.0:
 		seg := fit_text(f, s[st..s.len], max(4.0, end_x - cx))
-		say(c, ui::rect(cx, y, end_x - cx, h), seg[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
+		say(c, ui::rect(cx, y, end_x - cx, h), seg[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(ink))
 hit_r(r ui::Rect, gw f32 = 0.0, gh f32 = 0.0) ui::Rect:
 	least := if mob_look::LOOK.large { 48.0 as f32 } else { 0.0 as f32 }; nw := max(r.w,max(least,gw)); nh := max(r.h,max(least,gh))
 	ui::rect(r.x - (nw - r.w) * 0.5, r.y - (nh - r.h) * 0.5, nw, nh)
@@ -1364,7 +1364,7 @@ menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub c
 	mob_icons::draw(c, kind, r.x + 22.0, r.y + r.h * 0.5, 19.0, ic_col)
 	ty := if sub.len > 0 { r.y + 7.0 } else { r.y + (r.h - 17.0) * 0.5 }
 	say(c, ui::rect(r.x + 42.0, ty, r.w - 72.0, 19.0), fit_text(m.f_sb, title, r.w - 74.0)[..], m.f_sb, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
-	if sub.len > 0: say(c, ui::rect(r.x + 42.0, r.y + 25.0, r.w - 72.0, 16.0), fit_text(m.f_sm, sub, r.w - 74.0)[..], m.f_sm, mob_look::col_opaque(bg), mob_look::col_opaque(t.text_muted))
+	if sub.len > 0: say(c, ui::rect(r.x + 42.0, r.y + 25.0, r.w - 72.0, 16.0), fit_text(m.f_sm, sub, r.w - 74.0)[..], m.f_sm, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(t.text_muted,bg)))
 	mob_icons::draw(c, 35, r.x + r.w - 18.0, r.y + r.h * 0.5, 16.0, t.text_muted)
 	tapped(r)
 ATEND ~= false
@@ -1815,7 +1815,7 @@ tale_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32
 			cx ~= x+(w-total)*0.5+(if rtl { total } else { 0.0 })
 			for i looks.len:
 				f := if looks[i] == 1 { F_NB } else if looks[i] == 2 { F_NT } else { F_NI }; part := full[cuts[i]..cuts[i+1]]; pw := wide(f,part); at := if rtl { cx-pw } else { cx }
-				say(c,ui::rect(at,cy+(ui::font_height(F_NI)-ui::font_height(f))*(if looks[i] == 2 { 0.7 } else { 0.5 }),pw+3.0,lh),part,f,mob_look::col_opaque(bg),mob_look::col_opaque(if looks[i] == 1 { t.accent } else { t.text_muted }))
+				say(c,ui::rect(at,cy+(ui::font_height(F_NI)-ui::font_height(f))*(if looks[i] == 2 { 0.7 } else { 0.5 }),pw+3.0,lh),part,f,mob_look::col_opaque(bg),mob_look::col_opaque(mob_look::status_ink(if looks[i] == 1 { t.accent } else { t.text_muted },bg)))
 				if looks[i] == 1 && tapped(ui::rect(at-3.0,cy-7.0,pw+7.0,lh+14.0)): hit = true
 				cx = if rtl { cx-pw } else { cx+pw }
 		cy += lh; p = if e < full.len && (full[e] == '\n' || full[e] == ' ') { e+1 } else { e }
@@ -3561,11 +3561,11 @@ name_ink(s core::Srv&, uid int, name const byte[:], plain bool) u32, u32:
 	if !plain: for d s.dyes: if d.id == uid { return solid|(d.a as u32),if d.b != 0 { solid|(d.b as u32) } else { 0 as u32 } }
 	return if plain { t.accent_hover } else if uid == s.uid { t.accent } else if APPLE { solid|(card::name_color(name) as u32) } else { t.accent_hover },0 as u32
 say_fade(c ui::Context, f ui::Font, r ui::Rect, s const byte[:], bg u32, a u32, b u32):
-	if b == 0 || s.len == 0: label_at(c,f,r,s,bg,a); return
+	if b == 0 || s.len == 0: label_at(c,f,r,s,bg,mob_look::readable(a,bg)); return
 	i ~= 0; full := max(1.0 as f32,wide(f,s))
 	while i < s.len:
 		n := max(1,md::clen(s[i])); e := min(s.len,i+n); x := wide(f,s[..i]); cw := wide(f,s[..e])-x
-		label_at(c,f,ui::rect(r.x+x,r.y,cw+3.0,r.h),s[i..e],bg,mob_look::mix(a,b,(x+cw*0.5)/full)); i = e
+		label_at(c,f,ui::rect(r.x+x,r.y,cw+3.0,r.h),s[i..e],bg,mob_look::readable(mob_look::mix(a,b,(x+cw*0.5)/full),bg)); i = e
 band_ink(ms core::Msg&, ground u32) u32, u32, u32:
 	t := mob_look::theme(); role u32 := if ms.band != 0 { (0xFF000000 as u32)|(ms.band as u32) } else { t.accent }; k ~= if t.light { 0.08 as f32 } else { 0.10 as f32 }
 	while k > 0.01 && mob_look::contrast(t.text_primary,mob_look::mix(ground,role,k)) < 4.5: k -= 0.02
@@ -3577,7 +3577,7 @@ foot_note(ms core::Msg&) byte[>..]:
 reply_bar(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32, base u32, paint bool) f32:
 	h := if APPLE { 8.0+max(tbox(12.0),ui::font_height(F_SN)) } else { 8.0+tbox(11.0)*2.0 }
 	if !paint: return h+(if APPLE { mob_look::space(4.0) } else { 2.0 })
-	t := mob_look::theme(); fill u32 := if APPLE { mob_look::mix(base,t.bg_tertiary,0.6) } else { mob_look::mix(base,if t.light { t.bg_hover } else { 0xFFFFFFFF as u32 },0.149) }; a,b := name_ink(s,ms.rfrom,ms.rname[..],false)
+	t := mob_look::theme(); fill u32 := mob_look::quote_fill(base); a,b := name_ink(s,ms.rfrom,ms.rname[..],false)
 	ui::fill_rect(c,ui::rect(x,y,w,h),mob_look::rad(4.0),mob_look::col_opaque(fill)); said := compose::preview(ms.rtext[..])
 	if APPLE:
 		fh := ui::font_height(F_SNB); ty := y+(h-fh)*0.5; label_at(c,F_10,ui::rect(x+8.0,y+(h-ui::font_height(F_10))*0.5,14.0,fh),"↩",fill,t.text_muted)
@@ -3889,7 +3889,7 @@ struct Grab { id int = 0, on bool = false, from f32 = 0.0 }
 GRAB ~= Grab{}
 frag_ink(m Mob&, t mob_look::Pal&, f md::Frag&, burned bool, bg u32) u32:
 	st := f.st
-	if burned { t.text_muted } else if st & md::K != 0 && st & md::X == 0 && f.act < 0 || st & md::C != 0 { t.text_secondary } else if st & (md::K | md::X | md::M) != 0 { mob_look::readable(t.accent,bg) } else if st & (md::L | md::R | md::CHIP) != 0 { t.text_link } else if st & md::T != 0 { t.text_primary } else if f.ink != 0 { f.ink } else if st & (md::SUB | md::Q) != 0 { t.text_muted } else if INK.on { INK.color } else if BODYINK != 0 { BODYINK } else { t.text_primary }
+	mob_look::status_ink(if burned { t.text_muted } else if st & md::K != 0 && st & md::X == 0 && f.act < 0 || st & md::C != 0 { t.text_secondary } else if st & (md::K | md::X | md::M) != 0 { t.accent } else if st & (md::L | md::R | md::CHIP) != 0 { t.text_link } else if st & md::T != 0 { t.text_primary } else if f.ink != 0 { f.ink } else if st & (md::SUB | md::Q) != 0 { t.text_muted } else if INK.on { INK.color } else if BODYINK != 0 { BODYINK } else { t.text_primary },if st & (md::T | md::CHIP) != 0 { mob_look::mix(bg,t.accent,0.149) } else { bg })
 visit_channel(m Mob&, s core::Srv&, code const byte[:], id int = 0):
 	if core::find_chan(s,code) < 0: toast(m,lang::t("You don't have access to that channel")); return
 	m.follow = str(s.base,"/?channel=",code,"&message=",id); m.at_chat = true; m.stick = true; m.shkind = 0
@@ -4417,7 +4417,7 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		xbg u32 := mob_look::mix(t.accent, base, if t.light { 0.88 } else { 0.84 })
 		ui::fill_rect(c, br, 9.5, mob_look::col_opaque(xbg))
 		mob_icons::draw(c, 28, br.x + 11.0, br.y + 10.0, 14.0, t.text_link)
-		say(c, ui::rect(br.x + 22.0, br.y + (br.h-ui::font_height(m.f_sm))*0.5, bw - 26.0, 15.0), fit_text(m.f_sm, xb[..], bw - 26.0)[..], m.f_sm, mob_look::col_opaque(xbg), mob_look::col_opaque(t.text_link))
+		say(c, ui::rect(br.x + 22.0, br.y + (br.h-ui::font_height(m.f_sm))*0.5, bw - 26.0, 15.0), fit_text(m.f_sm, xb[..], bw - 26.0)[..], m.f_sm, mob_look::col_opaque(xbg), mob_look::col_opaque(mob_look::status_ink(t.text_link,xbg)))
 		if can && tapped(br): mob_xlat::toggle(ms.id); ROWS.rev = -1; hit_sub = true
 		ry += 24.0
 	if open: ry += embed_card(c,m,s,ms,tx,ry,tw,true,base,can,side,hit_sub)
@@ -5646,7 +5646,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 		if focus && ch.vw.len > 0:
 			faces := min(3, ch.vw.len); step := 17.0 as f32; sw := 24.0 + (faces - 1) as f32 * step
 			extra := if ch.vc > 3 { str("+", ch.vc - 3) } else { str("") }; ew := if extra.len > 0 { wide(m.f_xs, extra[..]) + 4.0 } else { 0.0 as f32 }
-			if ew > 0.0: say(c, ui::rect(rx - ew, y + (rh - 14.0) * 0.5, ew + 2.0, 14.0), extra[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(t.text_muted)); rx -= ew
+			if ew > 0.0: say(c, ui::rect(rx - ew, y + (rh - 14.0) * 0.5, ew + 2.0, 14.0), extra[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(mob_look::status_ink(t.text_muted,rbg))); rx -= ew
 			sx := rx - sw
 			for fi faces:
 				ax := sx + fi as f32 * step
@@ -5655,11 +5655,11 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 			rx = sx - 7.0
 		else if focus:
 			vt := lang::f("%1$d in voice", str(ch.vc)[..]); vw := wide(m.f_xs, vt[..]); rx -= vw
-			say(c, ui::rect(rx, y + (rh - 14.0) * 0.5, vw + 2.0, 14.0), vt[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(t.text_muted)); rx -= 8.0
+			say(c, ui::rect(rx, y + (rh - 14.0) * 0.5, vw + 2.0, 14.0), vt[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(mob_look::status_ink(t.text_muted,rbg))); rx -= 8.0
 		else:
 			vb := str(ch.vc); vw := 18.0 + wide(m.f_xs, vb[..]); rx -= vw
 			mob_icons::draw(c, 0xE00B, rx + 7.0, y + rh * 0.5, 13.0, t.success)
-			say(c, ui::rect(rx + 15.0, y + (rh - 14.0) * 0.5, vw, 14.0), vb[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(t.success)); rx -= 5.0
+			say(c, ui::rect(rx + 15.0, y + (rh - 14.0) * 0.5, vw, 14.0), vb[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(mob_look::status_ink(t.success,rbg))); rx -= 5.0
 	starred := ch.starred || ch.dm && actions::pin(ch.code[..])
 	trail_pin := starred && (focus || APPLE)
 	if trail_pin: mob_icons::draw(c, 5, rx - 10.0, y + rh * 0.5, 14.0, t.text_muted); rx -= 20.0
@@ -6853,9 +6853,6 @@ line_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, sec
 	m.shkind = 0; m.statrev = -1
 	if done && !secret: line := str(trim(bstr(m.pstat[..],m.psl))); state := copy(if m.mystat.len > 0 { m.mystat[..] } else { "online" }); set_status(m,s,state[..],line[..])
 	if !secret: return
-	if done:
-		if m.pcul == 0 || m.pnwl < 8: toast(m,lang::t("The new password needs 8 to 128 characters"))
-		else: core::repass(s,m.pcur[..m.pcul],m.pnew[..m.pnwl])
 	for i m.pcur.len: m.pcur[i] = 0
 	for i m.pnew.len: m.pnew[i] = 0
 	m.pcul = 0; m.pnwl = 0
