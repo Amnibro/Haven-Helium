@@ -4611,9 +4611,10 @@ tick(c ui::Context, m Mob&, r ui::Rect, label const byte[:], on bool, bg u32) bo
 dialog_box(c ui::Context, m Mob&, frame ui::Rect, title const byte[:], h f32) ui::Rect:
 	t := mob_look::theme(); w := min(497.0,frame.w-28.0); r := ui::rect(frame.x+(frame.w-w)*0.5,frame.y+(frame.h-h)*0.5,w,h)
 	ui::fill_rect(c,frame,0.0,mob_look::cola(0,151)); ui::fill_rect(c,r,17.0,mob_look::col_opaque(t.bg_tertiary)); label_at(c,m.f_hd,ui::rect(r.x+20.0,r.y+17.0,w-40.0,27.0),title,t.bg_tertiary,t.text_primary); r
+DONEBOX ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
 dialog_done(c ui::Context, m Mob&, r ui::Rect, label const byte[:], alarm bool = false, other const byte[:] = "") int:
-	t := mob_look::theme(); stop := if other.len > 0 { other } else { lang::t("Cancel") }; w := wide(m.f_sb,label)+35.0; q := wide(m.f_r,stop)+35.0; y := r.y+r.h-56.0
-	if hbtn(c,m,ui::rect(r.x+r.w-w-14.0,y,w,44.0),label,t.bg_tertiary,if alarm { t.danger } else { t.accent },7.0,true): return 2
+	t := mob_look::theme(); stop := if other.len > 0 { other } else { lang::t("Cancel") }; w := wide(m.f_sb,label)+35.0; q := wide(m.f_r,stop)+35.0; y := r.y+r.h-56.0; DONEBOX = ui::rect(r.x+r.w-w-14.0,y,w,44.0)
+	if hbtn(c,m,DONEBOX,label,t.bg_tertiary,if alarm { t.danger } else { t.accent },7.0,true): return 2
 	if hbtn(c,m,ui::rect(r.x+r.w-w-q-17.0,y,q,44.0),stop,t.bg_tertiary,t.text_secondary,7.0,false): return 1
 	0
 topic_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32, fresh bool):
@@ -6829,9 +6830,12 @@ key_unlock(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	if KEYNEW: KEYNEW = false; focus_field(c); start_ime(m,4,false)
 	ev := field_box(c,m,wx,wy,r.x+20.0,r.y+68.0+bh,w,fh,m.pcur[..],m.pcul,lang::t("Encryption passphrase"),4,true,0.0); LINED = false
 	got := if ev & ui::EDIT_COMMITTED != 0 { 2 } else if shut(f,r) { 1 } else { dialog_done(c,m,r,lang::t("Unlock")) }
+	if ev & ui::EDIT_ACTIVE != 0: entry::KEEP.push(DONEBOX)
 	if got == 0: return
-	if got == 2 && forum::clip(m.pcur[..m.pcul],7).len == m.pcul: toast(m,lang::t("Passphrases are at least 8 characters"))
-	else if got == 2: toast(m,if core::key_ask(s,1,m.pcur[..m.pcul]) { lang::t("Unlocking…") } else { lang::t("Wait until you are connected") })
+	if got == 2:
+		brief := forum::clip(m.pcur[..m.pcul],7).len == m.pcul; sent := !brief && core::key_ask(s,1,m.pcur[..m.pcul])
+		toast(m,lang::t(if brief { "Passphrases are at least 8 characters" } else if sent { "Unlocking…" } else { "Wait until you are connected" }))
+		if !sent: m.ime_hit = true; KEYNEW = ev & ui::EDIT_ACTIVE == 0; return
 	for i m.pcur.len: m.pcur[i] = 0
 	m.pcul = 0; m.shkind = 0
 line_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, secret bool):
@@ -6841,7 +6845,12 @@ line_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32, sec
 	ev := if secret { field_box(c,m,wx,wy,r.x+20.0,r.y+54.0,r.w-40.0,fh,m.pcur[..],m.pcul,lang::t("Current password"),4,false,0.0) } else { field_box(c,m,wx,wy,r.x+20.0,r.y+54.0,r.w-40.0,fh,m.pstat[..],m.psl,lang::t("Custom status…"),0,true,0.0) }
 	last := if secret { field_box(c,m,wx,wy,r.x+20.0,r.y+54.0+step,r.w-40.0,fh,m.pnew[..],m.pnwl,lang::t("New password"),4,true,0.0) } else { ev }
 	LINED = false; pressed := dialog_done(c,m,r,lang::t(if secret { "Change" } else { "Save" })); done := pressed == 2 || last & ui::EDIT_COMMITTED != 0
+	if (ev | last) & ui::EDIT_ACTIVE != 0: entry::KEEP.push(DONEBOX)
 	if pressed == 0 && !done: return
+	if done && secret:
+		none := m.pcul == 0; brief := guild::units(m.pnew[..m.pnwl]) < 8
+		if none || brief: toast(m,lang::t(if none { "Enter your password" } else { "The new password needs 8 to 128 characters" }))
+		if none || brief || !core::repass(s,m.pcur[..m.pcul],m.pnew[..m.pnwl]): m.ime_hit = true; PICKNEW = none && ev & ui::EDIT_ACTIVE == 0; HOPNEW = if none || !brief || last & ui::EDIT_ACTIVE != 0 { 0 } else { HOPS-1 }; return
 	m.shkind = 0; m.statrev = -1
 	if done && !secret: line := str(trim(bstr(m.pstat[..],m.psl))); state := copy(if m.mystat.len > 0 { m.mystat[..] } else { "online" }); set_status(m,s,state[..],line[..])
 	if !secret: return
