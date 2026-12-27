@@ -26,25 +26,70 @@ first(r Rows&, offset f32) int:
 	a
 top(r Rows&, i int) f32: if i <= 0 { 0.0 } else { r.ends[i - 1] }
 follow(mode const byte[:], previous int, pos int) bool: mode == "always" || (mode != "manual" && pos >= previous - 90)
-struct Motion { owner int = 0, last f32 = 0.0, speed f32 = 0.0, seen bool = false }
-sample(speed f32, step f32, dt f32) f32:
-	target := clamp(step * 17.0 / max(5.0,dt),-123.0,123.0)
-	weight := pow(0.43,dt as real / 17.0) as f32
-	if speed * target < 0.0 { target * (1.0 - weight) } else { speed * weight + target * (1.0 - weight) }
-roll(pos int&, speed f32&, limit int, dt f32, wheel f32, reduced bool):
-	pos = clamp(pos,0,limit)
-	if reduced: speed = 0.0
+struct Motion { owner int = 0, last f32 = 0.0, speed f32 = 0.0, seen bool = false, caught bool = false, on bool = false, room f32 = 0.0, slack f32 = 0.0, reach f32 = 0.0, span f32 = 0.0, age f32 = 0.0, part f32 = 0.0, rest f32 = 0.0, push f32 = 0.0, pull f32 = 0.0, kick f32 = 0.0, t real[7] = [0.0; 7], p f32[7] = [0.0; 7], n int = 0 }
+NOW real ~= 0.0
+DOTS f32 ~= 1.0
+snap(v f32) f32: floor(v * DOTS + 0.5) / DOTS
+alive(g Motion&) bool: g.speed != 0.0 || g.push != 0.0 || g.pull != 0.0 || g.kick != 0.0
+moving(g Motion&) bool: abs(g.speed) > 50.0 || g.push != 0.0 || g.pull != 0.0
+grab(g Motion&, owner int, at f32, room f32):
+	caught := g.owner == owner && moving(g)
+	g = Motion{owner:owner,last:at,room:room,caught:caught,pull:if caught { g.pull } else { 0.0 }}
+	track(g,at)
+glide(a f32) f32:
+	if a >= 1.0: return 1.0
+	lo ~= 0.0 as f32; hi ~= 1.0 as f32
+	for i 21:
+		x := (lo + hi) * 0.5; u := 1.0 - x
+		if 3.0 * x * u * (u * 0.175 + x * 0.35) + x * x * x < a { lo = x } else { hi = x }
+	x := (lo + hi) * 0.5; u := 1.0 - x
+	3.0 * x * u * (u * 0.5 + x) + x * x * x
+track(g Motion&, at f32):
+	if g.n > 0 && g.p[(g.n - 1) % 7] == at: return
+	g.t[g.n % 7] = NOW; g.p[g.n % 7] = at; g.n += 1
+lift(g Motion&) f32:
+	k := min(g.n,7)
+	if k < 2 || NOW - g.t[(g.n - 1) % 7] > 0.04: return 0.0
+	st ~= 0.0; sp ~= 0.0; stt ~= 0.0; stp ~= 0.0; m ~= 0.0
+	for i k:
+		j := (g.n - 1 - i) % 7; t := g.t[j] - NOW
+		if t >= -0.1: p := (g.p[j] - g.p[(g.n - 1) % 7]) as real; st += t; sp += p; stt += t * t; stp += t * p; m += 1.0
+	d := m * stt - st * st
+	if m < 2.0 || d <= 0.0 { 0.0 } else { clamp(-((m * stp - st * sp) / d) as f32,-8000.0,8000.0) }
+fling(g Motion&, v f32):
+	g.speed = 0.0; g.part = 0.0; g.age = 0.0; g.span = 0.0
+	if abs(v) < 50.0: return
+	l := log(0.35 * abs(v) as real / 778.355); g.span = exp(l / 1.3582018) as f32; g.reach = exp(1.736268 * l) as f32 * (if v < 0.0 { -778.355 } else { 778.355 }); g.speed = v
+haul(pos f32&, g Motion&, from f32, travel f32, limit int, reduced bool):
+	most := g.room * 0.03; lean := if most > 0.0 { g.pull / most } else { 0.0 }
+	if !g.on: g.on = true; g.slack = if g.caught { -7.0 * most * log(1.0 - min(0.99 as f32,abs(lean)) as real) as f32 * (if lean < 0.0 { -1.0 } else { 1.0 }) } else { clamp(travel,-7.0,7.0) }
+	want := from - travel + g.slack; held := clamp(want,0.0,limit as f32); over := abs(want - held)
+	pos = if held == want { snap(held) } else { held }; g.part = 0.0; g.kick = 0.0
+	g.pull = if reduced || limit == 0 || most <= 0.0 || over == 0.0 { 0.0 } else { most * (1.0 - exp(-over as real / (most * 7.0))) as f32 * (if want < 0.0 { -1.0 } else { 1.0 }) }
+loose(g Motion&, reduced bool):
+	if g.on && !reduced: fling(g,lift(g)); if g.speed * g.pull > 0.0 { g.speed = 0.0 }
+	g.on = false; g.caught = false
+coast(pos f32&, g Motion&, limit int, dt f32):
+	a := min(1.0 as f32,g.age / g.span); g.age += dt * 0.001; b := min(1.0 as f32,g.age / g.span)
+	d := g.reach * (glide(b) - glide(a)); v := d * 1000.0 / max(1.0,dt); hit := shift(pos,g,d,limit)
+	if hit && limit > 0: top := g.room * 0.03 * 2.71828 * 28.0; g.kick = clamp(v,-top,top)
+	g.speed = if hit || b >= 1.0 || d == 0.0 && b > 0.5 { 0.0 } else { v }
+shift(pos f32&, g Motion&, d f32, limit int) bool:
+	want := pos + g.part + d; held := clamp(want,0.0,limit as f32); hit := want != held
+	pos = if hit { held } else { snap(held) }; g.part = if hit { 0.0 } else { held - pos }
+	hit
+roll(pos f32&, g Motion&, limit int, dt f32, wheel f32, reduced bool):
+	pos = clamp(pos,0.0,limit as f32)
+	if reduced: g.speed = 0.0; g.push = 0.0; g.pull = 0.0; g.kick = 0.0
 	if wheel != 0.0:
-		pos = clamp(pos + (wheel * (if reduced { 1.0 } else { 0.35 })) as int,0,limit)
-		if !reduced: speed = clamp((if wheel * speed > 0.0 { speed } else { 0.0 }) + wheel * 0.0585,-123.0,123.0)
-	else if speed != 0.0: coast(pos,speed,limit,dt)
-	if (pos == 0 && speed < 0.0) || (pos == limit && speed > 0.0): speed = 0.0
-coast(pos int&, speed f32&, limit int, dt f32):
-	v := speed
-	if abs(v) < 0.5: speed = 0.0; return
-	scale := clamp(dt / 17.0, 0.25, 3.0)
-	fall := pow(0.91, scale as real) as f32
-	d := v * ((1.0 - fall) / 0.09)
-	pos = clamp(pos + (d + (if d < 0.0 { -0.5 } else { 0.5 })) as int, 0, limit)
-	speed = if (pos == 0 && v < 0.0) || (pos == limit && v > 0.0) { 0.0 } else { v * fall }
+		g.speed = 0.0; hit := shift(pos,g,wheel * (if reduced { 1.0 } else { 0.35 }),limit)
+		g.push = if reduced || hit { 0.0 } else { (if g.push * wheel > 0.0 { g.push } else { 0.0 }) + wheel * 0.65 }
+	else if g.push != 0.0:
+		step := if abs(g.push) < 0.7 { g.push } else { g.push * (1.0 - pow(0.91,dt as real / 17.0) as f32) }
+		g.push = if shift(pos,g,step,limit) { 0.0 } else { g.push - step }
+	else if g.speed != 0.0: coast(pos,g,limit,dt)
+	if g.pull != 0.0 || g.kick != 0.0:
+		s := dt * 0.001; k := exp(-28.0 * s as real) as f32; b := g.kick + 28.0 * g.pull
+		g.pull = (g.pull + b * s) * k; g.kick = (g.kick - 28.0 * b * s) * k
+		if abs(g.pull) < 0.2 && abs(g.kick) < 7.0: g.pull = 0.0; g.kick = 0.0
 ```

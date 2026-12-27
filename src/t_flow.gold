@@ -24,27 +24,47 @@ main():
 	check(flow::top(r, 479) == 8143.0, "deep scroll offset")
 	check(flow::follow("always", 500, 0) && !flow::follow("manual", 500, 500), "scroll modes")
 	check(flow::follow("hybrid", 500, 410) && !flow::follow("hybrid", 500, 409), "follow threshold")
-	a ~= 100; b ~= a; u f32 ~= 27.0; v f32 ~= u
-	flow::coast(a, u, 500, 34.0)
-	for i 2: flow::coast(b, v, 500, 17.0)
-	check(abs(a - b) <= 1 && abs(u - v) < 0.01, "motion independent of frame duration")
-	flow::coast(a, u, 157, 17.0)
-	check(a == 157 && u == 0.0, "stop at newest")
-	v = -270.0; flow::coast(b, v, 500, 17.0)
-	check(b == 0 && v == 0.0, "stop at oldest")
-	f ~= 170; vel := flow::sample(0.0,24.0,17.0)
-	z f32 ~= vel
-	flow::roll(f,z,700,17.0,0.0,false)
-	check(f > 170 && z > 0.0 && z < vel,"release moves list and slows")
-	z = flow::sample(z,-10.0,8.0)
-	check(z < 0.0,"finger reversal changes direction")
-	for i 177: flow::roll(f,z,700,8.0,0.0,false)
-	check(z == 0.0,"no perpetual motion at high refresh")
-	flow::roll(f,z,700,17.0,47.0,false)
-	check(z > 0.0,"wheel coasts")
-	was := f
-	flow::roll(f,z,700,17.0,-47.0,true)
-	check(z == 0.0 && f == was-47,"reduce motion")
-	flow::roll(f,z,7,17.0,0.0,false)
-	check(f == 7,"shrink while scrolling")
+	flow::DOTS = 2.25; span := [17.5,194.0,1309.0,7186.0]
+	for v, k [250,1000,3000,8000]:
+		for mode 4:
+			g ~= flow::Motion{room:900.0}; at f32 ~= 0.0; n ~= 0; flow::fling(g,v as f32)
+			while flow::alive(g) && n < 9999:
+				dt := if mode == 0 { 16.6667 } else if mode == 1 { 11.1111 } else if mode == 2 { 8.3333 } else { [7.0,24.0,8.0,41.0,16.0][n % 5] }
+				flow::roll(at,g,100000,dt as f32,0.0,false); n += 1
+			check(n < 9999 && abs(at as real - span[k]) <= max(0.5,span[k] * 0.01),str("a flick at ",v," dp per second travels ",at as int," dp, pace ",mode)[..])
+	for hz [60.0,120.0]:
+		for tail 4:
+			g ~= flow::Motion{}; at f32 ~= 700.0; flow::NOW = 7.0; flow::track(g,at)
+			for i (0.17 * hz) as int: flow::NOW += 1.0 / hz; at -= (3000.0 / hz) as f32; flow::track(g,at)
+			flow::NOW += if tail == 3 { 0.05 } else if tail > 0 { 1.0 / hz } else { 0.0 }
+			if tail == 2: at -= (6000.0 / hz) as f32
+			flow::track(g,at); v := flow::lift(g)
+			check(if tail == 3 { v == 0.0 } else { abs(v - 3000.0) <= (if tail == 2 { 360.0 } else { 30.0 }) },str("lift speed at ",hz as int," Hz, ",["steady","one empty frame","double step","held still"][tail],": ",v as int)[..])
+	g ~= flow::Motion{}; f f32 ~= 170.0; flow::grab(g,7,500.0,900.0); most f32 ~= 0.0
+	for i 20:
+		was := f; travel := -(i + 1) as f32
+		if abs(travel) > 7.0: flow::haul(f,g,170.0,travel,700,false)
+		most = max(most,abs(f - was))
+	check(most > 0.0 && most <= 1.4 && abs(f - 183.0) < 0.5,"a drag starts without a jump")
+	flow::fling(g,3000.0); g.on = false; flow::roll(f,g,7000,17.0,0.0,false); from := f
+	flow::grab(g,7,300.0,900.0); check(g.caught && g.speed == 0.0,"a press catches a moving list")
+	flow::haul(f,g,from,-1.0,7000,false); check(abs(f - from - 1.0) < 0.5,"a caught list follows at once")
+	flow::grab(g,7,300.0,900.0); check(!g.caught,"a press on a resting list is a tap")
+	f = 100.0; flow::fling(g,2000.0); flow::roll(f,g,500,17.0,0.0,false); check(f > 100.0 && g.speed > 0.0 && g.speed < 2000.0,"release moves list and slows")
+	flow::grab(g,7,300.0,900.0); flow::NOW += 0.01; flow::track(g,280.0); flow::NOW += 0.01; flow::track(g,300.0); flow::NOW += 0.01; flow::track(g,330.0); flow::NOW += 0.01; flow::track(g,370.0); check(flow::lift(g) < 0.0,"finger direction sets glide direction")
+	for side 2:
+		f = if side == 0 { 20.0 } else { 480.0 }; flow::fling(g,if side == 0 { -5000.0 } else { 5000.0 }); peak f32 ~= 0.0; n ~= 0
+		while g.speed != 0.0: flow::roll(f,g,500,8.0,0.0,false)
+		check(f == (if side == 0 { 0.0 } else { 500.0 }),if side == 0 { "stop at oldest" } else { "stop at newest" })
+		while flow::alive(g) && n < 999: flow::roll(f,g,500,8.0,0.0,false); peak = max(peak,abs(g.pull)); n += 1
+		check(peak > 7.0 && peak <= 27.1 && n * 8 <= 400,str("edge stretch reaches ",peak as int," dp and settles")[..])
+	flow::grab(g,7,300.0,900.0); flow::haul(f,g,500.0,-900.0,500,false); check(f == 500.0 && g.pull > 20.0 && g.pull <= 27.0,"dragging past the end stretches a little")
+	held := g.pull; flow::loose(g,false); flow::roll(f,g,500,8.0,0.0,false); eased := g.pull; flow::grab(g,7,300.0,900.0); flow::haul(f,g,500.0,0.0,500,false)
+	check(eased < held && abs(g.pull - eased) < 0.1,"a caught stretch stays put")
+	flow::haul(f,g,500.0,-900.0,500,true); check(g.pull == 0.0,"reduced motion has no stretch")
+	g = flow::Motion{}; f = 300.0; flow::roll(f,g,700,17.0,47.0,false); check(g.push > 0.0 && f > 300.0,"wheel coasts")
+	for i 177: flow::roll(f,g,700,8.0,0.0,false)
+	check(!flow::alive(g) && abs(f - 347.0) < 0.5,"wheel covers its distance and rests")
+	was := f; flow::roll(f,g,700,17.0,-47.0,true); check(!flow::alive(g) && abs(f - was + 47.0) < 0.5,"reduce motion")
+	flow::roll(f,g,7,17.0,0.0,false); check(f == 7.0,"shrink while scrolling")
 ```

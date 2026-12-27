@@ -149,15 +149,16 @@ chip(r ui::Rect, x const byte[:], on bool, size f32 = 12.0) bool:
 	ui::fill_rect(C, r, mob_look::rad(8.0), mob_look::col_opaque(bg)); fitted(x, r.x + r.w * 0.5, r.y + r.h * 0.5, size, r.w - 8.0, if on { ink_on(bg) } else { mob_look::col_opaque(T.text_primary) }, on); hit(r)
 scroll(id int, area ui::Rect, pos int&, limit int):
 	over := LIVE && within(P, area); wheel := if over { -gfx::mouse_wheel() * 47.0 } else { 0.0 }
-	if PRESS && over || wheel != 0.0:
-		GLIDE = flow::Motion{owner:id, last:P.y}
-		if PRESS: GRAB = id; AT0 = P.y; POS0 = pos
-	pos = clamp(pos, 0, limit)
+	pos = clamp(pos, 0, limit); still := mob_look::LOOK.reduce_motion; spot := pos as f32 + GLIDE.rest
+	if PRESS && over: GRAB = id; AT0 = P.y; POS0 = pos; flow::grab(GLIDE, id, P.y, 0.0); MOVED = MOVED || GLIDE.caught
+	else if wheel != 0.0 && GLIDE.owner != id: flow::grab(GLIDE, id, P.y, 0.0)
 	if GLIDE.owner != id: return
 	if GRAB == id && DOWN:
-		if MOVED: pos = clamp(POS0 - (P.y - AT0) as int, 0, limit); GLIDE.speed = flow::sample(GLIDE.speed, GLIDE.last - P.y, DT)
-		GLIDE.last = P.y; return
-	flow::roll(pos, GLIDE.speed, limit, DT, wheel, mob_look::LOOK.reduce_motion)
+		GLIDE.last = P.y; flow::track(GLIDE, P.y); if MOVED { flow::haul(spot, GLIDE, POS0 as f32, P.y - AT0, limit, still) }
+	else:
+		if GRAB == id: GRAB = 0; flow::loose(GLIDE, still)
+		flow::roll(spot, GLIDE, limit, DT, wheel, still)
+	pos = clamp(spot, 0.0, limit as f32) as int; GLIDE.rest = spot - pos as f32
 short(n real, small bool = false) byte[>..]:
 	if n >= 1000000000000.0: return str(tenth(n / 1000000000000.0)[..], "T")
 	if n >= 1000000000.0: return str(tenth(n / 1000000000.0)[..], "B")
