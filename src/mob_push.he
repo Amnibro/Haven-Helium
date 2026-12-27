@@ -306,7 +306,7 @@ judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body
 	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED}, str("")
 stamp(name const byte[:]) int:
 	mem byte[>..] ~= []; read_file(str(HOME,"/",name)[..],mem); at, ok := parse_int(trim(mem[..])); if ok { at } else { 0 }
-arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED) byte[>..]:
+arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED, near bool = false) byte[>..]:
 	now := notice::now_ms(); d json::Doc ~= json::Doc{}; plain, unlocked := open(raw); n, e := json::parse(if unlocked { plain[..] } else { raw },d)
 	if n < 0: note("up_parse_error",str("len=",raw.len)[..]); return str("")
 	code := gs(d,n,"channelCode"); title := gs(d,n,"title"); body := gs(d,n,"body")
@@ -315,7 +315,8 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 
 	known ~= false
 	for one bases: if one[..] == base[..]: known = true
 	if !known: note("signed_out",str("ch=",code[..])[..]); return str("")
-	r, ok := recall(base[..]); one, why := judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else { 0 })
+	if near && attended(base[..]): note("suppressed","app open"); return str("")
+	r, ok := recall(base[..]); one, why ~= judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else { 0 })
 	if one.kind == 0: note("suppressed",why[..]); return str("")
 	if sent > 0 && now-sent > STALE && one.kind != notice::CALL && now-stamp("push-down.txt") > STALE:
 		ask Quest[>..] ~= []; ask.push(Quest{code:copy(code),marks:[Mark{0,if one.sealed { 0 } else { gist(body[..]) },min(sent,now),now,route,0}],..}); inquire(base[..],pass(base[..])[..],ask,5.0)
@@ -325,8 +326,15 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 
 	if one.kind != notice::CALL:
 		widget::load(HOME[..])
 		if widget::OPENED: widget::arrived(base[..],one.code[..],one.place[..],notice::direct(one.kind),one.kind == notice::MENTION || one.kind == notice::REPLY); widget::settle()
+	if near: one.mode = notice::NEAR
 	notice::slip(base[..],one)
 scope_name(n int) const byte[:]: if n > 0 { "mentions" } else { "all" }
+WATCHED byte[>..] ~= str("?")
+attend(bases const byte[:]): if WATCHED[..] != bases && write_file_atomic(str(HOME,"/push-live.txt")[..],bases): WATCHED = str(bases)
+attended(base const byte[:]) bool:
+	raw byte[>..] ~= []; read_file(str(HOME,"/push-live.txt")[..],raw)
+	for one split(raw[..],'\n'): if one == base: return true
+	false
 active() bool: notice::VIA != 2 && APPS.len > 0
 ask(verb const byte[:]) bool:
 	for i JOBS.len: if JOBS[i][..] == verb: return true
@@ -336,9 +344,9 @@ flush():
 	if JOBS.len == 0 || file_exists(at[..]): return
 	write_file_atomic(at[..],JOBS[0][..]); remove_at(JOBS,0)
 serve() bool:
-	raw byte[>..] ~= []; read_stdin(raw); lines := split(raw[..],'\n'); dir byte[>..] ~= []; words byte[>..] ~= []; speak byte[>..] ~= []
+	raw byte[>..] ~= []; read_stdin(raw); lines := split(raw[..],'\n'); dir byte[>..] ~= []; words byte[>..] ~= []; speak byte[>..] ~= []; near byte[>..] ~= []
 	if lines.len < 4 || !env("HAVEN_PUSH",dir) || dir.len == 0: return false
-	env("HAVEN_WORDS",words); env("HAVEN_LANG",speak); sec_vault::set_key_hex(trim(lines[0])); lang::begin(words[..],dir[..],speak[..]); notice::load(dir[..]); load(dir[..])
+	env("HAVEN_WORDS",words); env("HAVEN_LANG",speak); env("HAVEN_FRONT",near); sec_vault::set_key_hex(trim(lines[0])); lang::begin(words[..],dir[..],speak[..]); notice::load(dir[..]); load(dir[..])
 	if lines[1] == "widget": widget::load(dir[..]); widget::paint(); return true
 	if lines[1] == "sweep": write_stdout(sweep(unb64u(lines[3])[..])); return true
 	body := unb64u(lines[3]); hint byte[>..] ~= []; bases byte[>..][>..] ~= []
@@ -348,7 +356,7 @@ serve() bool:
 	google := lines[2].len == 0 || starts_with(lines[2],"at="); sent, timed := parse_int(if google && lines[2].len > 3 { lines[2][3..] } else { "0" })
 	for i POSTS.len: bases.push(copy(POSTS[i].base)); if !google && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
 	if !google && hint.len == 0: return false
-	out := arrive(body[..],hint[..],bases,if timed { max(0,sent) } else { 0 },if google { GOOGLE } else { UNIFIED }); write_stdout(out); true
+	out := arrive(body[..],hint[..],bases,if timed { max(0,sent) } else { 0 },if google { GOOGLE } else { UNIFIED },near[..] == "true"); write_stdout(out); true
 pass(base const byte[:]) byte[>..]:
 	raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
 	if !read_file(str(HOME,"/servers.json")[..],raw): return str("")
