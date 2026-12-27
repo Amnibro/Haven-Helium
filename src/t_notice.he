@@ -36,13 +36,15 @@ main() int:
 	delete_file("notice.txt")
 	slash := notice::address("https://a.b/",n); check(notice::part(slash[..],"server")[..] == "https://a.b" && notice::place_key("https://a.b/",n)[..] == notice::place_key("https://a.b",n)[..],"a trailing slash changes nothing")
 	place := "c1?server=https://a.b&thread=7&message=9"
+	check(notice::covers("*",place),"everything")
 	check(notice::covers("c1?server=https://a.b",place) && !notice::covers("c2?server=https://a.b",place) && !notice::covers("c1?server=https://b.b",place),"one channel")
 	check(notice::covers("c1?server=https://a.b&thread=7",place) && !notice::covers("c1?server=https://a.b&thread=77",place) && !notice::covers("c1?server=https://a.b&thread=7","c1?server=https://a.b&message=9"),"one thread")
 	base := "https://a.b"; one ~= notice::Note{kind:notice::CHANNEL,code:str("c1"),place:str("general"),sender:str("Milo"),text:str("hi"),msg:5}; two ~= copy(one); two.code = str("c2"); two.msg = 7
 	notice::WAITING.clear(); notice::CLEARS.clear(); notice::post(base,one); notice::post(base,two); notice::clear(base,"c1",0,now); check(notice::WAITING.len == 1 && notice::CLEARS.len == 1,"a read channel drops its waiting alert and keeps the others")
 	check(notice::swept(base,one,now-7) && !notice::swept(base,one,now+7) && !notice::swept(base,two,now-7),"a read is remembered with its time")
 	notice::clear(base,"c1",0,now); check(notice::CLEARS.len == 1,"the same clear is sent once");
-	run_command("rm -rf notice-out && mkdir notice-out"); notice::post(base,two); notice::send("notice-out"); slipped byte[>..] ~= []; read_file("notice-out/notify-req",slipped); rows := split(slipped[..],'\n'); check(rows.len == 15 && rows[12] == "0" && rows[13] == "0","a hidden app posts with time and mode")
+	run_command("rm -rf notice-out && mkdir notice-out"); notice::send("notice-out",true); check(notice::WAITING.len == 0 && !file_exists("notice-out/notify-req") && file_exists("notice-out/seen-req"),"an open app posts nothing and still clears")
+	notice::post(base,two); notice::send("notice-out"); slipped byte[>..] ~= []; read_file("notice-out/notify-req",slipped); rows := split(slipped[..],'\n'); check(rows.len == 15 && rows[12] == "0" && rows[13] == "0","a hidden app posts with time and mode")
 	two.when = 1234567; two.mode = notice::SWAP; swap := split(notice::slip(base,two)[..],'\n'); check(swap[12] == "1234567" && swap[13] == "1","time and mode are written")
 	missed := notice::Note{kind:notice::CALL,code:str("d3"),place:str("Milo"),sender:str("Milo"),text:str("Missed call from Milo"),late:true}; check(notice::plain(missed)[..] == "Missed call from Milo" && notice::body(missed)[..] == "Missed call from Milo","a missed call says so")
 	run_command("rm -rf notice-out")
