@@ -39,7 +39,7 @@ main() int:
 	delete_file("notice.txt")
 	slash := notice::address("https://a.b/",n); check(notice::part(slash[..],"server")[..] == "https://a.b" && notice::place_key("https://a.b/",n)[..] == notice::place_key("https://a.b",n)[..],"a trailing slash changes nothing")
 	place := "c1?server=https://a.b&thread=7&message=9"
-	check(notice::covers("*",place),"everything")
+	check(notice::covers("*",place) && notice::covers("?server=https://a.b",place) && !notice::covers("?server=https://a.bc",place),"everything and one server")
 	check(notice::covers("c1?server=https://a.b",place) && !notice::covers("c2?server=https://a.b",place) && !notice::covers("c1?server=https://b.b",place),"one channel")
 	check(notice::covers("c1?server=https://a.b&thread=7",place) && !notice::covers("c1?server=https://a.b&thread=77",place) && !notice::covers("c1?server=https://a.b&thread=7","c1?server=https://a.b&message=9"),"one thread")
 	check(notice::covers("c1?server=https://a.b&gone=9",place) && !notice::covers("c1?server=https://a.b&gone=8",place),"one message")
@@ -47,6 +47,7 @@ main() int:
 	notice::WAITING.clear(); notice::CLEARS.clear(); notice::post(base,one); notice::post(base,two); notice::clear(base,"c1",0,now); check(notice::WAITING.len == 1 && notice::CLEARS.len == 1,"a read channel drops its waiting alert and keeps the others")
 	check(notice::swept(base,one,now-7) && !notice::swept(base,one,now+7) && !notice::swept(base,two,now-7),"a read is remembered with its time")
 	notice::clear(base,"c1",0,now); check(notice::CLEARS.len == 1,"the same clear is sent once"); notice::gone(base,"c2",8); check(notice::WAITING.len == 1,"another deleted message changes nothing"); notice::gone(base,"c2",7); check(notice::WAITING.len == 0,"a deleted message is not alerted")
+	notice::post(base,two); notice::post("https://c.d",one); notice::leave(base); check(notice::WAITING.len == 1 && notice::CLEARS[notice::CLEARS.len-1][..] == "?server=https://a.b","signing out drops only that server")
 	run_command("rm -rf notice-out && mkdir notice-out"); notice::SWEEP = true; notice::send("notice-out",true); check(notice::WAITING.len == 0 && !file_exists("notice-out/notify-req") && !file_exists("notice-out/sweep-req") && file_exists("notice-out/seen-req"),"an open app posts nothing and still clears")
 	notice::post(base,two); notice::SWEEP = true; notice::send("notice-out"); slipped byte[>..] ~= []; read_file("notice-out/notify-req",slipped); rows := split(slipped[..],'\n'); check(rows.len == 15 && rows[12] == "0" && rows[13] == "0" && file_exists("notice-out/sweep-req"),"a hidden app posts with time and mode")
 	two.when = 1234567; two.mode = notice::SWAP; swap := split(notice::slip(base,two)[..],'\n'); check(swap[12] == "1234567" && swap[13] == "1","time and mode are written")
@@ -61,6 +62,7 @@ main() int:
 	core::on_event(s,"thread-read","[{\"channelCode\":\"c1\",\"parentId\":7}]"); check(notice::CLEARS[notice::CLEARS.len-1][..] == "c1?server=https://a.b&thread=7","a read thread is cleared")
 	core::settle(s,false,false); core::seen(s); check(s.away && s.owed,"a hidden app does not mark messages read"); core::settle(s,true,true); check(!s.away && !s.owed,"it does so once it is looked at")
 	s.st = core::S_LIVE; s.ss.push(net::Sio{..}); core::focus(s,false); check(s.looked == 0,"the server hears that nobody is looking"); core::focus(s,true); check(s.looked == 1,"and that somebody is"); s.ss.clear()
+	core::leave(s); check(notice::CLEARS[notice::CLEARS.len-1][..] == "?server=https://a.b","signing out clears the server's alerts")
 	print(if FAILS == 0 { "PASS notification words, timed mute, reminders and activity list" } else { "FAILED" })
 	if FAILS == 0 { 0 } else { 1 }
 ```
