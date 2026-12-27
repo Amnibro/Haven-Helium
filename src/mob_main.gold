@@ -116,6 +116,7 @@ extern "libSDL3.so.0" {
 	s_tprop(w uint, p u32) bool = "SDL_StartTextInputWithProperties";
 	s_tstop(w uint) bool = "SDL_StopTextInput";
 	s_kbshown(w uint) bool = "SDL_ScreenKeyboardShown";
+	s_hint(k uint, v uint) bool = "SDL_SetHint";
 }
 CLIPS gif::Clip[>..] ~= []
 struct Pic { round int = 0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, movie byte[>..] = [], url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
@@ -623,6 +624,15 @@ stop_ime(left bool = false):
 IMEMANY ~= true
 IMEAT ~= 0
 IMELINE byte[>..] ~= []
+IMESLOT ~= 0
+IMEGO ~= 0
+tell_ime(how int, shy bool = false, moved bool = false):
+	if !ANDROID: return
+	slot ~= str("-")
+	if shy || moved || entry::STRAY:
+		IMESLOT = (IMESLOT+1)%7; slot = str("HAVEN_IME_",IMESLOT); ks := zt(slot[..]); vs := zt(str(mob_extra::url_enc(entry::SEED[..]),",",if shy || moved || entry::DEAF { str("%01") } else { mob_extra::url_enc(entry::ECHO[..]) })[..]); s_hint(ffi::ptr(ks[..]),ffi::ptr(vs[..])); entry::settle(shy)
+	line := str(IMEAT,"\n",IMEGO,"\n",how,"\n",slot,"\n")
+	if how > 0 || line[..] != IMELINE[..]: IMELINE = line; write_file_atomic(str(dir(),"/ime-req")[..],IMELINE[..])
 start_ime(m Mob&, kind int, many bool = true, fresh bool = true, act int = -1):
 	if gfx::WIN == 0 || !IS_MOB: return
 	m.ime_hit = true; IMEMANY = many; p := s_pnew() as! u32
@@ -633,8 +643,7 @@ start_ime(m Mob&, kind int, many bool = true, fresh bool = true, act int = -1):
 	s_pnum(p, ffi::ptr(kt[..]), tt); s_pnum(p, ffi::ptr(kc[..]), if kind > 1 { 0 } else { 1 })
 	s_pbool(p, ffi::ptr(ka[..]), kind == 0); s_pbool(p, ffi::ptr(km[..]), many && kind == 0); s_pnum(p, ffi::ptr(ki[..]), at)
 	go := if act >= 0 { act } else if kind == 3 { 5 } else if kind == 4 || kind == 5 || kind == 7 { 2 } else { 0 }
-	again := s_kbshown(gfx::WIN) && (fresh || at != IMEAT); line := str(at,"\n",go,"\n",if again { 1 } else { 0 },"\n"); IMEAT = at
-	if ANDROID && (again || line[..] != IMELINE[..]): IMELINE = line; write_file_atomic(str(dir(),"/ime-req")[..],IMELINE[..])
+	shy := kind == 4 || kind == 5; moved := at != IMEAT; again := s_kbshown(gfx::WIN) && (fresh || moved) || entry::STRAY; IMEAT = at; IMEGO = go; tell_ime(if again { 1 } else { 0 },shy,moved)
 	if ANDROID: kb_hide()
 	if s_tprop(gfx::WIN,p): ui::renderer.text_input = true; if ANDROID { kb_shown() }
 	s_pdel(p)
@@ -1395,7 +1404,8 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	if entry::TOUCH && held(m,rr): entry::HOLD = 1
 	entry::TINT = mob_look::col_opaque(t.accent)
 	go := if tall || ime_k < 3 { 0 } else if enter { 2 } else { 5 }
-	if HOP > 0 && HOP == HOPS && TAP_OK: if fixed { HOP += 1 } else { HOP = 0; focus_field(c); start_ime(m,ime_k,tall,true,go) }
+	hop := HOP > 0 && HOP == HOPS && TAP_OK
+	if hop: if fixed { HOP += 1 } else { HOP = 0; focus_field(c) }
 	HOPS += 1
 	if ATEND:
 		ATEND = false; k := ui::ctx_get(c,"field")
@@ -1403,11 +1413,16 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	ev := entry::edit(c,fl,buf,bl,ui::FILTER_DEFAULT as int,ime_k == 4,tall)
 	entry::TINT = ui::Color{0,0,0,0}; entry::VEIL = false
 	if ev & ui::EDIT_ACTIVE != 0: entry::HOME = rr
+	spot := ui::ctx_get(c,"caret"); open := !fixed && !entry::IDLE && ime_k != 4 && ime_k != 5 && ev & ui::EDIT_ACTIVE != 0 && spot >= 0 && ui::CT[spot].current >= 0
+	if open: entry::aim(buf[..bl],ui::CT[spot].ws[ui::CT[spot].current].ed.cursor as int)
+	if hop && !fixed: start_ime(m,ime_k,tall,true,go)
 	if !fixed && entry::wakes(ev,over && gfx::mouse_released(1),DID_DRAG,m.p_held && m.ime_hit): start_ime(m,ime_k,tall,ev & ui::EDIT_ACTIVATED != 0,go)
 	if ev & ui::EDIT_ACTIVE != 0 && (ime_k == 4 || ime_k == 5) && m.ime_cur == 9-ime_k: start_ime(m,ime_k,tall,true,go)
 	if !enter && !tall && !fixed && entry::USED && ev & ui::EDIT_ACTIVE != 0 && gfx::IME_TEXT.len == 0 && entry::entered(): HOPNEW = HOPS
 	if entry::PULL: m.p_down = false
 	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall,true,go)
+	if ANDROID && open && entry::STRAY && s_kbshown(gfx::WIN) && !gfx::mouse_down(1) && clock()-entry::ROVED > 0.21: tell_ime(2)
+	entry::unaim()
 	if pushed: ui::style_pop_font(c)
 	for icon entry::ICONS:
 		if icon.x < fx+13.0 || icon.x+icon.w > fx+fw-7.0 || icon.y < fy-3.0 || icon.y+icon.w > fy+fh+3.0: continue

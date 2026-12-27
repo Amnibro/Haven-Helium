@@ -229,8 +229,29 @@ begin():
 	USED = false; KEEP.clear(); HOME = ui::Rect{0.0,0.0,0.0,0.0}
 	if !GRIP.on: BAR = false; HOLD = 0
 	GRIP.on = false; TOOLS.clear()
+ECHO byte[>..] ~= []
+SEED byte[>..] ~= []
+STRAY ~= false
+DEAF ~= false
+ROVED ~= 0.0
+heard(ev const gfx::Event[:]):
+	for e ev:
+		if e.kind == gfx::EVENT_KEY && e.down && e.scancode >= 74 && e.scancode <= 82 && e.scancode != 76: ROVED = clock()
+		if DEAF: continue
+		if e.kind == gfx::EVENT_TEXT: text::utf8_put(ECHO,e.codepoint as int)
+		else if e.kind == gfx::EVENT_KEY && e.down && e.scancode == 42 && ECHO.len > 0:
+			n ~= ECHO.len-1
+			while n > 0 && ECHO[n] & 0xc0 == 0x80: n -= 1
+			ECHO.resize(n,0)
+aim(v const byte[:], caret int):
+	at := offset(v,caret); from ~= max(0,at-700)
+	while from < at && v[from] & 0xc0 == 0x80: from += 1
+	SEED = str(v[from..at]); STRAY = ECHO.len < min(at,70) || !ends_with(v[..at],ECHO[..])
+unaim(): SEED.clear(); STRAY = false
+settle(shy bool): ECHO = copy(SEED); DEAF = shy; STRAY = false
 capture(scale f32, soft bool, touch bool):
 	SOFT = soft; TOUCH = touch; DID = 0; act ~= 0
+	if soft: heard(gfx::EVS[..])
 	mp := gfx::mouse_pos(); AT = flow::at(mp.x,mp.y,scale)
 	for i gfx::EVS.len:
 		let e .= gfx::EVS[i]

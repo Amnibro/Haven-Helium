@@ -15,6 +15,7 @@ key(sc int, shift bool = false):
 	e ~= gfx::Event{..}; e.kind = gfx::EVENT_KEY; e.scancode = sc as i32; e.down = true
 	if shift: e.mods = gfx::MOD_SHIFT
 	gfx::EVS.push(e); e.down = false; gfx::EVS.push(e)
+echo(now const byte[:], caret int) bool: entry::heard(gfx::EVS[..]); gfx::EVS.clear(); entry::aim(now,caret); entry::STRAY
 shortcut(k int):
 	e ~= gfx::Event{..}; e.kind = gfx::EVENT_KEY; e.keycode = k as i32; e.mods = gfx::MOD_CTRL; e.down = true
 	gfx::EVS.push(e); e.down = false; gfx::EVS.push(e)
@@ -63,6 +64,18 @@ main():
 	for _ 300: put("a")
 	draw(c); check(BL == 300,"long IME commit")
 	check(entry::prefix("a👩🏽‍💻",7) == 1,"no partial cluster at capacity")
+	put("Good morning"); check(!echo("Good morning",12),"keyboard copy follows typing")
+	check(echo("",0) && entry::SEED.len == 0,"sending leaves the keyboard with old text")
+	entry::settle(false); put("are"); check(!echo("are",3),"next message starts without the old one")
+	put("🌷ü"); key(42); key(42); check(!echo("are",3),"keyboard copy follows erasing whole characters")
+	put(" you"); check(echo("are you",3) && entry::SEED[..] == "are","moving the caret asks for the words before it")
+	entry::settle(false); check(!echo("are you",3) && echo("we are you",6) && entry::SEED[..] == "we are","text put in by the app reaches the keyboard")
+	entry::ROVED = 0.0; key(80); check(!echo("we are",0) || entry::ROVED > 0.0,"arrow keys hold the update back")
+	many byte[>..] ~= []
+	for _ 500: many.append("ü ")
+	check(echo(many[..],999) && entry::SEED.len == 699 && entry::SEED[0] == 32,"long text is cut on a whole character")
+	entry::settle(false); check(!echo(many[..],999),"tail of a long text is enough")
+	entry::unaim(); entry::settle(true); put("abcdefghij"); entry::heard(gfx::EVS[..]); gfx::EVS.clear(); check(entry::ECHO.len == 0,"password typing is never copied"); entry::settle(false)
 	if args().len > 1:
 		raw byte[7] ~= [237,160,189,237,184,128,0]
 		gfx::text_events(ffi::ptr(raw[..]))
