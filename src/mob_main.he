@@ -5464,7 +5464,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	if ch.level_rev != prefs::REVISION:
 		ch.badge = core::notification(s,ch.code[..],ch.dm,ch.deflevel,true)
 		ch.level_rev = prefs::REVISION
-	muted := ch.badge >= 2; rh := chan_row_h(); my_c := y + (rh - 20.0*FS) * 0.5
+	muted := ch.badge >= 2; held := core::held(s,core::find_chan(s,ch.code[..])); rh := chan_row_h(); my_c := y + (rh - 20.0*FS) * 0.5
 	r := if focus { ui::rect(x+10.0,y,w-20.0,rh) } else if card { ui::rect(x + 8.0 + ind, y, w - 16.0 - ind, rh) } else { ui::rect(x + ind, y, w - ind, rh) }
 	rbg u32 := if focus { if act { t.bg_tertiary } else { t.bg_primary } } else if act { t.bg_active } else if card { t.bg_card } else { t.bg_secondary }
 	if act:
@@ -5487,8 +5487,8 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	rx ~= r.x+r.w-(if focus { 7.0 } else { 18.0 }); hit_m ~= false
 	mr := ui::rect(rx - 28.0, y + (rh - 28.0) * 0.5, 28.0, 28.0)
 	if !focus || ch.badge > 0: rx -= 30.0
-	if !muted && ch.unread > 0:
-		ub := if ch.ment > 0 && !ch.dm { str("@",ch.ment) } else { str(ch.unread) }; bw := max(18.0, wide(m.f_xs, ub[..]) + 10.0); bc u32 := if ch.ment > 0 || ch.dm { t.danger } else { t.border }
+	if held > 0:
+		ub := if ch.ment > 0 && !ch.dm { str("@",ch.ment) } else { str(held) }; bw := max(18.0, wide(m.f_xs, ub[..]) + 10.0); bc u32 := if ch.ment > 0 || ch.dm { t.danger } else { t.border }
 		rx -= bw; ui::fill_rect(c, ui::rect(rx, y + (rh - 18.0) * 0.5, bw, 18.0), 9.0, mob_look::col_opaque(bc))
 		say(c, ui::rect(rx + (bw - wide(m.f_xs, ub[..])) * 0.5, y + (rh - 14.0) * 0.5, bw, 14.0), ub[..], m.f_xs, mob_look::col_opaque(bc), mob_look::col_opaque(mob_look::on_color(bc)))
 		rx -= 4.0
@@ -5505,7 +5505,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	starred := ch.starred || ch.dm && actions::pin(ch.code[..])
 	lx := r.x+(if ch.dm && card { 46.0 } else if lead.len > 0 { 43.0 } else { 35.0 })
 	rw := max(rx-lx-(if starred { 27.0 } else { 4.0 }),17.0)
-	lit := !muted && ch.unread > 0; fg u32 := if act || lit { t.text_primary } else { t.text_secondary }
+	lit := held > 0; fg u32 := if act || lit { t.text_primary } else { t.text_secondary }
 	font := if lit { m.f_b } else { m.f_r }; kind := chan::mark(s,ch.tid); kw := if kind.len > 0 { min(rw*0.4,wide(font,kind[..])+7.0) } else { 0.0 }; txt := fit_text(font,ch.name[..],rw-kw)
 	say(c,ui::rect(lx,y+(rh-18.0*FS)*0.5,rw,19.0*FS),txt[..],font,mob_look::col_opaque(rbg),mob_look::col_opaque(fg))
 	if kw > 0.0: draw_line_emoji(c,m,font,kind[..],lx+wide(font,txt[..])+7.0,y+(rh-18.0*FS)*0.5,kw,19.0*FS,rbg,fg)
@@ -5530,7 +5530,7 @@ dm_rows(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, cy f32&, height f32&, f
 				title := if row.name.len == 0 { lang::caps(lang::t("Uncategorized")) } else { lang::caps(row.name[..]) }
 				mob_icons::draw(c,if row.closed { 49 } else { 48 },f.x+21.0,cy+17.0,12.0,t.text_muted)
 				label_at(c,m.f_xs,ui::rect(f.x+35.0,cy+9.0,f.w-83.0,17.0),title[..],bg,t.text_muted)
-				if row.unread > 0: label_at(c,m.f_sb,ui::rect(f.x+f.w-45.0,cy+7.0,35.0,21.0),finder::label(row.unread)[..],bg,t.accent,1)
+				if row.unread > 0: label_at(c,m.f_sb,ui::rect(f.x+f.w-45.0,cy+7.0,35.0,21.0),finder::label(row.unread)[..],bg,t.danger,1)
 				if tapped(ui::rect(f.x,cy,f.w,step)): actions::fold_category(s,row.name[..])
 		cy += step; height += step
 dm_pill(c ui::Context, m Mob&, r ui::Rect, glyph int, title const byte[:]) bool:
@@ -5642,6 +5642,10 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 				hr := ui::rect(x+12.0,cy+8.0,w-28.0,22.0)
 				mob_icons::draw(c,if fld { 49 } else { 48 },hr.x+8.0,hr.y+10.0,12.0,t.text_muted)
 				label_at(c,m.f_xs,ui::rect(hr.x+20.0,hr.y+4.0,hr.w-22.0,15.0),lang::t("CHANNELS"),t.bg_secondary,t.text_muted)
+				if fld:
+					n ~= 0
+					for z actions::TREE.len: if actions::TREE[z].k >= 0: n += core::held(s,actions::TREE[z].k)
+					if n > 0: label_at(c,m.f_sb,ui::rect(x+w-57.0,cy+8.0,41.0,21.0),finder::label(n)[..],t.bg_secondary,t.danger,1)
 				if tapped(hr): actions::flip(m.cat_fold,"CHANNELS")
 			cy += 32.0; maxy += 32.0
 			if fld: while ti < actions::TREE.len && (actions::TREE[ti].k >= 0 || actions::TREE[ti].depth > 0) { ti += 1 }
@@ -5654,6 +5658,10 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 				hr := ui::rect(x+12.0+ind,cy+8.0,w-28.0-ind,22.0)
 				mob_icons::draw(c,if fld { 49 } else { 48 },hr.x+8.0,hr.y+10.0,12.0,t.text_muted)
 				label_at(c,m.f_xs,ui::rect(hr.x+20.0,hr.y+4.0,hr.w-22.0,15.0),lang::caps(branch.label[..])[..],t.bg_secondary,t.text_muted)
+				if fld:
+					n ~= 0
+					for z branch.end: if z >= ti && actions::TREE[z].k >= 0: n += core::held(s,actions::TREE[z].k)
+					if n > 0: label_at(c,m.f_sb,ui::rect(x+w-57.0,cy+8.0,41.0,21.0),finder::label(n)[..],t.bg_secondary,t.danger,1)
 				if tapped(hr): actions::flip(m.cat_fold,branch.key[..])
 			cy += 32.0; maxy += 32.0
 			if fld: ti = max(ti,branch.end)
@@ -5671,6 +5679,13 @@ draw_srv_bubble(c ui::Context, m Mob&, idx int, r ui::Rect, act bool):
 		lb := srv_initial(SERVERS[idx].alias[..], SERVERS[idx].base[..]); tw0 := wide(m.f_sb, lb[..])
 		say(c, ui::rect(r.x + (r.w - tw0) * 0.5, r.y + (r.h - 16.0) * 0.5, 22.0, 18.0), lb[..], m.f_sb, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
 	if act: ui::stroke_circle(c, r, 2.0, mob_look::col_opaque(t.accent))
+	alert_pill(c,m,r,core::alerts(SERVERS[idx]))
+alert_pill(c ui::Context, m Mob&, r ui::Rect, n int):
+	if n <= 0: return
+	t := mob_look::theme(); label := finder::label(n); width := max(16.0 as f32,wide(m.f_xs,label[..])+8.0)
+	box := ui::rect(r.x+r.w-width+2.0,r.y-3.0,width,16.0)
+	ui::fill_rect(c,box,8.0,mob_look::col_opaque(t.danger))
+	label_at(c,m.f_xs,ui::rect(box.x,box.y+1.0,box.w,14.0),label[..],t.danger,mob_look::on_color(t.danger),1)
 strip_badges(c ui::Context, m Mob&, i int, sr ui::Rect):
 	t := mob_look::theme()
 	for j 4:
@@ -5724,7 +5739,8 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 	if ibtn_clear(c, ui::rect(dx + dw - 70.0, y + 138.0, 28.0, 28.0), 27, 22.0, t.accent):
 		if s.ss.len > 0: net::sio_emit(s.ss[0], "mark-all-read", "")
 		core::unseen_clear(s)
-		for ci s.chans.len: s.chans[ci].unread = 0
+		for ci s.chans.len: s.chans[ci].unread = 0; s.chans[ci].ment = 0; notice::clear(s.base[..],s.chans[ci].code[..])
+		activity::mark(s.inbox_data)
 		toast(m, lang::t("All channels marked read"))
 	if ibtn_clear(c, ui::rect(dx + dw - 36.0, y + 138.0, 28.0, 28.0), 26, 22.0, t.text_secondary): open_sheet(m, 8)
 	top_c ~= y + 174.0
@@ -5865,8 +5881,9 @@ draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bo
 	t := mob_look::theme(); bh := 64.0; tw := if rail { 59.0 } else { w / max(1,settings::TILES.len) as f32 }
 	ch_u ~= 0; dm_u ~= 0; al_u := activity::unread(s.inbox_data)
 	for i s.chans.len:
-		if s.chans[i].dm: dm_u += s.chans[i].unread
-		else: ch_u += s.chans[i].unread
+		if s.chans[i].dm: dm_u += core::held(s,i)
+		else: ch_u += core::held(s,i)
+	for i SERVERS.len: if i != m.at: al_u += core::alerts(SERVERS[i])
 	if !rail:
 		ui::fill_rect(c,ui::rect(x,y,w,bh),0.0,mob_look::col_opaque(t.bg_secondary))
 		ui::fill_rect(c,ui::rect(x,y,w,1.0),0.0,mob_look::col_opaque(t.border))
@@ -5956,11 +5973,17 @@ focus_servers(c ui::Context, m Mob&, frame ui::Rect):
 		r := ui::rect(area.x,cy,area.w,63.0); cy += r.h
 		if cy < area.y || r.y >= area.y+area.h: continue
 		focus_server(c,m,i,ui::rect(r.x+13.0,r.y+11.0,42.0,42.0))
+		alert_pill(c,m,ui::rect(r.x+13.0,r.y+11.0,42.0,42.0),core::alerts(SERVERS[i]))
 		sn := if SERVERS[i].alias.len > 0 { SERVERS[i].alias[..] } else { SERVERS[i].base[..] }
 		su := SERVERS[i].base[..]; cut := if starts_with(su,"https://") { 8 } else if starts_with(su,"http://") { 7 } else { 0 }
 		label_at(c,m.f_tb,ui::rect(r.x+67.0,r.y+14.0,r.w-115.0,22.0),sn,t.bg_hover,t.text_primary)
 		label_at(c,m.f_xs,ui::rect(r.x+67.0,r.y+37.0,r.w-115.0,17.0),su[cut..],t.bg_hover,t.text_muted)
-		if i == m.at: mob_icons::draw(c,0xE025,r.x+r.w-24.0,r.y+31.0,22.0,t.accent)
+		waiting := core::alerts(SERVERS[i])
+		if waiting > 0:
+			tag := finder::label(waiting); tw := max(18.0 as f32,wide(m.f_xs,tag[..])+10.0)
+			ui::fill_rect(c,ui::rect(r.x+r.w-18.0-tw,r.y+22.0,tw,18.0),9.0,mob_look::col_opaque(t.danger))
+			label_at(c,m.f_xs,ui::rect(r.x+r.w-18.0-tw,r.y+24.0,tw,14.0),tag[..],t.danger,mob_look::on_color(t.danger),1)
+		else if i == m.at: mob_icons::draw(c,0xE025,r.x+r.w-24.0,r.y+31.0,22.0,t.accent)
 		if held(m,r): m.srv_act = i; open_sheet(m,22); break
 		if tapped(r):
 			if i != m.at: m.at_chat = false; m.goto_server = i
@@ -6015,7 +6038,7 @@ focus_rail(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	for i SERVERS.len:
 		cell := ui::rect(f.x+17.0,y,50.0,50.0)
 		if y+50.0 > area.y && y < bottom:
-			focus_server(c,m,i,cell); reader::exact(SERVERS[i].alias[..])
+			focus_server(c,m,i,cell); alert_pill(c,m,cell,core::alerts(SERVERS[i])); reader::exact(SERVERS[i].alias[..])
 			if held(m,cell): m.srv_act = i; open_sheet(m,22)
 			else if tapped(cell):
 				if i == m.at && m.tab == 0: open_sheet(m,17)
@@ -6048,7 +6071,7 @@ focus_head(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool):
 		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x,top+27.0,pr.w,15.0*FS),str(online_count(s)," online")[..],t.bg_primary,t.text_muted)
 	else:
 		ui::fill_rect(c,pr,24.0,mob_look::col_opaque(t.bg_tertiary))
-		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0))
+		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0)); alert_pill(c,m,ui::rect(pr.x+5.0,top+5.0,38.0,38.0),core::alerts(s))
 		label_at(c,m.f_sb,ui::rect(pr.x+53.0,top+(if FS > 1.3 { (size-17.0*FS)*0.5 } else { 7.0 }),max(1.0,pr.w-77.0),19.0*FS),sn[..],t.bg_tertiary,t.text_primary)
 		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0*FS),(if SERVERS.len > 1 { lang::f("%1$d of %2$d servers · swipe to switch",str(m.at+1)[..],str(SERVERS.len)[..]) } else { str(lang::t("Tap to add or switch servers")) })[..],t.bg_tertiary,t.text_muted)
 		mob_icons::draw(c,48,pr.x+pr.w-17.0,top+24.0,15.0,t.text_secondary)
@@ -6225,6 +6248,7 @@ activity_row(c ui::Context, m Mob&, a activity::Item&, r ui::Rect, title const b
 activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	t := mob_look::theme(); x := f.x; y := f.y; w := f.w; h := f.h
 	if s.inbox_data.last < 0.0: activity::start(s)
+	activity::tally(s)
 	label_at(c,m.f_lg,ui::rect(x+18.0,y+24.0,w-36.0-max(126.0 as f32,wide(m.f_sb,lang::t("Mark all read"))+48.0),34.0),lang::t("Activity"),t.bg_primary,t.text_primary)
 	all := max(126.0 as f32,wide(m.f_sb,lang::t("Mark all read"))+48.0); button := ui::rect(x+w-18.0-all,y+20.0,all,38.0)
 	ui::fill_rect(c,button,20.0,mob_look::col_opaque(t.bg_tertiary))
@@ -6235,7 +6259,9 @@ activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	activity::rebuild(s)
 	r := ui::rect(x,y+116.0,w,max(1.0,h-116.0))
 	shortcut := s.inbox_data.chip >= 1 && s.inbox_data.chip <= 3; threads := s.inbox_data.chip == 3
-	total f32 ~= if shortcut { 52.0 } else { 0.0 }
+	away ~= 0
+	for i SERVERS.len: if i != m.at && core::alerts(SERVERS[i]) > 0: away += 1
+	total f32 ~= (if shortcut { 52.0 } else { 0.0 })+(if away > 0 { 37.0+away as f32*52.0 } else { 0.0 })
 	closed byte[>..] ~= []
 	for i s.inbox_data.groups.len:
 		key := str("g:",s.inbox_data.groups[i].code); folded := find(s.inbox_data.folded[..],str("|",key,"|")[..]) >= 0
@@ -6252,9 +6278,25 @@ activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 			if threads: thread_list(m,s); core::feed_begin(s,true,true)
 			else: lookup_start(m,s,true)
 		yy += 52.0
-	if s.inbox_data.groups.len == 0 && (s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.waiting.len > 0):
+	if away > 0:
+		label_at(c,m.f_xs,ui::rect(x+17.0,yy+12.0,w-34.0,17.0),lang::caps(lang::t("Other servers"))[..],t.bg_primary,t.text_muted)
+		yy += 37.0
+		for i SERVERS.len:
+			waiting := core::alerts(SERVERS[i])
+			if i == m.at || waiting <= 0: continue
+			row := ui::rect(x,yy,w,52.0)
+			focus_server(c,m,i,ui::rect(x+18.0,yy+5.0,42.0,42.0)); alert_pill(c,m,ui::rect(x+18.0,yy+5.0,42.0,42.0),waiting)
+			sn := if SERVERS[i].alias.len > 0 { SERVERS[i].alias[..] } else { SERVERS[i].base[..] }
+			label_at(c,m.f_sb,ui::rect(x+72.0,yy+8.0,w-140.0,20.0),sn,t.bg_primary,t.text_primary)
+			label_at(c,m.f_xs,ui::rect(x+72.0,yy+28.0,w-140.0,16.0),lang::t("Unread notifications"),t.bg_primary,t.text_muted)
+			tag := finder::label(waiting); tw := max(18.0 as f32,wide(m.f_xs,tag[..])+10.0)
+			ui::fill_rect(c,ui::rect(x+w-18.0-tw,yy+17.0,tw,18.0),9.0,mob_look::col_opaque(t.danger))
+			label_at(c,m.f_xs,ui::rect(x+w-18.0-tw,yy+19.0,tw,14.0),tag[..],t.danger,mob_look::on_color(t.danger),1)
+			if tapped(row): m.at_chat = false; m.goto_server = i
+			yy += 52.0
+	if s.inbox_data.groups.len == 0 && away == 0 && (s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.waiting.len > 0):
 		spinner(c,x+31.0,yy+37.0,10.0,t.accent); label_at(c,m.f_r,ui::rect(x+53.0,yy+27.0,w-70.0,21.0),lang::t("Checking for activity…"),t.bg_primary,t.text_muted)
-	else if s.inbox_data.groups.len == 0:
+	else if s.inbox_data.groups.len == 0 && away == 0:
 		if s.inbox_data.unread: label_at(c,m.f_r,ui::rect(x+14.0,yy+31.0,w-28.0,21.0),lang::t("You're all caught up."),t.bg_primary,t.text_muted,1)
 		else: draw_wrap(c,m.f_r,lang::t("Nothing new. Mentions, replies, threads you follow, DMs and missed calls land here."),x+24.0,yy+31.0,w-48.0,21.0,t.bg_primary,t.text_muted)
 	pick ~= -1; action ~= 0
@@ -6318,6 +6360,10 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 				if cy+step >= top_l && cy <= top_l+lh:
 					mob_icons::draw(c,if fld { 49 } else { 48 },x+inset+27.0,cy+18.0,12.0,t.text_muted)
 					label_at(c,m.f_xs,ui::rect(x+inset+41.0,cy+11.0,w-inset-54.0,17.0),lang::caps(row.label[..])[..],t.bg_primary,t.text_muted)
+					if fld:
+						n ~= 0
+						for z row.end: if z >= i && actions::TREE[z].k >= 0: n += core::held(s,actions::TREE[z].k)
+						if n > 0: label_at(c,m.f_sb,ui::rect(x+w-57.0,cy+11.0,41.0,21.0),finder::label(n)[..],t.bg_primary,t.danger,1)
 					if tapped(ui::rect(x,cy,w,step)): actions::flip(m.cat_fold,row.key[..])
 				if fld: i = max(i,row.end)
 			else if cy+step >= top_l && cy <= top_l+lh: draw_chan_row(c,m,s,s.chans[row.k],x+inset,cy,w-inset,row.depth > 0,false,true)
@@ -8247,7 +8293,7 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 		if !live_io(s): toast(m,lang::t("The server didn't answer. Try again.")); return
 		net::sio_emit(s.ss[0],"mark-read-channel",core::arg(code[..],"")[..])
 		if s.chans[k].forum: net::sio_emit(s.ss[0],"mark-forum-read",core::arg(code[..],"")[..])
-		s.chans[k].unread = 0; s.rev += 1; toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
+		s.chans[k].unread = 0; s.chans[k].ment = 0; activity::mark(s.inbox_data,code[..]); notice::clear(s.base[..],code[..]); s.rev += 1; toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
 	if i == 1: open_sheet(m,34); return
 	if i == 18: group::begin(s,code[..]); open_sheet(m,37); return
 	if i == 2 || i == 3:
@@ -9519,6 +9565,7 @@ main():
 		if m.last_sc != scale(m) || m.last_fs != fscale() || m.last_rd != mob_look::LOOK.readable || m.last_ms != msz() || m.last_focus != (mob_look::LOOK.layout[..] == "amniview") || m.last_ip[..] != mob_look::LOOK.icon_pack[..]: build_fonts(m, c)
 		foc := gfx::focused()
 		locked := m.ex.locked; protected := appguard::ENABLED
+		if m.at >= 0 && m.at < SERVERS.len: SERVERS[m.at].inbox_data.viewed = m.mode == 2 && foc && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
 		restore_account(c,m); mob_extra::poll_lock(m.ex,dir()[..],foc,m.pick)
 		if appguard::NOTE.len > 0: toast(m,appguard::NOTE[..]); appguard::NOTE.clear(); awake = now+0.35
 		if protected != appguard::ENABLED: settings::WIDTH = 0.0; awake = now+0.35
@@ -9538,7 +9585,7 @@ main():
 			if m.at >= 0 && m.at < SERVERS.len: tint::removed(SERVERS[m.at]); warden_tick(m,SERVERS[m.at])
 			for i SERVERS.len:
 				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
-				core::pump(SERVERS[i])
+				core::pump(SERVERS[i]); core::glance(SERVERS[i])
 				if i == m.at && !m.restored && envs("HN_DEMO")[..] != "1": last_channel(SERVERS[i])
 				activity::pump(SERVERS[i])
 				SERVERS[i].cues.clear()

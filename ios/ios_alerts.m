@@ -82,15 +82,20 @@ static UNMutableNotificationContent *hv_content(NSString *title, NSString *body,
 	return c;
 }
 static void hv_put_up(NSString *key, UNNotificationContent *c) { [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:[UNNotificationRequest requestWithIdentifier:key content:c trigger:nil] withCompletionHandler:nil]; }
-static void hv_clear_badge(void) {
-	if (@available(iOS 16.0, *)) [UNUserNotificationCenter.currentNotificationCenter setBadgeCount:0 withCompletionHandler:nil];
+static void hv_sync_badge(void) {
+	UNUserNotificationCenter *uc = UNUserNotificationCenter.currentNotificationCenter;
+	[uc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *all) {
+		if (@available(iOS 16.0, *)) [uc setBadgeCount:(NSInteger)all.count withCompletionHandler:nil];
+	}];
 }
+static void hv_clear_badge(void) { hv_sync_badge(); }
 static void hv_drop_room(NSString *room) {
 	UNUserNotificationCenter *uc = UNUserNotificationCenter.currentNotificationCenter;
 	[uc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *all) {
 		NSMutableArray<NSString *> *gone = [NSMutableArray array];
 		for (UNNotification *n in all) if ([hv_same_room(hv_address(n.request.content.userInfo)) caseInsensitiveCompare:room] == NSOrderedSame) [gone addObject:n.request.identifier];
 		if (gone.count > 0) [uc removeDeliveredNotificationsWithIdentifiers:gone];
+		if (@available(iOS 16.0, *)) [uc setBadgeCount:(NSInteger)(all.count - gone.count) withCompletionHandler:nil];
 	}];
 }
 static void hv_next_errand(void) {
