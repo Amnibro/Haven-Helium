@@ -104,6 +104,8 @@ use text.utf
 extern "libandroid.so?" {
 	win_hold(w uint) = "ANativeWindow_acquire";
 	win_drop(w uint) = "ANativeWindow_release";
+	kb_hide() = "SDL_SendScreenKeyboardHidden";
+	kb_shown() = "SDL_SendScreenKeyboardShown";
 }
 extern "libSDL3.so.0" {
 	win_props(w uint) u32 = "SDL_GetWindowProperties";
@@ -622,6 +624,10 @@ build_fonts(m Mob&, c ui::Context):
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
 		if old.id != 0: ui::destroy(old)
 zt(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
+stop_ime(left bool = false):
+	if gfx::WIN != 0: s_tstop(gfx::WIN)
+	if left: ui::renderer.text_input = false
+	gfx::IME_TEXT.clear(); gfx::IME_START = 0; gfx::IME_LEN = 0
 IMEMANY ~= true
 IMEAT ~= 0
 IMELINE byte[>..] ~= []
@@ -637,7 +643,8 @@ start_ime(m Mob&, kind int, many bool = true, fresh bool = true, act int = -1):
 	go := if act >= 0 { act } else if kind == 3 { 5 } else if kind == 4 || kind == 5 || kind == 7 { 2 } else { 0 }
 	again := s_kbshown(gfx::WIN) && (fresh || at != IMEAT); line := str(at,"\n",go,"\n",if again { 1 } else { 0 },"\n"); IMEAT = at
 	if ANDROID && (again || line[..] != IMELINE[..]): IMELINE = line; write_file_atomic(str(dir(),"/ime-req")[..],IMELINE[..])
-	if s_tprop(gfx::WIN,p): ui::renderer.text_input = true
+	if ANDROID: kb_hide()
+	if s_tprop(gfx::WIN,p): ui::renderer.text_input = true; if ANDROID { kb_shown() }
 	s_pdel(p)
 af_emit(m Mob&, kind const byte[:], x f32, y f32, w f32, h f32):
 	if !IS_MOB: return
@@ -1209,7 +1216,9 @@ link_face(m Mob&, g md::Tag&):
 	code := copy(to.channel); tail := if to.message > 0 { str(" › ",lang::t("message")) } else { str("") }
 	k := if at == m.at && code.len > 0 { core::find_chan(SERVERS[at],code[..]) } else { -1 }
 	if k >= 0: g.shown = str(if SERVERS[at].chans[k].dm { "@" } else { "#" },SERVERS[at].chans[k].name,tail); return
-	sync_smeta(m); g.id = at+1; g.val = str("server"); g.shown = str(if SERVERS[at].alias.len > 0 { SERVERS[at].alias[..] } else { links::parts(SERVERS[at].base[..]).host[..] },tail)
+	sync_smeta(m); g.id = at+1; g.val = str("server")
+	if SERVERS[at].alias.len > 0: g.shown = str(SERVERS[at].alias[..],tail)
+	else: host := links::parts(SERVERS[at].base[..]); g.shown = str(host.host[..],tail)
 emote_url(m Mob&, v const byte[:]) byte[>..]:
 	if starts_with(v,"<"):
 		z := split(v[1..v.len-1],':'); ci := cust_idx(m,z[1])
@@ -1374,7 +1383,7 @@ HOPNEW ~= 0
 HOPS ~= 0
 HOPOK ~= false
 hop_step():
-	if HOP > 0 && HOPOK && IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	if HOP > 0 && HOPOK && IS_MOB: stop_ime()
 	HOP = HOPNEW; HOPNEW = 0; HOPS = 0; HOPOK = TAP_OK
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32, tall bool = false, fixed bool = false) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
@@ -1384,7 +1393,8 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	if lined: ui::fill_rect(c,ui::rect(fx,fy+fh-2.0,fw,1.0),0.0,mob_look::col_opaque(t.text_muted))
 	else if !flat && !MONO: ui::stroke_rect(c, rr, mob_look::rad(rad), 1.0, mob_look::col_opaque(t.border))
 	if reader::ON && TAP_OK { reader::mark(c,rr,reader::FIELD,str(hint,if bl > 0 && ime_k != 4 { " " } else { "" },if ime_k == 4 { buf[..0] } else { buf[..bl] })[..]) }
-	if TAP_OK && gfx::mouse_pressed(1) && inside(mpos(), rr) && !fixed: m.ime_hit = true
+	entry::VEIL = CLIP_ON && !inside(mpos(),ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H)); over := TAP_OK && !fixed && !entry::VEIL && inside(mpos(),rr)
+	if over && gfx::mouse_pressed(1): m.ime_hit = true
 	ui::layout_space_push(c, ui::rect(fx - wx + 4.0, fy - wy + 2.0, max(fw - 8.0, 20.0), max(fh - 4.0, 22.0)))
 	fl := (if enter { ui::EDIT_FIELD | ui::EDIT_SIG_ENTER } else { ui::EDIT_FIELD }) as int | (if fixed { ui::EDIT_READ_ONLY as int } else { 0 })
 	body := (enter && ime_k == 0 && (m.shkind == 0 || m.shkind == 4)) || m.shkind == 51 || m.shkind == 53
@@ -1399,9 +1409,9 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 		ATEND = false; k := ui::ctx_get(c,"field")
 		if k >= 0 && ui::CT[k].current >= 0: let d .= ui::CT[k].ws[ui::CT[k].current].ed; d.cursor = ui::ed_ulen(buf,0,bl) as i32; d.sel_start = d.cursor; d.sel_end = d.cursor; d.sx = 0; d.sy = 0
 	ev := entry::edit(c,fl,buf,bl,ui::FILTER_DEFAULT as int,ime_k == 4,tall)
-	entry::TINT = ui::Color{0,0,0,0}
+	entry::TINT = ui::Color{0,0,0,0}; entry::VEIL = false
 	if ev & ui::EDIT_ACTIVE != 0: entry::HOME = rr
-	if !fixed && entry::wakes(ev,TAP_OK && gfx::mouse_released(1) && inside(mpos(),rr),DID_DRAG,m.p_held && m.ime_hit): start_ime(m,ime_k,tall,ev & ui::EDIT_ACTIVATED != 0,go)
+	if !fixed && entry::wakes(ev,over && gfx::mouse_released(1),DID_DRAG,m.p_held && m.ime_hit): start_ime(m,ime_k,tall,ev & ui::EDIT_ACTIVATED != 0,go)
 	if ev & ui::EDIT_ACTIVE != 0 && (ime_k == 4 || ime_k == 5) && m.ime_cur == 9-ime_k: start_ime(m,ime_k,tall,true,go)
 	if !enter && !tall && !fixed && entry::USED && ev & ui::EDIT_ACTIVE != 0 && gfx::IME_TEXT.len == 0 && entry::entered(): HOPNEW = HOPS
 	if entry::PULL: m.p_down = false
@@ -2456,7 +2466,7 @@ trust_known(m Mob&, first bool):
 	trust::KIND = trust::judge(trust::LINE[0],stuck,f.captive)
 	if trust::KIND == trust::RETRY: trust_done(m,false)
 	else if !f.live || (m.mode == 2 && trust::hushed(trust::LINE[0],trust::KIND)): trust::drop()
-	else: trust::PHASE = trust::SHOWN; TRUSTSC = 0; if gfx::WIN != 0 { s_tstop(gfx::WIN) }
+	else: trust::PHASE = trust::SHOWN; TRUSTSC = 0; stop_ime()
 trust_tick(m Mob&):
 	if trust::LINE.len == 0 || m.ex.locked: return
 	if trust::PHASE == trust::IDLE: trust::PHASE = if trust::chase(trust::LINE[0]) { trust::CHASING } else { trust::FACTS }
@@ -2497,6 +2507,7 @@ SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
 struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
 FRONT Front ~= Front{}
+THANKS ~= false
 splash_up() bool: FRONT.born > 0.0 && clock()-FRONT.born < door::AGE
 gate_up(m Mob&) bool: !door::AGREED && m.mode < 2 && hosting::JOIN.len == 0 && envs("HN_DEMO")[..] != "1"
 front_up(m Mob&) bool: FRONT.ask != 0 || FRONT.tour != 0 || gate_up(m) || splash_up()
@@ -2960,11 +2971,16 @@ draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if tapped(ui::rect(fx,yy,fw,hh)): check_open(m)
 	yy += hh; label_at(c,F_13,ui::rect(fx,yy+(48.0-ui::font_height(F_13))*0.5,fw,ui::font_height(F_13)+3.0),lang::t("Report a Bug"),bg,t.text_muted,1)
 	if tapped(ui::rect(fx,yy,fw,48.0)): report_open(m,"")
-	yy += 64.0; ui::fill_rect(c,ui::rect(cx-70.0,yy,140.0,1.0),0.0,mob_look::col_opaque(t.border)); yy += 7.0; links := [lang::t("More by the Developer"),lang::t("Support development")]
+	yy += 64.0; ui::fill_rect(c,ui::rect(cx-70.0,yy,140.0,1.0),0.0,mob_look::col_opaque(t.border)); yy += 7.0; links := [lang::t("More by the Developer"),lang::t("Support the Developer")]
 	for i 2:
 		label_at(c,m.f_sm,ui::rect(fx,yy+(40.0-ui::font_height(m.f_sm))*0.5,fw,ui::font_height(m.f_sm)+3.0),links[i],bg,if i == 0 { t.text_muted } else { t.danger },1)
-		if tapped(ui::rect(fx,yy,fw,40.0)): open_url_now(m,if i == 0 { "https://amni-scient.com" } else { "https://ko-fi.com/amnibro" })
+		if tapped(ui::rect(fx,yy,fw,40.0)):
+			if i == 0: open_url_now(m,"https://amni-scient.com")
+			else: THANKS = !THANKS
 		yy += 40.0
+	if THANKS:
+		if hbtn(c,m,ui::rect(fx,yy,fw,43.0),lang::t("Support on Ko-fi"),t.accent,mob_look::on_accent(t),11.0,true): open_url_now(m,"https://ko-fi.com/amnibro")
+		yy += 55.0; yy += support_names(c,m,bg,fx,yy,fw,true)
 	yy += 24.0; FRONT.ltall = yy-y-slack+FRONT.lsc as f32; if abs(was-FRONT.ltall) > 0.7 { AGAIN = true }; reveal(FRONT.lsc,seat.x as int,seat.y,52.0,y,h)
 	front_layers(c,m,x,y,w,h); draw_toast(c,m,x,y,w,h)
 	front_last(c,m,x,y,w,h)
@@ -6642,12 +6658,28 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 				else: amni_tool(m,j-4)
 			if col == 3 || j+1 == ends[g]: yy += 82.0
 		at = ends[g]
+support_names(c ui::Context,m Mob&,bg u32,x f32,y f32,w f32,paint bool) f32:
+	t := mob_look::theme(); at ~= y
+	at += draw_wrap(c,m.f_sb,lang::t("Supporter leaderboard"),x,at,w,23.0*FS,bg,t.accent,paint)+5.0
+	at += draw_wrap(c,m.f_sm,lang::t("Thank you for keeping our apps free. To join the board, include 'Credit me as' and your display name with your Ko-fi gift."),x,at,w,19.0*FS,bg,t.text_secondary,paint)+11.0
+	n ~= 0
+	for line,i split(embed_file("leaderboard.txt"),10):
+		cols := split(line,9)
+		if i == 0 || cols.len != 3: continue
+		credit := str("#",cols[0],"    ",cols[1],"    ·    ",cols[2],if cols[2]=="1" { " gift" } else { " gifts" })
+		at += draw_wrap(c,m.f_r,credit[..],x,at,w,23.0*FS,bg,t.text_primary,paint)+11.0; n += 1
+	if n == 0: at += draw_wrap(c,m.f_sm,lang::t("No public names yet."),x,at,w,21.0*FS,bg,t.text_muted,paint)
+	at-y
 support_sheet(c ui::Context, m Mob&, f ui::Rect):
-	t := mob_look::theme(); w := min(640.0,f.w); h := 194.0; x := f.x+(f.w-w)*0.5; y := f.y+f.h-h*ease_out(m.sh_p); box := ui::rect(x,y,w,h+28.0); bg u32 := t.bg_tertiary
+	t := mob_look::theme(); w := min(640.0,f.w); bg u32 := t.bg_tertiary; tall := support_names(c,m,bg,0.0,0.0,w-42.0,false)
+	h := min(f.h-9.0,201.0+tall); x := f.x+(f.w-w)*0.5; y := f.y+f.h-h*ease_out(m.sh_p); box := ui::rect(x,y,w,h+28.0)
 	if m.shkind != 0 && shut(f,box): m.shkind = 0; return
 	ui::fill_rect(c,f,0.0,mob_look::cola(0,(147.0*m.sh_p) as int)); ui::fill_rect(c,box,28.0,mob_look::col_opaque(bg)); ui::stroke_rect(c,box,28.0,1.0,mob_look::col_opaque(t.border_light))
-	ui::fill_rect(c,ui::rect(x+w*0.5-19.0,y+10.0,38.0,5.0),2.5,mob_look::col_opaque(t.border_light)); label_at(c,m.f_hd,ui::rect(x+21.0,y+30.0,w-42.0,27.0),lang::t("Support"),bg,t.text_primary)
-	labels := [lang::t("Report a bug"),lang::t("Donate"),lang::t("More apps"),lang::t("About")]; icons := [0xE087,0xE082,0xE056,0xE02A]; cw := (w-52.0)*0.25
+	ui::fill_rect(c,ui::rect(x+w*0.5-19.0,y+10.0,38.0,5.0),2.5,mob_look::col_opaque(t.border_light)); label_at(c,m.f_hd,ui::rect(x+21.0,y+30.0,w-42.0,27.0),lang::t("Support the Developer"),bg,t.text_primary)
+	area := ui::rect(x+21.0,y+157.0,w-42.0,max(1.0,h-191.0))
+	drag_scroll(m,177,area,m.ssc,max(0,(tall-area.h) as int+1)); push_clip(c,area)
+	support_names(c,m,bg,area.x,area.y-m.ssc as f32,area.w,true); pop_clip(c,f)
+	labels := [lang::t("Report a bug"),lang::t("Ko-fi"),lang::t("More apps"),lang::t("About")]; icons := [0xE087,0xE082,0xE056,0xE02A]; cw := (w-52.0)*0.25
 	for i 4:
 		if !tool_tile(c,m,ui::rect(x+14.0+(cw+8.0)*i as f32,y+73.0,cw,74.0),icons[i],labels[i],t.accent,true) || m.shkind == 0: continue
 		m.shkind = 0
@@ -6937,7 +6969,8 @@ settings_do(c ui::Context, m Mob&, i int):
 		settings::choose(i); return
 	if i == 48 && tint::BANNER.len == 0: pick_file(m,2); return
 	if i == 49 || i == 50: tint::begin(i); settings::choose(i); return
-	if i == 68 || i == 69: open_url_now(m, if i == 68 { "https://amni-scient.com" } else { "https://ko-fi.com/amnibro" }); return
+	if i == 68: open_url_now(m,"https://amni-scient.com"); return
+	if i == 69: open_sheet(m,58); return
 	if i == 4: open_sheet(m,9); return
 	if i == 81: FRONT.ask = SIGNOUT; return
 	if i == 5: fx_open()
@@ -7119,7 +7152,7 @@ edit_profile(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,i int):
 		if !identity::save(s): identity::SCROLL = 0; return
 	else if !done: return
 	ui::edit_unfocus(c); settings::choose(-1)
-	if IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	if IS_MOB: stop_ime()
 FXSEL bool[>..] ~= []
 FXPACE f32 ~= 1.0
 FXTOP f32 ~= 0.0
@@ -8321,6 +8354,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	nav := if h >= 600.0 && w >= 720.0 && w > h { 240.0 as f32 } else { 0.0 as f32 }
 	area := ui::rect(x+nav,y+53.0,w-nav,max(1.0,h-53.0))
 	admin := actions::administrator(s)
+	if settings::WIDTH == 0.0 && settings::ROWS.len > 69 && settings::ROWS[69].tag[..]=="btn_donate": settings::ROWS[69].title = str(lang::t("Support the Developer"))
 	tint::refresh(SERVERS[m.at]); settings::layout(area.w,m.f_sm,m.f_r,admin,m.admin_mode,FS,tint::ON)
 	limit := max(0,(settings::HEIGHT-area.h) as int)
 	if settings::JUMP >= 0 && settings::JUMP < settings::NAV.len: settings::OFFSET = max(0,settings::NAV[settings::JUMP] as int - 8); settings::JUMP = -1
@@ -8498,7 +8532,7 @@ chan_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	else if press == 2: chan::submit(s)
 	else if press == 3: chan::extra(s)
 	else if press == 1 || out: chan::cancel(s,out)
-	if chan::KIND != q && IS_MOB && gfx::WIN != 0 && !chan::FRESH: s_tstop(gfx::WIN)
+	if chan::KIND != q && IS_MOB && !chan::FRESH: stop_ime()
 channel_pick(m Mob&, s core::Srv&, k int, i int):
 	code := copy(s.chans[k].code)
 	m.shkind = 0
@@ -8700,11 +8734,11 @@ emoji_rows(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, top f32, items c
 		if held(m,r): selected.append(token); return 2
 		if tapped(r): selected.append(token); return 1
 	0
-emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::Rect):
+emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); x := frame.x+7.0; y := frame.y+(if APPLE { 54.0 } else { 10.0 }); w := frame.w-14.0
 	if p.custom != m.cn.len || p.stars[..] != emojis::encode(s.fav)[..]: emojis::sections(p,s.fav,m.cn[..],actions::QUICK[..])
 	ui::fill_rect(c,frame,0.0,mob_look::col_opaque(t.bg_secondary))
-	field_box(c,m,frame.x,frame.y,x,y,w,40.0,p.query[..],p.len,"Search emoji...",0,false,12.0)
+	field_box(c,m,wx,wy,x,y,w,40.0,p.query[..],p.len,"Search emoji...",0,false,12.0)
 	if APPLE:
 		label_at(c,m.f_sb,ui::rect(frame.x+91.0,frame.y+12.0,frame.w-182.0,23.0*FS),lang::t("Emoji"),t.bg_secondary,t.text_primary,1)
 		shut := hbtn(c,m,ui::rect(frame.x+3.0,frame.y+3.0,max(70.0 as f32,wide(m.f_r,lang::t("Close"))+21.0),44.0),lang::t("Close"),t.bg_secondary,t.accent,8.0,false)
@@ -8856,7 +8890,7 @@ view_url(m Mob&, s core::Srv&, url const byte[:]):
 	if url.len == 0: return
 	PHOTOBACK = m.shkind; ALBUM = viewer::Album{channel:copy(s.cur)}; viewer::select(ALBUM,max(m.profid,1),url); open_sheet(m,19)
 card_close(m Mob&):
-	if IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	if IS_MOB: stop_ime()
 	card::EDIT = 0; m.shkind = 0
 warden_tick(m Mob&, s core::Srv&):
 	warden::pump(s); line := warden::said()
@@ -8892,7 +8926,7 @@ warden_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		pressed := dialog_done(c,m,r,warden::accept()[..],k == warden::BAN)
 		if pressed == 2:
 			sent := warden::submit(s)
-			if IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+			if IS_MOB: stop_ime()
 			if k <= warden::MUTE && sent: warden::close(); card_close(m)
 			else if !sent: warden::close(); card::EDIT = 0
 		else if pressed == 1 || shut(f,r): warden::close(); card::EDIT = 0
@@ -8953,7 +8987,7 @@ card_prompt(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		if card::BLOCKED == 0: card::toggle(s)
 		card::EDIT = 0
 	else if pressed == 1 || shut(f,r):
-		if nick && IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+		if nick && IS_MOB: stop_ime()
 		card::EDIT = 0
 friends_open(m Mob&):
 	if m.at < 0 || m.at >= SERVERS.len: return
@@ -9551,7 +9585,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		if w > width:
 			ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(0,147))
 			if tapped(ui::rect(x,y,w,h)) && !inside(mpos(),bounds): m.shkind = 0; return
-		emoji_picker(c,m,SERVERS[active],EMSEL,bounds); return
+		emoji_picker(c,m,SERVERS[active],EMSEL,bounds,wx,wy); return
 	if kind == 31: focus_editor(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 9: theme_gallery(c,m,x,y,w,h); return
 	if kind == 19: photo_view(c,m,ui::rect(x,y,w,h),ep); return
@@ -9790,7 +9824,7 @@ main():
 		if locked != m.ex.locked:
 			awake = now+0.35; m.p_down = false
 			if m.ex.locked:
-				if gfx::WIN != 0: s_tstop(gfx::WIN)
+				stop_ime()
 				if privacy::STAGE > 0 || privacy::PROMPT: settings::choose(-1)
 		if m.last_foc && !foc && games::OPEN: games::keep(); play::flush(true)
 		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; if foc { widget::again() } else { tape::finish(tape::PARK); tape::pause() }; if foc && SERVERS[m.at].err[..] == trust::UNTRUSTED { back := copy(SERVERS[m.at].base); trust_retry(m,back[..],false) }; core::focus(SERVERS[m.at], foc && !m.ex.locked)
@@ -9904,7 +9938,7 @@ main():
 		if m.remove_server >= 0:
 			si := m.remove_server; m.remove_server = -1
 			remove_saved(m,si,true)
-		if IS_MOB && gfx::WIN != 0 && gfx::mouse_released(1) && !m.ime_hit && !DID_DRAG: s_tstop(gfx::WIN); ui::renderer.text_input = false
+		if IS_MOB && gfx::WIN != 0 && gfx::mouse_released(1) && !m.ime_hit && !DID_DRAG: stop_ime(true)
 		if gfx::mouse_released(1): m.tdrag = false; DID_DRAG = false
 		look := mob_look::theme(); entry::bar(c,m.f_r,ui::rect(sx,sy,sw,sh),mob_look::col_opaque(look.bg_active),mob_look::col_opaque(look.text_primary),mob_look::col_opaque(look.border_light),mob_look::col_opaque(look.accent),[lang::t("Cut"),lang::t("Copy"),lang::t("Paste"),lang::t("Select all")])
 		reader::send(c,gfx::SW as f32/sc,gfx::SH as f32/sc,sc,now)
