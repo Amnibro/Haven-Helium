@@ -224,6 +224,26 @@ inquire(base const byte[:], token const byte[:], list Quest[>..]&, most real):
 			for one list: if one.state == 0 || one.state == 2: left += 1
 		if left > 0: sleep(0.02)
 	net::sio_close(line)
+sweep(text const byte[:]) byte[>..]:
+	all Quest[>..] ~= []; bases byte[>..][>..] ~= []; pushed Mark[>..] ~= []; marks("push-seen.txt",notice::now_ms(),pushed); o byte[>..] ~= []
+	for line split(text,'\n'):
+		bits := split(line,'\t'); base := notice::part(bits[0],"server")
+		if base.len == 0 || notice::number(bits[0],"thread") > 0 || notice::number(bits[0],"call") > 0: continue
+		q ~= Quest{place:str(bits[0]),code:notice::room(bits[0]),last:notice::number(bits[0],"message"),..}; key := room_key(base[..],q.code[..])
+		for i 1..bits.len:
+			at, ok := parse_int(bits[i]); hit ~= -1
+			for k pushed.len: if ok && pushed[k].room == key && (if pushed[k].sent > 0 { pushed[k].sent } else { pushed[k].at }) == at: hit = k
+			if hit >= 0: q.marks.push(pushed[hit]) else: q.state = -1
+		if q.last == 0 && q.marks.len == 0: q.state = -1
+		all.push(q); fresh ~= true
+		for one bases: if one[..] == base[..]: fresh = false
+		if fresh: bases.push(base)
+	for base bases:
+		list Quest[>..] ~= []
+		for one all: if one.state == 0 && notice::part(one.place[..],"server")[..] == base[..]: list.push(one)
+		inquire(base[..],pass(base[..])[..],list,7.0)
+		for one list: if one.state == 1: o.append(one.place[..]); o.push('\n')
+	o
 home_of(code const byte[:], bases byte[>..][>..]&) int:
 	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
 	if bases.len == 1 { 0 } else { -1 }
@@ -281,6 +301,7 @@ serve() bool:
 	if lines.len < 4 || !env("HAVEN_PUSH",dir) || dir.len == 0: return false
 	env("HAVEN_WORDS",words); env("HAVEN_LANG",speak); sec_vault::set_key_hex(trim(lines[0])); lang::begin(words[..],dir[..],speak[..]); notice::load(dir[..]); load(dir[..])
 	if lines[1] == "widget": widget::load(dir[..]); widget::paint(); return true
+	if lines[1] == "sweep": write_stdout(sweep(unb64u(lines[3])[..])); return true
 	body := unb64u(lines[3]); hint byte[>..] ~= []; bases byte[>..][>..] ~= []
 	if lines[1] == "reply":
 		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); ok := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
