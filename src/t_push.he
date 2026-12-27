@@ -15,6 +15,10 @@ asked(d json::Doc&, n int, text const byte[:], sent int, last int, read int) int
 	q ~= push::Quest{code:str("a"),last:last,..}
 	if text.len > 0: q.marks.push(push::Mark{0,push::gist(text),sent,sent,push::GOOGLE,0})
 	push::verdict(q,d,n,read)
+feed(d json::Doc&, from int, n int, day int, words const byte[:]) int:
+	o byte[>..] ~= str("{\"channelCode\":\"a\",\"messages\":[")
+	for i n: o.append(str(if i > 0 { "," } else { "" },"{\"id\":",from+i,",\"content\":\"",if i == 0 { words } else { str("over ",i) },"\",\"created_at\":\"2025-12-",day,"T12:00:",i/10,i%10,"Z\"}")[..])
+	o.append("]}"); k, e := json::parse(o[..],d); k
 main() int:
 	base := "https://one.example"; other := "https://two.example"; now := notice::now_ms()
 	run_command(str("rm -rf ",HERE," && mkdir -p ",HERE)[..]); notice::load(HERE); push::load(HERE)
@@ -85,6 +89,12 @@ main() int:
 	q ~= push::Quest{code:str("a"),..}; q.marks.push(push::Mark{0,push::gist("ok"),0,noon+notice::HOUR,push::UNIFIED,0})
 	check(asked(twice,two,"ok",noon+20000,0,7) == -1 && push::verdict(q,twice,two,7) == -1 && asked(twice,two,"ok",noon+20000,0,8) == 1 && push::verdict(q,twice,two,8) == 1,"the same words still unread keep the alert")
 	check(push::sweep("d3?server=https://nobody.example&message=7\n").len == 0 && push::sweep("ae7a47f7?server=https://one.example&thread=7&message=9\nd3?server=https://one.example\t77").len == 0,"no answer keeps every alert")
+	newer json::Doc ~= json::Doc{}; older json::Doc ~= json::Doc{}; aged json::Doc ~= json::Doc{}; p1 := feed(newer,201,59,27,"over all"); p2 := feed(older,101,59,26,"buried here"); p3 := feed(aged,1,59,24,"buried here"); full := push::PAGE; push::PAGE = 59
+	for sent [noon-24*notice::HOUR,0]:
+		deep ~= push::Quest{code:str("a"),..}; deep.marks.push(push::Mark{0,push::gist("buried here"),sent,noon-24*notice::HOUR+700,push::GOOGLE,0}); deep.marks.push(push::Mark{0,push::gist("over 7"),noon+7000,noon+7000,push::GOOGLE,0})
+		check(push::verdict(deep,newer,p1,999) == 2 && deep.before == 201 && push::verdict(deep,older,p2,999) == 1,"a read message buried under a full page is found")
+	lost ~= push::Quest{code:str("a"),..}; lost.marks.push(push::Mark{0,push::gist("a thread reply"),noon-24*notice::HOUR,noon-24*notice::HOUR,push::GOOGLE,0}); check(push::verdict(lost,newer,p1,999) == 2 && push::verdict(lost,older,p2,999) == 2 && push::verdict(lost,aged,p3,999) == -1,"looking back ends at the time of the push")
+	fresh ~= push::Quest{code:str("a"),..}; fresh.marks.push(push::Mark{0,push::gist("buried here"),noon-24*notice::HOUR,noon-24*notice::HOUR,push::GOOGLE,0}); check(push::verdict(fresh,newer,p1,100) == 2 && push::verdict(fresh,older,p2,100) == -1,"a buried message that is still unread keeps its alert"); push::PAGE = full
 	wipe(); ra, wd := push::judge(base,r2,"d3","milo in #DM","Incoming call",now,now-notice::HOUR,push::GOOGLE); check(ra.kind == notice::CALL && ra.text[..] == "Missed call from milo" && ra.when == now-notice::HOUR && ra.mode == notice::PUSHED,"an old ring is a missed call with its own time")
 	rb, we := push::judge(base,r2,"d3","milo in #DM","who is this",now,now-7,push::GOOGLE); rc, wf := push::judge(base,r2,"zzz","stranger in #nowhere","hi",now); check(rb.kind == notice::DM && rb.when == now-7 && rc.kind == notice::CHANNEL && rc.when == now,"new and unknown messages alert")
 	delete_file(str(HERE,"/push-seen.txt")[..]); bare byte[>..] ~= str("{\"title\":\"milo in #general\",\"body\":\"held back\",\"channelCode\":\"ae7a47f7\"}"); held := push::arrive(bare[..],"",bases,now-2*notice::HOUR,push::GOOGLE); check(line(held[..],1)[..] == "milo: held back" && line(held[..],12)[..] == str(now-2*notice::HOUR)[..] && line(held[..],13)[..] == "3","a held push alerts with its own time when the server cannot be asked")

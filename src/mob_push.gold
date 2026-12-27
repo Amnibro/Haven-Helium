@@ -150,12 +150,14 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 	return str(""), false
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
 struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0 }
-struct Quest { place byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0 }
+struct Quest { place byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0, met bool[>..] = [], before int = 0, page int = 0 }
 GOOGLE := 0
 UNIFIED := 1
 LIVE := 2
 SCREEN := 3
 STALE := 77000
+PAGE ~= 77
+PAGES := 14
 print_of(s const byte[:]) int: ((hash(s) as int) & 0xFFFFFFFFFFFF) | 1
 THREADED := "Started a thread on your message:"
 gist(text const byte[:]) int:
@@ -201,17 +203,31 @@ claim(m Mark&) int:
 		if hit < 0: list.push(one); used.push(way)
 		else: used[hit] = used[hit] | way
 	0
-same(m Mark&, text const byte[:], at int) bool:
-	g := gist(text); born := if m.sent > 0 { m.sent } else { m.at }
+same(m Mark&, g int, at int) bool:
+	born := if m.sent > 0 { m.sent } else { m.at }
 	if g != 0 && m.text != 0: return g == m.text && at-born <= 45000 && (m.sent == 0 || born-at <= 45000)
 	(g == 0 || m.text == 0) && abs(at-born) <= (if m.sent > 0 { 7000 } else { 45000 })
 verdict(q Quest&, d json::Doc&, n int, read int) int:
 	if q.last > read: return -1
-	for one q.marks:
-		k ~= d.nodes[json::member(d,n,"messages")].first; hit ~= false; open ~= false
-		while k >= 0: if same(one,gs(d,k,"content")[..],tstamp::parse_iso(gs(d,k,"created_at")[..])*1000) { if gi(d,k,"id") <= read { hit = true } else { open = true } }; k = d.nodes[k].next
-		if !hit || open: return -1
-	1
+	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0; left ~= false; q.met.resize(q.marks.len,false)
+	while k >= 0:
+		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; print := gist(gs(d,k,"content")[..])
+		for i q.marks.len: if same(q.marks[i],print,at): if id > read { return -1 } else { q.met[i] = true }
+		if count == 0 || id < low: low = id; oldest = at
+		count += 1; k = d.nodes[k].next
+	for i q.marks.len:
+		if q.met[i]: continue
+		one := q.marks[i]; since := (if one.sent > 0 { one.sent } else { one.at })-(if one.sent > 0 || one.text == 0 { 45000 } else { 12*notice::HOUR }); left = true
+		if count < PAGE || oldest < since: return -1
+	q.before = low; if left { 2 } else { 1 }
+newest(d json::Doc&, n int) int:
+	k ~= d.nodes[json::member(d,n,"messages")].first; top ~= 0
+	while k >= 0: top = max(top,gi(d,k,"id")); k = d.nodes[k].next
+	top
+turn(line net::Sio&, list Quest[>..]&, i int):
+	for j i: if list[j].state == 2 && list[j].before == list[i].before && list[j].code[..] == list[i].code[..]: return
+	list[i].page += 1
+	if list[i].page > PAGES || !net::sio_emit(line,"get-messages",str("{\"code\":",jq(list[i].code[..])[..],",\"limit\":",PAGE,if list[i].before > 0 { str(",\"before\":",list[i].before) } else { str("") },"}")[..]): list[i].state = -1
 inquire(base const byte[:], token const byte[:], list Quest[>..]&, most real):
 	left ~= list.len; asked ~= false; born := clock(); unread int[>..] ~= []
 	if base.len == 0 || token.len == 0 || left == 0: return
@@ -227,9 +243,10 @@ inquire(base const byte[:], token const byte[:], list Quest[>..]&, most real):
 				for i list.len:
 					k ~= d.nodes[first].first
 					while k >= 0: if gs(d,k,"code")[..] == list[i].code[..] { unread[i] = gi(d,k,"unreadCount") }; k = d.nodes[k].next
-					if list[i].state == 0: list[i].state = if unread[i] < 0 { -1 } else if unread[i] == 0 && list[i].last > 0 && list[i].marks.len == 0 { 1 } else if net::sio_emit(line,"get-messages",str("{\"code\":",jq(list[i].code[..])[..],",\"limit\":77}")[..]) { 2 } else { -1 }
+					if list[i].state == 0: list[i].state = if unread[i] < 0 { -1 } else if unread[i] == 0 && list[i].last > 0 && list[i].marks.len == 0 { 1 } else { 2 }; if list[i].state == 2 { turn(line,list,i) }
 			else if name[..] == "message-history" && json::member(d,first,"messages") >= 0:
-				for i list.len: if list[i].state == 2 && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].state = verdict(list[i],d,first,if unread[i] == 0 { 0x7FFFFFFFFFFFFFFF } else { gi(d,first,"lastReadMessageId") })
+				top := newest(d,first)
+				for i list.len: if list[i].state == 2 && (list[i].before == 0 || top < list[i].before) && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].state = verdict(list[i],d,first,if unread[i] == 0 { 0x7FFFFFFFFFFFFFFF } else { gi(d,first,"lastReadMessageId") }); if list[i].state == 2 { turn(line,list,i) }
 			left = 0
 			for one list: if one.state == 0 || one.state == 2: left += 1
 		if left > 0: sleep(0.02)
