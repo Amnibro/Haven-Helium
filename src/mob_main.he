@@ -104,6 +104,7 @@ use text.utf
 extern "libandroid.so?" {
 	win_hold(w uint) = "ANativeWindow_acquire";
 	win_drop(w uint) = "ANativeWindow_release";
+	kb_hide() = "SDL_SendScreenKeyboardHidden";
 }
 extern "libSDL3.so.0" {
 	win_props(w uint) u32 = "SDL_GetWindowProperties";
@@ -605,6 +606,9 @@ build_fonts(m Mob&, c ui::Context):
 		ui::set_scale(c, sc); ui::style_set_font(c, m.f_r)
 		if old.id != 0: ui::destroy(old)
 zt(s const byte[:]) byte[>..]: o byte[>..] ~= []; o.append(s); o.push(0); o
+stop_ime():
+	if gfx::WIN != 0: s_tstop(gfx::WIN)
+	ui::renderer.text_input = false; gfx::IME_TEXT.clear(); gfx::IME_START = 0; gfx::IME_LEN = 0
 start_ime(m Mob&, kind int, many bool = true):
 	if gfx::WIN == 0 || !IS_MOB: return
 	m.ime_hit = true; p := s_pnew() as! u32
@@ -614,6 +618,7 @@ start_ime(m Mob&, kind int, many bool = true):
 	at := if kind == 4 { 0x80081 } else if kind == 5 { 0x80091 } else if kind == 7 { 0x80011 } else if kind == 2 { 0x80021 } else if kind == 3 { 0x80001 } else if kind == 6 { 2 } else if kind == 0 { if many { 0x20001 } else { 1 } } else { 1 }
 	s_pnum(p, ffi::ptr(kt[..]), tt); s_pnum(p, ffi::ptr(kc[..]), if kind > 1 { 0 } else { 1 })
 	s_pbool(p, ffi::ptr(ka[..]), kind == 0); s_pbool(p, ffi::ptr(km[..]), many && kind == 0); s_pnum(p, ffi::ptr(ki[..]), at)
+	if ANDROID: kb_hide()
 	if s_tprop(gfx::WIN,p): ui::renderer.text_input = true
 	s_pdel(p)
 af_emit(m Mob&, kind const byte[:], x f32, y f32, w f32, h f32):
@@ -1351,7 +1356,7 @@ HOP ~= 0
 HOPNEW ~= 0
 HOPS ~= 0
 hop_step():
-	if HOP > 0 && IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	if HOP > 0 && IS_MOB: stop_ime()
 	HOP = HOPNEW; HOPNEW = 0; HOPS = 0
 field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32, buf byte[:], bl int&, hint const byte[:], ime_k int, enter bool, rad f32, tall bool = false, fixed bool = false) int:
 	t := mob_look::theme(); rr := ui::rect(fx, fy, fw, fh)
@@ -1361,7 +1366,8 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	if lined: ui::fill_rect(c,ui::rect(fx,fy+fh-2.0,fw,1.0),0.0,mob_look::col_opaque(t.text_muted))
 	else if !flat && !MONO: ui::stroke_rect(c, rr, mob_look::rad(rad), 1.0, mob_look::col_opaque(t.border))
 	if reader::ON && TAP_OK { reader::mark(c,rr,reader::FIELD,str(hint,if bl > 0 && ime_k != 4 { " " } else { "" },if ime_k == 4 { buf[..0] } else { buf[..bl] })[..]) }
-	if TAP_OK && gfx::mouse_pressed(1) && inside(mpos(), rr) && !fixed: m.ime_hit = true; start_ime(m, ime_k, tall)
+	over := TAP_OK && !fixed && inside(mpos(), rr) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
+	if over && (gfx::mouse_pressed(1) || !DID_DRAG && gfx::mouse_released(1)): m.ime_hit = true
 	ui::layout_space_push(c, ui::rect(fx - wx + 4.0, fy - wy + 2.0, max(fw - 8.0, 20.0), max(fh - 4.0, 22.0)))
 	fl := (if enter { ui::EDIT_FIELD | ui::EDIT_SIG_ENTER } else { ui::EDIT_FIELD }) as int | (if fixed { ui::EDIT_READ_ONLY as int } else { 0 })
 	body := (enter && ime_k == 0 && (m.shkind == 0 || m.shkind == 4)) || m.shkind == 51 || m.shkind == 53
@@ -1378,7 +1384,7 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	entry::TINT = ui::Color{0,0,0,0}
 	if !enter && !tall && !fixed && entry::USED && ev & ui::EDIT_ACTIVE != 0 && gfx::IME_TEXT.len == 0 && entry::entered(): HOPNEW = HOPS
 	if entry::PULL: m.p_down = false
-	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall)
+	if over && !DID_DRAG && gfx::mouse_released(1) || TAP_OK && !fixed && ev & ui::EDIT_ACTIVATED != 0 || entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall)
 	if pushed: ui::style_pop_font(c)
 	for icon entry::ICONS:
 		if icon.x < fx+13.0 || icon.x+icon.w > fx+fw-7.0 || icon.y < fy-3.0 || icon.y+icon.w > fy+fh+3.0: continue
@@ -2429,7 +2435,7 @@ trust_known(m Mob&, first bool):
 	trust::KIND = trust::judge(trust::LINE[0],stuck,f.captive)
 	if trust::KIND == trust::RETRY: trust_done(m,false)
 	else if !f.live || (m.mode == 2 && trust::hushed(trust::LINE[0],trust::KIND)): trust::drop()
-	else: trust::PHASE = trust::SHOWN; TRUSTSC = 0; if gfx::WIN != 0 { s_tstop(gfx::WIN) }
+	else: trust::PHASE = trust::SHOWN; TRUSTSC = 0; stop_ime()
 trust_tick(m Mob&):
 	if trust::LINE.len == 0 || m.ex.locked: return
 	if trust::PHASE == trust::IDLE: trust::PHASE = if trust::chase(trust::LINE[0]) { trust::CHASING } else { trust::FACTS }
@@ -7037,7 +7043,7 @@ edit_profile(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,i int):
 		if !identity::save(s): identity::SCROLL = 0; return
 	else if !done: return
 	ui::edit_unfocus(c); settings::choose(-1)
-	if IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	if IS_MOB: stop_ime()
 FXSEL bool[>..] ~= []
 FXPACE f32 ~= 1.0
 FXTOP ~= 0
@@ -8417,7 +8423,7 @@ chan_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	else if press == 2: chan::submit(s)
 	else if press == 3: chan::extra(s)
 	else if press == 1 || out: chan::cancel(s,out)
-	if chan::KIND != q && IS_MOB && gfx::WIN != 0 && !chan::FRESH: s_tstop(gfx::WIN)
+	if chan::KIND != q && IS_MOB && !chan::FRESH: stop_ime()
 channel_pick(m Mob&, s core::Srv&, k int, i int):
 	code := copy(s.chans[k].code)
 	m.shkind = 0
@@ -8619,11 +8625,11 @@ emoji_rows(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, top f32, items c
 		if held(m,r): selected.append(token); return 2
 		if tapped(r): selected.append(token); return 1
 	0
-emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::Rect):
+emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); x := frame.x+7.0; y := frame.y+(if APPLE { 54.0 } else { 10.0 }); w := frame.w-14.0
 	if p.custom != m.cn.len || p.stars[..] != emojis::encode(s.fav)[..]: emojis::sections(p,s.fav,m.cn[..],actions::QUICK[..])
 	ui::fill_rect(c,frame,0.0,mob_look::col_opaque(t.bg_secondary))
-	field_box(c,m,frame.x,frame.y,x,y,w,40.0,p.query[..],p.len,"Search emoji...",0,false,12.0)
+	field_box(c,m,wx,wy,x,y,w,40.0,p.query[..],p.len,"Search emoji...",0,false,12.0)
 	if APPLE:
 		label_at(c,m.f_sb,ui::rect(frame.x+91.0,frame.y+12.0,frame.w-182.0,23.0*FS),lang::t("Emoji"),t.bg_secondary,t.text_primary,1)
 		shut := hbtn(c,m,ui::rect(frame.x+3.0,frame.y+3.0,max(70.0 as f32,wide(m.f_r,lang::t("Close"))+21.0),44.0),lang::t("Close"),t.bg_secondary,t.accent,8.0,false)
@@ -8775,7 +8781,7 @@ view_url(m Mob&, s core::Srv&, url const byte[:]):
 	if url.len == 0: return
 	PHOTOBACK = m.shkind; ALBUM = viewer::Album{channel:copy(s.cur)}; viewer::select(ALBUM,max(m.profid,1),url); open_sheet(m,19)
 card_close(m Mob&):
-	if IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+	if IS_MOB: stop_ime()
 	card::EDIT = 0; m.shkind = 0
 warden_tick(m Mob&, s core::Srv&):
 	warden::pump(s); line := warden::said()
@@ -8811,7 +8817,7 @@ warden_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		pressed := dialog_done(c,m,r,warden::accept()[..],k == warden::BAN)
 		if pressed == 2:
 			sent := warden::submit(s)
-			if IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+			if IS_MOB: stop_ime()
 			if k <= warden::MUTE && sent: warden::close(); card_close(m)
 			else if !sent: warden::close(); card::EDIT = 0
 		else if pressed == 1 || (tapped(f) && !inside(mpos(),r)): warden::close(); card::EDIT = 0
@@ -8872,7 +8878,7 @@ card_prompt(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 		if card::BLOCKED == 0: card::toggle(s)
 		card::EDIT = 0
 	else if pressed == 1 || (tapped(f) && !inside(mpos(),r)):
-		if nick && IS_MOB && gfx::WIN != 0: s_tstop(gfx::WIN)
+		if nick && IS_MOB: stop_ime()
 		card::EDIT = 0
 friends_open(m Mob&):
 	if m.at < 0 || m.at >= SERVERS.len: return
@@ -9470,7 +9476,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 		if w > width:
 			ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(0,147))
 			if tapped(ui::rect(x,y,w,h)) && !inside(mpos(),bounds): m.shkind = 0; return
-		emoji_picker(c,m,SERVERS[active],EMSEL,bounds); return
+		emoji_picker(c,m,SERVERS[active],EMSEL,bounds,wx,wy); return
 	if kind == 31: focus_editor(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 9: theme_gallery(c,m,x,y,w,h); return
 	if kind == 19: photo_view(c,m,ui::rect(x,y,w,h),ep); return
@@ -9617,6 +9623,7 @@ next_frame() bool:
 KEYS flow::Keys ~= flow::Keys{}
 input_frame(c ui::Context):
 	entry::begin(); entry::ANDROID = ANDROID
+	if IS_MOB && gfx::touch_first(): ui::EDIT_SEEN = ui::renderer.text_input
 	mask int[>..] ~= []
 	for i gfx::EVS.len:
 		let e .= gfx::EVS[i]
@@ -9710,7 +9717,7 @@ main():
 		if locked != m.ex.locked:
 			awake = now+0.35; m.p_down = false
 			if m.ex.locked:
-				if gfx::WIN != 0: s_tstop(gfx::WIN)
+				stop_ime()
 				if privacy::STAGE > 0 || privacy::PROMPT: settings::choose(-1)
 		if m.last_foc && !foc && games::OPEN: games::keep(); play::flush(true)
 		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; if foc { widget::again() } else { tape::finish(tape::PARK); tape::pause() }; if foc && SERVERS[m.at].err[..] == trust::UNTRUSTED { back := copy(SERVERS[m.at].base); trust_retry(m,back[..],false) }; core::focus(SERVERS[m.at], foc && !m.ex.locked)
@@ -9821,7 +9828,7 @@ main():
 		if m.remove_server >= 0:
 			si := m.remove_server; m.remove_server = -1
 			remove_saved(m,si,true)
-		if IS_MOB && gfx::WIN != 0 && gfx::mouse_released(1) && !m.ime_hit: s_tstop(gfx::WIN)
+		if IS_MOB && gfx::mouse_released(1) && !m.ime_hit: stop_ime()
 		if gfx::mouse_released(1): m.tdrag = false; DID_DRAG = false
 		look := mob_look::theme(); entry::bar(c,m.f_r,ui::rect(sx,sy,sw,sh),mob_look::col_opaque(look.bg_active),mob_look::col_opaque(look.text_primary),mob_look::col_opaque(look.border_light),mob_look::col_opaque(look.accent),[lang::t("Cut"),lang::t("Copy"),lang::t("Paste"),lang::t("Select all")])
 		reader::send(c,gfx::SW as f32/sc,gfx::SH as f32/sc,sc,now)
