@@ -1466,8 +1466,8 @@ mute_preferences(s Srv&, raw const byte[:]):
 	active := if raw == "all" || raw == "mentions" { raw } else { "off" }
 	if pending.len == 0 || pending[..] == active: server_mute(s,active)
 	else: server_mute(s,pending[..],true)
-unalert(s Srv&, code const byte[:], root int = 0, msg int = 0, kind int = 0):
-	line := if msg > 0 { notice::gone(s.base[..],code,msg) } else { notice::clear(s.base[..],code,root,0,kind) }; k := s.alerts.len
+unalert(s Srv&, code const byte[:], root int = 0, msg int = 0, kind int = 0, read bool = false):
+	line := if msg > 0 { notice::gone(s.base[..],code,msg) } else { notice::clear(s.base[..],code,root,0,kind,read) }; k := s.alerts.len
 	for q k: if notice::covers(line[..],notice::address(s.base[..],s.alerts[k-1-q])[..]): remove_at(s.alerts,k-1-q)
 alert(s Srv&, k int, m Msg&, mention bool, mine bool = false, root int = 0):
 	if m.uid == s.uid || k < 0 || k >= s.chans.len || blocked_user(s,m.uid): return
@@ -1966,8 +1966,8 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "channel-read" || nm == "forum-read":
 		code := gs(d,n,"channelCode")
 		k := find_chan(s,code[..]); id := gi(d,n,"messageId"); read_update(s,code[..],id,nm == "forum-read")
-		if nm == "channel-read" && k >= 0 && id > 0 && s.chans[k].latest > id: s.sweep = clock()+0.7
-		else: unalert(s,code[..])
+		if nm == "channel-read": s.sweep = clock()+0.7
+		if nm == "forum-read" || k < 0 || id <= 0 || s.chans[k].latest <= id: unalert(s,code[..],0,0,0,nm == "channel-read")
 		return
 	if s.watch.due > 0.0 && (nm == "online-users" || nm == "new-message"):
 		code := gs(d,n,"channelCode")
