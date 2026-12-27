@@ -1,6 +1,6 @@
 into t_push.he
 lang he
-use std, os, net.sio
+use std, os, json, net.sio
 ```he
 use mob_push
 use mob_notice
@@ -11,6 +11,10 @@ HERE := "/tmp/hvn-home/push-test"
 line(s const byte[:], n int) byte[>..]: bits := split(s,'\n'); if n < bits.len { str(bits[n]) } else { str("") }
 wipe(): delete_file(str(HERE,"/push-seen.txt")[..]); delete_file(str(HERE,"/live-seen.txt")[..])
 got(code const byte[:], text const byte[:], route int, at int, sent int) bool: push::claim(push::Mark{push::room_key("https://one.example/",code),push::gist(text),sent,at,route,0}) == 0
+asked(d json::Doc&, n int, text const byte[:], sent int, last int, read int) int:
+	q ~= push::Quest{code:str("a"),last:last,..}
+	if text.len > 0: q.marks.push(push::Mark{0,push::gist(text),sent,sent,push::GOOGLE,0})
+	push::verdict(q,d,n,read)
 main() int:
 	base := "https://one.example"; other := "https://two.example"; now := notice::now_ms()
 	run_command(str("rm -rf ",HERE," && mkdir -p ",HERE)[..]); notice::load(HERE); push::load(HERE)
@@ -58,6 +62,11 @@ main() int:
 	wipe(); check(got("a","tie",push::GOOGLE,t,0) && !got("a","tie",push::LIVE,t,t),"a tie alerts once"); wipe(); check(got("a","tie",push::LIVE,t,t) || got("a","tie",push::GOOGLE,t,0),"a tie is never lost")
 	wipe(); for q 100: push::claim(push::Mark{q,q,t,t+q,push::LIVE,0})
 	kept push::Mark[>..] ~= []; push::marks("live-seen.txt",t+100,kept); check(kept.len == 70,"the memory stays small"); kept.clear(); push::marks("live-seen.txt",t+100*notice::HOUR,kept); check(kept.len == 0,"old entries are forgotten")
+	d json::Doc ~= json::Doc{}; page := "{\"channelCode\":\"a\",\"lastReadMessageId\":7,\"messages\":[{\"id\":7,\"content\":\"**old** news\",\"created_at\":\"2025-12-27T12:00:00Z\"},{\"id\":8,\"content\":\"fresh news\",\"created_at\":\"2025-12-27T12:00:05Z\"},{\"id\":9,\"content\":\"{\\\"iv\\\":\\\"x\\\",\\\"ct\\\":\\\"y\\\"}\",\"created_at\":\"2025-12-27T13:00:00Z\"}]}"
+	top, bad2 := json::parse(page,d); noon := 1766836800000
+	check(top >= 0 && asked(d,top,"old news",noon+300,0,7) == 1 && asked(d,top,"fresh news",noon+5000,0,7) == -1 && asked(d,top,"fresh news",noon+5000,0,8) == 1,"the read position decides about a held push")
+	check(asked(d,top,"old news",noon+3*notice::HOUR,0,9) == -1 && asked(d,top,"never sent here",noon,0,9) == -1,"no match keeps the alert"); check(asked(d,top,"Sent a message",noon+3600000,0,9) == 1 && asked(d,top,"Sent a message",noon+3700000,0,9) == -1,"a locked push is matched by its time")
+	check(asked(d,top,"",0,8,7) == -1 && asked(d,top,"",0,7,7) == 1,"a known message is compared by its number")
 	wipe(); ra, wd := push::judge(base,r2,"d3","milo in #DM","Incoming call",now,now-notice::HOUR,push::GOOGLE); check(ra.kind == notice::CALL && ra.text[..] == "Missed call from milo" && ra.when == now-notice::HOUR && ra.mode == notice::PUSHED,"an old ring is a missed call with its own time")
 	rb, we := push::judge(base,r2,"d3","milo in #DM","who is this",now,now-7,push::GOOGLE); rc, wf := push::judge(base,r2,"zzz","stranger in #nowhere","hi",now); check(rb.kind == notice::DM && rb.when == now-7 && rc.kind == notice::CHANNEL && rc.when == now,"new and unknown messages alert")
 	delete_file(str(HERE,"/push-seen.txt")[..]); bare byte[>..] ~= str("{\"title\":\"milo in #general\",\"body\":\"held back\",\"channelCode\":\"ae7a47f7\"}"); held := push::arrive(bare[..],"",bases,now-2*notice::HOUR,push::GOOGLE); check(line(held[..],1)[..] == "milo: held back" && line(held[..],12)[..] == str(now-2*notice::HOUR)[..] && line(held[..],13)[..] == "3","a held push alerts with its own time when the server cannot be asked")

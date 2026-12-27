@@ -7,6 +7,7 @@ use lang
 use sec_vault
 use mob_notice
 use mob_widget
+use tstamp
 struct Post { base byte[>..] = [], tag byte[>..] = [], place byte[>..] = [], sent byte[>..] = [], asked real = -100.0, at int = 0 }
 struct Word { base byte[>..] = [], name byte[>..] = [], data byte[>..] = [] }
 struct Room { me byte[>..] = [], uid int = 0, quiet bool = false, level int = 0, scope int = 0, roles byte[>..][>..] = [], codes byte[>..][>..] = [], sorts int[>..] = [], modes int[>..] = [], untils int[>..] = [] }
@@ -147,6 +148,7 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 	return str(""), false
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
 struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0 }
+struct Quest { place byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0 }
 GOOGLE := 0
 UNIFIED := 1
 LIVE := 2
@@ -189,6 +191,39 @@ claim(m Mark&) int:
 		if hit < 0: list.push(one); used.push(way)
 		else: used[hit] = used[hit] | way
 	0
+same(m Mark&, text const byte[:], at int) bool:
+	g := gist(text); born := if m.sent > 0 { m.sent } else { m.at }
+	if g != 0 && m.text != 0: return g == m.text && at-born <= 45000 && (m.sent == 0 || born-at <= 45000)
+	(g == 0 || m.text == 0) && abs(at-born) <= (if m.sent > 0 { 7000 } else { 45000 })
+verdict(q Quest&, d json::Doc&, n int, read int) int:
+	if q.last > read: return -1
+	for one q.marks:
+		k ~= d.nodes[json::member(d,n,"messages")].first; hit ~= false
+		while k >= 0: if gi(d,k,"id") <= read && same(one,gs(d,k,"content")[..],tstamp::parse_iso(gs(d,k,"created_at")[..])*1000) { hit = true }; k = d.nodes[k].next
+		if !hit: return -1
+	1
+inquire(base const byte[:], token const byte[:], list Quest[>..]&, most real):
+	left ~= list.len; asked ~= false; born := clock(); unread int[>..] ~= []
+	if base.len == 0 || token.len == 0 || left == 0: return
+	line ~= sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false); name byte[>..] ~= []; args byte[>..] ~= []; unread.resize(left,-1)
+	while left > 0 && clock()-born < most:
+		st := net::sio_pump(line)
+		if st == net::SIO_ERR || st == net::SIO_CLOSED: left = 0
+		if st == net::SIO_OPEN && !asked: asked = true; net::sio_emit(line,"visibility-change","{\"visible\":false}"); net::sio_emit(line,"get-channels","")
+		while left > 0 && net::sio_event(line,name,args) > -2:
+			d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
+			if first < 0: continue
+			if name[..] == "channels-list" && json::kind(d,first) == json::K_ARR:
+				for i list.len:
+					k ~= d.nodes[first].first
+					while k >= 0: if gs(d,k,"code")[..] == list[i].code[..] { unread[i] = gi(d,k,"unreadCount") }; k = d.nodes[k].next
+					if list[i].state == 0: list[i].state = if unread[i] < 0 { -1 } else if unread[i] == 0 && list[i].last > 0 && list[i].marks.len == 0 { 1 } else if net::sio_emit(line,"get-messages",str("{\"code\":",jq(list[i].code[..])[..],",\"limit\":77}")[..]) { 2 } else { -1 }
+			else if name[..] == "message-history" && json::member(d,first,"messages") >= 0:
+				for i list.len: if list[i].state == 2 && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].state = verdict(list[i],d,first,if unread[i] == 0 { 0x7FFFFFFFFFFFFFFF } else { gi(d,first,"lastReadMessageId") })
+			left = 0
+			for one list: if one.state == 0 || one.state == 2: left += 1
+		if left > 0: sleep(0.02)
+	net::sio_close(line)
 home_of(code const byte[:], bases byte[>..][>..]&) int:
 	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
 	if bases.len == 1 { 0 } else { -1 }
@@ -210,6 +245,8 @@ judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body
 	if !ring && (mode >= 2 || mode == 1 && !loud && !dm): return none, str("filter mode=",mode)
 	if claim(Mark{room_key(base,code),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}) > 0: return none, str("duplicate transport")
 	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { str(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED}, str("")
+stamp(name const byte[:]) int:
+	mem byte[>..] ~= []; read_file(str(HOME,"/",name)[..],mem); at, ok := parse_int(trim(mem[..])); if ok { at } else { 0 }
 arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED) byte[>..]:
 	now := notice::now_ms(); d json::Doc ~= json::Doc{}; plain, unlocked := open(raw); n, e := json::parse(if unlocked { plain[..] } else { raw },d)
 	if n < 0: note("up_parse_error",str("len=",raw.len)[..]); return str("")
@@ -221,6 +258,10 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 
 	if !known: note("signed_out",str("ch=",code[..])[..]); return str("")
 	r, ok := recall(base[..]); one, why := judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else { 0 })
 	if one.kind == 0: note("suppressed",why[..]); return str("")
+	if sent > 0 && now-sent > STALE && one.kind != notice::CALL && now-stamp("push-down.txt") > STALE:
+		ask Quest[>..] ~= []; ask.push(Quest{code:copy(code),marks:[Mark{0,if one.sealed { 0 } else { gist(body[..]) },min(sent,now),now,route,0}],..}); inquire(base[..],pass(base[..])[..],ask,5.0)
+		if ask[0].state == 1: note("suppressed","already read"); return str("")
+		if ask[0].state == 0 || ask[0].state == 2: write_file_atomic(str(HOME,"/push-down.txt")[..],str(now)[..])
 	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
 	if one.kind != notice::CALL:
 		widget::load(HOME[..])
