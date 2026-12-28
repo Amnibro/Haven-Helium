@@ -19,6 +19,7 @@ COUNTER ~= 0
 DRY ~= false
 HELD Load[>..] ~= []
 MAIL Word[>..] ~= []
+SHUT int[>..] ~= []
 pack(v Load&, out byte[>..]&) int, byte[>..]:
 	f byte[>..] ~= []; out.clear()
 	if !read_file(v.path[..],f): return 0,str(lang::t("Could not read that file"))
@@ -70,7 +71,7 @@ thread_fn run():
 			if job.ticket < 0:
 				for i trips.len:
 					if trips[i].ticket != 0-job.ticket: continue
-					if job.most < 0: shut(trips[i]); remove_at(trips,i); break
+					if job.most < 0: qput(Word{ticket:trips[i].ticket,over:true,status:GONE}); shut(trips[i]); remove_at(trips,i); break
 					if trips[i].http.len > 0 && clock()-trips[i].at > 3.0: shut(trips[i])
 					if trips[i].http.len == 0: trips[i].due = 0.0
 			else:
@@ -93,14 +94,17 @@ send(v Load&) int:
 	start(); qput(v); COUNTER
 nudge(ticket int, stop bool = false):
 	if WORKER >= 0 && ticket > 0: qput(Load{ticket:0-ticket,most:if stop { -1 } else { 0 }})
-	i ~= MAIL.len-1
+	i ~= MAIL.len-1; done ~= WORKER < 0 || ticket <= 0
 	while stop && i >= 0:
-		if MAIL[i].ticket == ticket: remove_at(MAIL,i)
+		if MAIL[i].ticket == ticket: done = done || MAIL[i].over; remove_at(MAIL,i)
 		i -= 1
+	if stop && !done: SHUT.push(ticket)
 news(ticket int) Word:
 	loop:
 		w,ok := qpoll<Word>()
 		if !ok: break
+		z ~= -1; for i SHUT.len: if SHUT[i] == w.ticket: z = i
+		if z >= 0: if w.over { remove_at(SHUT,z) }; continue
 		k ~= MAIL.len; for i MAIL.len: if MAIL[i].ticket == w.ticket && !MAIL[i].over: k = i
 		if k < MAIL.len: MAIL[k] = w else: MAIL.push(w)
 	out ~= Word{}; i ~= 0
@@ -110,5 +114,5 @@ news(ticket int) Word:
 	out
 stop():
 	if WORKER < 0: return
-	qput(Load{}); thread_wait(WORKER); WORKER = -1
+	qput(Load{}); thread_wait(WORKER); WORKER = -1; SHUT.clear()
 ```
