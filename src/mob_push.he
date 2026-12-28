@@ -161,10 +161,15 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 	for one r.roles: if notice::tagged(low[..],one[..]): return copy(one), true
 	return str(""), false
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
-struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0 }
-struct Quest { place byte[>..] = [], base byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0, met bool[>..] = [], before int = 0, page int = 0, find bool = false, busy int = -1, ring int = 0, late bool = false, live bool = false, old bool = false, shift int = 0, known Mark[>..] = [], fresh bool = false, me int = 0, born int = 0, owed byte[>..] = [], slip byte[>..] = [], hits int = 0, odd int = 0 }
+struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0, off int = 0, own int = 0 }
+struct Said { at int = 0, print int = 0, read bool = false, spare bool = false }
+struct Quest { place byte[>..] = [], base byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0, met bool[>..] = [], dim bool[>..] = [], before int = 0, page int = 0, find bool = false, busy int = -1, stirs int[>..] = [], hold bool = false, ring int = 0, late bool = false, live bool = false, old bool = false, shift int = 0, timed bool = false, sure bool = false, known Mark[>..] = [], rows Said[>..] = [], whole bool = false, fresh bool = false, me int = 0, born int = 0, owed byte[>..] = [], slip byte[>..] = [] }
 struct Talk { base byte[>..] = [], line net::Sio[>..] = [], list Quest[>..] = [], unread int[>..] = [], asked bool = false, heard bool = false, told bool = false, over bool = false, live bool = false, began int = 0, born real = 0.0, most real = 0.0 }
 struct Bye { base byte[>..] = [], at int = 0, tries int = 0, token byte[>..] = [], place byte[>..] = [], phone byte[>..] = [], codes byte[>..] = [] }
+struct Gauge { base byte[>..] = [], line byte[>..] = [], at int = 0, from int = 0, gen int = -1 }
+GAUGES Gauge[>..] ~= []
+LAG ~= 0
+OWES ~= false
 trace(m Mark&) byte[>..]: str("&print=",m.text,"&sent=",m.sent,"&at=",m.at)
 traced(link const byte[:]) Mark: Mark{0,notice::number(link,"print"),notice::number(link,"sent"),notice::number(link,"at"),UNIFIED,0}
 GOOGLE := 0
@@ -200,84 +205,156 @@ hold() int:
 	if HOME.len == 0: return -1
 	path := str(HOME,"/claim-lock"); path.push(0); fd := lock_open(ffi::ptr(path[..]),(if os_kind() == 1 { 513 } else { 65 }) as i32,384,0,0,0,0,0,384) as int; if fd >= 0 { lock_flock(fd as i32,2 as i32) }; fd
 unhold(fd int): if fd >= 0 { lock_flock(fd as i32,8 as i32); lock_close(fd as i32) }
+scan(line const byte[:], now int, into Mark[>..]&):
+	n int[>..] ~= []
+	for part split(line,' '): v, ok := parse_int(part); if ok: n.push(v)
+	if n.len >= 6 && n.len <= 8 && n[3]-now < 77000 && now-n[3] < 72*notice::HOUR: into.push(Mark{n[0],n[1],n[2],n[3],n[4],n[5],if n.len > 6 { n[6] } else { 0 },if n.len > 7 { n[7] } else { 0 }})
+spell(one Mark&) byte[>..]: str(one.room," ",one.text," ",one.sent," ",one.at," ",one.route," ",one.raw," ",one.off," ",one.own,"\n")
 marks(name const byte[:], now int, into Mark[>..]&):
-	raw byte[>..] ~= []; read_file(str(HOME,"/",name)[..],raw)
-	for line split(raw[..],'\n'):
-		n int[>..] ~= []
-		for part split(line,' '): v, ok := parse_int(part); if ok: n.push(v)
-		if n.len == 6 && n[3] <= now && now-n[3] < 72*notice::HOUR: into.push(Mark{n[0],n[1],n[2],n[3],n[4],n[5]})
-near(a Mark&, b Mark&) bool:
+	raw byte[>..] ~= []; read_file(str(HOME,"/",name)[..],raw); names byte[>..] ~= []; room := notice::room_dir(); live := name == "live-seen.txt"
+	for line split(raw[..],'\n'): scan(line,now,into)
+	if !list_dir(room[..],names): return
+	for name split(names[..],'\n'):
+		slip byte[>..] ~= []; one Mark[>..] ~= []; read_file(str(room[..],"/",trim(name))[..],slip); rows := split(slip[..],'\n'); if rows.len > 15: scan(rows[15],now,one)
+		if one.len == 0 || (one[0].route >= LIVE) != live: continue
+		held ~= false; for two into: held = held || two.room == one[0].room && two.text == one[0].text && two.at == one[0].at && two.route == one[0].route
+		if !held: into.push(one[0])
+inscribe(name const byte[:], list Mark[>..]&):
+	o byte[>..] ~= []; for i max(0,list.len-KEPT)..list.len: o.append(spell(list[i])[..])
+	write_file_atomic(str(HOME,"/",name)[..],o[..])
+drift(base const byte[:]) int: stamp(str("push-skew-",hash(notice::bare(base)[..]) as int)[..])
+drifted(base const byte[:], off int): was := drift(base); if was == 0 || abs(was-off) > 700: write_file_atomic(str(HOME,"/push-skew-",hash(notice::bare(base)[..]) as int)[..],str(off|1)[..])
+local(base const byte[:], at int, now int) int:
+	off ~= drift(base); if off != 0 && at-now > off+700: off = at-now; drifted(base,off)
+	if at > 0 { min(at-off,now) } else { now }
+issued(d json::Doc&, list int) int:
+	k ~= d.nodes[list].first
+	while k >= 0: if gb(d,k,"current") { return gi(d,k,"since") }; k = d.nodes[k].next
+	0
+gauge(base const byte[:], line const byte[:], list const byte[:], gen int, now int):
+	if HOME.len == 0: return
+	k ~= -1; for i GAUGES.len: if GAUGES[i].base[..] == base: k = i
+	if k < 0: k = GAUGES.len; GAUGES.push(Gauge{base:str(base),..})
+	if GAUGES[k].line[..] != line: GAUGES[k].line = str(line); GAUGES[k].at = now; GAUGES[k].gen = if line.len > 0 && now-GAUGES[k].from <= 7000 { gen } else { -1 }; if GAUGES[k].gen >= 0: tell(base,"get-sessions","")
+	else if GAUGES[k].gen >= 0 && gen != GAUGES[k].gen: d json::Doc ~= json::Doc{}; n, e := json::parse(list,d); since := if n >= 0 { issued(d,n) } else { 0 }; GAUGES[k].gen = -1; if since > 0: drifted(base,since-GAUGES[k].at)
+	GAUGES[k].from = now
+alike(a Mark&, b Mark&) bool:
 	ring := a.text != 0 && a.text == gist("Incoming call"); wide := if a.route == SCREEN || b.route == SCREEN { 7000 } else if ring { 28000 } else { 45000 }
 	if a.sent == 0 && b.sent == 0: return abs(a.at-b.at) <= wide
 	if a.sent == 0 || b.sent == 0:
 		timed := if a.sent > 0 { a } else { b }; at := if a.sent > 0 { b.at } else { a.at }; last := if timed.route >= LIVE { max(timed.at,timed.sent) } else { timed.sent }
-		return at >= (if timed.route >= LIVE { min(timed.at,timed.sent) } else { timed.sent })-wide && at <= last+wide
-	tight := min(wide,if ring { 28000 } else { 7000 }); gap := a.sent-b.sent
-	abs(gap) <= tight || b.route == LIVE && gap > 0 && gap <= wide || a.route >= LIVE && abs(a.at-b.sent) <= tight || b.route >= LIVE && abs(b.at-a.sent) <= tight
-join(list Mark[>..]&, one Mark&) int:
-	way := 1 << min(one.route,LIVE)
-	for q list.len*2:
-		i := q%list.len; loose := q/list.len; if (list[i].raw & way) != 0 || list[i].text != one.text && (loose == 0 || list[i].text != 0 && one.text != 0) || !near(list[i],one): continue
-		list[i].raw = list[i].raw | way; list[i].sent = if list[i].sent > 0 { list[i].sent } else { one.sent }; list[i].text = if list[i].text != 0 { list[i].text } else { one.text }
-		return i
-	list.push(Mark{one.room,one.text,one.sent,one.at,one.route,way}); -1
-groups(room int, upto int) Mark[>..]:
-	all Mark[>..] ~= []; list Mark[>..] ~= []; marks("push-seen.txt",upto,all); marks("live-seen.txt",upto,all)
-	for q all.len: if all[q].room != room: all[q].room = -1
+		return at >= (if timed.off != 0 || timed.route < LIVE && abs(LAG+3000) < WHOLE/4 && LAG >= -3000 { timed.sent-7000 } else if timed.route >= LIVE { min(timed.at,timed.sent)-wide } else { timed.sent-wide }) && at <= last+wide
+	tight := min(wide,if ring { 28000 } else { 7000 }); gap := a.sent-b.sent; if abs(gap) <= tight: return true
+	a.route == LIVE && a.off == 0 && gap < 0 && -gap <= wide || b.route == LIVE && b.off == 0 && gap > 0 && gap <= wide || a.route >= LIVE && a.off == 0 && abs(a.at-b.sent) <= tight || b.route >= LIVE && b.off == 0 && abs(b.at-a.sent) <= tight
+bent(off int) bool: off < -7000 && LAG+3000 >= -off
+near(a Mark&, b Mark&, loose bool = true) bool:
+	if b.at <= a.own || a.at <= b.own: return false
+	if alike(a,b): return true
+	x ~= copy(a); y ~= copy(b)
+	if !loose || (a.route == GOOGLE && a.off == 0) == (b.route == GOOGLE && b.off == 0) || a.sent == 0 || b.sent == 0 || !bent(min(a.off,b.off)): return false
+	x.sent += x.off; y.sent += y.off; alike(x,y)
+firm(a Mark&, b Mark&) bool:
+	if a.sent == 0 && b.sent == 0: return abs(a.at-b.at) <= 7000
+	if a.sent > 0 && b.sent > 0: return abs(a.sent-b.sent) <= 3000 || abs(a.sent+a.off-b.sent-b.off) <= 3000 || a.route >= LIVE && a.off == 0 && abs(a.at-b.sent) <= 7000 || b.route >= LIVE && b.off == 0 && abs(b.at-a.sent) <= 7000
+	timed := if a.sent > 0 { a } else { b }; (if a.sent > 0 { b.at } else { a.at }) <= (if timed.route >= LIVE { max(timed.at,timed.sent) } else { timed.sent })+7000
+span(a Mark&, b Mark&) int: (if a.sent > 0 && b.sent > 0 { min(abs(a.sent-b.sent),abs(a.sent+a.off-b.sent-b.off)) } else if a.sent == 0 && b.sent == 0 { abs(a.at-b.at) } else if a.sent > 0 { abs(b.at-a.sent) } else { abs(a.at-b.sent) })+(if a.text == b.text { 0 } else { 72*notice::HOUR })
+pair(list Mark[>..]&, more Mark[>..]&, mate int[>..]&, seen bool[>..]&, i int) bool:
 	loop:
-		k ~= -1
-		for i all.len: if all[i].room == room && (k < 0 || all[i].at < all[k].at || all[i].at == all[k].at && all[i].route < all[k].route): k = i
-		if k < 0: return list
-		join(list,all[k]); all[k].room = -1
+		k ~= -1; for j list.len: if !seen[j] && (list[j].text == more[i].text || list[j].text == 0 || more[i].text == 0) && near(list[j],more[i]) && (k < 0 || span(list[j],more[i]) < span(list[k],more[i])): k = j
+		if k < 0: return false
+		seen[k] = true; if mate[k] < 0 || pair(list,more,mate,seen,mate[k]): mate[k] = i; return true
+groups(all Mark[>..]&) Mark[>..]:
+	list Mark[>..] ~= []
+	for way [GOOGLE,LIVE,UNIFIED]:
+		more Mark[>..] ~= []; mate int[>..] ~= []; alone bool[>..] ~= []; for one all: if min(one.route,LIVE) == way: more.push(copy(one)); more[more.len-1].raw = 1 << way
+		mate.resize(list.len,-1); alone.resize(more.len,true); for i more.len: seen bool[>..] ~= []; seen.resize(list.len,false); pair(list,more,mate,seen,i)
+		for j mate.len:
+			if mate[j] < 0: continue
+			one := copy(more[mate[j]]); alone[mate[j]] = false; list[j].raw = list[j].raw | one.raw; list[j].at = min(list[j].at,one.at); list[j].own = max(list[j].own,one.own); if list[j].text == 0: list[j].text = one.text
+			if list[j].sent == 0 || list[j].off == 0 && one.off != 0 && one.sent > 0: list[j].sent = one.sent; list[j].off = one.off
+		for i more.len: if alone[i]: list.push(copy(more[i]))
+	list
+lagged(m Mark&) int: if m.route == GOOGLE && m.off == 0 && m.sent > 0 { m.at-m.sent } else { WHOLE/2 }
+heard(m Mark&, upto int) Mark[>..]:
+	all Mark[>..] ~= []; list Mark[>..] ~= []; marks("push-seen.txt",upto,all); marks("live-seen.txt",upto,all); LAG = lagged(m)
+	for one all: LAG = min(LAG,lagged(one)); if one.room == m.room: list.push(copy(one))
+	list
 moment(m Mark&) int: if m.sent > 0 { m.sent } else { m.at }
 doubt(list const Mark[:], m Mark&) int:
 	top ~= 0; if m.text != 0 && m.text == gist("Incoming call"): return 0
-	for one list: if (one.raw & (1 << min(m.route,LIVE))) == 0 && (one.text == m.text || one.text == 0 || m.text == 0) && (m.sent == 0 || (if one.sent == 0 { one.at >= m.sent-45000 } else { abs(one.sent-m.sent) <= 45000 })): top = max(top,moment(one))
+	for one list: if (one.raw & (1 << min(m.route,LIVE))) == 0 && (one.text == m.text || one.text == 0 || m.text == 0) && (m.sent == 0 || (if one.sent == 0 { one.at >= m.sent-45000 } else { abs(one.sent-m.sent) <= 45000 || near(one,m) })): top = max(top,moment(one))
 	top
-claim(m Mark&, sure int = 1) int:
-	mine Mark[>..] ~= []; own := if m.route >= LIVE { "live-seen.txt" } else { "push-seen.txt" }; upto := max(m.at,notice::now_ms()); fd := hold(); marks(own,upto,mine)
-	for one mine: if m.raw != 0 && one.raw == m.raw: unhold(fd); return max(1,one.at)
-	list := groups(m.room,upto); hit := if sure > 1 { -1 } else { join(list,m) }; if hit < 0 && sure == 0: maybe := doubt(list[..list.len-1],m); if maybe > 0: unhold(fd); return -maybe
-	while mine.len >= KEPT: remove_at(mine,0)
-	mine.push(m); o byte[>..] ~= []
-	for one mine: o.append(str(one.room," ",one.text," ",one.sent," ",one.at," ",one.route," ",one.raw,"\n")[..])
-	write_file_atomic(str(HOME,"/",own)[..],o[..]); unhold(fd); if hit < 0 { 0 } else { max(1,list[hit].at) }
-fit(at int, shift int, to int) int: if shift != 0 && abs(at-shift-to) < abs(at-to) { at-shift } else { at }
+claim(m Mark&, sure int = 1) int: none ~= notice::Note{}; take(m,sure,"",none)
+take(m Mark&, sure int, base const byte[:], n notice::Note&) int: fd := hold(); met := store(m,sure,base,n); unhold(fd); met
+store(m Mark&, sure int, base const byte[:], n notice::Note&) int:
+	mine Mark[>..] ~= []; own := if m.route >= LIVE { "live-seen.txt" } else { "push-seen.txt" }; upto := max(m.at,notice::now_ms()); marks(own,upto,mine)
+	for one mine: if m.raw != 0 && one.raw == m.raw: return max(1,one.at)
+	all ~= heard(m,upto); list ~= groups(all); all.push(copy(m)); more := groups(all); first ~= 0; far ~= 0; vague ~= 0
+	if sure < 2 && more.len <= list.len: for one list: if (one.text == m.text || one.text == 0 || m.text == 0) && near(one,m,m.route >= LIVE || base.len == 0) && (first == 0 || span(one,m) < far): first = max(1,one.at); far = span(one,m); vague = if sure > 0 || m.route >= LIVE || firm(one,m) { 0 } else { moment(one) }
+	if sure == 0 && (first == 0 || vague > 0): maybe := max(vague,doubt(list,m)); if maybe > 0: return -maybe
+	if first == 0 && n.kind > 0: n.mark = if m.route >= LIVE || n.kind == notice::CALL { str("") } else { trace(m) }; notice::owe(base,n,spell(m)[..])
+	mine.push(copy(m)); inscribe(own,mine); first
+fit(at int, shift int, m Mark&) int: if m.sent > 0 && m.off == 0 && bent(shift) && abs(at-m.sent) < abs(at-shift-m.sent) { at } else { at-shift }
 same(m Mark&, g int, at int) bool:
 	born := if m.sent > 0 { m.sent } else { m.at }
 	if g != 0 && m.text != 0: return g == m.text && at-born <= 45000 && (m.sent == 0 || born-at <= 45000)
 	(g == 0 || m.text == 0) && abs(at-born) <= (if m.sent > 0 { 7000 } else { 45000 })
-rest(q Quest&, m Mark&) bool: q.busy >= 0 && q.busy < (if m.sent > 0 { m.sent-SLACK } else { m.at-12*notice::HOUR })+min(0,q.shift)
+stirred(q Quest&, m Mark&, since bool) bool:
+	for t q.stirs: gap := fit(t,q.shift,m)-moment(m); if gap >= -45000 && (since || gap <= 45000): return true
+	false
+rest(q Quest&, m Mark&) bool: q.busy >= 0 && q.busy < (if m.sent > 0 { m.sent-SLACK } else { m.at-12*notice::HOUR })+min(0,q.shift) && !stirred(q,m,q.hold)
+erased(q Quest&, m Mark&) bool: m.sent > 0 && q.sure && q.busy >= 0 && (q.busy == 0 || q.busy < WHOLE && fit(q.busy,q.shift,m) < m.sent-45000) && !stirred(q,m,true)
+apart(q Quest&, at int, m Mark&) int:
+	here := at-q.shift-moment(m); there := at-m.sent-m.off
+	if m.sent > 0 && (m.off != 0 || m.route >= LIVE || bent(q.shift)) && abs(there) < abs(here) { there } else { here }
 weigh(q Quest&, d json::Doc&, n int, read int) int:
-	k ~= d.nodes[json::member(d,n,"messages")].first; one := copy(q.marks[0]); ids int[>..] ~= []; times int[>..] ~= []; prints int[>..] ~= []; low ~= 0; count ~= 0; q.met.resize(q.known.len,false); q.born = 0
+	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0
 	while k >= 0:
-		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; print := if gs(d,k,"edited_at").len > 0 { 0 } else { gist(gs(d,k,"content")[..]) }
-		if (q.me == 0 || gi(d,k,"user_id") != q.me) && (one.text == 0 || print == 0 || print == one.text) && (one.sent == 0 || abs(fit(at,q.shift,one.sent)-one.sent) <= 45000): ids.push(id); times.push(at); prints.push(print); q.hits += 1
-		else if (q.me == 0 || gi(d,k,"user_id") != q.me) && id > read && (one.sent == 0 || abs(fit(at,q.shift,one.sent)-one.sent) <= 45000) && !gb(d,k,"system"): q.odd = if q.odd == 0 { at } else { min(q.odd,at) }
-		low = if count == 0 { id } else { min(low,id) }; count += 1; k = d.nodes[k].next
-	for i q.known.len:
-		best ~= -1; gap ~= WHOLE; own := moment(q.known[i]); if q.met[i]: continue
-		for j ids.len: off := fit(times[j],q.shift,own)-own; if prints[j] >= 0 && (prints[j] == 0 || q.known[i].text == 0 || prints[j] == q.known[i].text) && off <= 45000 && (q.known[i].sent == 0 || off >= -45000) && abs(off) < gap: best = j; gap = abs(off)
-		if best >= 0: q.met[i] = true; prints[best] = -1
-	for j ids.len: if prints[j] >= 0 && ids[j] > read && (q.born == 0 || times[j] < q.born): q.born = times[j]
-	q.before = low; done := count < PAGE || low <= read; if q.born == 0 && done && q.hits == 0: q.born = q.odd
-	if q.born > 0 { -1 } else if done { 1 } else { 2 }
+		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; if q.me == 0 || gi(d,k,"user_id") != q.me: q.rows.push(Said{at,if gs(d,k,"edited_at").len > 0 { 0 } else { gist(gs(d,k,"content")[..]) },id <= read,gb(d,k,"system")})
+		if count == 0 || id < low: low = id; oldest = apart(q,at,q.marks[0])
+		count += 1; k = d.nodes[k].next
+	q.before = low; q.whole = count < PAGE || low <= read || q.marks[0].sent > 0 && oldest < -90000; if q.whole || tally(q,q.known) > 0 { 1 } else { 2 }
+tally(q Quest&, list Mark[>..]&) int:
+	m := copy(q.marks[0]); used bool[>..] ~= []; done bool[>..] ~= []; used.resize(q.rows.len,false); done.resize(list.len,false); hits ~= 0; stray ~= 0; odd ~= 0; q.born = 0
+	for way 4:
+		for i list.len:
+			if done[i] || (list[i].sent == 0) != (way > 1): continue
+			best ~= -1; gap ~= WHOLE; reach := if way == 0 { 3000 } else if way == 1 && list[i].off != 0 { 7000 } else { 45000 }
+			for j q.rows.len: off := apart(q,q.rows[j].at,list[i]); cost := abs(off)+(if q.rows[j].print == 0 { 45000 } else { 0 }); if !used[j] && (q.rows[j].print == 0 || list[i].text == 0 || q.rows[j].print == list[i].text) && off <= reach && (way == 3 || off >= -reach) && cost < gap: best = j; gap = cost
+			if best >= 0: done[i] = true; used[best] = true
+	for j q.rows.len:
+		one := copy(q.rows[j]); if m.sent > 0 && abs(apart(q,one.at,m)) > 45000: continue
+		ours := one.print == 0 || m.text == 0 || one.print == m.text; if ours: hits += 1
+		if used[j] || one.read || m.at-one.at+q.shift > 72*notice::HOUR: continue
+		if ours { q.born = if q.born == 0 { one.at } else { min(q.born,one.at) } } else if !one.spare { odd += 1; stray = if stray == 0 { one.at } else { min(stray,one.at) } }
+	for i list.len: if !done[i] && list[i].text == m.text && near(list[i],m): odd -= 1
+	if q.born == 0 && q.whole && hits == 0 && odd > 0: q.born = stray
+	if q.born > 0: return 1
+	news int[>..] ~= []; if q.busy > 0: news.push(q.busy)
+	for t q.stirs: if fit(t,q.shift,m) >= moment(m)-45000: news.push(t)
+	for t news: told ~= false; for i list.len { gap := fit(t,q.shift,list[i])-moment(list[i]); told = told || t < WHOLE && (abs(gap) <= (if m.sent > 0 && list[i].sent > 0 && (list[i].off != 0 || list[i].route == GOOGLE) { 7000 } else { 45000 }) || gap < 0 && !done[i] && list[i].sent == 0 && list[i].text == m.text) }; if !told: return 0
+	if q.whole && (hits > 0 || q.busy >= 0) { -1 } else { 0 }
 verdict(q Quest&, d json::Doc&, n int, read int) int:
 	if q.fresh: return weigh(q,d,n,read)
 	if q.last > read || q.live: return -1
-	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0; left ~= false; seen ~= 0; lost ~= q.old; q.met.resize(q.marks.len,false)
+	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0; left ~= false; seen ~= 0; lost ~= q.old; q.met.resize(q.marks.len,false); q.dim.resize(q.marks.len,false)
 	while k >= 0:
-		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; print := gist(gs(d,k,"content")[..])
-		for i q.marks.len: if same(q.marks[i],print,fit(at,q.shift,moment(q.marks[i]))): if id > read { return -1 } else { q.met[i] = true }
+		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; print := if gs(d,k,"edited_at").len > 0 { 0 } else { gist(gs(d,k,"content")[..]) }
+		for i q.marks.len:
+			one := copy(q.marks[i]); when := fit(at,q.shift,one); if q.me != 0 && gi(d,k,"user_id") == q.me: continue
+			if id > read && (print == 0 || one.text == 0 || print == one.text) && when-moment(one) <= 45000: return -1
+			if id > read && abs(when-moment(one)) <= 7000 && !gb(d,k,"system"): q.dim[i] = true
+			if id <= read && same(one,print,when) && (abs(when-moment(one)) <= 45000 || q.busy <= 0 || rest(q,one)): q.met[i] = true
 		if count == 0 || id < low: low = id; oldest = at-min(0,q.shift)
 		if id <= read: seen = max(seen,at-max(0,q.shift))
-		if q.ring > 0 && id > read && fit(at,q.shift,q.ring) >= q.ring-45000 && gb(d,k,"system") && starts_with(gs(d,k,"content")[..],"Missed call from "): lost = true
+		bell := Mark{0,0,q.ring,q.ring,GOOGLE,0}
+		if q.ring > 0 && id > read && fit(at,q.shift,bell) >= q.ring-45000 && gb(d,k,"system") && starts_with(gs(d,k,"content")[..],"Missed call from "): lost = true
 		count += 1; k = d.nodes[k].next
 	for i q.marks.len:
-		one := q.marks[i]; if rest(q,one) && (read == WHOLE || moment(one)+SLACK < seen): q.met[i] = true
+		one := copy(q.marks[i]); since := moment(one)-(if one.sent > 0 || one.text == 0 { 45000 } else { 12*notice::HOUR }); done := count < PAGE || oldest < since
+		if rest(q,one) && (read == WHOLE || moment(one)+SLACK < seen) || done && !q.dim[i] && erased(q,one): q.met[i] = true
 		if q.met[i]: continue
-		since := moment(one)-(if one.sent > 0 || one.text == 0 { 45000 } else { 12*notice::HOUR }); left = true
-		if count < PAGE || oldest < since: return -1
+		if done { return -1 }; left = true
 	if q.ring > 0: if lost { return if q.late { -1 } else { MISSED } }; left = read != WHOLE && count >= PAGE && oldest >= q.ring-45000
 	q.before = low; if left { 2 } else { 1 }
 newest(d json::Doc&, n int) int:
@@ -311,8 +388,7 @@ talk_step(t Talk&):
 		if first < 0: continue
 		if name[..] == "session-info": old := aged(gs(d,first,"version")[..]); for i t.list.len: t.list[i].old = old
 		if name[..] == "sessions-list" && json::member(d,first,"sessions") >= 0:
-			k ~= d.nodes[json::member(d,first,"sessions")].first
-			while k >= 0: if gb(d,k,"current") && gi(d,k,"since") > 0 { for i t.list.len { t.list[i].shift = gi(d,k,"since")-t.began } }; k = d.nodes[k].next
+			since := issued(d,json::member(d,first,"sessions")); was := drift(t.base[..]); off := since-t.began; if since > 0: drifted(t.base[..],off); for i t.list.len: t.list[i].shift = off; t.list[i].timed = true; t.list[i].sure = abs(off) <= 7000 || was != 0 && abs(off-was) <= 7000
 		if name[..] == "dm-call-state" && json::member(d,first,"calls") >= 0:
 			k ~= d.nodes[json::member(d,first,"calls")].first
 			while k >= 0: for i t.list.len { if t.list[i].ring > 0 && gb(d,k,"ringing") && gs(d,k,"code")[..] == t.list[i].code[..] { t.list[i].live = true } }; k = d.nodes[k].next
@@ -323,13 +399,13 @@ talk_step(t Talk&):
 				while k >= 0: if gs(d,k,"code")[..] == t.list[i].code[..] { t.unread[i] = gi(d,k,"unreadCount") }; k = d.nodes[k].next
 				if t.list[i].state == 0: t.list[i].state = if t.unread[i] < 0 { -1 } else if t.list[i].find || t.unread[i] == 0 && t.list[i].last > 0 && t.list[i].marks.len == 0 { 1 } else if t.list[i].marks.len > 0 { 3 } else { 2 }; if t.list[i].state == 2 { turn(t.line[0],t.list,i) } else if t.list[i].state == 3 { net::sio_emit(t.line[0],"get-channel-threads",str("{\"code\":",jq(t.list[i].code[..])[..],"}")[..]) }
 		else if name[..] == "channel-threads" && json::member(d,first,"threads") >= 0:
-			busy := waiting(d,first)
+			busy := waiting(d,first); stirs int[>..] ~= []; w ~= d.nodes[json::member(d,first,"threads")].first
+			while w >= 0: if json::member(d,w,"new_count") < 0 { last := tstamp::parse_iso(gs(d,w,"last_reply_at")[..])*1000; if last > 0 { stirs.push(last) } }; w = d.nodes[w].next
 			for i t.list.len:
 				if t.list[i].state != 3 || t.list[i].code[..] != gs(d,first,"channelCode")[..]: continue
-				t.list[i].busy = busy; calm ~= t.unread[i] == 0; reply ~= t.list[i].fresh && busy > 0
+				t.list[i].busy = busy; t.list[i].stirs = copy(stirs); calm ~= t.unread[i] == 0
 				for one t.list[i].marks: calm = calm && (t.list[i].fresh || rest(t.list[i],one))
-				for one t.list[i].known: if busy < WHOLE && abs(fit(busy,t.list[i].shift,moment(one))-moment(one)) <= 45000: reply = false
-				t.list[i].state = if reply { -1 } else if calm { 1 } else { 2 }; if t.list[i].state == 2 { turn(t.line[0],t.list,i) }
+				t.list[i].whole = calm; t.list[i].state = if calm { 1 } else { 2 }; if t.list[i].state == 2 { turn(t.line[0],t.list,i) }
 		else if name[..] == "message-history" && json::member(d,first,"messages") >= 0:
 			top := newest(d,first)
 			for i t.list.len: if t.list[i].state == 2 && (t.list[i].before == 0 || top < t.list[i].before) && t.list[i].code[..] == gs(d,first,"channelCode")[..]: upto := if t.unread[i] == 0 { WHOLE } else { gi(d,first,"lastReadMessageId") }; found := verdict(t.list[i],d,first,upto); t.list[i].state = found; if found == 2 { turn(t.line[0],t.list,i) }
@@ -354,7 +430,7 @@ quests(text const byte[:]) Quest[>..]:
 		bits := split(line,'\t'); base := notice::part(bits[0],"server")
 		if base.len == 0 && find(bits[0],"?server=&") < 0 || notice::number(bits[0],"thread") > 0 || notice::number(bits[0],"call") > notice::number(bits[0],"at"): continue
 		q ~= Quest{place:str(bits[0]),base:copy(base),code:notice::room(bits[0]),last:notice::number(bits[0],"message"),ring:if notice::number(bits[0],"call") > 0 { notice::number(bits[0],"at") } else { 0 },late:notice::number(bits[0],"late") > 0,..}
-		for i 1..bits.len: m := traced(bits[i]); if m.at > 0 { q.marks.push(m) } else { q.state = -1 }
+		for i 1..bits.len: m := traced(bits[i]); known := notice::number(bits[i],"message"); q.last = max(q.last,known); if m.at > 0 { q.marks.push(m) } else if known == 0 { q.state = -1 }
 		if q.last == 0 && q.marks.len == 0 && q.ring == 0: q.state = -1
 		all.push(q)
 	all
@@ -365,15 +441,15 @@ given_up(q Quest&, now int, mode int = notice::SWAP) byte[>..]:
 owing(shown const byte[:]) Quest[>..]:
 	all Quest[>..] ~= []; names byte[>..] ~= []; room := notice::room_dir(); now := notice::now_ms(); if !list_dir(room[..],names): return all
 	for name split(names[..],'\n'):
-		bits := split(trim(name),'-'); if bits.len != 4: continue
-		p, whole := parse_int(bits[0]); at, dated := parse_int(bits[2]); slip byte[>..] ~= []; if whole && notice::life(p)[..] == str(bits[0],"-",bits[1])[..]: continue
+		bits := split(trim(name),'-'); torn := bits[bits.len-1] == "now"; if bits.len < 4 || bits.len > 6: continue
+		p, whole := parse_int(bits[0]); at, dated := parse_int(bits[2]); held, timed := parse_int(bits[if bits.len > 4 && bits[4] != "now" { 4 } else { 2 }]); slip byte[>..] ~= []; if whole && (torn || abs(now-held) <= STALE) && notice::life(p)[..] == str(bits[0],"-",bits[1])[..]: OWES = OWES || !torn; continue
 		read_file(str(room[..],"/",trim(name))[..],slip); rows := split(slip[..],'\n'); if !dated || now-at > 72*notice::HOUR || rows.len < 15 || find(shown,rows[2]) >= 0: notice::paid(trim(name)); continue
 		tail := if notice::number(rows[2],"message") > 0 { str("") } else { str("\t",rows[2]) }; one ~= quests(str(rows[2],tail[..],"\n")[..]); if one.len == 0: one.push(Quest{place:str(rows[2]),state:-1,..})
 		one[0].owed = str(trim(name)); one[0].slip = str("\t"); for i 14: one[0].slip.append(str(if i == 13 { str(notice::PUSHED) } else { str(rows[i]) },"\n")[..])
-		one[0].slip.append(str(trim(name),"\n")[..]); all.push(one[0])
+		all.push(one[0])
 	all
 sweep(text const byte[:], off bool = false) byte[>..]:
-	all ~= quests(text); o byte[>..] ~= []; calls byte[>..] ~= []; talks Talk[>..] ~= []; bases byte[>..][>..] ~= []; quiet ~= false
+	OWES = false; heard(Mark{},notice::now_ms()); all ~= quests(text); o byte[>..] ~= []; calls byte[>..] ~= []; talks Talk[>..] ~= []; bases byte[>..][>..] ~= []; quiet ~= false
 	for one owing(text): all.push(one)
 	for one POSTS: bases.push(copy(one.base))
 	for i all.len:
@@ -383,18 +459,19 @@ sweep(text const byte[:], off bool = false) byte[>..]:
 		if all[i].state != 0 || all[i].base.len == 0: continue
 		fresh ~= true; for one talks: if one.base[..] == all[i].base[..]: fresh = false
 		if !fresh: continue
-		list Quest[>..] ~= []; for one all: if one.state == 0 && one.base[..] == all[i].base[..]: list.push(one)
+		list Quest[>..] ~= []; r, ok := recall(all[i].base[..]); for one all: if one.state == 0 && one.base[..] == all[i].base[..]: list.push(one); list[list.len-1].me = r.uid
 		key := if off { str("") } else { pass(all[i].base[..]) }; talks.push(talk(all[i].base[..],key[..],list,7.0))
 	converse(talks)
 	for t talks: for q t.list: quiet = quiet || t.live && (!t.heard || q.state == 0 || q.state >= 2); o.append(settled(q,calls)[..])
 	for q all: if q.state == 1 || q.owed.len > 0 && q.state != 0 || q.base.len == 0: o.append(settled(q,calls)[..])
-	misses := if quiet { min(4,stamp("push-miss")+1) } else { 0 }; WAIT = if off { 97000 } else if quiet { 97000 << (misses-1) } else { 1680000 }
+	misses := if quiet { min(4,stamp("push-miss")+1) } else { 0 }; WAIT = if off { 97000 } else if OWES { 97000 } else if quiet { 97000 << (misses-1) } else { 1680000 }
 	if misses > 0 && !off { write_file_atomic(str(HOME,"/push-miss")[..],str(misses)[..]) } else { delete_file(str(HOME,"/push-miss")[..]) }
 	o.append(calls[..]); o
 settled(q Quest&, calls byte[>..]&) byte[>..]:
-	now := notice::now_ms(); over := given_up(q,now,if q.owed.len > 0 { notice::PUSHED } else { notice::SWAP })
-	if q.owed.len > 0: if q.state == 1 { notice::paid(q.owed[..]) } else { calls.append(if over.len > 0 { over[..] } else { q.slip[..] }) }; return str("")
-	calls.append(over[..]); if q.state == 1 { str(q.place[..],"\n") } else { str("") }
+	now := notice::now_ms(); if q.owed.len == 0: over := given_up(q,now); calls.append(over[..]); return if q.state == 1 { str(q.place[..],"\n") } else { str("") }
+	one ~= copy(q); fd := hold(); for own ["push-seen.txt","live-seen.txt"]: mine Mark[>..] ~= []; marks(own,now,mine); inscribe(own,mine)
+	if one.state == 1 { notice::paid(one.owed[..]); one.owed.clear() } else { one.owed = notice::adopt(q.owed[..]) }; unhold(fd); if one.owed.len == 0: return str("")
+	late := given_up(one,now,notice::PUSHED); one.slip.append(str(one.owed[..],"\n")[..]); calls.append(if late.len > 0 { late[..] } else { one.slip[..] }); str("")
 homes() byte[>..][>..]: raw byte[>..] ~= []; all byte[>..][>..] ~= []; read_file(str(HOME,"/push-home.txt")[..],raw); for line split(raw[..],'\n') { if find(line,"|") > 0 { all.push(str(line)) } }; all
 housed(code const byte[:], base const byte[:]) int:
 	all ~= homes(); o byte[>..] ~= []; while all.len > 27: remove_at(all,0)
@@ -445,7 +522,7 @@ leaving(spare bool = false) bool:
 		remove_at(LEAVING,i)
 	LEAVING.len > 0
 farewell(): LEAVE_AT = 0.0; while leaving(true) { sleep(0.02) }
-judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body const byte[:], now int, sent int = 0, route int = UNIFIED, raw int = 0) notice::Note, byte[>..]:
+judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body const byte[:], now int, sent int = 0, route int = UNIFIED, raw int = 0, near bool = false) notice::Note, byte[>..]:
 	none ~= notice::Note{}; cut ~= -1; t := trim(title); s := trim(body)
 	for i t.len: if starts_with(t[i..]," in #") && i > 0: cut = i
 	who := str(if cut > 0 { trim(t[..cut]) } else { t }); place := str(if cut > 0 { trim(t[cut+5..]) } else { t[..0] })
@@ -460,15 +537,20 @@ judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body
 	if !dm && !ring && r.level > (if loud { 1 } else { 0 }): return none, str("server mute")
 	mode := if at < 0 { r.scope } else if r.modes[at] == 2 && r.untils[at] > 0 && r.untils[at]*1000 <= now { 0 } else { r.modes[at] }
 	if !ring && (mode >= 2 || mode == 1 && !loud && !dm): return none, str("filter mode=",mode)
-	seen ~= Mark{room_key(base,code,ring),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}; met := claim(seen,if base.len > 0 { 0 } else { 1 })
-	if met > 0 || met < 0 && recheck(base,code,seen,-met,r.uid): return none, str("duplicate transport")
-	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED,mark:if ring { str("") } else { trace(seen) }}, str("")
-recheck(base const byte[:], code const byte[:], m Mark&, copied int, me int) bool:
-	ask Quest[>..] ~= []; ask.push(Quest{code:str(code),marks:[copy(m)],known:groups(m.room,notice::now_ms()),fresh:true,me:me,..}); key := pass(base)
+	seen ~= Mark{room_key(base,code,ring),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}
+	one ~= notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:if near { notice::NEAR } else { notice::PUSHED }}
+	met := take(seen,if base.len > 0 { 0 } else { 1 },base,one); if met > 0 || met < 0 && recheck(base,code,seen,r.uid,one): return none, str("duplicate transport")
+	return one, str("")
+recheck(base const byte[:], code const byte[:], m Mark&, me int, n notice::Note&) bool:
+	ask Quest[>..] ~= []; past ~= heard(m,notice::now_ms()); ask.push(Quest{code:str(code),marks:[copy(m)],known:groups(past),fresh:true,me:me,..}); key := pass(base)
 	if key.len > 0 && !down(base): WEIGHED = true; inquire(base,key[..],ask,5.0)
-	if ask[0].state == 1: m.sent = copied; claim(m); return true
-	if ask[0].born > 0 && m.sent == 0: m.sent = ask[0].born
-	claim(m,2) > 0
+	none ~= notice::Note{}; fd := hold(); past = heard(m,notice::now_ms()); list ~= groups(past); told := tally(ask[0],list); off := if ask[0].timed { ask[0].shift|1 } else { 0 }
+	if told < 0:
+		top := doubt(list,m); mine Mark[>..] ~= []; marks("push-seen.txt",notice::now_ms(),mine); late ~= m.sent > 0; for one list: late = late && (moment(one) != top || one.sent == 0)
+		if late { for i mine.len { if mine[i].room == m.room && mine[i].sent == 0 && mine[i].at == top { mine[i].sent = m.sent; mine[i].off = m.off } }; inscribe("push-seen.txt",mine) } else { m.sent = top; m.off = off|1 }
+		if top > 0 { store(m,1,"",none) }; unhold(fd); return true
+	if told > 0 && m.sent == 0: m.sent = min(ask[0].born-ask[0].shift,m.at); m.off = off
+	m.own = if told > 0 { notice::now_ms() } else { 0 }; met := store(m,if told > 0 { 2 } else { 1 },base,n); unhold(fd); met > 0
 stamp(name const byte[:]) int:
 	mem byte[>..] ~= []; read_file(str(HOME,"/",name)[..],mem); at, ok := parse_int(trim(mem[..])); if ok { at } else { 0 }
 arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED, near bool = false) byte[>..]:
@@ -481,12 +563,11 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 
 	for one bases: if one[..] == base[..]: known = true
 	if !known: note("signed_out",str("ch=",code[..])[..]); return str("")
 	if near && base.len > 0 && attended(base[..]): note("suppressed","app open"); return str("")
-	r, ok := recall(base[..]); one, why ~= judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else if route == GOOGLE && sent > 0 { print_of(str(raw,"@",sent)[..]) } else { 0 })
+	r, ok := recall(base[..]); one, why ~= judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else if route == GOOGLE && sent > 0 { print_of(str(raw,"@",sent)[..]) } else { 0 },near)
 	if one.kind == 0: note("suppressed",why[..]); return str("")
-	if near: one.mode = notice::NEAR
-	o := notice::owe(base[..],one)
+	o := notice::slip(base[..],one)
 	if sent > 0 && now-sent > STALE && one.kind != notice::CALL && base.len > 0 && !WEIGHED && !down(base[..]):
-		ask Quest[>..] ~= []; ask.push(Quest{code:copy(code),marks:[Mark{0,if one.sealed { 0 } else { gist(body[..]) },min(sent,now),now,route,0}],..}); inquire(base[..],pass(base[..])[..],ask,5.0)
+		ask Quest[>..] ~= []; ask.push(Quest{code:copy(code),marks:[Mark{0,if one.sealed { 0 } else { gist(body[..]) },min(sent,now),now,route,0}],hold:true,me:r.uid,..}); inquire(base[..],pass(base[..])[..],ask,5.0)
 		if ask[0].state == 1: notice::paid(one.owed[..]); note("suppressed","already read"); return str("")
 	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
 	if one.kind != notice::CALL && base.len > 0:

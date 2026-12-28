@@ -9,7 +9,7 @@ check(ok bool, name const byte[:]): print(if ok { "ok " } else { "FAIL " }, name
 BAD ~= 0
 HERE := "/tmp/hvn-home/push-test"
 line(s const byte[:], n int) byte[>..]: bits := split(s,'\n'); if n < bits.len { str(bits[n]) } else { str("") }
-wipe(): delete_file(str(HERE,"/push-seen.txt")[..]); delete_file(str(HERE,"/live-seen.txt")[..])
+wipe(): run_command(str("rm -rf '",notice::room_dir(),"'")[..]); delete_file(str(HERE,"/push-seen.txt")[..]); delete_file(str(HERE,"/live-seen.txt")[..])
 got(code const byte[:], text const byte[:], route int, at int, sent int) bool: push::claim(push::Mark{push::room_key("https://one.example/",code),push::gist(text),sent,at,route,0}) == 0
 asked(d json::Doc&, n int, text const byte[:], sent int, last int, read int, busy int = -1) int:
 	q ~= push::Quest{code:str("a"),last:last,busy:busy,..}
@@ -121,4 +121,9 @@ main() int:
 	for step [ahead,ahead,ahead+40]: twice.push(if push::arrive("{\"title\":\"milo in #general\",\"body\":\"ok\",\"channelCode\":\"ae7a47f7\"}","",bases,step,push::GOOGLE).len > 0 { '1' } else { '0' })
 	check(twice[..] == "101","the same Google push delivered twice is dropped, also when the phone clock is behind")
 	push::attend("https://one.example\n"); check(line(push::arrive("{\"title\":\"milo in #general\",\"body\":\"app hidden\",\"channelCode\":\"ae7a47f7\"}","",bases,now,push::GOOGLE)[..],13)[..] == "3","a hidden app is never silent")
+	past, bad7 := json::parse("{\"channelCode\":\"a\",\"lastReadMessageId\":7,\"messages\":[{\"id\":7,\"content\":\"ok\",\"created_at\":\"2025-12-27T12:00:00Z\"},{\"id\":8,\"content\":\"changed\",\"edited_at\":\"2025-12-27T13:00:09Z\",\"created_at\":\"2025-12-27T13:00:00Z\"}]}",d); old7 ~= push::Quest{code:str("a"),busy:0,..}; old7.marks.push(push::Mark{0,push::gist("ok"),0,noon+3600300,push::UNIFIED,0})
+	check(past >= 0 && push::verdict(old7,d,past,7) == -1,"an edited message keeps its alert although the same words were read before")
+	clocked := "https://clock.example"; push::OUT.clear(); push::gauge(clocked,"","",0,1000000); push::gauge(clocked,"s1","",0,1001400); check(push::OUT.len == 1 && push::OUT[0].name[..] == "get-sessions","a new connection asks for the server time once"); push::gauge(clocked,"s1","[{\"current\":false,\"since\":7},{\"current\":true,\"since\":1061400}]",1,1002800); push::gauge(clocked,"s1","",2,1004200)
+	check(push::OUT.len == 1 && abs(push::drift(clocked)-60000) <= 1 && abs(push::local(clocked,1070000,1012800)-1010000) <= 1,"the server time is turned into phone time"); check(push::local(clocked,1090000,1012800) == 1012800 && abs(push::drift(clocked)-77200) <= 1,"a message from the future corrects it")
+	push::OUT.clear(); push::gauge("https://slept.example","","",0,1000000); push::gauge("https://slept.example","s2","",0,1090000); check(push::OUT.len == 0 && push::local("https://slept.example",1070000,1080000) == 1070000,"a connection made while the app slept measures nothing"); push::OUT.clear()
 	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }
