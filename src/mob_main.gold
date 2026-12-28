@@ -3734,9 +3734,9 @@ name_ink(s core::Srv&, uid int, name const byte[:], plain bool) u32, u32:
 	return if plain { t.accent_hover } else if uid == s.uid { t.accent } else if APPLE { solid|(card::name_color(name) as u32) } else { t.accent_hover },0 as u32
 say_fade(c ui::Context, f ui::Font, r ui::Rect, s const byte[:], bg u32, a u32, b u32):
 	if b == 0 || s.len == 0: label_at(c,f,r,s,bg,mob_look::readable(a,bg)); return
-	i ~= 0; full := max(1.0 as f32,wide(f,s))
+	i ~= 0; at ~= 0.0 as f32; full := max(1.0 as f32,wide(f,s))
 	while i < s.len:
-		n := max(1,md::clen(s[i])); e := min(s.len,i+n); x := wide(f,s[..i]); cw := wide(f,s[..e])-x
+		n := max(1,md::clen(s[i])); e := min(s.len,i+n); x := at; at = wide(f,s[..e]); cw := at-x
 		label_at(c,f,ui::rect(r.x+x,r.y,cw+3.0,r.h),s[i..e],bg,mob_look::readable(mob_look::mix(a,b,(x+cw*0.5)/full),bg)); i = e
 band_ink(ms core::Msg&, ground u32) u32, u32, u32:
 	t := mob_look::theme(); role u32 := if ms.band != 0 { (0xFF000000 as u32)|(ms.band as u32) } else { t.accent }; k ~= if t.light { 0.08 as f32 } else { 0.10 as f32 }
@@ -3816,33 +3816,35 @@ mine_in(d json::Doc&, vn int, uid int) bool:
 		if core::gi(d, c, "user_id") == uid: return true
 		c = d.nodes[c].next
 	false
-draw_poll(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32, hit bool&) f32:
-	t := mob_look::theme(); d json::Doc ~= json::Doc{}; r, e := json::parse(ms.poll[..], d)
-	if r < 0: return 0.0
+struct Ballot { key int = 0, q byte[>..] = [], names byte[>..][>..] = [], votes int[>..] = [], mine bool[>..] = [], all int = 0 }
+BALLOTS Ballot[>..] ~= []
+ballot(ms core::Msg&, uid int) int:
+	key := (hash(ms.poll[..]) as! int)^((hash(ms.pv[..]) as! int)>>7)^uid; b ~= Ballot{key:key}
+	for i BALLOTS.len: if BALLOTS[i].key == key { return i }
+	d json::Doc ~= json::Doc{}; r, e := json::parse(ms.poll[..], d); if BALLOTS.len >= 14 { remove_at(BALLOTS,0) }
+	if r < 0: BALLOTS.push(b); return BALLOTS.len-1
 	vd json::Doc ~= json::Doc{}; vr, e2 := json::parse(ms.pv[..], vd); uv := vr >= 0; vs := json::member(d, r, "votes")
-	q := core::gs(d, r, "question"); opts := json::member(d, r, "options"); n := min(json::count(d, opts), 5)
-	if n <= 0: return 0.0
-	tot ~= 0
-	for i n:
-		key := str(i); vn := if uv { json::member(vd, vr, key[..]) } else { json::member(d, vs, key[..]) }
-		o := json::element(d, opts, i); cv := if uv { json::count(vd, vn) } else if vn >= 0 { json::count(d, vn) } else { max(0, core::gi(d, o, "votes")) }
-		tot += cv
+	b.q = core::gs(d, r, "question"); opts := json::member(d, r, "options")
+	for i min(json::count(d, opts), 5):
+		no := str(i); vn := if uv { json::member(vd, vr, no[..]) } else { json::member(d, vs, no[..]) }; o := json::element(d, opts, i); word, bare := json::as_string(d, o)
+		b.votes.push(if uv { json::count(vd, vn) } else if vn >= 0 { json::count(d, vn) } else { max(0, core::gi(d, o, "votes")) }); b.all += b.votes[i]
+		b.mine.push(if uv { mine_in(vd, vn, uid) } else { mine_in(d, vn, uid) }); b.names.push(if bare { str(word) } else { core::gs(d, o, "text") })
+	BALLOTS.push(b); BALLOTS.len-1
+draw_poll(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32, hit bool&) f32:
+	t := mob_look::theme(); let p .= BALLOTS[ballot(ms,s.uid)]; n := p.votes.len
+	if n == 0: return 0.0
 	ph := 36.0 + n as f32 * 30.0
 	ui::fill_rect(c, ui::rect(x, y, w, ph), mob_look::rad(10.0), mob_look::col_opaque(t.bg_card))
 	ui::stroke_rect(c, ui::rect(x, y, w, ph), mob_look::rad(10.0), 1.0, mob_look::col_opaque(t.border))
-	say(c, ui::rect(x + 12.0, y + 8.0, w - 24.0, 20.0), fit_text(m.f_sb, if q.len > 0 { q[..] } else { lang::t("Poll") }, w - 24.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
+	say(c, ui::rect(x + 12.0, y + 8.0, w - 24.0, 20.0), fit_text(m.f_sb, if p.q.len > 0 { p.q[..] } else { lang::t("Poll") }, w - 24.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
 	cy ~= y + 32.0
 	for i n:
-		o := json::element(d, opts, i); key := str(i); vn := if uv { json::member(vd, vr, key[..]) } else { json::member(d, vs, key[..]) }
-		cnt := if uv { json::count(vd, vn) } else if vn >= 0 { json::count(d, vn) } else { max(0, core::gi(d, o, "votes")) }
-		mine := if uv { mine_in(vd, vn, s.uid) } else { mine_in(d, vn, s.uid) }
-		word, bare := json::as_string(d, o); lbl := if bare { str(word) } else { core::gs(d, o, "text") }
-		frac := if tot > 0 { (cnt as f32) / (tot as f32) } else { 0.0 }
+		cnt := p.votes[i]; mine := p.mine[i]; frac := if p.all > 0 { (cnt as f32) / (p.all as f32) } else { 0.0 }
 		br := ui::rect(x + 10.0, cy, w - 20.0, 24.0)
 		ui::fill_rect(c, br, mob_look::rad(7.0), mob_look::col_opaque(t.bg_tertiary))
 		if frac > 0.01: ui::fill_rect(c, ui::rect(br.x, br.y, br.w * frac, br.h), mob_look::rad(7.0), mob_look::cola(if mine { t.accent } else { t.border_light }, if mine { if t.light { 74 } else { 130 } } else { if t.light { 90 } else { 145 } }))
 		if mine: ui::stroke_rect(c, br, mob_look::rad(7.0), 1.4, mob_look::col_opaque(t.accent))
-		say(c, ui::rect(br.x + 8.0, br.y + (br.h-ui::font_height(if mine { m.f_sb } else { m.f_sm }))*0.5, br.w - 48.0, 17.0), fit_text(if mine { m.f_sb } else { m.f_sm }, lbl[..], br.w - 50.0)[..], if mine { m.f_sb } else { m.f_sm }, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
+		say(c, ui::rect(br.x + 8.0, br.y + (br.h-ui::font_height(if mine { m.f_sb } else { m.f_sm }))*0.5, br.w - 48.0, 17.0), fit_text(if mine { m.f_sb } else { m.f_sm }, p.names[i][..], br.w - 50.0)[..], if mine { m.f_sb } else { m.f_sm }, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
 		vt := str(cnt); vtw := wide(m.f_sm, vt[..])
 		say(c, ui::rect(br.x + br.w - vtw - 8.0, br.y + (br.h-ui::font_height(m.f_sm))*0.5, vtw + 4.0, 17.0), vt[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_secondary))
 		if tapped(br): core::vote(s, ms.id, i, !mine); hit = true
