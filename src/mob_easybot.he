@@ -302,7 +302,7 @@ surf(s core::Srv&):
 	i ~= 0
 	while i < WEB.len:
 		if WEB[i].web.len == 0: ask := sec_vault::http_open("GET",WEB[i].url[..],"User-Agent: HavenEasyBot/1.0\r\nAccept: */*\r\n",""); WEB[i].web.push(ask)
-		st := net::http_pump(WEB[i].web[0]); heavy := WEB[i].web[0].body.len+WEB[i].web[0].raw.len > 2000007; late := clock()-WEB[i].at > 20.0
+		st := sec_vault::pump(WEB[i].web[0]); heavy := WEB[i].web[0].body.len+WEB[i].web[0].raw.len > 2000007; late := clock()-WEB[i].at > 20.0
 		if st == net::HTTP_PENDING && !heavy && !late: i += 1; continue
 		code := WEB[i].web[0].status
 		if st == net::HTTP_DONE && code >= 300 && code < 400 && WEB[i].hops < 5:
@@ -312,7 +312,7 @@ surf(s core::Srv&):
 			out := squash(WEB[i].web[0].body[..]); face := WEB[i].to.name[..max(0,find(WEB[i].to.name[..]," "))]
 			if out.len > 0 && s.base[..] == WEB[i].to.base[..]: line := str(face," ",out); to := copy(WEB[i].to.code); post(s,to[..],line[..])
 		else: tell(str(WEB[i].to.name,": couldn't fetch that address")[..])
-		remove_at(WEB,i)
+		sec_vault::drop(WEB[i].web); remove_at(WEB,i)
 HARNESS := "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><script>function __kit(a,l){return{reply:function(t){a.push(['reply',String(t)]);},react:function(e){a.push(['react',String(e)]);},send:function(c,t){a.push(['send',String(c),String(t)]);},log:function(s){l.push(String(s));}};}function __done(id,a,bad){prompt('haven-bot',JSON.stringify({id:id,acts:a,bad:bad||''}));}async function __js(id,code,x){var a=[],l=[],bad='';try{await(new Function('msg','user','channel','args','haven',code))(x.message,x.user,x.channel,x.args,__kit(a,l));}catch(e){bad='JS error: '+e;}__done(id,a,bad);}async function __py(id,code,x){var a=[],bad='';try{if(!window.__run){await new Promise(function(ok,no){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js';s.onload=ok;s.onerror=function(){s.remove();no('runtime download failed');};document.head.appendChild(s);});window.__run=await loadPyodide();}var p=window.__run;p.globals.set('__push',function(j){a.push(JSON.parse(j));});p.globals.set('__ctx_json',JSON.stringify(x));await p.runPythonAsync('import json as _json\\n_ctx=_json.loads(__ctx_json)\\nmsg=_ctx[\"message\"]\\nuser=_ctx[\"user\"]\\nchannel=_ctx[\"channel\"]\\nargs=_ctx[\"args\"]\\nclass _H:\\n def reply(self,t): __push(_json.dumps([\"reply\",str(t)]))\\n def react(self,e): __push(_json.dumps([\"react\",str(e)]))\\n def send(self,c,t): __push(_json.dumps([\"send\",str(c),str(t)]))\\n def log(self,s): pass\\nhaven=_H()\\n'+code);}catch(e){var w=String(e).trim().split('\\n');bad='Python error: '+w[w.length-1];}__done(id,a,bad);}</script>"
 request(j const Job&) byte[>..]:
 	raw := str(if j.py { "__py(" } else { "__js(" },j.id,",",core::jq(j.code[..]),",",j.vars,");"); call byte[>..] ~= []

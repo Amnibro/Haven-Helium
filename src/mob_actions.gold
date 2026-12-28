@@ -160,7 +160,7 @@ DMORDER int[>..] ~= []
 struct Section { name byte[>..] = [], rows int[>..] = [], all int[>..] = [] }
 SECTIONS Section[>..] ~= []
 CHILDREN Section[>..] ~= []
-struct Branch { k int = -1, depth int = 0, parent int = -1, section int = -1, label byte[>..] = [], key byte[>..] = [], subs bool = false, end int = 0 }
+struct Branch { k int = -1, depth int = 0, parent int = -1, section int = -1, label byte[>..] = [], key byte[>..] = [], subs bool = false, end int = 0, unread int = 0, ment int = 0 }
 struct Ranked { k int, pos int, name byte[>..] }
 TREE Branch[>..] ~= []
 order_rows(s core::Srv&, a int[>..]&):
@@ -200,7 +200,13 @@ tree(s core::Srv&):
 		order_rows(s,SECTIONS[i].rows)
 		for k SECTIONS[i].rows: flat.push(k)
 	for i CHILDREN.len: order_rows(s,CHILDREN[i].rows)
-	group_rows(s,flat[..],-1,0,visited)
+	group_rows(s,flat[..],-1,0,visited); u ~= 0; hot ~= 0
+	for i TREE.len:
+		k := TREE[i].k; if k >= 0 && s.chans[k].badge < 2: u += max(s.chans[k].unread,s.chans[k].ment); hot += s.chans[k].ment
+		TREE[i].unread = u; TREE[i].ment = hot
+rollup(from int, to int) int, int:
+	last := min(to,TREE.len)-1; if last < from: return 0,0
+	return TREE[last].unread-(if from > 0 { TREE[from-1].unread } else { 0 }),TREE[last].ment-(if from > 0 { TREE[from-1].ment } else { 0 })
 flip(closed byte[>..]&, key const byte[:]):
 	v := str("|",key,"|"); at := find(closed[..],v[..])
 	if at < 0: closed.append(v[..])
@@ -222,7 +228,6 @@ visible_tree(raw const byte[:], closed const byte[:], show byte[>..]&):
 				cur = TREE[cur].parent
 		i += 1
 INDEX_REV ~= -1
-INDEX_SIZE ~= 0
 PEOPLE_REV ~= -1
 PEOPLE_SIZE ~= 0
 LIVE int[>..] ~= []
@@ -230,8 +235,8 @@ ONLINE int[>..] ~= []
 OFFLINE int[>..] ~= []
 QUERY byte[>..] ~= []
 directory(s core::Srv&):
-	if INDEX_REV == s.rev && INDEX_SIZE == s.chans.len && SERVER[..] == s.base[..]: return
-	INDEX_REV = s.rev; INDEX_SIZE = s.chans.len
+	turn := core::tally(s); if INDEX_REV == turn && SERVER[..] == s.base[..]: return
+	INDEX_REV = turn
 	SECTIONS.clear(); CHILDREN.clear(); SECTIONS.push(Section{})
 	cats ~= dictionary<const byte[:],int>{}; parents ~= dictionary<int,int>{}
 	for i s.chans.len:
@@ -380,8 +385,8 @@ dm_before(a DmRank, b DmRank) bool:
 	if before(b.name[..],a.name[..]): return false
 	before(a.code[..],b.code[..])
 dm_order(s core::Srv&):
-	if DMREV == s.rev && SERVER[..] == s.base[..]: return
-	DMREV = s.rev; DMORDER.clear(); DMLIST.clear(); CATEGORIES.clear(); remote_dm(s)
+	turn := core::tally(s); if DMREV == turn && SERVER[..] == s.base[..]: return
+	DMREV = turn; DMORDER.clear(); DMLIST.clear(); CATEGORIES.clear(); remote_dm(s)
 	list DmRank[>..] ~= []
 	for i s.chans.len:
 		let ch .= s.chans[i]
@@ -407,7 +412,7 @@ dm_order(s core::Srv&):
 		if groups[i].name.len != 0: named = true
 		if named:
 			n ~= 0
-			for k groups[i].rows: n += s.chans[k].unread
+			for k groups[i].rows: n += if s.chans[k].badge < 2 { s.chans[k].unread } else { 0 }
 			fold := position_in(FOLDS[..],groups[i].name[..]) >= 0
 			DMLIST.push(DmRow{name:copy(groups[i].name),unread:n,closed:fold})
 			if fold: continue

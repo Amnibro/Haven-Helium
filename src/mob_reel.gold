@@ -3,7 +3,8 @@ lang he
 namespace reel
 use std, crypto.rand, net.sock, net.tls, net.http
 ```he
-struct Film { url byte[>..] = [], head byte[>..] = [], keys byte[>..] = [], word byte[>..] = [], fd int = -1 }
+use mob_wake
+struct Film { url byte[>..] = [], head byte[>..] = [], keys byte[>..] = [], word byte[>..] = [], fd int = -1, bell int = -1 }
 struct Line { fd int = -1, ask byte[>..] = [], out byte[>..] = [], off int = 0, web net::Http[>..] = [], up bool = false, told bool = false, done bool = false, at real = 0.0 }
 struct Fault { why byte[>..] = [] }
 LINES := 17
@@ -32,13 +33,13 @@ draw(l Line&):
 	was := l.web[0].st; r := net::http_pump(l.web[0]); n := l.web[0].body.len
 	if n > 0 || l.web[0].st != was: l.at = clock()
 	if !l.told && (l.web[0].st >= 2 || r == net::HTTP_DONE):
-		if l.web[0].status != 200 && l.web[0].status != 206 && l.web[0].status != 416: net::tls_close(l.web[0].c); l.up = false; qput(Fault{why:str(l.web[0].status)}); refuse(l,"502 Bad Gateway"); return
+		if l.web[0].status != 200 && l.web[0].status != 206 && l.web[0].status != 416: net::tls_close(l.web[0].c); l.up = false; qput(Fault{why:str(l.web[0].status)}); wake::knock(); refuse(l,"502 Bad Gateway"); return
 		l.told = true; l.out = answer(l.web[0])
 	if n > 0: l.out.append(l.web[0].body[..]); l.web[0].body.clear(); if l.web[0].clen >= 0 { l.web[0].clen -= n }
 	if r == net::HTTP_DONE: l.up = false; l.done = true
 	else if r == net::HTTP_ERR || clock()-l.at > STILL:
 		net::tls_close(l.web[0].c); l.up = false; l.done = true
-		if !l.told: qput(Fault{why:copy(l.web[0].err)}); refuse(l,"502 Bad Gateway")
+		if !l.told: qput(Fault{why:copy(l.web[0].err)}); wake::knock(); refuse(l,"502 Bad Gateway")
 give(l Line&) bool:
 	while l.off < l.out.len:
 		n := net::send(l.fd,l.out[l.off..])
@@ -50,7 +51,7 @@ shut(list Line[>..]&, i int):
 	if list[i].up: net::tls_close(list[i].web[0].c)
 	net::close(list[i].fd); remove_at(list,i)
 thread_fn run(film Film):
-	list Line[>..] ~= []; on ~= true; p net::Poll ~= net::Poll{}
+	wake::BELL = max(wake::BELL,film.bell); list Line[>..] ~= []; on ~= true; p net::Poll ~= net::Poll{}
 	while on:
 		net::clear(p); net::add(p,film.fd,net::READ); busy ~= false
 		for i list.len:
@@ -82,7 +83,7 @@ open(url const byte[:], keys const byte[:], head const byte[:]) byte[>..]:
 	stop(); fd := net::listen(net::addr("127.0.0.1",0),LINES)
 	if fd < 0: return str("")
 	port := net::local_port(fd); for b crypto::random_bytes(17) { WORD.push("abcdefghijklmnopqrstuvwxyz012345"[(b & 31) as int]) }
-	if port <= 0 || thread_spawn(run,Film{url:str(url),head:str(head),keys:str(keys),word:copy(WORD),fd:fd}) < 0: net::close(fd); WORD.clear(); return str("")
+	if port <= 0 || thread_spawn(run,Film{url:str(url),head:str(head),keys:str(keys),word:copy(WORD),fd:fd,bell:wake::BELL}) < 0: net::close(fd); WORD.clear(); return str("")
 	PORT = port; str("http://127.0.0.1:",port,"/",WORD,"/",name(url))
 fault() byte[>..], bool:
 	f, ok := qpoll<Fault>()
