@@ -157,19 +157,21 @@ rules():
 	RULES.push(regex::compile(str("\\b(?:",octet,"\\.){3}",octet,"\\b")[..]))
 	RULES.push(regex::compile_ignore_case(str("\\b(?:",part,":){4,7}",part,"\\b")[..]))
 	RULES.push(regex::compile_ignore_case(str("(?:",more[..],"::(?:",more[..],")?|::",more[..],")")[..]))
+struct Spot { a int = 0, z int = 0, tag int = 0 }
+LABELS byte[>..][>..] ~= []
+label(s const byte[:]) int:
+	for i LABELS.len: if LABELS[i][..] == s: return i
+	LABELS.push(str(s)); LABELS.len-1
+stamp(k int, word const byte[:]) byte[>..]: if k == 0 { str("[redacted-jwt]") } else if k == 1 { str(word,"=[redacted]") } else if k == 2 { str("[redacted-ice-candidate]") } else if k == 3 { str("\"",word,"\":\"[redacted]\"") } else { str(if k == 4 { "[ip]" } else { "[ip6]" }) }
+spots(k int, t const byte[:]) Spot[>..]:
+	rules(); o Spot[>..] ~= []; last := k == 7-1
+	regex::each_captures(RULES[k],t) { c => a := c.slots[0]; z := c.slots[1]; word := if c.slots.len > 3 && c.slots[2] >= 0 { t[c.slots[2]..c.slots[3]] } else { t[0..0] }; if !(last && ((a > 0 && wordy(t[a-1])) || (z < t.len && wordy(t[z])))) { o.push(Spot{a:a,z:z,tag:label(stamp(k,word)[..])}) } }
+	o
+cover(t const byte[:], list const Spot[:]) byte[>..]:
+	o byte[>..] ~= []; done ~= 0
+	for i list.len: if list[i].a >= done { o.append(t[done..list[i].a]); o.append(LABELS[list[i].tag][..]); done = list[i].z }
+	o.append(t[done..]); o
 redact(s const byte[:]) byte[>..]:
-	rules(); t ~= str(s)
-	for k 7:
-		o byte[>..] ~= []; done ~= 0; hits int[>..][>..] ~= []
-		regex::each_captures(RULES[k],t[..]) { c => hits.push(copy(c.slots)) }
-		for h hits:
-			a := h[0]; z := h[1]; word := if h.len > 3 && h[2] >= 0 { t[h[2]..h[3]] } else { t[0..0] }; bare := k == 7-1 && ((a > 0 && wordy(t[a-1])) || (z < t.len && wordy(t[z])))
-			o.append(t[done..a]); done = z
-			if bare: o.append(t[a..z])
-			else if k == 0: o.append("[redacted-jwt]")
-			else if k == 1: o.append(word); o.append("=[redacted]")
-			else if k == 2: o.append("[redacted-ice-candidate]")
-			else if k == 3: o.push('"'); o.append(word); o.append("\":\"[redacted]\"")
-			else: o.append(if k == 4 { "[ip]" } else { "[ip6]" })
-		o.append(t[done..]); t = o
+	t ~= str(s)
+	for k 7: hits := spots(k,t[..]); if hits.len > 0 { t = cover(t[..],hits[..]) }
 	t

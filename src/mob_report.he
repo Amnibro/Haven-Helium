@@ -4,6 +4,7 @@ use lang
 use tstamp
 use sec_vault
 use mob_log
+use mob_veil
 use json
 use os
 use net.http
@@ -17,7 +18,7 @@ TITLE := 120
 TEXT := 8000
 KEY := "04a860dc0f5150ebbf981a6895688bf949bc1f5571dd551c09024b8e065e039b9c822d71a199f305e34bc91fd4d844da85a8aec418bd87486eab7382f7b6c61e7b"
 COMMUNITY := "https://haven.moviethingy.xyz/#298b96cb"
-struct Section { id byte[>..] = [], title byte[>..] = [], body byte[>..] = [], on bool = true, edited bool = false, raw byte[>..] = [] }
+struct Section { id byte[>..] = [], title byte[>..] = [], body byte[>..] = [], on bool = true, edited bool = false, raw byte[>..] = [], words veil::Words = veil::Words{} }
 struct Meta { version byte[>..] = [], install byte[>..] = [], title byte[>..] = [], text byte[>..] = [], follow byte[>..] = [] }
 struct Sent { id byte[>..] = [], secret byte[>..] = [], title byte[>..] = [], sent int = 0, state byte[>..] = [], note byte[>..] = [], updated int = 0, stale bool = false }
 struct Job { kind int = 0, id byte[>..] = [], http net::Http = net::Http{}, due real = 0.0 }
@@ -31,8 +32,8 @@ HOME byte[>..] ~= []
 LIST Sent[>..] ~= []
 JOBS Job[>..] ~= []
 SECS Section[>..] ~= []
-SERVERS byte[>..][>..] ~= []
-USER byte[>..] ~= []
+TOP veil::Words ~= veil::Words{most:TITLE}
+TALE veil::Words ~= veil::Words{most:TEXT}
 FOLLOW byte[>..] ~= []
 SECRET byte[>..] ~= []
 NAMED byte[>..] ~= []
@@ -43,14 +44,6 @@ SAY byte[>..] ~= []
 is_log(id const byte[:]) bool: starts_with(id,"log:") || id == "system"
 quoted(s const byte[:]) byte[>..]: core::jq(s)
 edge(s const byte[:], at int) int: p ~= clamp(at,0,s.len); while p > 0 && p < s.len && (s[p] & 192) == 128 { p -= 1 }; p
-cut(s const byte[:], units int) byte[>..]:
-	p ~= 0; n ~= 0
-	while p < s.len:
-		wide := if s[p] >= 240 { 2 } else { 1 }
-		if n+wide > units: break
-		n += wide; p += 1
-		while p < s.len && (s[p] & 192) == 128: p += 1
-	str(s[..p])
 clean(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []; p ~= 0
 	while p < s.len:
@@ -61,11 +54,11 @@ clean(s const byte[:]) byte[>..]:
 	o
 title(m Meta&) byte[>..]:
 	own := trim(m.title[..])
-	if own.len > 0: return str(trim(cut(own,TITLE)[..]))
+	if own.len > 0: return str(trim(veil::cut(own,TITLE)[..]))
 	body := trim(m.text[..]); e := find(body,"\n")
-	str(trim(cut(if e >= 0 { body[..e] } else { body },TITLE)[..]))
+	str(trim(veil::cut(if e >= 0 { body[..e] } else { body },TITLE)[..]))
 encode(m Meta&, list const Section[:]) byte[>..]:
-	o ~= str("{\"v\":1,\"app\":\"haven\",\"platform\":",quoted(PLATFORM[..]),",\"version\":",quoted(m.version[..]),",\"install\":",quoted(m.install[..]),",\"title\":",quoted(title(m)[..]),",\"text\":",quoted(cut(trim(m.text[..]),TEXT)[..]),",\"follow_up\":",quoted(m.follow[..]),",\"sections\":["); n ~= 0
+	o ~= str("{\"v\":1,\"app\":\"haven\",\"platform\":",quoted(PLATFORM[..]),",\"version\":",quoted(m.version[..]),",\"install\":",quoted(m.install[..]),",\"title\":",quoted(title(m)[..]),",\"text\":",quoted(veil::cut(trim(m.text[..]),TEXT)[..]),",\"follow_up\":",quoted(m.follow[..]),",\"sections\":["); n ~= 0
 	for i list.len:
 		if !list[i].on: continue
 		if n > 0: o.push(',')
@@ -80,7 +73,7 @@ fit(m Meta&, list const Section[:]) Section[>..]:
 	o Section[>..] ~= []
 	for i list.len:
 		if !list[i].on: continue
-		s ~= copy(list[i]); s.raw.clear()
+		s ~= Section{id:copy(list[i].id),title:copy(list[i].title),body:copy(list[i].body)}
 		if s.body.len > BODY: s.body = if is_log(s.id[..]) { drop_oldest(s.body[..],s.body.len-BODY) } else { str(s.body[..edge(s.body[..],BODY)]) }
 		o.push(s)
 	size ~= encode(m,o[..]).len
@@ -102,31 +95,10 @@ os_name() byte[>..]: str(if PLATFORM[..] == "ios" { "iOS" } else { "Android" })
 text(m Meta&, list const Section[:]) byte[>..]:
 	o ~= str(title(m)[..],"\nHaven ",m.version[..]," · ",os_name()[..]," · ",m.install[..])
 	if m.follow.len > 0: o.append("\nAdds details to report "); o.append(display(m.follow[..])[..])
-	o.append("\n\n"); o.append(cut(trim(m.text[..]),TEXT)[..]); f := fit(m,list)
+	o.append("\n\n"); o.append(veil::cut(trim(m.text[..]),TEXT)[..]); f := fit(m,list)
 	for i f.len: o.append("\n\n===== "); o.append(f[i].title[..]); o.append(" =====\n"); o.append(f[i].body[..])
 	o
 installed(by const byte[:]) byte[>..]: str(if by == "com.android.vending" { "play" } else { "direct" })
-wordy(c byte) bool: c >= 128 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-hide(s const byte[:], word const byte[:], tag const byte[:], person bool) byte[>..]:
-	o byte[>..] ~= []; low := lower(s); w := lower(word); p ~= 0
-	while p < s.len:
-		at := find(low[p..],w[..])
-		if at < 0: break
-		a := p+at; z := a+w.len; before := a > 0 && (wordy(s[a-1]) || (person && (s[a-1] == '.' || s[a-1] == '@' || s[a-1] == '-'))); after := z < s.len && (wordy(s[z]) || (person && s[z] == '-'))
-		if before || after: o.append(s[p..a+1]); p = a+1
-		else: o.append(s[p..a]); o.append(tag); p = z
-	o.append(s[p..]); o
-mask(s const byte[:], hosts const byte[>..][:], user const byte[:]) byte[>..]:
-	used int[>..] ~= []; o ~= str(s)
-	loop:
-		k ~= -1
-		for i hosts.len:
-			taken ~= false
-			for u used: taken = taken || u == i
-			if !taken && hosts[i].len >= 3 && lower(hosts[i][..])[..] != "haven" && (k < 0 || hosts[i].len > hosts[k].len): k = i
-		if k < 0: break
-		used.push(k); o = hide(o[..],hosts[k][..],"[server]",false)
-	if user.len >= 3 { hide(o[..],user,"[user]",true) } else { o }
 kid(pub const byte[:]) byte[>..]: h := crypto::sha256(pub); str(h[..4])
 owner(secret const byte[:]) byte[>..]: h := crypto::sha256(secret); sec_vault::to_hex(h[..])
 seal(pub const byte[:], pt const byte[:], eph const byte[:], nonce const byte[:]) byte[>..], bool:
@@ -213,22 +185,29 @@ find_sec(id const byte[:]) int:
 	for i SECS.len: if SECS[i].id[..] == id: return i
 	-1
 opened() bool: k := find_sec("account"); k >= 0 && SECS[k].on
-shown(k int):
-	if !SECS[k].edited: SECS[k].body = if opened() { copy(SECS[k].raw) } else { mask(SECS[k].raw[..],SERVERS[..],USER[..]) }
-add(id const byte[:], name const byte[:], body const byte[:], on bool = true): raw := dbg::redact(clean(body)[..]); SECS.push(Section{id:str(id),title:str(name),body:copy(raw),on:on,raw:raw}); shown(SECS.len-1)
+shown(k int): veil::lay(SECS[k].words,opened()); SECS[k].body = copy(SECS[k].words.shown)
+gathered(body const byte[:]) byte[>..]: veil::scrub(dbg::redact(clean(body)[..])[..])
+add(id const byte[:], name const byte[:], body const byte[:], on bool = true): raw := gathered(body); SECS.push(Section{id:str(id),title:str(name),on:on,raw:raw,words:veil::plain(raw[..])}); shown(SECS.len-1)
 fill(id const byte[:], body const byte[:]):
 	k := find_sec(id)
-	if k >= 0: SECS[k].raw = dbg::redact(clean(body)[..]); SECS[k].edited = false; shown(k)
+	if k < 0: return
+	SECS[k].raw = gathered(body); fresh := veil::plain(str(if SECS[k].edited && SECS[k].body.len > 0 { "\n\n" } else { "" },SECS[k].raw)[..])
+	if SECS[k].edited { veil::join(SECS[k].words,fresh) } else { SECS[k].words = fresh }
+	shown(k)
+again(): veil::lay(TOP,opened()); veil::lay(TALE,opened()); for i SECS.len { shown(i) }
+jot(title const byte[:], text const byte[:]): veil::change(TOP,opened(),title); veil::change(TALE,opened(),text)
 flip(k int, on bool):
 	SECS[k].on = on
-	if SECS[k].id[..] == "account": for i SECS.len { shown(i) }
-edit(k int, body const byte[:]): SECS[k].edited = false; shown(k); SECS[k].edited = body != SECS[k].body[..]; SECS[k].body = str(body)
-reset(k int): SECS[k].edited = false; shown(k)
+	if SECS[k].id[..] == "account": again()
+edit(k int, body const byte[:]): SECS[k].edited = SECS[k].edited || body != SECS[k].body[..]; veil::change(SECS[k].words,opened(),body); shown(k)
+reset(k int): SECS[k].edited = false; SECS[k].words = veil::plain(SECS[k].raw[..]); shown(k)
 gather(device const byte[:], app const byte[:], prefs const byte[:], account const byte[:], system const byte[:]):
-	SECS.clear(); add("device","Device",device); add("app","App",app); add("settings","Settings",prefs); add("network","Network check","",false); fell := dbg::crash()
+	was := copy(SECS); SECS.clear(); add("device","Device",device); add("app","App",app); add("settings","Settings",prefs); add("network","Network check","",false); fell := dbg::crash()
 	if fell.len > 0: add("crash","Crash",fell[..])
 	for i 7: if dbg::count(i) > 0 { add(str("log:",dbg::AREAS[i])[..],str("Debug log: ",dbg::NAMES[i])[..],dbg::lines(i)[..]) }
 	add("system","System log",system); add("account","Account",account,false)
+	for i was.len: k := find_sec(was[i].id[..]); if k >= 0 { SECS[k].on = was[i].on; SECS[k].edited = was[i].edited; if was[i].edited || (was[i].id[..] == "network" && was[i].raw.len > 0) { SECS[k].words = copy(was[i].words); SECS[k].raw = if was[i].id[..] == "network" { copy(was[i].raw) } else { copy(SECS[k].raw) } } }
+	if was.len > 0: again()
 name(k int) byte[>..]:
 	id := copy(SECS[k].id)
 	for i 7: if id[..] == str("log:",dbg::AREAS[i])[..]: return lang::f("Debug log: %1$s",lang::t(dbg::NAMES[i]))

@@ -1,0 +1,339 @@
+into mob_veil.he
+lang he
+namespace veil
+use std, regex, text.case
+```he
+use mob_log
+PLAIN := 0
+OWN := 1
+SEALED := 2
+HOST := 0
+NAME := 1
+PERSON := 2
+SECRET := 3
+CODE := 4
+PUSH := 5
+struct Need { kind int = 0, word byte[>..] = [], cps int[>..] = [], tight bool = true }
+struct Bit { kind int = 0, len int = 0, tag int = -1, from int = -1, torn bool = false }
+struct Words { text byte[>..] = [], bits Bit[>..] = [], rev int = -1, most int = 0, open bool = false, shown byte[>..] = [], rest int = 0, part int = 0 }
+NEEDS Need[>..] ~= []
+REV ~= 0
+BUILT ~= -1
+HEADS int[>..][>..] ~= []
+LOW int[>..] ~= []
+SCHEMES int[>..][>..] ~= []
+RULES regex::Regex[>..] ~= []
+TAGS := ["[server]","[server]","[user]","[token]","[code]","[push]"]
+FRIENDS := ["amni-scient.com","github.com","githubusercontent.com","google.com","android.com","apple.com","mozilla.org","cloudflare.com","youtube.com","f-droid.org","w3.org"]
+POSTS := ["fcm.googleapis.com","push.services.mozilla.com","push.apple.com","notify.windows.com","ntfy.sh"]
+FILES := ["java","kt","so","he","gold","cc","cpp","hpp","mm","swift","js","ts","py","rs","go","xml","json","html","css","dex","apk","jar","txt","log","png","jpg","jpeg","gif","webp","mp3","mp4","ogg","pdf","zip","ini","conf","yml","yaml","md","db","dat","bin","lock","tmp"]
+ORDER := [0,100,101,50,200,201,202,203,102,103,104,108,109,1,204,205,206,105,106,107,2,3,110,111]
+cut(s const byte[:], units int) byte[>..]:
+	p ~= 0; n ~= 0
+	while p < s.len:
+		wide := if s[p] >= 240 { 2 } else { 1 }
+		if n+wide > units: break
+		n += wide; p += 1
+		while p < s.len && (s[p] & 192) == 128: p += 1
+	str(s[..p])
+units(s const byte[:]) int: n ~= 0; for ch s { if (ch & 192) != 128 { n += if ch >= 240 { 2 } else { 1 } } }; n
+small(cp int) int:
+	if LOW.len == 0:
+		for i 8192:
+			b byte[>..] ~= []; push_utf8(b,i); f := text::casefold(b[..]); v ~= i; n ~= 0
+			each_utf8(f[..]) { c => v = if n == 0 { c } else { i }; n += 1 }
+			LOW.push(if i == 304 || i == 305 { 'i' as int } else { v })
+	if cp >= 0 && cp < LOW.len { LOW[cp] } else { cp }
+hexed(t const byte[:], p int) int:
+	if p < 0 || p+2 > t.len: return -1
+	a := digit_value(t[p]); b := digit_value(t[p+1]); if a > 15 || b > 15 { -1 } else { a*16+b }
+unit(t const byte[:], p int, step int) int: if p >= t.len { -1 } else if step == 1 { t[p] as int } else if t[p] == '%' { hexed(t,p+1) } else { -1 }
+take(t const byte[:], p int, plain bool = false) int, int:
+	if !plain && t[p] == '\\' && p+1 < t.len:
+		if t[p+1] == '/': return '/' as int, p+2
+		if t[p+1] == 'u' && hexed(t,p+2) >= 0 && hexed(t,p+4) >= 0:
+			v := hexed(t,p+2)*256+hexed(t,p+4)
+			if v >= 55296 && v < 56320 && p+12 <= t.len && t[p+6] == '\\' && hexed(t,p+8) >= 0 && hexed(t,p+10) >= 0: return 65536+(v-55296)*1024+hexed(t,p+8)*256+hexed(t,p+10)-56320, p+12
+			return small(v), p+6
+	step := if !plain && t[p] == '%' && hexed(t,p+1) >= 0 { 3 } else { 1 }; b := unit(t,p,step); n := if b < 194 || b > 244 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }; cp ~= if n == 1 { b } else { b & (127 >> n) }
+	for i 1..n:
+		c := unit(t,p+i*step,step)
+		if c < 0 || (c & 192) != 128: return b, p+step
+		cp = cp*64+(c & 63)
+	return small(cp), p+n*step
+spell(word const byte[:]) int[>..]:
+	o int[>..] ~= []; p ~= 0
+	while p < word.len: c, n := take(word,p,true); o.push(c); p = n
+	o
+gap(c int) bool: c == ' ' || c == '_' || c == '-' || c == '+' || c == '.' || c == 160
+fits(t const byte[:], p int, w const int[:], loose bool) int:
+	q ~= p
+	for i w.len:
+		if loose && w[i] == ' ':
+			if q < t.len: c, n := take(t,q); q = if gap(c) { n } else { q }
+			continue
+		if q >= t.len: return -1
+		c, n := take(t,q)
+		if c != w[i]: return -1
+		q = n
+	q
+glued(l byte, r byte) bool: (isalpha(l) && isalpha(r) && !(islower(l) && isupper(r))) || (isdigit(l) && isdigit(r))
+escaped(t const byte[:], a int) bool: (a >= 3 && t[a-3] == '%' && hexed(t,a-2) >= 0) || (a >= 2 && t[a-2] == '\\') || (a >= 7-1 && t[a-7+1] == '\\' && t[a-7+2] == 'u')
+apart(t const byte[:], a int, z int) bool: !(a > 0 && !escaped(t,a) && glued(t[a-1],t[a])) && !(z < t.len && glued(t[z-1],t[z]))
+know(kind int, word const byte[:]):
+	w := trim(word)
+	if w.len == 0: return
+	for i NEEDS.len: if NEEDS[i].kind == kind && NEEDS[i].word[..] == w: return
+	cps := spell(w); tight ~= true
+	for c cps: tight = tight && c < 128
+	NEEDS.push(Need{kind:kind,word:str(w),cps:cps,tight:tight}); REV += 1
+site(base const byte[:]) byte[>..]:
+	a := find(base,"://"); r := if a >= 0 { base[a+3..] } else { base }; e ~= 0
+	while e < r.len && r[e] != '/' && r[e] != '?' && r[e] != '#' && r[e] > ' ': e += 1
+	h := r[..e]; u := rfind(h,"@"); k := h[u+1..]; b := find(k,"]"); c := rfind(k,":")
+	lower(if k.len > 0 && k[0] == '[' { if b > 0 { k[1..b] } else { k[1..] } } else if c > 0 && find(k,":") == c { k[..c] } else { k })
+numeric(h const byte[:]) bool: ok ~= h.len > 0; for ch h { ok = ok && (isdigit(ch) || ch == '.') }; ok
+house(base const byte[:]):
+	h := site(base); know(HOST,h[..]); d := find(h[..],"."); e := rfind(h[..],".")
+	if d <= 0 || numeric(h[..]) || find(h[..],":") >= 0: return
+	if e > d: know(HOST,h[d+1..]); know(HOST,h[..e])
+forget(): NEEDS.clear(); REV += 1
+heads():
+	if BUILT == REV: return
+	BUILT = REV; HEADS.clear(); HEADS.resize(4*257)
+	for i NEEDS.len:
+		k := NEEDS[i].kind; g := if k == SECRET || k == PUSH { 0 } else if k <= NAME { 1 } else if k == CODE { 2 } else { 3 }; b := g*257+min(NEEDS[i].cps[0],256); at ~= 0
+		while at < HEADS[b].len && NEEDS[HEADS[b][at]].cps.len >= NEEDS[i].cps.len: at += 1
+		insert_at(HEADS[b],at,i)
+harbor(t const byte[:], z int) int:
+	if z >= t.len: return z
+	c, n := take(t,z); e ~= n
+	while e < t.len && e < n+5 && isdigit(t[e]): e += 1
+	if c == ':' && e > n { e } else { z }
+meets(t const byte[:], p int, i int) int:
+	kind := NEEDS[i].kind; many := NEEDS[i].cps.len; z := fits(t,p,NEEDS[i].cps[..],kind == NAME || kind == PERSON)
+	if z < 0 || kind == SECRET || kind == PUSH: return z
+	if kind == CODE: return if (p > 0 && !escaped(t,p) && isalnum(t[p-1])) || (z < t.len && isalnum(t[z])) { -1 } else { z }
+	open := apart(t,p,z)
+	if kind == HOST:
+		e := harbor(t,z)
+		if find(NEEDS[i].word[..],".") >= 0 || find(NEEDS[i].word[..],":") >= 0: return if (p > 0 && isdigit(t[p-1]) && isdigit(t[p]) && !escaped(t,p)) || (z < t.len && isdigit(t[z-1]) && isdigit(t[z])) { -1 } else { e }
+		return if open && (e > z || NEEDS[i].word[..] != "haven") { e } else { -1 }
+	if kind == NAME: return if open && lower(NEEDS[i].word[..])[..] != "haven" { z } else { -1 }
+	called := p > 0 && (t[p-1] == '@' || hexed(t,p-2) == 64)
+	if NEEDS[i].tight && many < 3 && !called && (many == 1 || t[p..z] != NEEDS[i].word[..]): return -1
+	if open { z } else { -1 }
+scan(t const byte[:], g int) dbg::Spot[>..]:
+	heads(); small(0); o dbg::Spot[>..] ~= []; p ~= 0; any ~= false
+	for i 257: any = any || HEADS[g*257+i].len > 0
+	while any && p < t.len:
+		b := t[p] as int; c ~= if b < 128 { LOW[b] } else { b }; z ~= -1; tag ~= 0
+		if b == '%' || b == '\\' || b > 127: first, n := take(t,p); c = first
+		for i HEADS[g*257+min(c,256)]: if z < 0 { z = meets(t,p,i); tag = NEEDS[i].kind }
+		boxed := tag == HOST && p > 0 && z > p && z < t.len && t[p-1] == '[' && t[z] == ']'; if boxed { z = harbor(t,z+1) }
+		if z > p: o.push(dbg::Spot{a:if boxed { p-1 } else { p },z:z,tag:dbg::label(TAGS[tag])}); p = z
+		else: p += 1
+	o
+within(h const byte[:], list const byte[:][:]) bool:
+	for f list: if h == f || (h.len > f.len && ends_with(h,f) && h[h.len-f.len-1] == '.'): return true
+	false
+mine(h const byte[:]) bool:
+	for i NEEDS.len: w := NEEDS[i].word[..]; if NEEDS[i].kind == HOST && (h == w || (h.len > w.len && ends_with(h,w) && h[h.len-w.len-1] == '.')) { return true }
+	false
+stops(c int) bool: c <= ' ' || c == '/' || c == '?' || c == '#' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '(' || c == ')' || c == ',' || c == ';' || c == '\\' || c == '|' || c == '{' || c == '}' || c == '`' || c == '*'
+links(t const byte[:]) dbg::Spot[>..]:
+	if SCHEMES.len == 0: for s ["https://","http://","wss://","ws://"]: SCHEMES.push(spell(s))
+	o dbg::Spot[>..] ~= []; p ~= 0
+	while p < t.len:
+		b := t[p] | 32; q ~= -1
+		if (b == 'h' || b == 'w') && !(p > 0 && isalpha(t[p-1]) && !escaped(t,p)): for i SCHEMES.len { if q < 0 { q = fits(t,p,SCHEMES[i][..],false) } }
+		if q < 0: p += 1; continue
+		e ~= q; host byte[>..] ~= []; caged ~= false
+		while e < t.len:
+			c, n := take(t,e)
+			if stops(c) || (c == ']' && !caged): break
+			caged = (caged && c != ']') || (c == '[' && host.len == 0); e = n
+			if c == '@' { host.clear() } else { push_utf8(host,c) }
+		while e > q && (t[e-1] == '.' || t[e-1] == ':'): e -= 1
+		h := site(host[..]); z ~= e
+		while z < t.len && t[z] > ' ' && t[z] != '"' && t[z] != '\'' && t[z] != '<' && t[z] != '>' && t[z] != ')': z += 1
+		tail := t[e..z]; post := within(h[..],POSTS[..]) || find(tail,"/wpush/") >= 0 || find(tail,"/fcm/send/") >= 0 || find(tail,"up=1") >= 0
+		if h.len > 0 && (post || mine(h[..]) || !within(h[..],FRIENDS[..])): stop := if post { z } else { e }; o.push(dbg::Spot{a:p,z:stop,tag:dbg::label(if post { "[push]" } else { "[server]" })}); p = stop
+		else: p = e
+	o
+rules():
+	if RULES.len > 0: return
+	name := "((?:[a-z0-9-]+\\.)+([a-z]{2,24}))"
+	for r ["[A-Za-z0-9_-]{11,}(?::|%3A)APA91[A-Za-z0-9_-]{20,}","data:[a-z0-9/+.-]*;base64,[a-z0-9+/=_%-]{20,}"]: RULES.push(regex::compile_ignore_case(r))
+	for r ["\\bBearer\\s+([a-z0-9._~+/=-]{8,})","\\b([0-9a-f]{64,})\\b","([a-z0-9._%+-]+@(?:[a-z0-9-]+\\.)+[a-z]{2,24})\\b","(\\[ip6?\\]\\]?(?::|%3A)\\d{1,5})"]: RULES.push(regex::compile_ignore_case(r))
+	RULES.push(regex::compile_ignore_case(str("\\b",name,"(?::|%3A)\\d{2,5}\\b")[..])); RULES.push(regex::compile_ignore_case(str("\\b(?:host|hostname|server|address|origin|domain|base|url)\\b[\"']?\\s*[:=]\\s*[\"']?",name)[..]))
+	for r ["\\binvite(?:=|/|%3D|%2F|[ _-]?code[\"']?\\s*[=:]\\s*[\"']?)([a-z0-9_-]{3,32})","(?:\\bchannel(?:=|/|%3D|%2F)|[?&]c=|\\bcode[\"']?\\s*[=:]\\s*[\"']?|#|%23)([0-9a-f]{8})\\b","\\b(?:user[ _-]?id|uid)[\"']?\\s*[=:]?\\s*[\"']?(\\d+)","\\busers?(?:/|%2F)(\\d+)"]: RULES.push(regex::compile_ignore_case(r))
+MARKS := ["[push]","[data]","[token]","[token]","[email]","[ip]","[server]","[server]","[code]","[code]","[id]","[id]"]
+named(host const byte[:], end const byte[:]) bool: h := lower(host); e := lower(end); file ~= false; for f FILES { file = file || e[..] == f }; !file && (mine(h[..]) || !within(h[..],FRIENDS[..]))
+drawn(t const byte[:], k int) dbg::Spot[>..]:
+	rules(); o dbg::Spot[>..] ~= []; sub := k > 1; host := k == 7-1 || k == 7; tag := dbg::label(MARKS[k])
+	regex::each_captures(RULES[k],t) { c => a := c.slots[if sub { 2 } else { 0 }]; z := c.slots[if sub { 3 } else { 1 }]; if !host || named(t[a..z],t[c.slots[4]..c.slots[5]]) { o.push(dbg::Spot{a:a,z:if host { harbor(t,z) } else { z },tag:tag}) } }
+	o
+marks(t const byte[:], k int) dbg::Spot[>..]:
+	if k == 50: return links(t)
+	if k >= 200:
+		o ~= dbg::spots(k-200,t)
+		for i o.len: if k > 203 { boxed := o[i].a > 0 && t[o[i].a-1] == '[' && o[i].z < t.len && t[o[i].z] == ']'; if boxed { o[i].a -= 1; o[i].z += 1 }; o[i].z = harbor(t,o[i].z) }
+		return o
+	if k >= 100 { drawn(t,k-100) } else { scan(t,k) }
+blend(all const dbg::Spot[:], hits const dbg::Spot[:]) dbg::Spot[>..]:
+	o dbg::Spot[>..] ~= []; i ~= 0
+	for h hits:
+		a ~= h.a; z ~= h.z
+		while i < all.len && all[i].z <= a: o.push(all[i]); i += 1
+		while i < all.len && all[i].a < z: a = min(a,all[i].a); z = max(z,all[i].z); i += 1
+		o.push(dbg::Spot{a:a,z:z,tag:h.tag})
+	while i < all.len: o.push(all[i]); i += 1
+	o
+veils(text const byte[:], o Bit[>..]&):
+	t ~= str(text); all dbg::Spot[>..] ~= []; done ~= 0
+	for k ORDER:
+		hits := marks(t[..],k)
+		if hits.len == 0: continue
+		all = blend(all[..],hits[..])
+		for h hits: for i h.a..h.z { t[i] = 1 }
+	for s all: o.push(Bit{len:s.a-done}); o.push(Bit{kind:SEALED,len:s.z-s.a,tag:s.tag}); done = s.z
+	o.push(Bit{len:text.len-done})
+scrub(text const byte[:]) byte[>..]: t ~= str(text); for k [0,100,101] { t = dbg::cover(t[..],marks(t[..],k)[..]) }; t
+hidden(text const byte[:]) byte[>..]: w ~= plain(text); lay(w,false); copy(w.shown)
+plain(text const byte[:], most int = 0) Words: w ~= Words{text:str(text),most:most}; w.bits.push(Bit{len:text.len}); w
+joined(bits const Bit[:]) Bit[>..]:
+	o Bit[>..] ~= []
+	for b bits:
+		e := o.len-1
+		if b.len == 0: continue
+		if e >= 0 && o[e].kind == b.kind && (b.kind != SEALED || (o[e].torn && b.torn && o[e].from == b.from)): o[e].len += b.len
+		else: o.push(b)
+	for i o.len: o[i].torn = false; o[i].from = -1
+	o
+join(w Words&, more const Words&): w.text.append(more.text[..]); w.bits.append(more.bits[..]); w.rev = -1
+settle(w Words&):
+	if w.rev == REV: return
+	o Bit[>..] ~= []; p ~= 0
+	for b joined(w.bits[..]):
+		if b.kind == PLAIN { veils(w.text[p..p+b.len],o) } else { o.push(b) }
+		p += b.len
+	w.bits = joined(o[..]); w.rev = REV
+face(w const Words&, i int, p int, open bool) const byte[:]: if w.bits[i].kind == SEALED && !open { dbg::LABELS[w.bits[i].tag][..] } else { w.text[p..p+w.bits[i].len] }
+lay(w Words&, open bool):
+	if !open: settle(w)
+	w.open = open; w.shown.clear(); w.rest = w.bits.len; w.part = 0; used ~= 0; p ~= 0
+	for i w.bits.len:
+		piece := face(w,i,p,open); n := if w.most > 0 { units(piece) } else { 0 }
+		if w.most > 0 && used+n > w.most:
+			w.rest = i
+			if open || w.bits[i].kind != SEALED: v := cut(piece,w.most-used); w.shown.append(v[..]); w.part = v.len
+			break
+		w.shown.append(piece); used += n; p += w.bits[i].len
+hashed(s const byte[:]) int: h ~= 7; for b s { h = (h*131+(b as int)+1) & 36028797018963967 }; h
+tokens(s const byte[:], a int, z int, lines bool) int[>..]:
+	o int[>..] ~= []; p ~= a
+	while p < z:
+		o.push(p); q ~= p
+		if lines:
+			while q < z && s[q] != '\n': q += 1
+			p = min(q+1,z); continue
+		if s[p] == '[':
+			q += 1
+			while q < z && (isalnum(s[q]) || s[q] == '-'): q += 1
+			if q < z && s[q] == ']' && q > p+1: p = q+1; continue
+			q = p
+		while q < z && isalnum(s[q]): q += 1
+		p = if q > p { q } else { min(z,p+utf8_cont(s,p)) }
+	o.push(z); o
+struct Pair { old int = 0, new int = 0 }
+lone(s const byte[:], at const int[:]) int[>..], int[>..]:
+	h int[>..] ~= []; d int[>..] ~= []; o int[>..] ~= []
+	for i at.len-1: h.push(hashed(s[at[i]..at[i+1]])); d.push(i)
+	sort(d[..]) { x,y => h[x] < h[y] || (h[x] == h[y] && x < y) }
+	for i d.len: if (i == 0 || h[d[i-1]] != h[d[i]]) && (i == d.len-1 || h[d[i+1]] != h[d[i]]) { o.push(d[i]) }
+	return h, o
+anchors(old const byte[:], x const int[:], new const byte[:], y const int[:]) Pair[>..]:
+	hx, ux := lone(old,x); hy, uy := lone(new,y); all Pair[>..] ~= []; j ~= 0
+	for i ux:
+		while j < uy.len && hy[uy[j]] < hx[i]: j += 1
+		if j < uy.len && hy[uy[j]] == hx[i]: all.push(Pair{old:i,new:uy[j]})
+	sort(all[..]) { p,q => p.old < q.old }; tails int[>..] ~= []; back int[>..] ~= []
+	for i all.len:
+		lo ~= 0; hi ~= tails.len
+		while lo < hi: mid := (lo+hi)/2; if all[tails[mid]].new < all[i].new { lo = mid+1 } else { hi = mid }
+		back.push(if lo > 0 { tails[lo-1] } else { -1 })
+		if lo == tails.len { tails.push(i) } else { tails[lo] = i }
+	o Pair[>..] ~= []; k ~= if tails.len > 0 { tails[tails.len-1] } else { -1 }
+	while k >= 0: insert_at(o,0,all[k]); k = back[k]
+	o
+common(old const byte[:], x const int[:], new const byte[:], y const int[:], keep int[>..]&):
+	n := x.len-1; m := y.len-1; hx int[>..] ~= []; hy int[>..] ~= []; best i32[>..] ~= []; best.resize((n+1)*(m+1),0)
+	for i n: hx.push(hashed(old[x[i]..x[i+1]]))
+	for j m: hy.push(hashed(new[y[j]..y[j+1]]))
+	for a n:
+		i := n-1-a
+		for b m: j := m-1-b; best[i*(m+1)+j] = if hx[i] == hy[j] { best[(i+1)*(m+1)+j+1]+1 } else { max(best[(i+1)*(m+1)+j],best[i*(m+1)+j+1]) }
+	i ~= 0; j ~= 0
+	while i < n && j < m:
+		if hx[i] == hy[j] && x[i+1]-x[i] == y[j+1]-y[j]:
+			for k y[j+1]-y[j]: keep[y[j]+k] = x[i]+k
+			i += 1; j += 1
+		else if best[(i+1)*(m+1)+j] >= best[i*(m+1)+j+1]: i += 1
+		else: j += 1
+pair_up(old const byte[:], a0 int, a1 int, new const byte[:], b0 int, b1 int, solid const int[:], keep int[>..]&, deep int):
+	a ~= a0; b ~= b0; c ~= a1; d ~= b1
+	while a < c && b < d && old[a] == new[b]: a += 1; b += 1
+	if a < c || b < d:
+		s ~= a
+		while s > a0 && s < old.len && solid[s] >= 0 && solid[s-1] == solid[s]: s -= 1
+		b -= a-s; a = s
+	while c > a && d > b && old[c-1] == new[d-1]: c -= 1; d -= 1
+	if c > a || d > b:
+		s ~= c
+		while s < a1 && s > 0 && solid[s] >= 0 && solid[s-1] == solid[s]: s += 1
+		d += s-c; c = s
+	for k b-b0: keep[b0+k] = a0+k
+	for k b1-d: keep[d+k] = c+k
+	if a >= c || b >= d: return
+	x := tokens(old,a,c,false); y := tokens(new,b,d,false)
+	if x.len*y.len <= 1<<21: common(old,x[..],new,y[..],keep); return
+	if deep > 0: return
+	lx := tokens(old,a,c,true); ly := tokens(new,b,d,true); la ~= a; lb ~= b
+	for p anchors(old,lx[..],new,ly[..]):
+		pair_up(old,la,lx[p.old],new,lb,ly[p.new],solid,keep,1); n := lx[p.old+1]-lx[p.old]
+		for k n: keep[ly[p.new]+k] = lx[p.old]+k
+		la = lx[p.old+1]; lb = ly[p.new+1]
+	pair_up(old,la,c,new,lb,d,solid,keep,1)
+blank(ch byte) bool: ch <= ' '
+soak(o Bit[>..]&, text const byte[:]):
+	p ~= 0
+	for i o.len:
+		if o[i].kind == SEALED && i+1 < o.len && o[i+1].from == -2:
+			e ~= p+o[i].len; z := if o[i].torn { e+o[i+1].len } else { min(harbor(text,e),e+o[i+1].len) }
+			while e < z && !blank(text[e]): e += 1; o[i].len += 1; o[i+1].len -= 1
+		if o[i].torn && i > 0 && o[i-1].from == -2:
+			while o[i-1].len > 0 && !blank(text[p-1]): p -= 1; o[i].len += 1; o[i-1].len -= 1
+		p += o[i].len
+change(w Words&, open bool, next const byte[:]):
+	lay(w,open)
+	if next == w.shown[..]: return
+	solid int[>..] ~= []; keep int[>..] ~= []; keep.resize(next.len,-1); own int[>..] ~= []; spot int[>..] ~= []; o Bit[>..] ~= []; text byte[>..] ~= []; p ~= 0
+	for i w.bits.len: spot.push(p); p += w.bits[i].len
+	for i min(w.rest+1,w.bits.len):
+		n := if i == w.rest { w.part } else { face(w,i,spot[i],open).len }
+		for k n: own.push(i); solid.push(if w.bits[i].kind == SEALED { i } else { -1 })
+	pair_up(w.shown[..],0,w.shown.len,next,0,next.len,solid[..],keep,0); i ~= 0
+	while i < next.len:
+		a := keep[i]; j ~= i+1
+		while j < next.len && ((a < 0 && keep[j] < 0) || (a >= 0 && keep[j] == a+j-i && own[keep[j]] == own[a])): j += 1
+		k := if a < 0 { -1 } else { own[a] }; sealed := k >= 0 && w.bits[k].kind == SEALED; whole := sealed && (a == 0 || own[a-1] != k) && (a+j-i == own.len || own[a+j-i] != k)
+		if whole: o.push(Bit{kind:SEALED,len:w.bits[k].len,tag:w.bits[k].tag}); text.append(w.text[spot[k]..spot[k]+w.bits[k].len])
+		else: o.push(Bit{kind:if k < 0 || sealed { if !open { OWN } else if sealed { SEALED } else { PLAIN } } else { w.bits[k].kind },len:j-i,tag:if sealed { w.bits[k].tag } else { -1 },from:if k < 0 { -2 } else { k },torn:sealed && open}); text.append(next[i..j])
+		i = j
+	if open: soak(o,text[..])
+	if w.rest < w.bits.len:
+		tail ~= w.bits[w.rest]; tail.len -= w.part; o.push(tail); text.append(w.text[spot[w.rest]+w.part..])
+		for r w.rest+1..w.bits.len: o.push(w.bits[r])
+	w.text = text; w.bits = joined(o[..]); w.rev = -1; lay(w,open)
+```

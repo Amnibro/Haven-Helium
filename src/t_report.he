@@ -1,6 +1,7 @@
 use core
 use sec_vault
 use mob_log
+use mob_veil
 use mob_report
 use os
 use json
@@ -42,7 +43,7 @@ main() int:
 	d json::Doc ~= json::Doc{}; r, e := json::parse(s[..],d); check(r >= 0 && core::gs(d,r,"title")[..] == "Calls drop after 30 seconds" && core::gs(d,r,"text")[..] == m.text[..] && core::gs(d,r,"follow_up")[..] == "K7QM2XRP","fields")
 	secs := json::member(d,r,"sections"); one := core::kids(d,secs); two := d.nodes[one].next; check(core::gs(d,one,"id")[..] == "device" && core::gs(d,two,"id")[..] == "log:connection" && core::gs(d,two,"body")[..] == "a\nb\0\x07" && d.nodes[two].next < 0,"sections")
 	long := report::Meta{version:str("1"),install:str("play"),title:str(" ",fill(300,'t')[..]),text:fill(9000,'x')}; none report::Section[>..] ~= []; js := report::payload(long,none[..]); d2 json::Doc ~= json::Doc{}; r2, e2 := json::parse(js[..],d2); check(core::gs(d2,r2,"title").len == 120 && core::gs(d2,r2,"text").len == 8000,"limits")
-	check(report::cut("🐛🐛🐛",5)[..] == "🐛🐛","whole letters")
+	check(veil::cut("🐛🐛🐛",5)[..] == "🐛🐛","whole letters")
 	old := log("old",3000); f := report::fit(m,[sec("log:calls","Calls",copy(old)),sec("device","Device",fill(250000,'d'))][..]); check(f[0].body.len <= report::BODY && ends_with(old[..],f[0].body[..]) && starts_with(f[0].body[..],"old line") && f[1].body.len == report::BODY,"long parts")
 	big report::Section[>..] ~= []; big.push(sec("device","Device",fill(150000,'d'))); big.push(sec("settings","Settings",fill(150000,'s')))
 	for i 7: name := str("a",i); big.push(sec(str("log:",name)[..],"Log",log(name[..],1900)))
@@ -57,12 +58,21 @@ main() int:
 	check(report::drop_oldest("a\nb\nc\nd",3)[..] == "c\nd" && report::drop_oldest("a\nb\nc",1)[..] == "b\nc" && report::drop_oldest("abc",1).len == 0,"whole lines")
 	t := report::text(m,[sec("device","Device",str("Maker: X")),sec("account","Account",str("Server: s"),false)][..]); check(starts_with(t[..],"Calls drop after 30 seconds\nHaven 9.0.7 (90007) · Android · direct\nAdds details to report K7QM-2XRP") && find(t[..],"===== Device =====\nMaker: X") > 0 && find(t[..],"Account") < 0,"preview")
 	check(report::installed("com.android.vending")[..] == "play" && report::installed("org.fdroid.fdroid")[..] == "direct" && report::installed("")[..] == "direct","installer")
-	v := report::mask("GET https://chat.example.org:3000/api/health as bob, bobcat and bob@x stay; CHAT.EXAMPLE.ORG too",[str("https://chat.example.org:3000"),str("chat.example.org"),str("ab")][..],"bob"); check(v[..] == "GET [server]/api/health as [user], bobcat and [user]@x stay; [server] too","mask")
-	check(report::mask("ab ok",[str("ab")][..],"ab")[..] == "ab ok","short names stay"); w := report::mask("Haven 9.0.9, Device ok, Dev up, api.dev fine",[str("Haven"),str("dev")][..],""); check(w[..] == "Haven 9.0.9, Device ok, [server] up, api.[server] fine","words only")
 	check(report::valid_id("K7QM2XRP") && !report::valid_id("K7QM2XRU") && !report::valid_id("k7qm2xrp"),"ids"); check(report::clean("ok\xffé")[..] == "ok?é","broken letters")
-	report::SERVERS.push(str("chat.example.org")); report::USER = str("bob"); report::gather("Maker: X","Haven","Theme","Server: chat.example.org\nUsername: bob","at chat.example.org token=abc"); last_sec := report::SECS.len-1
-	check(report::SECS[last_sec].body[..] == "Server: [server]\nUsername: [user]" && report::SECS[last_sec-1].body[..] == "at [server] token=[redacted]","hidden until chosen"); report::flip(last_sec,true); check(find(report::SECS[last_sec].body[..],"bob") > 0 && find(report::SECS[last_sec-1].body[..],"chat.example") > 0,"shown when chosen")
+	veil::house("https://chat.example.org:3000"); veil::know(veil::PERSON,"bob"); report::gather("Maker: X","Haven","Theme","Server: https://chat.example.org:3000\nUsername: bob","at chat.example.org token=abc"); last_sec := report::SECS.len-1; sys := last_sec-1
+	check(report::SECS[last_sec].body[..] == "Server: [server]\nUsername: [user]" && report::SECS[sys].body[..] == "at [server] token=[redacted]","hidden until chosen"); report::flip(last_sec,true); check(find(report::SECS[last_sec].body[..],"bob") > 0 && find(report::SECS[sys].body[..],"chat.example") > 0,"shown when chosen")
 	report::edit(0,"Maker: Y"); report::flip(last_sec,false); check(report::SECS[0].body[..] == "Maker: Y" && report::SECS[0].edited,"edit stays"); report::reset(0); check(report::SECS[0].body[..] == "Maker: X","reset")
+	report::flip(last_sec,true); report::jot("bob can't log in","I am @bob on https://chat.example.org:3000/app and wss://chat.example.org:3000/socket"); report::edit(0,"Maker: X\nbob typed chat.example.org here"); report::edit(sys,"at chat.example.org:3000 token=[redacted]\npasted by Bob"); report::flip(last_sec,false)
+	check(report::TOP.shown[..] == "[user] can't log in" && report::TALE.shown[..] == "I am @[user] on [server]/app and [server]/socket","title and description are masked too"); check(report::SECS[0].body[..] == "Maker: X\n[user] typed [server] here" && report::SECS[sys].body[..] == "at [server] token=[redacted]\npasted by [user]","edited parts are masked too")
+	n := report::Meta{version:str("9.5.0"),install:str("direct"),title:copy(report::TOP.shown),text:copy(report::TALE.shown)}
+	for i report::SECS.len: report::SECS[i].on = i != last_sec
+	for out [report::payload(n,report::SECS[..]),report::text(n,report::SECS[..])]: said := lower(out[..]); check(find(said[..],"bob") < 0 && find(said[..],"example") < 0 && find(said[..],"3000") < 0,"nothing in the report names the person or the server")
+	report::jot(report::TOP.shown[..],"I am @[user] on [server]/app and [server]/socket\nbob is my friend"); report::edit(0,"Maker: X\n[user] typed [server] here\nask bob"); check(report::TALE.shown[..] == "I am @[user] on [server]/app and [server]/socket\nbob is my friend" && report::SECS[0].body[..] == "Maker: X\n[user] typed [server] here\nask bob","own words stay")
+	for i 7: report::flip(last_sec,i%2 == 0)
+	check(report::TALE.shown[..] == "I am @bob on https://chat.example.org:3000/app and wss://chat.example.org:3000/socket\nbob is my friend" && report::SECS[0].body[..] == "Maker: X\nbob typed chat.example.org here\nask bob" && report::TOP.shown[..] == "bob can't log in","edits survive switching"); report::flip(last_sec,false); check(report::SECS[0].body[..] == "Maker: X\n[user] typed [server] here\nask bob" && find(report::TALE.shown[..],"\nbob is my friend") > 0,"and hide again")
+	net := report::find_sec("network"); report::edit(net,"my note"); report::fill("network","GET https://chat.example.org:3000/ ok"); check(report::SECS[net].body[..] == "my note\n\nGET [server]/ ok","results join the note"); veil::know(veil::PERSON,"Maker"); report::again(); check(report::SECS[0].body[..] == "[user]: X\n[user] typed [server] here\nask bob","names learned later")
+	report::flip(last_sec,true); report::gather("Maker: Z","Haven 2","Theme","Server: https://chat.example.org:3000\nUsername: bob","more"); check(report::opened() && find(report::SECS[0].body[..],"bob typed chat.example.org here\nask bob") > 0 && starts_with(report::SECS[net].body[..],"my note") && report::SECS[1].body[..] == "Haven 2" && find(report::SECS[sys].body[..],"pasted by Bob") > 0,"edits and switches survive a new look at the phone"); report::reset(0); check(report::SECS[0].body[..] == "Maker: Z","reset takes the new facts")
+	wide_title := fill(118,'t'); report::flip(last_sec,true); report::jot(str("bob ",wide_title[..100],"bob end")[..],""); report::flip(last_sec,false); check(veil::units(report::TOP.shown[..]) <= report::TITLE,"title fits"); report::flip(last_sec,true); check(report::TOP.shown[..] == str("bob ",wide_title[..100],"bob end")[..],"and keeps its end")
 	home := "/tmp/hvn-home/tt"; p := str(home,"/reports.json"); if file_exists(p[..]) { delete_file(p[..]) }
 	report::begin(home,"android"); report::SECRET = copy(secret); report::NAMED = str("T"); report::finish(report::POST,"",201,"{\"id\":\"K7QM2XRP\"}"); check(report::LIST.len == 1 && report::DONE[..] == "K7QM2XRP","sent"); report::finish(report::LOOK,"K7QM2XRP",200,"{\"state\":\"needs-logs\",\"note\":\"hi\",\"updated\":5}")
 	report::begin(home,"android"); check(report::LIST.len == 1 && report::LIST[0].secret.len == 64 && report::LIST[0].state[..] == "needs-logs" && report::LIST[0].note[..] == "hi","list kept"); report::finish(report::LOOK,"K7QM2XRP",500,""); check(report::LIST[0].stale && report::LIST[0].state[..] == "needs-logs","unknown status")

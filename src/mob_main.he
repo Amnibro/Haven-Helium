@@ -21,6 +21,7 @@ use mob_embed
 use mob_news
 use mob_log
 use mob_report
+use mob_veil
 use mob_check
 use mob_trust
 use mob_reel
@@ -8190,7 +8191,7 @@ kit_button(c ui::Context, m Mob&, title const byte[:], main bool, live bool = tr
 kit_field(c ui::Context, m Mob&, wx f32, wy f32, buf byte[:], bl int&, hint const byte[:], rows int, most int, fixed bool):
 	h := if rows < 2 { 21.0*FS+24.0 } else if rows >= 14 { rows as f32*20.0*FS+22.0 } else { clamp(draw_wrap(c,m.f_r,bstr(buf,bl),0.0,0.0,KW-24.0,20.0*FS,0,0,false)+20.0*FS,rows as f32*20.0*FS,14.0*20.0*FS)+22.0 }
 	field_box(c,m,wx,wy,KX,KY,KW,h,buf,bl,hint,0,false,14.0,rows > 1,fixed); KY += h
-	if bl > most: v := report::cut(bstr(buf,bl),most); if v.len < bl { setbuf(buf,bl,v[..]) }
+	if bl > most: v := veil::cut(bstr(buf,bl),most); if v.len < bl { setbuf(buf,bl,v[..]) }
 kit_choice(c ui::Context, m Mob&, title const byte[:], sub const byte[:]):
 	t := mob_look::theme(); KY += 10.0; kit_text(c,m.f_r,title,t.text_primary,20.0)
 	if sub.len > 0: KY += 2.0; kit_text(c,m.f_sm,sub,t.text_secondary)
@@ -8305,18 +8306,27 @@ about_settings() byte[>..]:
 	rec := if dbg::left() > 0 { str(if dbg::CFG.all { "everything" } else { "chosen areas" },if dbg::CFG.keep { ", kept until sent" } else { ", until the app closes" }) } else { str("off") }; more := fact_lines("settings")
 	str("Theme: ",mob_look::LOOK.theme," (",if mob_look::theme().light { "light" } else { "dark" },")\nLayout: ",mob_look::LOOK.layout,", density ",mob_look::LOOK.density,"\nText size: app ",(mob_look::LOOK.ui_scale*100.0+0.5) as int,"%, messages ",(mob_look::LOOK.msg_scale*100.0+0.5) as int,"%, system ",(FS*100.0+0.5) as int,"%\nAccessibility: high contrast ",yes_no(mob_look::LOOK.contrast),", readable font ",yes_no(mob_look::LOOK.readable),", large targets ",yes_no(mob_look::LOOK.large),", less motion ",yes_no(mob_look::LOOK.reduce_motion),"\n",more,if more.len > 0 { "\n" } else { "" },"Auto-scroll: ",mob_look::LOOK.auto_scroll,", hide NSFW: ",yes_no(mob_look::LOOK.hide_nsfw),", lite mode: ",yes_no(mob_look::LOOK.lite),"\nDebug recording: ",rec,", crash saving ",yes_no(dbg::CFG.crash))
 check_base(m Mob&) byte[>..]: if m.mode < 2 && m.ul > 0 { str(bstr(m.url[..],m.ul)) } else if m.at >= 0 && m.at < SERVERS.len { copy(SERVERS[m.at].base) } else { str("") }
+report_names(m Mob&):
+	for s SERVERS:
+		if demo::mine(s.base[..]): continue
+		veil::house(s.base[..]); veil::know(veil::NAME,s.alias[..]); veil::know(veil::PERSON,s.me[..]); d json::Doc ~= json::Doc{}; r, e := json::parse(s.info[..],d)
+		if r >= 0: for k ["username","loginName","displayName","email"] { veil::know(veil::PERSON,core::gs(d,r,k)[..]) }
+		for u s.users: if u.id == s.uid { veil::know(veil::PERSON,u.name[..]); veil::know(veil::PERSON,u.login[..]); veil::know(veil::PERSON,u.display[..]) }
+		veil::know(veil::SECRET,s.token[..]); veil::know(veil::SECRET,s.ptok[..]); veil::know(veil::SECRET,s.ctok[..])
+		for c s.chans: veil::know(veil::CODE,c.code[..])
+	veil::house(bstr(m.url[..],m.ul)); veil::know(veil::PERSON,bstr(m.user[..],m.nl)); veil::know(veil::CODE,bstr(m.regtok[..],m.rtl)); veil::know(veil::CODE,bstr(m.invite[..],m.invlen))
+	for p push::POSTS: veil::know(veil::PUSH,p.place[..])
 report_gather(m Mob&):
-	report::SERVERS.clear()
-	for i SERVERS.len+1:
-		b := if i < SERVERS.len { copy(SERVERS[i].base) } else { check_base(m) }; u, ok := net::url_parse(b[..])
-		if b.len > 0: report::SERVERS.push(copy(b))
-		if ok: report::SERVERS.push(str(u.host))
-		if i < SERVERS.len && SERVERS[i].alias.len > 0: report::SERVERS.push(copy(SERVERS[i].alias))
-	here := m.at >= 0 && m.at < SERVERS.len; report::USER = if here { copy(SERVERS[m.at].me) } else { str("") }
-	who := str("Server: ",check_base(m),"\nUsername: ",report::USER,"\nUser id: ",if here { SERVERS[m.at].uid } else { 0 })
-	report::gather(about_device()[..],about_app()[..],about_settings()[..],who[..],system_log()[..])
+	report_names(m); here := m.at >= 0 && m.at < SERVERS.len
+	who := str("Server: ",check_base(m),"\nUsername: ",if here { SERVERS[m.at].me[..] } else { "" },"\nUser id: ",if here { SERVERS[m.at].uid } else { 0 })
+	report::gather(about_device()[..],about_app()[..],about_settings()[..],who[..],system_log()[..]); report_sync(m)
+report_show():
+	if report::TOP.shown[..] != bstr(REPT[..],REPTL): setbuf(REPT,REPTL,report::TOP.shown[..])
+	if report::TALE.shown[..] != bstr(REPX[..],REPXL): setbuf(REPX,REPXL,report::TALE.shown[..])
+report_sync(m Mob&): if report::TOP.shown[..] != bstr(REPT[..],REPTL) || report::TALE.shown[..] != bstr(REPX[..],REPXL) { report::jot(bstr(REPT[..],REPTL),bstr(REPX[..],REPXL)); report_show() }
+report_ready(m Mob&) report::Meta: report_names(m); report_sync(m); report::again(); report_show(); report_meta()
 report_open(m Mob&, follow const byte[:]):
-	report::FOLLOW = str(follow); report::DONE.clear(); report::FAIL.clear(); report::SECS.clear(); REPDLG = 0; REPNET = false
+	report::FOLLOW = str(follow); report::TOP = veil::Words{most:report::TITLE}; report::TALE = veil::Words{most:report::TEXT}; report::DONE.clear(); report::FAIL.clear(); report::SECS.clear(); REPDLG = 0; REPNET = false
 	if REPT.len == 0: REPT.resize(487,0); REPX.resize(24007,0)
 	setbuf(REPT,REPTL,""); setbuf(REPX,REPXL,""); report::refresh(); facts_ask(1); open_sheet(m,REPORT)
 report_meta() report::Meta: report::Meta{version:version_line(),install:if APPLE { fact("install","testflight") } else { report::installed(fact("installer")[..]) },title:str(bstr(REPT[..],REPTL)),text:str(bstr(REPX[..],REPXL)),follow:copy(report::FOLLOW)}
@@ -8331,7 +8341,7 @@ hand_file(m Mob&, name const byte[:], subject const byte[:], body const byte[:],
 record_left(ms int) byte[>..]: n := ms/60000; if n >= 60 { lang::f("%1$d h %2$d min",str(n/60)[..],str(n%60)[..]) } else { lang::f("%1$d min",str(max(1,n))[..]) }
 record_state() byte[>..]: if dbg::left() > 0 { lang::f("On, %1$s left",record_left(dbg::left())[..]) } else { str(lang::t("Off")) }
 net_watch(m Mob&):
-	if !REPNET || probe::PHASE != probe::DONE: return
+	if !REPNET || REPDLG == 1 || probe::PHASE != probe::DONE: return
 	REPNET = false; report::fill("network",probe::report(stamped(false)[..],"")[..])
 LIVES int[>..] ~= []
 LASTPAGE ~= 0
@@ -8355,10 +8365,10 @@ report_pump(m Mob&):
 	if report::DONE.len > 0 && dbg::CFG.keep: dbg::clear()
 	if report::DONE.len > 0: REPFELL = false; m.ssc = 0
 report_flip(m Mob&, k int, on bool):
-	report::flip(k,on)
+	report_sync(m); report::flip(k,on); report_show()
 	if report::SECS[k].id[..] == "network" && on && !REPNET && report::SECS[k].raw.len == 0: REPNET = true; probe::begin(check_base(m)[..],false); facts_ask(2)
 report_send(m Mob&):
-	report::FAIL.clear(); meta := report_meta()
+	report::FAIL.clear(); meta := report_ready(m)
 	why := if trim(meta.text[..]).len == 0 { lang::t("Tell us what happened first.") } else if report::SECS.len == 0 { lang::t("Gathering details…") } else if REPNET { lang::t("Wait for the connection check to finish.") } else { "" }
 	if why.len > 0: toast(m,why); return
 	if report::SENDING: return
@@ -8400,7 +8410,7 @@ report_form(c ui::Context, m Mob&, wx f32, wy f32):
 		KY += 4.0; kit_shut()
 	kit_head(c,m,lang::t("What happened?")); kit_section(c); KY += 10.0
 	kit_field(c,m,wx,wy,REPT[..],REPTL,lang::t("Short title (optional)"),1,report::TITLE,still); KY += 8.0
-	kit_field(c,m,wx,wy,REPX[..],REPXL,lang::t("What did you do, what did you expect, and what happened instead?"),5,report::TEXT,still); KY += 14.0; kit_shut()
+	kit_field(c,m,wx,wy,REPX[..],REPXL,lang::t("What did you do, what did you expect, and what happened instead?"),5,report::TEXT,still); report_sync(m); KY += 14.0; kit_shut()
 	kit_head(c,m,lang::t("What to include")); kit_section(c); all ~= report::SECS.len > 0
 	for i report::SECS.len: all = all && report::SECS[i].on
 	if kit_toggle(c,m,lang::t("Include everything"),"",all) == 1: for i report::SECS.len { report_flip(m,i,!all) }
@@ -8408,17 +8418,18 @@ report_form(c ui::Context, m Mob&, wx f32, wy f32):
 	for i report::SECS.len:
 		hit := kit_toggle(c,m,report::name(i)[..],report::hint(i,REPNET)[..],report::SECS[i].on,report::SECS[i].id[..] == "account",lang::t("View & edit"))
 		if hit == 1: report_flip(m,i,!report::SECS[i].on)
-		if hit == 2: REPDLG = 1; REPK = i; body := copy(report::SECS[i].body); REPBUF.clear(); REPBUF.resize(max(body.len+4096,8192),0); setbuf(REPBUF,REPBL,body[..])
+		if hit == 2: report_ready(m); REPDLG = 1; REPK = i; body := copy(report::SECS[i].body); REPBUF.clear(); REPBUF.resize(max(body.len+4096,8192),0); setbuf(REPBUF,REPBL,body[..])
+	if report::SECS.len > 0 && !report::opened(): KY += 8.0; kit_text(c,m.f_sm,lang::t("While Account is off, your name, server addresses, invite codes, tokens and push addresses are hidden, also in text you added while it was on. What you type while it is off is sent as you typed it."),t.text_secondary,18.0); KY += 8.0
 	if kit_row(c,m,lang::f("Debug recording: %1$s",record_state()[..])[..],t.text_secondary): record_open(m)
 	KY += 4.0; kit_shut()
-	if kit_button(c,m,lang::t("Preview"),false): meta := report_meta(); REPDLG = 2; REPRAW = false; view_text(report::text(meta,report::SECS[..]))
+	if kit_button(c,m,lang::t("Preview"),false): meta := report_ready(m); REPDLG = 2; REPRAW = false; view_text(report::text(meta,report::SECS[..]))
 	if kit_button(c,m,if report::SENDING { lang::t("Sending…") } else { lang::t(if report::opened() { "Send" } else { "Send anonymously" }) },true,!report::SENDING): report_send(m)
 	KX += 4.0; KW -= 8.0
 	if report::FAIL.len > 0: KY += 10.0; kit_text(c,m.f_r,report::FAIL[..],t.danger,20.0)
 	KY += 12.0; kit_text(c,m.f_sm,lang::t("Encrypted on this phone before it's sent. Amni-Scient reads it with the help of an AI service. Your account is included only if you turn on Account. We never store your IP address."),t.text_secondary,18.0,true); KX -= 4.0; KW += 8.0
 	kit_head(c,m,lang::t("Other ways")); kit_section(c)
-	if kit_row(c,m,lang::t("Copy report"),t.text_primary): meta := report_meta(); v := report::text(meta,report::SECS[..]); gfx::set_clipboard(v[..]); toast(m,lang::t("Debug report copied to clipboard"))
-	if kit_row(c,m,lang::t("Share as file"),t.text_primary): meta := report_meta(); hand_file(m,str("haven-report-",stamped(true),".txt")[..],"Haven bug report",report::text(meta,report::SECS[..])[..],false)
+	if kit_row(c,m,lang::t("Copy report"),t.text_primary): meta := report_ready(m); v := report::text(meta,report::SECS[..]); gfx::set_clipboard(v[..]); toast(m,lang::t("Debug report copied to clipboard"))
+	if kit_row(c,m,lang::t("Share as file"),t.text_primary): meta := report_ready(m); hand_file(m,str("haven-report-",stamped(true),".txt")[..],"Haven bug report",report::text(meta,report::SECS[..])[..],false)
 	if kit_row(c,m,lang::t("Post in the Haven community"),t.text_primary): m.shkind = 0; open_url_now(m,report::COMMUNITY)
 	KY += 4.0; kit_shut()
 report_dialog(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
