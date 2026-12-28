@@ -1,0 +1,67 @@
+into t_hexes.he
+lang he
+use std, math, os, gfx, ui
+```he
+use mob_play
+use mob_hexes
+use mob_look
+BAD ~= 0
+ATLAS ui::FontAtlas ~= ui::FontAtlas{0}
+SMALL ui::Font ~= ui::Font{0}
+LARGE ui::Font ~= ui::Font{0}
+check(ok bool, what const byte[:]): print(if ok { "PASS " } else { "FAIL " }, what); if !ok { BAD += 1 }
+said(x const byte[:]) bool: hexes::NOTE[..] == x
+heard(s int) int: n ~= 0; for q hexes::CUES { if q.s == s { n += 1 } } n
+clean(): hexes::CUES.clear(); play::PULSE = 0; play::NOW += 1.0
+board(mines int):
+	hexes::LVL = 0; hexes::fresh(); hexes::PHASE = 1; hexes::T0 = play::NOW; hexes::FLAGMODE = false
+	for d mines: hexes::MINE[hexes::NB[18 * 6 + d]] = 1
+	for i hexes::COUNT: n ~= 0; for d 6 { j := hexes::NB[i * 6 + d]; if j >= 0 && hexes::MINE[j] == 1 { n += 1 } } hexes::CNT[i] = n
+	hexes::ST[18] = 1; hexes::OPENED = 1; clean()
+near(d int) int: hexes::NB[18 * 6 + d]
+tile(i int, kind int, ms real) bool: hexes::KIND[i] == kind && abs(hexes::BORN[i] - play::NOW - ms * 0.001) < 0.0001
+level(p hexes::Pose) bool: abs(p.size - 1.0) < 0.001 && abs(p.up) < 0.001 && abs(p.turn) < 0.001 && p.glow < 0.001 && p.seen > 0.999 && abs(p.face - 1.0) < 0.001 && abs(p.lift) < 0.001 && p.clear > 0.999
+draw(c ui::Context, r ui::Rect):
+	if ui::begin(c, "Hex", ui::rect(0.0, 0.0, gfx::SW as f32, gfx::SH as f32), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
+		play::NOW += 0.017; at := play::NOW; play::frame(c, play::Fonts{[SMALL; 7], [LARGE; 7], LARGE, 1.0}, float2{gfx::MX, gfx::MY}, 17.0, true); play::NOW = at; hexes::frame(r)
+	ui::end(c); ui::clear(c); gfx::PBTN = 0; gfx::RBTN = 0
+touch(c ui::Context, r ui::Rect, x f32, y f32): gfx::MX = x; gfx::MY = y; gfx::PBTN = 2; gfx::BTN = 2; draw(c, r); gfx::BTN = 0; gfx::RBTN = 2; draw(c, r)
+screen(w int, h int, name const byte[:]):
+	gfx::SW = w as i32; gfx::SH = h as i32; r := ui::rect(0.0, 52.0, w as f32, h as f32 - 52.0); wide := r.w > r.h && r.h <= 540.0; c := ui::create_context(SMALL); play::C = c; play::F = play::Fonts{[SMALL; 7], [LARGE; 7], LARGE, 1.0}
+	hexes::LVL = 1; hexes::fresh(); hexes::QUIET = true; draw(c, r); side := if wide { max(264.0, r.w * 0.37) } else { r.w }; tall := max(38.0, play::tall(14.0, true) + 20.0); nw := play::span("New", 14.0, true) + 34.0; low := r.y + r.h - 7.0 - tall * 0.5
+	middle := if wide { r.x + side + 17.0 + (r.w - side - 24.0) * 0.5 } else { r.w * 0.5 }; ch := max(34.0, play::tall(13.0, true) + 14.0); top := r.y + tall + 14.0 + ch + 7.0
+	center := if wide { r.y + 7.0 + (r.h - 14.0) * 0.5 } else { (top + r.y + r.h - tall - play::tall(13.0) - 21.0) * 0.5 }
+	touch(c, r, middle, center); check(hexes::PHASE == 1 && hexes::ST[hexes::COUNT / 2] == 1, str(name, ": the middle of the board opens the middle tile")[..])
+	hexes::PHASE = 1; hexes::QUIET = false; hexes::CUES.clear(); touch(c, r, side - 17.0 - nw - tall * 0.5, low); check(hexes::QUIET && play::num("hex.quiet") == 1, str(name, ": the speaker turns the sound off and stays off")[..])
+	touch(c, r, 7.0 + tall, r.y + tall + 14.0 + ch * 0.5); check(hexes::LVL == 0 && hexes::PHASE == 0, str(name, ": the first level button starts an easy board")[..])
+	touch(c, r, side - 17.0 - ch, r.y + tall + 14.0 + ch * 0.5 + (if wide { ch + 7.0 } else { 0.0 })); check(hexes::LVL == 3 && hexes::COUNT == 127, str(name, ": the last level button starts an expert board")[..])
+	touch(c, r, side * 0.5, r.y + 7.0 + tall * 0.5); check(hexes::FLAGMODE, str(name, ": the mode button turns on flags")[..]); hexes::FLAGMODE = false
+	ui::destroy(c)
+main():
+	make_dir("/tmp/hvn-hexes"); delete_file("/tmp/hvn-hexes/games.txt"); play::begin("/tmp/hvn-hexes"); play::NOW = 5.0; play::keep("hex.level", 0); hexes::open()
+	check(!hexes::QUIET && hexes::CUES.len == 0, "sounds start on and opening the game is silent")
+	board(3); hexes::tap(18, false); check(said("Flag 3 more tiles around that 3 first.") && heard(hexes::NOPE) == 1 && play::PULSE == 17, "too few flags says how many are missing"); wob ~= 0; for d 6 { if tile(near(d), hexes::WOBBLE, 0.0) { wob += 1 } } check(wob == 6 && hexes::OPENED == 1, "the closed tiles around it wobble and stay closed")
+	clean(); hexes::tap(near(0), true); check(hexes::FLAGS == 1 && heard(hexes::FLAG) == 1 && play::PULSE == 21 && tile(near(0), hexes::PLANT, 0.0), "a flag drops in with a sound and a buzz")
+	hexes::tap(near(1), true); clean(); hexes::tap(18, false); check(said("Flag 1 more tile around that 3 first."), "one missing flag reads as one tile")
+	hexes::tap(near(2), true); hexes::tap(near(3), true); hexes::tap(18, false); check(said("Too many flags around that 3."), "one flag too many is named")
+	clean(); hexes::tap(near(3), true); check(hexes::FLAGS == 3 && heard(hexes::LIFT) == 1 && play::PULSE == 9, "a flag comes off with its own sound")
+	clean(); hexes::tap(18, false); check(hexes::PHASE == 1 && hexes::ST[near(3)] == 1 && hexes::ST[near(4)] == 1 && hexes::ST[near(5)] == 1 && said("") && play::PULSE == 9 && heard(hexes::TICK) + heard(hexes::FLOOD) == 1, "the right flags open the rest and clear the message")
+	check(tile(near(3), hexes::OPEN, 27.0), "tiles open outward from the tap"); clean(); hexes::tap(18, false); check(hexes::CUES.len == 0 && play::PULSE == 0, "a number with nothing closed around it stays silent")
+	board(3); hexes::tap(near(0), false); bangs := heard(hexes::BANG); check(hexes::PHASE == 3 && heard(hexes::BOOM) == 1 && bangs == 6 && play::PULSE == 210 && said("Boom. Tap New to try again."), "a mine booms, six more pops follow and the phone buzzes")
+	last ~= 0.0; order ~= true; for q hexes::CUES { if q.s == hexes::BANG { if q.at < play::NOW + 0.247 || q.at - last < 0.0769 && last > 0.0 { order = false } last = q.at } } check(order, "the pops come one after another")
+	check(tile(near(0), hexes::BURST, 0.0) && tile(near(1), hexes::JOLT, 247.0) && hexes::early(near(1)), "the other mines jump up by distance"); hexes::fresh(); check(hexes::CUES.len == 0, "a new board stops the pops")
+	for turn 3:
+		hexes::LVL = 0; hexes::fresh(); clean(); hexes::tap(18, false); hexes::SECS = if turn == 1 { 21 } else { 27 }; for i hexes::COUNT { if hexes::MINE[i] == 0 && hexes::ST[i] == 0 && hexes::PHASE == 1 { hexes::tap(i, false) } }
+		want := if turn == 0 { "Cleared in 27 s. Score 973" } else if turn == 1 { "New best! Cleared in 21 s. Score 979" } else { "Cleared in 27 s. Score 973" }
+		check(hexes::PHASE == 2 && said(want) && heard(hexes::CHEER) == 1 && play::PULSE == 47 && play::num("hex.best.0") == (if turn == 0 { 27 } else { 21 }), str("win ", turn + 1, ": ", want)[..])
+	check(hexes::KIND[0] == hexes::WAVE && hexes::KIND[36] == hexes::WAVE, "a win sends a wave over the board")
+	hexes::QUIET = true; hexes::CUES.clear(); board(3); hexes::tap(18, false); hexes::tap(near(0), false); check(hexes::CUES.len == 0 && play::PULSE == 0 && hexes::PHASE == 3, "sound off also stops the buzzes"); hexes::QUIET = false; hexes::CUES.clear()
+	for s 10:
+		w := hexes::wave(s); peak f32 ~= 0.0; for v w { peak = max(peak, abs(v)) } ms := w.len / 48; want := [70, 251, 124, 90, 900, 240, 1080, 197, 34, 300]; check(abs(ms - want[s]) < 4 && peak > 0.05 && peak <= 1.0 && abs(w[0]) < 0.01 && abs(w[w.len - 1]) < 0.01, str("sound ", s, ": ", ms, " ms, peak ", (peak * 100.0) as int, " percent")[..])
+	mob_look::LOOK.reduce_motion = false
+	for k 1..8: hexes::stir(0, k, 170); was := hexes::pose(0); play::NOW += 0.17 + 0.1; going := hexes::pose(0); play::NOW += 1.0; check(!level(going) && level(hexes::pose(0)), str("motion ", k, " runs and settles")[..]); hexes::stir(0, k, 170); mob_look::LOOK.reduce_motion = true; check(level(hexes::pose(0)) && !hexes::early(0), str("motion ", k, " stays still with reduced motion")[..]); mob_look::LOOK.reduce_motion = false; if k == hexes::DROP { check(was.size == 0.0 && was.seen == 0.0, "a dealt tile starts hidden") }
+	check(abs(hexes::snap(0.5) - 1.0) > 0.01 && hexes::snap(0.5) > 1.0 && hexes::snap(1.0) == 1.0, "tiles spring past their size and settle")
+	ATLAS = ui::create_font_atlas(); SMALL = ui::add_default_font(ATLAS, 14.0); LARGE = ui::add_default_font(ATLAS, 18.0); ui::bake(ATLAS)
+	screen(400, 860, "upright"); screen(840, 380, "sideways"); screen(840, 900, "unfolded"); screen(640, 340, "small sideways")
+	print(if BAD == 0 { "ALL PASS" } else { "FAILURES" }); if BAD > 0 { exit(1) }
+```
