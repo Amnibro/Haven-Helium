@@ -2019,7 +2019,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		nw ~= msg_of(d,m,s.uid); s.rev += 1
 		if k >= 0: s.chans[k].latest = max(s.chans[k].latest,nw.id)
 		here := code[..] == s.cur[..] && !s.mid; if here && find_msg(s,nw.id) >= 0: return
-		if (s.away || !here) && k >= 0 && nw.uid != s.uid: s.chans[k].unread += 1
+		if (s.away || !here) && k >= 0 && nw.uid != s.uid && !blocked_user(s,nw.uid): s.chans[k].unread += 1
 		if here: s.msgs.push(nw); read_to(s,code[..],nw.id)
 		return
 	if nm == "channel-deleted" && gs(d,n,"reason")[..] == "expired" && gs(d,n,"code")[..] == s.cur[..]: note(s,lang::t("This channel expired and was deleted"))
@@ -2214,7 +2214,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 			patchs(s, "username", gs(d, u, "username")[..])
 			s.me = gs(d, u, "username")
 		return
-	if nm == "blocked-users-updated": blocks(s,d,json::member(d,n,"blockedIds")); return
+	if nm == "blocked-users-updated": blocks(s,d,json::member(d,n,"blockedIds")); if s.ss.len > 0 { net::sio_emit(s.ss[0],"get-channels","") }; return
 	if nm == "session-info":
 		was := s.uid; s.info = node(d,n); s.me = gs(d,n,"username"); s.uid = gi(d,n,"id"); session_flags(s,d,n)
 		if was > 0 && was != s.uid: s.srvlevel = -1
@@ -2271,10 +2271,10 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		else if code[..] == s.cur[..] && !s.mid:
 			for i s.typers.len { if s.typers[i].name[..] == nw.user[..] { s.typers[i].until = 0.0 } }
 			s.msgs.push(nw); unlock(s); if !s.away: return
-		if k >= 0 && nw.uid != s.uid:
+		if k >= 0 && nw.uid != s.uid && !blocked_user(s,nw.uid):
 			if personal && notification(s,code[..],s.chans[k].dm,s.chans[k].deflevel) < 2: unseen_init(s); finder::add(s.unseen,code[..],nw.id); unseen_save(s)
 			if s.chans[k].ment == 0: s.chans[k].pings.clear()
-			if mention || personal || reply_self && !blocked_user(s,nw.uid): s.chans[k].ment += 1; s.chans[k].pings.push(nw.id)
+			if mention || personal || reply_self: s.chans[k].ment += 1; s.chans[k].pings.push(nw.id)
 			s.chans[k].unread += 1
 		return
 	if nm == "welcome-avatar":
