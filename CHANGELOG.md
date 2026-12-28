@@ -25,6 +25,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - The iPhone push report describes Apple delivery, and the profile color strip has smooth corners.
 - A server without an icon of its own shows the one from its home page, lettering included.
 - Theme and behavior settings apply to every server, and the sign-in page uses your theme.
+- One tap on the message box opens the Android keyboard after a card or dialog closes.
 - An unfinished forum post is saved until you post it or cancel it.
 - A forum topic can have co-hosts who edit it with you. Topics show who last edited them, and a co-host can step down at any time.
 - If someone else edits a topic while you are editing, Haven shows both versions and keeps your text.
