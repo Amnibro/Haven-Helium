@@ -75,6 +75,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Messages written without a connection wait in the conversation and send themselves in order once you are back. A message that fails says why, and a tap retries, deletes or copies it. A reply lost on the way never causes a double post.
 - Messages that are still waiting are kept with their pictures when you close the app and go out once after the next start. They are stored sealed like your sign-in and removed when you sign out.
 - A message that gets no answer no longer holds up your other channels, direct messages and threads.
+- If the server may already have a message, Haven asks you to check before it goes out again, so nothing is posted twice.
+- Waiting messages follow a server to its new address.
 - A self-destructing message whose time ends before it could be sent is marked not sent. Retry starts its time over.
 - The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.

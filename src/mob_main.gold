@@ -2050,7 +2050,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 		if ibtn_clear(c,ui::rect(x+w-51.0,bottom,36.0,36.0),0xE009,22.0,t.text_secondary): haptic(); tape::begin(spoken[..])
 		return
 	if ev & ui::EDIT_COMMITTED != 0 || ibtn(c,ui::rect(x+w-51.0,bottom,36.0,36.0),11,20.0,t.accent,mob_look::on_accent(t),7.0):
-		line := trim(m.tdraft[..m.tdl])
+		line := outbox::tidy(m.tdraft[..m.tdl])
 		if line.len > 0 || count > 0:
 			body := mob_extra::apply_emote_words(line,m.cn[..])
 			send_body(m,s,body[..],1)
@@ -2310,7 +2310,8 @@ saved_index(base const byte[:]) int:
 remove_saved(m Mob&, si int, manual bool):
 	if si < 0 || si >= SERVERS.len || si == m.at || !manual && SERVERS[si].token.len > 0: return
 	sync_smeta(m)
-	if manual: serversync::changed(m.listing,dir()[..],SERVERS[si].base[..],false); core::leave(SERVERS[si])
+	if manual: serversync::changed(m.listing,dir()[..],SERVERS[si].base[..],false); core::leave(SERVERS[si],true)
+	else: core::mail_wipe(SERVERS[si],true)
 	remove_at(SERVERS,si); remove_at(m.s_icon,si); remove_at(m.s_htry,si)
 	if m.at > si: m.at -= 1
 	if m.h_for >= si: m.h_for = if m.h_for == si { -1 } else { m.h_for-1 }
@@ -2356,8 +2357,9 @@ rehome(m Mob&, k int):
 	old := copy(SERVERS[k].base); next := copy(hosting::JOIN); token := copy(SERVERS[k].token); vols := copy(SERVERS[k].vols); wrap := copy(SERVERS[k].wrap); alias := copy(hosting::PARTY)
 	if m.at == k: hangup(m, SERVERS[k])
 	if (SERVERS[k].st == core::S_LINK || SERVERS[k].st == core::S_LIVE) && SERVERS[k].ss.len > 0: net::sio_close(SERVERS[k].ss[0])
+	core::mail_move(SERVERS[k],next[..]); files := copy(SERVERS[k].pastefiles); keep := SERVERS[k].remember
 	m.at = -1; hosting::moved(old[..], next[..]); hosting::leave()
-	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols, wrap: wrap}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
+	SERVERS[k] = core::Srv{pastefiles: files, alias: alias, base: next, token: token, kdir: dir(), vols: vols, wrap: wrap, remember: keep}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
 host_tick(m Mob&, now real) bool:
 	woke ~= hosting::step(now)
 	if hosting::FRESH: hosting::FRESH = false; toast(m, lang::t("Friends can join from anywhere now")); woke = true
@@ -2711,7 +2713,7 @@ front_dialog(c ui::Context, m Mob&, f ui::Rect):
 		if hbtn(c,m,ui::rect(r.x+7.0,r.y+r.h-56.0,wide(m.f_sb,lang::t("Remove"))+28.0,44.0),lang::t("Remove"),t.bg_tertiary,t.danger,7.0,true):
 			gone := copy(SERVERS[FRONT.who].base); FRONT.ask = 0; door::forget(gone[..])
 			if FRONT.who == m.at && SERVERS.len > 1: m.at = if FRONT.who == 0 { 1 } else { 0 }
-			if FRONT.who == m.at: core::leave(SERVERS[m.at]); serversync::changed(m.listing,dir()[..],gone[..],false); SERVERS.clear(); m.at = 0; sync_smeta(m); save_srv(m)
+			if FRONT.who == m.at: core::leave(SERVERS[m.at],true); serversync::changed(m.listing,dir()[..],gone[..],false); SERVERS.clear(); m.at = 0; sync_smeta(m); save_srv(m)
 			else: remove_saved(m,FRONT.who,true)
 			return
 	away := hit == 1 || (k == EDITSRV || k == PICTURE || k == LEAVESRV || k == SIGNOUT) && shut(f,r)
@@ -5606,7 +5608,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if send_now && WRITING: HINTS.pending = true
 	if send_now && (m.dl > 0 || files):
 		if s.cur.len == 0: toast(m, "Connect to a chat first"); return th
-		raw := trim(bstr(m.draft[..],m.dl)); cmd := lower_ascii(raw)
+		raw := outbox::tidy(bstr(m.draft[..],m.dl)); cmd := lower_ascii(raw)
 		if cmd[..] == "/clear": m.dl = 0; m.prev_dl = 0; CARET = -1; return th
 		if starts_with(cmd[..],"/poll"): m.dl = 0; m.prev_dl = 0; open_sheet(m,13); return th
 		if cmd[..] == "/time" || starts_with(cmd[..],"/time ") || starts_with(cmd[..],"/time\n"):

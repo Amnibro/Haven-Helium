@@ -34,6 +34,11 @@ posts(s core::Srv&, what const byte[:] = "") int:
 	n ~= 0
 	for pkt split(s.ss[0].outq[..],0x1e as byte): if (find(pkt,"\"send-message\"") >= 0 || find(pkt,"\"send-thread-message\"") >= 0) && find(pkt,what) >= 0: n += 1
 	n
+asked(s core::Srv&) int:
+	n ~= 0
+	for pkt split(s.ss[0].outq[..],0x1e as byte): if find(pkt,"\"ping-check\"") >= 0: n += 1
+	n
+pong(s core::Srv&): for k max(s.owing,1) { s.ss[0].evn.push(str("pong-check")); s.ss[0].evid.push(-1); s.ss[0].evd.push(str("[]")) } s.ss[0].last = clock(); step(s)
 make(uid int = 7, base const byte[:] = "http://127.0.0.1:9") core::Srv:
 	s ~= core::Srv{uid:uid,st:core::S_LIVE,remember:true}; s.base = str(base); s.token = str("t"); s.cur = str("test"); s.kdir = str(DIR); s.retry = clock()+1000000.0
 	for code ["test","other","third"]: s.chans.push(core::Chan{code:str(code),latest:50})
@@ -48,12 +53,18 @@ echo(s core::Srv&, id int, text const byte[:], root int = 0, code const byte[:] 
 	s.ss[0].evd.push(str("[{\"channelCode\":\"",code,"\",",if root > 0 { str("\"parentId\":",root,",") } else { str("") },"\"message\":{\"id\":",id,",\"user_id\":",s.uid,",\"username\":\"me\",\"content\":",core::jq(text),more,"}}]")); step(s)
 refuse(s core::Srv&, why const byte[:]): s.ss[0].evn.push(str("error-msg")); s.ss[0].evid.push(-1); s.ss[0].evd.push(str("[",core::jq(why),"]")); step(s)
 drop_line(s core::Srv&): s.st = core::S_OFF; step(s)
-back(s core::Srv&): outbox::lost(core::mail_key(s)[..]); s.st = core::S_LINK; step(s); s.fresh = false; s.ss[0].last = clock()
-answer(s core::Srv&, rows const byte[:]) bool:
+back(s core::Srv&): s.owing = 0; outbox::lost(core::mail_key(s)[..]); s.st = core::S_LINK; step(s); s.fresh = false; s.ss[0].last = clock()
+still(s core::Srv&) bool:
 	if s.spy.len == 0: step(s)
 	if s.spy.len == 0: return false
 	if s.spy[0].io.st >= 0: net::sio_close(s.spy[0].io)
-	root := s.spy[0].root; code := copy(s.spy[0].code); line := s.spy[0].line; s.spy.clear(); s.spy.push(core::Spy{root:root,io:net::sio_local(),code:code,line:line,at:clock()})
+	root := s.spy[0].root; code := copy(s.spy[0].code); line := s.spy[0].line; s.spy.clear(); s.spy.push(core::Spy{root:root,io:net::sio_local(),code:code,line:line,at:clock()}); true
+answer(s core::Srv&, rows const byte[:], proof bool = true) bool:
+	if !still(s): return false
+	if proof: for k 2: if s.owing > 0 || k == 0 { pong(s) }
+	if s.spy.len == 0: return false
+	if !s.spy[0].up: step(s)
+	root := s.spy[0].root
 	s.spy[0].io.evn.push(str(if root > 0 { "thread-messages" } else { "message-history" })); s.spy[0].io.evid.push(-1); s.spy[0].io.evd.push(str("[{",if root > 0 { str("\"parentId\":",root) } else { str("\"channelCode\":\"",s.spy[0].code,"\"") },",\"messages\":[",rows,"]}]")); step(s); true
 row(id int, uid int, text const byte[:], more const byte[:] = "") byte[>..]: str("{\"id\":",id,",\"user_id\":",uid,",\"content\":",core::jq(text),more,"}")
 opened(s core::Srv&, root int, rows const byte[:] = ""): s.ss[0].evn.push(str("thread-messages")); s.ss[0].evid.push(-1); s.ss[0].evd.push(str("[{\"parentId\":",root,",\"messages\":[",rows,"]}]")); step(s)
@@ -109,7 +120,7 @@ whole():
 	for name ["a.png","b.png","c.png"]: core::stage_att(s,file(name)[..])
 	core::say_to(s,"three",0,false,0,"",0); for name ["a.png","b.png","c.png"]: fine(flying(s),name); step(s)
 	check(posts(s) == 1 && posts(s,"three\\n/uploads/a.png\\n/uploads/b.png\"") == 1,"5 a server's limit splits only after every upload"); echo(s,150,"three\n/uploads/a.png\n/uploads/b.png"); check(posts(s) == 2 && posts(s,"\"/uploads/c.png\"") == 1 && posts(s,"\"bundled\":true") == 1,"5 the rest follows at once"); s.settings.clear(); clean(s)
-	core::stage_att(s,file("cmd.png")[..]); core::say_to(s,"/roll 20",0,false,0,"",0); check(posts(s) == 0,"5 a command waits for its picture"); fine(flying(s),"cmd.png"); step(s); check(posts(s,"\"/roll 20\"") == 1 && posts(s,"\"/uploads/cmd.png\"") == 1 && outbox::MAILS.len == 1,"5 the command goes once and the picture is followed up"); clean(s)
+	core::stage_att(s,file("cmd.png")[..]); core::say_to(s,"/roll 20",0,false,0,"",0); check(posts(s) == 0,"5 a command waits for its picture"); fine(flying(s),"cmd.png"); step(s); check(posts(s,"/uploads/cmd.png") == 0,"5 and goes first"); pong(s); check(posts(s,"\"/roll 20\"") == 1 && posts(s,"\"/uploads/cmd.png\"") == 1 && outbox::MAILS.len == 1,"5 the command goes once and the picture is followed up"); clean(s)
 	s.chans.push(core::Chan{code:str("dm"),latest:50,dm:true,peer:11}); s.cur = str("dm"); core::stage_att(s,file("secret.png")[..]); core::say_to(s,"private",0,false,0,"",0); spin(s,0.1); check(flying(s) == 0 && posts(s) == 0 && lift::HELD[lift::HELD.len-1].path[..] != str(DIR,"/secret.png")[..],"5 no direct message picture leaves without a key"); clean(s)
 moved():
 	s ~= make(); make_dir(str(DIR,"/tapes")[..]); make_dir(str(DIR,"/tapes/123-7")[..]); tape := str(DIR,"/tapes/123-7/voice-message-1.m4a"); write_file_atomic(tape[..],"sound"); core::stage_att(s,tape[..]); core::say_to(s,"",0,false,0,"",0); s.cur = str("other"); word(flying(s),507,""); step(s)
@@ -122,8 +133,8 @@ twice():
 changed():
 	s ~= make(); for v [["@everyone hello","@\xe2\x80\x8beveryone hello"],["a <b>bold</b> word","a <b>bold</b> word"],["look <script>x()</script> here","look  here"],["a <b onclick=\"go()\">word</b>","a <b >word</b>"],["see javascript:go()","see go()"],["  spaced  ","spaced"]]:
 		s.ss[0].outq.clear(); core::say_to(s,v[0],0,false,0); check(posts(s) == 1,"8 sent"); back(s); id := core::mail_top(s,core::mail_key(s)[..])+7; check(answer(s,str(row(id-1,9,v[1]),",",row(id,7,v[1]))[..]) && outbox::MAILS.len == 0 && posts(s) == 1,"8 the changed text is recognized and not posted twice")
-	core::say_to(s,"hello there",0,false,0); s.ss[0].outq.clear(); back(s); check(answer(s,row(900,7,"other words")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT,"8 other words are not mistaken for it"); full ~= str(""); for i 100: full.append(str(if i > 0 { "," } else { "" },row(1000+i,9,"noise"))[..])
-	outbox::MAILS[0].state = outbox::DOUBT; outbox::MAILS[0].due = 0.0; check(answer(s,full[..]) && s.spy.len == 1 && find(s.spy[0].io.outq[..],"\"after\":1099") >= 0 && posts(s) == 0,"8 a full page asks for the next one"); clean(s)
+	core::say_to(s,"hello there",0,false,0); s.ss[0].outq.clear(); back(s); check(answer(s,row(900,7,"other words")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && posts(s) == 0,"8 other words are not mistaken for it, and it is not sent again unasked"); full ~= str(""); for i 100: full.append(str(if i > 0 { "," } else { "" },row(1000+i,9,"noise"))[..])
+	core::mail_retry(s,0); check(answer(s,full[..]) && s.spy.len == 1 && find(s.spy[0].io.outq[..],"\"after\":1099") >= 0 && posts(s) == 0,"8 a full page asks for the next one"); clean(s)
 tags():
 	s ~= make(); b ~= make(8,"http://127.0.0.1:19"); same := file("cat.png"); core::stage_att(s,same[..]); s.att[0].tags = str("cat"); core::say_to(s,"",0,false,0,"",0); core::stage_att(b,same[..]); b.att[0].tags = str("invoice"); core::say_to(b,"",0,false,0,"",0)
 	fine(flying(s),"cat.png"); step(s); step(b); fine(flying(b),"bill.png"); step(b); step(s); check(posts(s,"{\\\"url\\\"") == 0 && posts(s,"\"mediaTags\":[{\"url\":\"/uploads/cat.png\",\"tags\":[\"cat\"]}]") == 1 && posts(s,"invoice") == 0,"9 a tag stays with its picture"); check(posts(b,"\"tags\":[\"invoice\"]") == 1 && posts(b,"\"cat\"") == 0,"9 and with its server"); clean(b); clean(s)
@@ -131,7 +142,7 @@ prompt():
 	s ~= make(); core::stage_att(s,file("done.png")[..]); core::say_to(s,"done",0,false,0,"",0); fine(flying(s),"d.png"); step(s); check(posts(s,"done\\n/uploads/d.png") == 1,"10 the message leaves in the pass that finishes its last upload"); clean(s)
 	check(core::stage_att(s,file("raw.png")[..]),"10 a picture still being prepared"); core::HOLD.push(core::Held{path:str(DIR,"/raw.png")}); core::say_to(s,"soon",0,false,0,"",0); step(s); check(flying(s) == 0 && posts(s) == 0,"10 waits"); core::HOLD.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); b ~= make(); step(b); check(core::HOLD.len == 1 && flying(b) == 0 && outbox::MAILS.len == 1,"10 also after a restart"); made := file("ready-1.jpg"); core::HOLD.clear(); check(core::ready(b,str(DIR,"/raw.png")[..],made[..]),"10 the prepared picture takes its place"); step(b); check(flying(b) > 0 && lift::HELD[lift::HELD.len-1].path[..] == made[..],"10 and is the one uploaded"); clean(b)
 clash():
-	s ~= make(); mine := "I <3 you so much, see you soon"; core::say_to(s,mine,0,false,0); back(s); check(answer(s,row(200,7,"yes")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT,"11 a word from another device is not taken for a message with a <"); outbox::MAILS[0].due = 0.0; step(s); check(posts(s) == 2,"11 so it is sent again"); echo(s,201,mine); check(outbox::MAILS.len == 0,"11 and settled by its own answer"); clean(s)
+	s ~= make(); mine := "I <3 you so much, see you soon"; core::say_to(s,mine,0,false,0); back(s); check(answer(s,row(200,7,"yes")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD,"11 a word from another device is not taken for a message with a <"); core::mail_retry(s,0); check(answer(s,row(200,7,"yes")[..]) && posts(s) == 2,"11 a retry sends it again"); echo(s,201,mine); check(outbox::MAILS.len == 0,"11 and settled by its own answer"); clean(s)
 	core::say_to(s,mine,0,false,0); echo(s,210,"yes"); check(outbox::MAILS.len == 1 && s.spy.len == 0,"11 nor while the message is on its way"); old(0,12.0); step(s); check(outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DOUBT,"11 the app asks instead"); check(answer(s,str(row(210,7,"yes"),",",row(211,7,mine))[..]) && outbox::MAILS.len == 0 && posts(s) == 1,"11 and finds the right one"); clean(s)
 	core::say_to(s,"you are kind",0,false,0); echo(s,220,"see you"); refuse(s,"You have been muted"); check(outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && outbox::MAILS[0].err[..] == "You have been muted","11 a refusal still finds its message after a word from another device"); clean(s)
 	core::say_to(s,"one two three four",0,false,0); echo(s,230,"one two **** four"); check(outbox::MAILS.len == 1,"11 a nearly equal text waits for the exact one"); old(0,12.0); step(s); s.ss[0].last = clock(); check(answer(s,row(230,7,"one two **** four")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && posts(s) == 1,"11 and without it the message is neither dropped nor sent twice"); core::mail_retry(s,0); check(answer(s,"") && posts(s) == 2,"11 the person can still send it"); clean(s)
@@ -144,8 +155,8 @@ prefix():
 			if round == 2 { echo(s,id,v[1],0,"test",more[..]) } else { check(answer(s,row(id,7,v[1],if round == 0 { more[..] } else { "" })[..]),"12 asked") }
 			check(outbox::MAILS.len == 0 && posts(s) == 1,str("12 ",v[0]," is sent once",if round == 0 { "" } else if round == 1 { " on an older server" } else { " with its answer" })[..]); clean(s)
 	for v [["::Alter hi all","hi all",""],["::Alter hi all","all","Alter"],["=>Discord#general hi there","there",""],["well hi there","hi there",""]]:
-		core::say_to(s,v[0],0,false,0); back(s); check(answer(s,row(700,7,v[1],str(",\"persona_username\":",core::jq(v[2]),",\"ferry_target\":null")[..])[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT,str("12 ",v[1]," is not taken for ",v[0])[..]); clean(s)
-	s.sparent = 71; opened(s,71); core::thread_say(s,"::Alter ok"); back(s); check(answer(s,row(710,7,"ok")[..]) && outbox::MAILS.len == 1,"12 a thread keeps the prefix, so ok is another reply"); clean(s)
+		core::say_to(s,v[0],0,false,0); back(s); check(answer(s,row(700,7,v[1],str(",\"persona_username\":",core::jq(v[2]),",\"ferry_target\":null")[..])[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD,str("12 ",v[1]," is not taken for ",v[0])[..]); clean(s)
+	s.sparent = 71; opened(s,71); core::thread_say(s,"::Alter ok"); back(s); check(answer(s,row(710,7,"ok")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD,"12 a thread keeps the prefix, so ok is another reply"); clean(s)
 reopened():
 	s ~= make(); s.sparent = 71; drop_line(s); core::thread_say(s,"ok"); outbox::MAILS.clear(); outbox::SHELVES.clear(); b ~= make(); step(b); check(outbox::MAILS.len == 1 && posts(b) == 0 && find(b.ss[0].outq[..],"get-thread-messages") >= 0 && b.spy.len == 0,"13 after a restart the app first asks what the thread holds"); opened(b,71,row(100,7,"ok")[..]); check(outbox::MAILS.len == 1 && posts(b) == 1,"13 the older reply is not taken for the new one, which is sent")
 	back(b); check(answer(b,row(100,7,"ok")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT,"13 not even when the sending is cut off"); if outbox::MAILS.len > 0 { outbox::MAILS[0].due = 0.0 }; step(b); check(posts(b) == 2,"13 it goes out again"); echo(b,103,"ok",71); check(outbox::MAILS.len == 0,"13 and arrives"); clean(b)
@@ -158,6 +169,7 @@ reopened():
 reasons():
 	why byte[>..][>..] ~= []; s ~= make(); for status [413,507]: core::stage_att(s,file("big.png")[..]); core::say_to(s,"",0,false,0,"",0); word(flying(s),status,""); step(s); why.push(copy(outbox::MAILS[0].err)); clean(s)
 	opened(s,71); s.sparent = 71; core::thread_say(s,"reply"); s.ss[0].evn.push(str("message-deleted")); s.ss[0].evid.push(-1); s.ss[0].evd.push(str("[{\"channelCode\":\"test\",\"messageId\":71}]")); step(s); why.push(copy(outbox::MAILS[0].err)); clean(s)
+	core::say_to(s,"one two three",0,false,0); back(s); answer(s,row(500,7,"changed")[..]); why.push(copy(outbox::MAILS[0].err)); clean(s); core::say_to(s,"/roll",0,false,0); back(s); answer(s,""); why.push(copy(outbox::MAILS[0].err)); clean(s)
 	s.cur = str("third"); drop_line(s); core::say_to(s,"left behind",0,false,0); remove_at(s.chans,2); back(s); step(s); why.push(copy(outbox::MAILS[0].err)); clean(s); drop_line(s); core::say_to(s,"late",0,false,30); ended(); step(s); why.push(copy(outbox::MAILS[0].err)); clean(s)
 	home byte[>..] ~= []; env("WORDS",home); lang::begin(home[..],DIR[..],"en"); for w why:
 		missing ~= 0; lang::CODE = str("en"); for k 2..lang::TAGS.len: lang::CODE = str(lang::TAGS[k]); lang::apply(); missing += if lang::t(w[..]) == w[..] { 1 } else { 0 }
@@ -187,7 +199,68 @@ timed():
 	core::say_to(s,"arrived",0,false,30); back(s); ended(); check(answer(s,row(410,7,"arrived")[..]) && outbox::MAILS.len == 0,"17 a delivered one is still recognized after its time"); clean(s)
 	drop_line(s); core::say_to(s,"never left",0,false,30); outbox::MAILS[0].until = time() as int+7; due real[>..] ~= []; core::dues(s,clock(),due); soon ~= 77.0; for d due: if d > clock() { soon = min(soon,d-clock()) }
 	check(soon <= 7.0,"17 the end of its time is a deadline of the main loop, even offline"); outbox::MAILS[0].until = time() as int; step(s); check(outbox::MAILS[0].state == outbox::DEAD && find(s.note[..],"time ran out") >= 0,"17 a message that never left says so"); back(s); step(s); check(posts(s) == 0 && core::astir(s).len == 0,"17 and stays until the person decides"); clean(s)
+unlocked():
+	s ~= make(); s.chans.push(core::Chan{code:str("dm"),latest:50,dm:true,peer:11}); core::plain_ok(s,"dm"); s.cur = str("dm")
+	for v [["@here are you up","@\xe2\x80\x8bhere are you up",""],["@everyone dinner","@\xe2\x80\x8beveryone dinner",""],["::Bob see you","see you","Bob"],["look <iframe src=\"x\"></iframe> here","look  here",""],["good night\xe3\x80\x80","good night",""]]:
+		core::say_to(s,v[0],0,false,0); check(posts(s) == 1,"18 it leaves unencrypted"); back(s); check(answer(s,row(core::mail_top(s,core::mail_key(s)[..])+7,7,v[1],str(",\"persona_username\":",if v[2].len > 0 { core::jq(v[2]) } else { str("null") })[..])[..]) && outbox::MAILS.len == 0 && posts(s) == 1,str("18 an unencrypted direct message is posted once: ",v[0])[..]); clean(s); s.cur = str("dm")
+	core::say_to(s,"/roll",0,false,0); check(posts(s,"/roll") == 1 && asked(s) == 1,"18 a command in an unencrypted direct message leaves once"); back(s); check(answer(s,row(900,7,"rolled 4")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && posts(s) == 1,"18 and is not rolled again by itself"); clean(s)
+	s.cur = str("dm"); core::say_to(s,"/roll",0,false,0); pong(s); check(outbox::MAILS.len == 0 && posts(s) == 1,"18 the server's sign that it was handled settles it"); clean(s)
+spaces():
+	s ~= make(); opened(s,71)
+	for v [["\xe4\xbd\x8f\xe6\x89\x80\xe3\x80\x80","\xe4\xbd\x8f\xe6\x89\x80"],["ok\xc2\xa0","ok"],["ok\xe3\x80\x80","ok"],["\xe3\x80\x80ok","ok"],["\xef\xbb\xbfok\xe2\x80\x83\xe2\x80\xa9 ","ok"],["  a longer text with\xe3\x80\x80a gap in it\xe3\x80\x80\n","a longer text with\xe3\x80\x80a gap in it"]]:
+		for root [0,71]:
+			s.sparent = root; if root > 0 { core::thread_say(s,v[0]) } else { core::say_to(s,v[0],0,false,0) }; check(posts(s) == 1 && posts(s,core::jq(v[1])[..]) == 1,"19 a text leaves without the blanks around it"); back(s)
+			check(answer(s,row(core::mail_top(s,core::mail_key(s)[..])+7,7,v[1])[..]) && outbox::MAILS.len == 0 && posts(s) == 1,str("19 a text with a wide blank is posted once",if root > 0 { " in a thread" } else { "" })[..]); clean(s); opened(s,71)
+	s.sparent = 71; check(!core::say_to(s,"\xe3\x80\x80 \xc2\xa0",0,false,0) && !core::thread_say(s,"\xe3\x80\x80") && outbox::MAILS.len == 0,"19 blanks alone are not a message"); clean(s)
+	core::say_to(s,"::Bob\xe3\x80\x80see you",0,false,0); back(s); check(answer(s,row(800,7,"see you",",\"persona_username\":\"Bob\"")[..]) && outbox::MAILS.len == 0 && posts(s) == 1,"19 a wide blank ends a persona name too"); clean(s)
+silence(s core::Srv&, i int): old(i,12.0); outbox::late(core::mail_key(s)[..],clock()); for k 3: outbox::unheard(i,clock(),true)
+meanwhile():
+	s ~= make(); core::say_to(s,"first words",0,false,0); silence(s,0); check(outbox::MAILS[0].state == outbox::DEAD,"20 the first is marked not sent"); s.chans[0].latest = 70; core::say_to(s,"later words",0,false,0); check(posts(s) == 2,"20 a later one leaves"); old(1,12.0); step(s); check(s.spy.len == 1 && s.spy[0].line == 70,"20 and is being checked"); s.ss[0].last = clock(); still(s)
+	core::mail_retry(s,0); check(answer(s,row(71,7,"later words")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].text[..] == "first words" && outbox::MAILS[0].state == outbox::DOUBT,"20 an answer that cannot hold the first says nothing about it"); still(s); spin(s,0.1); check(posts(s) == 2,"20 so it is not sent again"); check(answer(s,str(row(51,7,"first words"),",",row(71,7,"later words"))[..]) && outbox::MAILS.len == 0 && posts(s) == 2,"20 its own check finds it"); clean(s)
+	core::say_to(s,"early",0,false,0); silence(s,0); s.chans[0].latest = 80; core::say_to(s,"tail",0,false,0); old(1,12.0); step(s); s.ss[0].last = clock(); still(s); core::mail_retry(s,0); check(answer(s,"") && outbox::MAILS.len == 2 && posts(s) == 2,"20 the later one is missing and waits behind the first"); check(answer(s,"") && posts(s,"early") == 2 && posts(s,"tail") == 1,"20 the first is asked for by itself and then sent"); clean(s)
+edited():
+	s ~= make(); core::say_to(s,"one two three",0,false,0); echo(s,500,"one two three [edited by the server]"); old(0,12.0); step(s); s.ss[0].last = clock()
+	check(answer(s,row(500,7,"one two three [edited by the server]")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && outbox::MAILS[0].err[..] == lang::t("This message may already be there. Check before you try again."),"21 a text changed in an unknown way is marked, with the reason"); spin(s,2.4); check(posts(s) == 1,"21 and never sent again by itself")
+	core::mail_retry(s,0); check(answer(s,row(500,7,"one two three [edited by the server]")[..]) && posts(s) == 2,"21 only the person sends it again"); clean(s)
+	core::say_to(s,"mine",0,false,0); back(s); check(answer(s,str(row(600,9,"someone else"),",",row(601,7,"a bot of mine",",\"is_webhook\":1"))[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT,"21 messages of others do not stop it"); clean(s)
+expired():
+	s ~= make(); for gone [true,false]:
+		s.uid = 7; s.token = str("e30.eyJpZCI6N30.x"); store := core::mail_file(s); own := file("mine.png"); s.pastefiles.push(copy(own)); core::stage_att(s,own[..]); core::say_to(s,"left waiting",0,false,0,"",0); check(file_exists(store[..]) && flying(s) > 0,"22 a message waits")
+		s.kick = 1; s.ss[0].st = 4; step(s); check(s.st == core::S_AUTH && s.uid == 0 && s.token.len == 0 && file_exists(store[..]) && outbox::MAILS.len == 1,"22 an ended session keeps it"); if gone { forgotten() }
+		core::leave(s,gone); check(!file_exists(store[..]) && !file_exists(own[..]) && outbox::MAILS.len == 0,if gone { "22 removing the server removes it and its picture" } else { "22 so does signing out" }); s = make()
+	two ~= make(9); drop_line(two); core::say_to(two,"of another account",0,false,0); there := core::mail_file(two); drop_line(s); core::say_to(s,"of this account",0,false,0); core::leave(s); check(file_exists(there[..]) && outbox::MAILS.len == 1,"22 signing out leaves another account alone"); core::leave(two,true); check(!file_exists(there[..]) && outbox::MAILS.len == 0,"22 removing the server leaves nothing")
+	s = make(); s.kick = 1; core::say_to(s,"again",0,false,0); s.ss[0].st = 4; step(s); b ~= make(); step(b); check(outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::FLY || outbox::MAILS[0].state == outbox::DOUBT,"22 signing in again finds it"); clean(b)
+rehomed():
+	s ~= make(); opened(s,71); pic := file("move.png"); s.pastefiles.push(copy(pic)); core::say_to(s,"on its way",0,false,0); s.sparent = 71; core::stage_att(s,pic[..],1); core::thread_say(s,"with a picture",0,1); before := core::mail_file(s); check(flying(s) > 0 && file_exists(before[..]),"23 two messages wait")
+	core::mail_move(s,"http://127.0.0.1:19"); check(s.base[..] == "http://127.0.0.1:9" && !file_exists(before[..]),"23 the old address keeps nothing"); b ~= make(7,"http://127.0.0.1:19"); b.pastefiles = copy(s.pastefiles); check(file_exists(core::mail_file(b)[..]),"23 they are stored under the new one"); core::link(b); b.ss.clear(); b.ss.push(net::sio_local()); back(b)
+	check(outbox::MAILS.len == 2 && posts(b) == 0 && answer(b,row(501,7,"on its way")[..]) && outbox::MAILS.len == 1,"23 the one that was on its way is checked there first"); opened(b,71); fine(flying(b),"m.png"); step(b); check(posts(b) == 1 && posts(b,"with a picture\\n/uploads/m.png") == 1,"23 the picture goes up again and the reply is sent whole"); echo(b,502,"with a picture\n/uploads/m.png",71); check(outbox::MAILS.len == 0 && !file_exists(pic[..]) && !file_exists(core::mail_file(b)[..]),"23 and both are done"); clean(b)
+	c ~= make(); drop_line(c); core::say_to(c,"after a restart",0,false,0); outbox::MAILS.clear(); outbox::SHELVES.clear(); d ~= make(); d.uid = 0; d.token = str("e30.eyJpZCI6N30.x"); core::mail_move(d,"http://127.0.0.1:19"); outbox::MAILS.clear(); outbox::SHELVES.clear(); e ~= make(7,"http://127.0.0.1:19"); step(e); check(posts(e,"after a restart") == 1,"23 also when they were only on disk"); clean(e)
+keyless():
+	key ~= str(""); for i 64: key.push("0123456789abcdef"[(i*7)%16])
+	sec_vault::set_key_hex(key[..]); s ~= make(); store := core::mail_file(s); aside := core::mail_file(s,true); drop_line(s); core::say_to(s,"before",0,false,0); forgotten(); sec_vault::HAS_KEY = false; a ~= make(); drop_line(a); check(outbox::MAILS.len == 0 && file_exists(aside[..]),"24 a file that cannot be opened is kept"); core::say_to(a,"meanwhile",0,false,0); forgotten()
+	b ~= make(); drop_line(b); check(outbox::MAILS.len == 1 && file_exists(aside[..]),"24 however often the app starts"); forgotten(); sec_vault::HAS_KEY = true; c ~= make(); step(c); check(outbox::MAILS.len == 2 && outbox::MAILS[0].text[..] == "before" && posts(c,"before") == 1 && !file_exists(aside[..]),"24 with the key back the older message is there again"); echo(c,510,"before"); check(posts(c,"meanwhile") == 1,"24 and both are sent"); echo(c,511,"meanwhile"); check(outbox::MAILS.len == 0 && !file_exists(store[..]),"24 once"); clean(c)
+	drop_line(c); core::say_to(c,"sealed",0,false,0); forgotten(); sec_vault::HAS_KEY = false; d ~= make(); drop_line(d); check(file_exists(aside[..]),"24 kept again"); core::leave(d); check(!file_exists(aside[..]) && !file_exists(store[..]),"24 signing out removes it unread"); sec_vault::HAS_KEY = false; forgotten()
+forgotten(): outbox::MAILS.clear(); outbox::SHELVES.clear()
+repeated():
+	s ~= make(); core::say_to(s,"see you",0,false,0); silence(s,0); s.chans[0].latest = 103; core::say_to(s,"see you",0,false,0); check(posts(s) == 2 && outbox::MAILS[1].line == 103,"25 the same words twice"); core::mail_retry(s,0); still(s); echo(s,104,"see you"); check(outbox::MAILS.len == 1 && outbox::MAILS[0].line == 50,"25 the answer goes to the one it can belong to"); both := str(row(102,7,"see you"),",",row(104,7,"see you"))
+	check(answer(s,both[..]) && outbox::MAILS.len == 0 && posts(s) == 2,"25 and neither is posted a third time"); clean(s)
+	core::say_to(s,"see you",0,false,0); silence(s,0); s.chans[0].latest = 203; core::say_to(s,"see you",0,false,0); back(s); check(answer(s,row(204,7,"see you")[..]) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD,"25 a check settles the later one first"); core::mail_retry(s,0); check(answer(s,str(row(202,7,"see you"),",",row(204,7,"see you"))[..]) && outbox::MAILS.len == 0 && posts(s) == 2,"25 and a retry finds the first"); clean(s)
+ordered():
+	s ~= make(); core::say_to(s,"/roll 20",0,false,0); check(posts(s) == 1 && asked(s) == 1 && outbox::MAILS.len == 1,"26 a command stays until the server handled it"); pong(s); check(outbox::MAILS.len == 0,"26 and is then done"); core::say_to(s,"/roll 20",0,false,0); old(0,12.0); step(s); check(posts(s) == 2 && outbox::MAILS[0].state == outbox::DOUBT,"26 on a dead connection it stays")
+	s.ss[0].last = clock(); s.owing = 0; core::spy_shut(s); outbox::lost(core::mail_key(s)[..]); check(answer(s,row(520,9,"noise")[..],false) && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && find(s.note[..],"didn't answer") >= 0,"26 and is marked not sent, with a notice"); spin(s,2.4); check(posts(s) == 2,"26 it is not sent again by itself"); core::mail_retry(s,0); check(answer(s,"") && posts(s) == 3,"26 only by the person"); refuse(s,"Invalid dice notation"); check(outbox::MAILS[0].state == outbox::DEAD && outbox::MAILS[0].err[..] == "Invalid dice notation","26 a refusal is shown"); pong(s); check(outbox::MAILS.len == 1,"26 and stays when the server goes on answering"); clean(s)
+	core::say_to(s,"/shrug why",0,false,0); echo(s,530,"/shrug why"); check(outbox::MAILS.len == 0,"26 a command the server posts as text is settled by its text"); pong(s); core::say_to(s,"next",0,false,0); pong(s); check(outbox::MAILS.len == 1,"26 only a command is settled that way"); clean(s)
+	core::stage_att(s,file("die.png")[..]); core::say_to(s,"/roll 7",12,false,0,"",0); fine(flying(s),"die.png"); step(s); check(posts(s) == 1 && outbox::MAILS[0].files.len == 1,"26 a command keeps its picture until it is handled"); refuse(s,"You have been muted"); check(outbox::MAILS[0].state == outbox::DEAD && outbox::MAILS[0].text[..] == "/roll 7" && outbox::MAILS[0].files.len == 1,"26 and stays whole when refused"); core::mail_retry(s,0); check(answer(s,"") && posts(s) == 2,"26 a retry sends the command")
+	pong(s); pong(s); check(posts(s,"\"/uploads/die.png\"") == 1 && posts(s,"\"bundled\":true") == 1,"26 its picture follows"); echo(s,540,"/uploads/die.png"); check(outbox::MAILS.len == 0,"26 and is done"); clean(s)
+canceled():
+	LISTEN = net::listen(net::addr("127.0.0.1",0),7); PORT = net::local_port(LISTEN); ANSWER = 0; lift::DRY = false; s ~= make(7,str("http://127.0.0.1:",PORT)[..]); p := file("halt.png")
+	core::stage_att(s,p[..]); core::say_to(s,"stop this",0,false,0,"",0); spin(s,0.3); check(CLIENT >= 0 && flying(s) > 0,"27 an upload is running"); core::mail_gone(s,0); check(lift::SHUT.len == 1,"27 its message is deleted"); sleep_ms(300); hang(); ANSWER = 200; core::stage_att(s,p[..]); core::say_to(s,"send this",0,false,0,"",0); t0 := clock()
+	while clock()-t0 < 14.0 && posts(s) == 0: step(s); sleep_ms(7)
+	check(posts(s) == 1 && posts(s,"send this") == 1 && lift::SHUT.len == 0 && lift::MAIL.len == 0,"27 and nothing of it stays in memory"); lift::stop(); lift::DRY = true; hang(); net::close(LISTEN); LISTEN = -1; clean(s)
+proven():
+	s ~= make(); core::say_to(s,"are you there",0,false,0); old(0,12.0); s.ss[0].last = clock(); step(s); check(outbox::MAILS[0].state == outbox::DOUBT && asked(s) >= 1,"28 the line is asked for a sign of life"); check(answer(s,"",false) && posts(s) == 1 && outbox::MAILS[0].state == outbox::DOUBT,"28 nothing is sent again while the first copy may still be on its way")
+	outbox::MAILS[0].due = 0.0; check(answer(s,"") && outbox::MAILS[0].state == outbox::WAIT,"28 once the server has handled the line it is"); outbox::MAILS[0].due = 0.0; step(s); check(posts(s) == 2,"28 one more time"); clean(s)
+	core::say_to(s,"::Bob see you",0,false,0); silence(s,0); core::say_to(s,"see you",0,false,0); echo(s,core::mail_top(s,core::mail_key(s)[..])+7,"see you",0,"test",",\"persona_username\":\"Bob\""); check(outbox::MAILS.len == 1 && outbox::MAILS[0].text[..] == "see you","28 a persona message settles its own copy"); clean(s)
 main():
 	env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true
-	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); flood(); timed(); reasons(); saved()
+	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); flood(); timed(); unlocked(); spaces(); meanwhile(); edited(); expired(); rehomed(); repeated(); ordered(); canceled(); proven(); reasons(); saved(); keyless()
 	print("failures ",FAIL); if FAIL > 0: exit(1)
