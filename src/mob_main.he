@@ -2644,7 +2644,7 @@ F_PLAY ui::Font[7] ~= [ui::Font{0}; 7]
 F_PLAYB ui::Font[7] ~= [ui::Font{0}; 7]
 SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
-struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, moved bool = false, signed bool = true, link real = 0.0, back real = 0.0, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
+struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, moved bool = false, link real = 0.0, back real = 0.0, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
 FRONT Front ~= Front{}
 THANKS ~= false
 splash_up() bool: door::veiled(FRONT.born,clock())
@@ -2939,8 +2939,8 @@ note_tick(m Mob&):
 	if news::OPEN && news::NOTE && news::QUIET && away: news::close(); news::NOTED = false
 	turn := news::turn(FRONT.moved,door::NOTE[..],core::VERSION,mob_look::LOOK.whats_new[..])
 	if turn == 2: door::NOTE = str(core::VERSION); door::save()
-	if turn != 1 || away || news::NOTED || news::WEB.len > 0 || front_busy(m) || FRONT.link > 0.0 && FRONT.back < FRONT.link+70.0: return
-	news::show(true,!APPLE,true,FRONT.signed); news::NOTED = true
+	if turn != 1 || away || legacy::PROOF == 1 && clock() < BORN+7.0 || news::NOTED || news::WEB.len > 0 || front_busy(m) || FRONT.link > 0.0 && FRONT.back < FRONT.link+70.0: return
+	news::show(true,!APPLE,true,legacy::PROOF == 2); news::NOTED = true
 front_tick(m Mob&):
 	ASIDE = flow::aside(ASIDE,on_line(),m.shkind != 0 || settings::OPEN || games::OPEN || ask::KIND != 0 || keys_up() || call_busy() || m.dleft || m.dright || m.ex.locked)
 	if FRONT.ask == 0 || front_held(): FRONT.was = 0
@@ -7260,7 +7260,7 @@ settings_do(c ui::Context, m Mob&, i int):
 	if i == 70 || i == 89: report_open(m,""); return
 	if i == 71: record_open(m); return
 	if settings::ROWS[i].tag[..] == "network": check_open(m); return
-	if i == 37: if news::recent(core::VERSION) { news::show(FRONT.moved,!APPLE,false,FRONT.signed) }; news::fetch(SERVERS[m.at],""); return
+	if i == 37: if news::recent(core::VERSION) { news::show(FRONT.moved,!APPLE,false,legacy::PROOF == 2) }; news::fetch(SERVERS[m.at],""); return
 	route := settings::ROWS[i].route
 	if route == 59: PICKNEW = true
 	if route > 0: open_sheet(m,route)
@@ -8339,7 +8339,8 @@ LASTERR byte[>..] ~= []
 LASTSAID real ~= 0.0
 watch_log(m Mob&):
 	while LIVES.len < SERVERS.len: LIVES.push(0)
-	for i SERVERS.len: if SERVERS[i].st != LIVES[i] { LIVES[i] = SERVERS[i].st; dbg::d(dbg::CONNECTION,str("server ",i+1,": ",["off","signing in","connecting","live","needs sign in"][clamp(LIVES[i],0,4)])[..]) }
+	if legacy::PROOF == 1: for s SERVERS: legacy::verdict(dir()[..],s.base[..],s.st == core::S_LIVE && s.list_due == 0.0,s.st == core::S_AUTH,s.tv > 0)
+	for i SERVERS.len: if SERVERS[i].st != LIVES[i] { LIVES[i] = SERVERS[i].st; report_names(m); dbg::d(dbg::CONNECTION,str("server ",i+1,": ",["off","signing in","connecting","live","needs sign in"][clamp(LIVES[i],0,4)])[..]) }
 	if m.shkind != LASTPAGE: LASTPAGE = m.shkind; dbg::d(dbg::SCREENS,str("page ",LASTPAGE)[..])
 	if STAGE.on != LASTCALL: LASTCALL = STAGE.on; dbg::d(dbg::CALLS,if LASTCALL { "joined voice" } else { "left voice" })
 	if m.noted != LASTSAID: LASTSAID = m.noted; dbg::d(dbg::SCREENS,str("said: ",m.note)[..])
@@ -10102,7 +10103,7 @@ main():
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0)
 	m.pname.resize(64, 0); m.pstat.resize(128, 0); m.pcur.resize(128, 0); m.pcur_m.resize(128, 0); m.pnew.resize(128, 0); m.pnew_m.resize(128, 0); m.act_buf.resize(96, 0);
 	easybot::load(dir()[..]); mob_extra::init(m.ex, dir()[..]); play::begin(dir()[..]); utils::begin(dir()[..])
-	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); FRONT.signed = legacy::signed(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
+	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); legacy::signed(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m); drafts_load(m)
 	if IS_MOB: for h ["SDL_JOYSTICK_HIDAPI","SDL_AUTO_UPDATE_JOYSTICKS","SDL_AUTO_UPDATE_SENSORS"]: gfx::hint(h,"0")
