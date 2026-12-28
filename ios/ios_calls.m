@@ -205,7 +205,7 @@ static void hv_film(NSString *dir) {
 void hv_calls_poll(void) {
 	hv_watch_audio();
 	NSString *live = hv_take(@"voice-svc");
-	if (live) hv_ui(^{ hv_live([live hasPrefix:@"1"]); });
+	if (live) hv_ui(^{ hv_live(live.length && ![live hasPrefix:@"0"]); });
 	NSString *ask = hv_take(@"audio-req");
 	if ([ask hasPrefix:@"list"]) hv_ui(^{ hv_write_str(@"audio-list", hv_outputs()); });
 	else if ([ask hasPrefix:@"set\n"]) hv_ui(^{ NSString *was = g_way; g_way = [ask substringFromIndex:4]; BOOL ok = hv_route(); if (!ok) { g_way = was; hv_route(); } hv_write_str(@"audio-res", ok ? @"true" : @"false"); });
