@@ -38,13 +38,41 @@ SENDING ~= false
 DONE byte[>..] ~= []
 FAIL byte[>..] ~= []
 SAY byte[>..] ~= []
+struct Known { kind int = 0, day int = 0, base byte[>..] = [], word byte[>..] = [] }
+KNOWN Known[>..] ~= []
+LOOSE ~= false
+GRIP veil::Words ~= veil::Words{}
+today() int: (time()/86400.0) as! int
+keep(base const byte[:], kind int, word const byte[:]):
+	w := trim(word); if w.len == 0 || w.len > 487: return
+	if kind == veil::HOST { veil::house(w) } else { veil::know(kind,w) }
+	for i KNOWN.len: if KNOWN[i].kind == kind && KNOWN[i].base[..] == base && KNOWN[i].word[..] == w: return
+	KNOWN.push(Known{kind:kind,day:today(),base:str(base),word:str(w)}); LOOSE = true
+	while KNOWN.len > 119: KNOWN.remove_at(0)
+touch(base const byte[:]): for i KNOWN.len { if KNOWN[i].base[..] == base && KNOWN[i].day != today() { KNOWN[i].day = today(); LOOSE = true } }
+store():
+	i ~= KNOWN.len
+	while i > 0: i -= 1; if KNOWN[i].day < today()-7 { KNOWN.remove_at(i); LOOSE = true }
+	if !LOOSE || HOME.len == 0: return
+	LOOSE = false; o ~= str("[")
+	for k KNOWN: o.append(str(if o.len > 1 { "," } else { "" },"{\"day\":",k.day,",\"kind\":",k.kind,",\"base\":",quoted(k.base[..]),",\"word\":",quoted(k.word[..]),"}")[..])
+	o.push(']'); write_file_atomic(str(HOME,"/names.sealed")[..],sec_vault::seal_token(o[..],"names")[..])
+recall():
+	KNOWN.clear(); LOOSE = false; raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	if !read_file(str(HOME,"/names.sealed")[..],raw): return
+	text, ok := sec_vault::open_token(raw[..],"names"); r, e := json::parse(text[..],d); j ~= if r < 0 { -1 } else { core::kids(d,r) }
+	while j >= 0:
+		one := Known{kind:core::gi(d,j,"kind"),day:core::gi(d,j,"day"),base:core::gs(d,j,"base"),word:core::gs(d,j,"word")}
+		if one.kind == veil::HOST { veil::house(one.word[..]) } else { veil::know(one.kind,one.word[..]) }
+		KNOWN.push(one); j = d.nodes[j].next
 is_log(id const byte[:]) bool: starts_with(id,"log:") || id == "system"
 quoted(s const byte[:]) byte[>..]: core::jq(s)
 edge(s const byte[:], at int) int: p ~= clamp(at,0,s.len); while p > 0 && p < s.len && (s[p] & 192) == 128 { p -= 1 }; p
 clean(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []; p ~= 0
 	while p < s.len:
-		b := s[p]; n := if b < 128 { 1 } else if b >= 194 && b < 224 { 2 } else if b >= 224 && b < 240 { 3 } else if b >= 240 && b < 245 { 4 } else { 0 }; ok ~= n > 0 && p+n <= s.len
+		b := s[p]; if b == 14 || b == 15: p += 1; continue
+		n := if b < 128 { 1 } else if b >= 194 && b < 224 { 2 } else if b >= 224 && b < 240 { 3 } else if b >= 240 && b < 245 { 4 } else { 0 }; ok ~= n > 0 && p+n <= s.len
 		if ok: for i n-1 { ok = ok && (s[p+1+i] & 192) == 128 }
 		if ok: o.append(s[p..p+n]); p += n
 		else: o.push('?'); p += 1
@@ -121,7 +149,7 @@ save():
 	if HOME.len > 0: write_file_atomic(str(HOME,"/reports.json")[..],o[..])
 begin(home const byte[:], platform const byte[:]):
 	HOME = str(home); PLATFORM = str(platform); a byte[>..] ~= []; env("HN_REPORT_URL",a); b byte[>..] ~= []; env("HN_REPORT_PUB",b); BASE = str(if a.len > 0 { a[..] } else { "https://report.amni-scient.com" }); pub, ok := sec_vault::from_hex(if b.len > 0 { b[..] } else { KEY }); PUB = if ok { pub } else { str("") }
-	LIST.clear(); raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
+	recall(); LIST.clear(); raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
 	if !read_file(str(HOME,"/reports.json")[..],raw): return
 	r, e := json::parse(raw[..],d)
 	if r < 0 || json::kind(d,r) != json::K_ARR: return
@@ -184,11 +212,25 @@ find_sec(id const byte[:]) int:
 opened() bool: k := find_sec("account"); k >= 0 && SECS[k].on
 shown(k int): veil::lay(SECS[k].words,opened()); SECS[k].body = copy(SECS[k].words.shown)
 gathered(body const byte[:]) byte[>..]: veil::scrub(dbg::redact(clean(body)[..])[..])
-add(id const byte[:], name const byte[:], body const byte[:], on bool = true): raw := gathered(body); SECS.push(Section{id:str(id),title:str(name),on:on,raw:raw,words:veil::plain(raw[..])}); shown(SECS.len-1)
+waxed(body const byte[:]) byte[>..]:
+	o byte[>..] ~= []; parts := split(body,"\x0e")
+	for i parts.len:
+		e := if i > 0 { find(parts[i],"\x0f") } else { -1 }
+		if e > 0: o.push(14); o.push(parts[i][0]); o.append(gathered(parts[i][1..e])[..]); o.push(15)
+		o.append(gathered(parts[i][e+1..])[..])
+	o
+built(raw const byte[:], lead const byte[:] = "") veil::Words:
+	w ~= veil::plain(lead); parts := split(raw,"\x0e")
+	for i parts.len:
+		e := if i > 0 { find(parts[i],"\x0f") } else { -1 }
+		if e > 1: veil::stitch(w,parts[i][1..e],if parts[i][0] == 'T' { "[redacted]" } else { "[server]" })
+		veil::stitch(w,parts[i][e+1..],"")
+	w
+add(id const byte[:], name const byte[:], body const byte[:], on bool = true): raw := gathered(body); SECS.push(Section{id:str(id),title:str(name),on:on,raw:raw,words:built(raw[..])}); shown(SECS.len-1)
 fill(id const byte[:], body const byte[:]):
 	k := find_sec(id)
 	if k < 0: return
-	SECS[k].raw = gathered(body); fresh := veil::plain(str(if SECS[k].edited && SECS[k].body.len > 0 { "\n\n" } else { "" },SECS[k].raw)[..])
+	SECS[k].raw = waxed(body); fresh := built(SECS[k].raw[..],if SECS[k].edited && SECS[k].body.len > 0 { "\n\n" } else { "" })
 	if SECS[k].edited { veil::join(SECS[k].words,fresh) } else { SECS[k].words = fresh }
 	shown(k)
 again(): veil::lay(TOP,opened()); veil::lay(TALE,opened()); for i SECS.len { shown(i) }
@@ -196,8 +238,10 @@ jot(title const byte[:], text const byte[:]): veil::change(TOP,opened(),title); 
 flip(k int, on bool):
 	SECS[k].on = on
 	if SECS[k].id[..] == "account": again()
+grip(k int): GRIP = copy(SECS[k].words)
+regrip(k int): SECS[k].words = GRIP; SECS[k].body = copy(GRIP.shown)
 edit(k int, body const byte[:]): SECS[k].edited = SECS[k].edited || body != SECS[k].body[..]; veil::change(SECS[k].words,opened(),body); shown(k)
-reset(k int): SECS[k].edited = false; SECS[k].words = veil::plain(SECS[k].raw[..]); shown(k)
+reset(k int): SECS[k].edited = false; SECS[k].words = built(SECS[k].raw[..]); shown(k)
 gather(device const byte[:], app const byte[:], prefs const byte[:], account const byte[:], system const byte[:]):
 	was := copy(SECS); SECS.clear(); add("device","Device",device); add("app","App",app); add("settings","Settings",prefs); add("network","Network check","",false); fell := dbg::crash()
 	if fell.len > 0: add("crash","Crash",fell[..])

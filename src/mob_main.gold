@@ -505,6 +505,7 @@ pump_health(m Mob&):
 		sd json::Doc ~= json::Doc{}; sr, se := json::parse(SERVERS[m.at].settings[..], sd)
 		if sr >= 0:
 			sn := core::gs(sd, sr, "server_name"); si := core::gs(sd, sr, "server_icon")
+			if !demo::mine(SERVERS[m.at].base[..]): report::keep(SERVERS[m.at].base[..],veil::NAME,sn[..]); report::store()
 			if sn.len > 0 && SERVERS[m.at].alias[..] != sn[..] && door::name_of(SERVERS[m.at].base[..]).len == 0: SERVERS[m.at].alias = sn
 			hosting::noted(SERVERS[m.at].base[..], core::gs(sd, sr, "phone_homes")[..])
 			if si.len > 0 && door::icon_of(SERVERS[m.at].base[..]).len == 0: ru := resolve_srv_url(SERVERS[m.at].base[..], si[..]); if ru.len > 0 && m.s_icon[m.at][..] != ru[..] { m.s_icon[m.at] = ru }
@@ -523,6 +524,7 @@ pump_health(m Mob&):
 			if r >= 0:
 				nm := core::first(core::gs(d, r, "name"), core::gs(d, r, "serverName"), core::gs(d, r, "title"))
 				ic := core::first(core::gs(d, r, "icon"), core::gs(d, r, "iconUrl"), core::gs(d, r, "serverIcon"))
+				report::keep(SERVERS[k].base[..],veil::NAME,nm[..]); report::store()
 				if nm.len > 0 && door::name_of(SERVERS[k].base[..]).len == 0: SERVERS[k].alias = nm
 				if ic.len > 0 && door::icon_of(SERVERS[k].base[..]).len == 0: m.s_icon[k] = resolve_srv_url(SERVERS[k].base[..], ic[..])
 				else if !starts_with(m.s_icon[k][..],"data:"): m.s_htry[k] = 2
@@ -3090,6 +3092,7 @@ login_submit(m Mob&):
 	if m.reg && trim(u[..]).len < 3: m.err = str(lang::t("Username must be at least 3 characters")); return
 	if m.reg && FRONT.site.len > 0 && FRONT.proof.len == 0 && IS_MOB: m.err.clear(); human_ask(); return
 	k := ensure_srv(m, base[..]); m.at = k; SERVERS[k].chal.clear(); SERVERS[k].hold.clear()
+	if !demo::mine(base[..]): report::keep(base[..],veil::PERSON,u[..]); report::store()
 	if IS_MOB: write_file_atomic(str(dir(), "/af-commit")[..], "1")
 	m.err.clear(); m.busy = 1; FRONT.say = str(lang::t(if m.reg { "Creating account…" } else { "Logging in…" })); typed := str(trim(bstr(m.regtok[..],m.rtl))); code := if typed.len > 0 { copy(typed) } else { hop::invite(base[..]) }
 	core::auth(SERVERS[k], base[..], if m.reg { 1 } else { 0 }, trim(u[..]), p[..], if m.reg { str(if FRONT.plain { "" } else { code[..] },"\n",code,"\n",FRONT.proof) } else { str("") }); FRONT.proof.clear()
@@ -8311,13 +8314,17 @@ check_base(m Mob&) byte[>..]: if m.mode < 2 && m.ul > 0 { str(bstr(m.url[..],m.u
 report_names(m Mob&):
 	for s SERVERS:
 		if demo::mine(s.base[..]): continue
-		veil::house(s.base[..]); veil::know(veil::NAME,s.alias[..]); veil::know(veil::PERSON,s.me[..]); d json::Doc ~= json::Doc{}; r, e := json::parse(s.info[..],d)
-		if r >= 0: for k ["username","loginName","displayName","email"] { veil::know(veil::PERSON,core::gs(d,r,k)[..]) }
-		for u s.users: if u.id == s.uid { veil::know(veil::PERSON,u.name[..]); veil::know(veil::PERSON,u.login[..]); veil::know(veil::PERSON,u.display[..]) }
+		veil::house(s.base[..]); report::touch(s.base[..]); report::keep(s.base[..],veil::HOST,veil::site(s.base[..])[..]); report::keep(s.base[..],veil::NAME,s.alias[..]); report::keep(s.base[..],veil::PERSON,s.me[..])
+		d json::Doc ~= json::Doc{}; r, e := json::parse(s.info[..],d); own json::Doc ~= json::Doc{}; b := core::bearer(s.token[..],own)
+		for k ["username","loginName","displayName","email"]: report::keep(s.base[..],veil::PERSON,core::gs(d,r,k)[..]); report::keep(s.base[..],veil::PERSON,core::gs(own,b,k)[..])
+		for u s.users: if u.id == s.uid { for w [u.name[..],u.login[..],u.display[..]] { report::keep(s.base[..],veil::PERSON,w) } }
 		veil::know(veil::SECRET,s.token[..]); veil::know(veil::SECRET,s.ptok[..]); veil::know(veil::SECRET,s.ctok[..])
 		for c s.chans: veil::know(veil::CODE,c.code[..])
 	veil::house(bstr(m.url[..],m.ul)); veil::know(veil::PERSON,bstr(m.user[..],m.nl)); veil::know(veil::CODE,bstr(m.regtok[..],m.rtl)); veil::know(veil::CODE,bstr(m.invite[..],m.invlen))
+	veil::house(probe::URL[..]); for one probe::learnt() { report::keep(probe::URL[..],if one[0] == 'H' { veil::HOST } else { veil::NAME },one[1..]) }
+	for l trust::LINE: for w [probe::certified(l.subject[..],false),probe::certified(l.issuer[..],true)]: for one probe::waxen(w[..]) { report::keep(l.base[..],if one[0] == 'H' { veil::HOST } else { veil::NAME },one[1..]) }
 	for p push::POSTS: veil::know(veil::PUSH,p.place[..])
+	report::store()
 report_gather(m Mob&):
 	report_names(m); here := m.at >= 0 && m.at < SERVERS.len
 	who := str("Server: ",check_base(m),"\nUsername: ",if here { SERVERS[m.at].me[..] } else { "" },"\nUser id: ",if here { SERVERS[m.at].uid } else { 0 })
@@ -8325,7 +8332,11 @@ report_gather(m Mob&):
 report_show():
 	if report::TOP.shown[..] != bstr(REPT[..],REPTL): setbuf(REPT,REPTL,report::TOP.shown[..])
 	if report::TALE.shown[..] != bstr(REPX[..],REPXL): setbuf(REPX,REPXL,report::TALE.shown[..])
-report_sync(m Mob&): if report::TOP.shown[..] != bstr(REPT[..],REPTL) || report::TALE.shown[..] != bstr(REPX[..],REPXL) { report::jot(bstr(REPT[..],REPTL),bstr(REPX[..],REPXL)); report_show() }
+REPREV ~= -1
+report_sync(m Mob&):
+	if report::TOP.shown[..] != bstr(REPT[..],REPTL) || report::TALE.shown[..] != bstr(REPX[..],REPXL): report::jot(bstr(REPT[..],REPTL),bstr(REPX[..],REPXL))
+	if REPREV != veil::REV: REPREV = veil::REV; report::again()
+	report_show()
 report_ready(m Mob&) report::Meta: report_names(m); report_sync(m); report::again(); report_show(); report_meta()
 report_open(m Mob&, follow const byte[:]):
 	report::FOLLOW = str(follow); report::TOP = veil::Words{most:report::TITLE}; report::TALE = veil::Words{most:report::TEXT}; report::DONE.clear(); report::FAIL.clear(); report::SECS.clear(); REPDLG = 0; REPNET = false
@@ -8344,20 +8355,32 @@ record_left(ms int) byte[>..]: n := ms/60000; if n >= 60 { lang::f("%1$d h %2$d 
 record_state() byte[>..]: if dbg::left() > 0 { lang::f("On, %1$s left",record_left(dbg::left())[..]) } else { str(lang::t("Off")) }
 net_watch(m Mob&):
 	if !REPNET || REPDLG == 1 || probe::PHASE != probe::DONE: return
-	REPNET = false; report::fill("network",probe::report(stamped(false)[..],"")[..])
+	REPNET = false; report_names(m); report::fill("network",probe::report(stamped(false)[..],"",true)[..])
 LIVES int[>..] ~= []
+SIGNS int[>..] ~= []
+PROBED ~= 0
+REFUSED ~= 0
 LASTPAGE ~= 0
 LASTCALL ~= false
 LASTERR byte[>..] ~= []
 LASTSAID real ~= 0.0
+srv_sign(s const core::Srv&) int: (((s.st*4099+s.me.len)*4099+s.info.len)*4099+s.users.len)*4099+s.alias.len+s.uid*7+s.base.len*487
+unnamed(told const byte[:], part bool) byte[>..]: key := lang::origin(told); soft := veil::bland(told); if key.len > 0 { key } else if part || soft[..] == told { soft } else { str("[message]") }
 watch_log(m Mob&):
-	while LIVES.len < SERVERS.len: LIVES.push(0)
+	while LIVES.len < SERVERS.len: LIVES.push(0); SIGNS.push(-1)
 	if legacy::PROOF == 1: for s SERVERS: legacy::verdict(dir()[..],s.base[..],s.st == core::S_LIVE && s.list_due == 0.0,s.st == core::S_AUTH,s.tv > 0)
-	for i SERVERS.len: if SERVERS[i].st != LIVES[i] { LIVES[i] = SERVERS[i].st; report_names(m); dbg::d(dbg::CONNECTION,str("server ",i+1,": ",["off","signing in","connecting","live","needs sign in"][clamp(LIVES[i],0,4)])[..]) }
+	fresh ~= false
+	for i SERVERS.len:
+		sign := srv_sign(SERVERS[i])
+		if sign != SIGNS[i]: SIGNS[i] = sign; fresh = true
+	if probe::PHASE == probe::DONE && PROBED != probe::GEN: PROBED = probe::GEN; fresh = true
+	if REFUSED != trust::LINE.len: REFUSED = trust::LINE.len; fresh = true
+	if fresh: report_names(m)
+	for i SERVERS.len: if SERVERS[i].st != LIVES[i] { LIVES[i] = SERVERS[i].st; dbg::d(dbg::CONNECTION,str("server ",i+1,": ",["off","signing in","connecting","live","needs sign in"][clamp(LIVES[i],0,4)])[..]) }
 	if m.shkind != LASTPAGE: LASTPAGE = m.shkind; dbg::d(dbg::SCREENS,str("page ",LASTPAGE)[..])
 	if STAGE.on != LASTCALL: LASTCALL = STAGE.on; dbg::d(dbg::CALLS,if LASTCALL { "joined voice" } else { "left voice" })
-	if m.noted != LASTSAID: LASTSAID = m.noted; dbg::d(dbg::SCREENS,str("said: ",m.note)[..])
-	if m.mode < 2 && m.err[..] != LASTERR[..]: LASTERR = copy(m.err); if LASTERR.len > 0 { dbg::w(dbg::SIGNIN,str(if m.reg { "register" } else { "login" }," failed: ",LASTERR)[..]) }
+	if m.noted != LASTSAID: LASTSAID = m.noted; if dbg::ARMED[dbg::SCREENS] { dbg::d(dbg::SCREENS,str("said: ",unnamed(m.note[..],false))[..]) }
+	if m.mode < 2 && m.err[..] != LASTERR[..]: LASTERR = copy(m.err); if LASTERR.len > 0 { dbg::w(dbg::SIGNIN,str(if m.reg { "register" } else { "login" }," failed: ",unnamed(LASTERR[..],true))[..]) }
 report_pump(m Mob&):
 	watch_log(m)
 	facts_pump(m); probe::pump(); net_watch(m)
@@ -8420,8 +8443,8 @@ report_form(c ui::Context, m Mob&, wx f32, wy f32):
 	for i report::SECS.len:
 		hit := kit_toggle(c,m,report::name(i)[..],report::hint(i,REPNET)[..],report::SECS[i].on,report::SECS[i].id[..] == "account",lang::t("View & edit"))
 		if hit == 1: report_flip(m,i,!report::SECS[i].on)
-		if hit == 2: report_ready(m); REPDLG = 1; REPK = i; body := copy(report::SECS[i].body); REPBUF.clear(); REPBUF.resize(max(body.len+4096,8192),0); setbuf(REPBUF,REPBL,body[..])
-	if report::SECS.len > 0 && !report::opened(): KY += 8.0; kit_text(c,m.f_sm,lang::t("While Account is off, your name, server addresses, invite codes, tokens and push addresses are hidden, also in text you added while it was on. What you type while it is off is sent as you typed it."),t.text_secondary,18.0); KY += 8.0
+		if hit == 2: report_ready(m); report::grip(i); REPDLG = 1; REPK = i; body := copy(report::SECS[i].body); REPBUF.clear(); REPBUF.resize(max(body.len+4096,8192),0); setbuf(REPBUF,REPBL,body[..])
+	if report::SECS.len > 0 && !report::opened(): KY += 8.0; kit_text(c,m.f_sm,lang::t("While Account is off, your name, server names and addresses, invite codes, tokens and push addresses are hidden, also in text you added while it was on. What you type while it is off is sent as you typed it."),t.text_secondary,18.0); KY += 8.0
 	if kit_row(c,m,lang::f("Debug recording: %1$s",record_state()[..])[..],t.text_secondary): record_open(m)
 	KY += 4.0; kit_shut()
 	if kit_button(c,m,lang::t("Preview"),false): meta := report_ready(m); REPDLG = 2; REPRAW = false; view_text(report::text(meta,report::SECS[..]))
@@ -8450,7 +8473,7 @@ report_dialog(c ui::Context, m Mob&, f ui::Rect, wx f32, wy f32):
 		MONO = true; field_box(c,m,wx,wy,r.x+7.0,r.y+61.0+th,r.w-14.0,box-th-127.0-rise,REPBUF[..],REPBL,"",0,false,9.0,true); MONO = false
 		rw := wide(m.f_sb,lang::t("Reset"))+35.0; reset := hbtn(c,m,ui::rect(r.x+7.0,r.y+r.h-56.0-rise,rw,44.0),lang::t("Reset"),t.bg_tertiary,t.accent,7.0,true); p := dialog_done(c,m,r,lang::t("Save"),false,"",true)
 		if reset: report::reset(REPK)
-		if p == 2: report::edit(REPK,bstr(REPBUF[..],REPBL))
+		if p == 2: report::regrip(REPK); report::edit(REPK,bstr(REPBUF[..],REPBL))
 		if p > 0 || reset: REPDLG = 0; REPBUF.clear(); REPBL = 0
 	else: REPDLG = 0
 record_open(m Mob&): REPBACK = if m.shkind == REPORT { REPORT } else { 0 }; REPKEPT = m.ssc; REPDLG = 0; open_sheet(m,RECORD)

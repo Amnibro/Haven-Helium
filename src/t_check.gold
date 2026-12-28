@@ -3,12 +3,32 @@ lang he
 use std, os, net.tcp
 ```he
 use mob_check
+use mob_report
+use mob_veil
+use mob_trust
+use mob_log
+use net.sock
+use net.tls
+use net.http
+use crypto.hash
+use crypto.x509
 FAILED ~= 0
+LEAF := "-----BEGIN CERTIFICATE-----\nMIIB1DCCAXqgAwIBAgIUYTlsjfsXYrsFntDMIcdSnmGmiOwwCgYIKoZIzj0EAwIw\nHjEcMBoGA1UEAwwTSGVsaXVtIFRydXN0IE1pZGRsZTAgFw0yNjEyMjQwMjU2MzNa\nGA8yMDc2MDQwNTAyNTYzM1owJzERMA8GA1UECgwITGVhZiBPcmcxEjAQBgNVBAMM\nCWxvY2FsaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABOFiUPRpMoH+fvsJ\ntMjyapotUi4oxE1gRqFw8Dp8wQcMC6iayGux3UXu/qfadWtjTE2cxSooSo1aopUa\noF7pTFWjgYowgYcwFAYDVR0RBA0wC4IJbG9jYWxob3N0MBMGA1UdJQQMMAoGCCsG\nAQUFBwMBMFoGCCsGAQUFBwEBBE4wTDAoBggrBgEFBQcwAoYcaHR0cDovL2NlcnRz\nLmV4YW1wbGUvbWlkLmRlcjAgBggrBgEFBQcwAYYUaHR0cDovL29jc3AuZXhhbXBs\nZS8wCgYIKoZIzj0EAwIDSAAwRQIhAOa1UZtZHKZ1pI1V/cHeYNf4p4ZUyw/jw9o8\n5yWpf13XAiBQNovJL3xJkpGi0pAXj7Yn/1jwFxsy5ngEWNxHr404hA==\n-----END CERTIFICATE-----\n"
+KEY := "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgPXdmYNN9o/vGSnP9\nELHDrAaJZLEsH7duxafD9QaK8TqhRANCAAThYlD0aTKB/n77CbTI8mqaLVIuKMRN\nYEahcPA6fMEHDAuomshrsd1F7v6n2nVrY0xNnMUqKEqNWqKVGqBe6UxV\n-----END PRIVATE KEY-----\n"
+serve(safe bool, reply const byte[:], url byte[>..]&):
+	cfg, cok := net::tls_srv_cfg(LEAF,KEY,"",""); lfd := net::listen(net::addr("127.0.0.1",0),7); url = str(if safe { "https" } else { "http" },"://127.0.0.1:",net::local_port(lfd)); trust::ORIGINS.push(trust::origin_of(url[..])); trust::KEYS.push(crypto::sha256(crypto::x509_pem(LEAF)[0].spki))
+	probe::begin(url[..],false); probe::known("net=Wi-Fi\nvalidated=true\nv4=true\npdns=dns.kumquat.org\ndns=192.168.1.1\nproxy=proxy.kumquat.org:8080\n"); end := clock()+45.0; doors net::Tls[>..] ~= []; got byte[>..][>..] ~= []; done bool[>..] ~= []
+	while probe::busy() && clock() < end:
+		fd := net::accept(lfd); if fd >= 0: net::blocking(fd,false); doors.push(if safe { net::tls_accept(fd,cfg) } else { net::Tls{fd:fd,st:7-1,plain:true} }); got.push([]); done.push(false)
+		for i doors.len: if !done[i] { net::tls_pump(doors[i]); net::tls_read(doors[i],got[i]); if find(got[i][..],"\r\n\r\n") >= 0 { net::tls_write(doors[i],reply); done[i] = true } }
+		probe::pump(); sleep_ms(1)
+	for i doors.len: net::tls_close(doors[i])
+	net::close(lfd)
 check(ok bool, name const byte[:]):
 	if !ok: FAILED += 1; print("FAIL ",name)
 says(f probe::Found&, n probe::Facts&, cell int, st int, part const byte[:], name const byte[:]):
 	got, v := probe::judge(f,n,cell,"https://haven.test")
-	check(got == st && find(v[..],part) >= 0,name)
+	check(got == st && find(probe::bare(v[..])[..],part) >= 0,name)
 trial(local bool, ok bool, tcp bool, plain bool = false) probe::Try: probe::Try{ip:str("9.9.9.9"),local:local,ok:ok,tcp:tcp,plain:plain}
 walk(url const byte[:], asks bool):
 	probe::begin(url,asks); probe::known("net=Wi-Fi\nvalidated=true\nv4=true\npdns=off\ndns=192.168.1.1\n"); end := clock()+45.0
@@ -18,7 +38,7 @@ main() int:
 	for ip ["::1","2606:4700:4700::1111","fe80::1:0:0:1","1.2.3.4","2001:db8::"]:
 		a := net::tcp_resolve(ip,443); check(a.len > 0 && probe::ip_text(a[0][..])[..] == ip,ip)
 	check(probe::literal("1.2.3.4") && probe::literal("::1") && !probe::literal("a.1") && !probe::literal(""),"addresses")
-	check(probe::answered("HTTP/1.1 302 Found\r\nServer: x\r\nLocation: http://block/\r\n\r\n")[..] == "HTTP/1.1 302 Found · Location: http://block/ · Server: x" && probe::answered("\x15\x03\x01").len == 0 && probe::answered("hey\x01you")[..] == "\"heyyou\"","plain answers")
+	plain := probe::answered("HTTP/1.1 302 Found\r\nServer: x\r\nLocation: http://block/\r\n\r\n"); said := probe::answered("hey\x01you"); check(probe::bare(plain[..])[..] == "HTTP/1.1 302 Found · Location: http://block/ · Server: x" && probe::answered("\x15\x03\x01").len == 0 && probe::bare(said[..])[..] == "\"heyyou\"","plain answers")
 	n ~= probe::facts("net=Wi-Fi\nvpn=false\nvalidated=true\ncaptive=false\nv4=true\nv6=false\ndns=1.1.1.1\npdns=automatic\n"); check(n.live && n.kind[..] == "Wi-Fi" && n.v4 && !n.cell && n.secure[..] == "automatic","facts")
 	f ~= probe::Found{host:str("haven.test"),port:443,sys:1,doh:1}; f.good = true; says(f,n,-1,probe::OK,"reachable from this network","reachable"); f.good = false
 	f.tries = [trial(true,false,false)]; says(f,n,-1,probe::FAIL,"Can't reach haven.test on port 443","down"); says(f,n,1,probe::FAIL,"This network blocks connections","blocked"); says(f,n,1,probe::FAIL,"problem is this Wi-Fi network","mobile works")
@@ -29,6 +49,16 @@ main() int:
 	walk("http://127.0.0.1:3988/",true); check(probe::MARK == probe::OK && probe::ROWS[4].st == probe::OK && probe::ROWS[2].st == probe::INFO && probe::ROWS[5].st == probe::INFO,"real server"); print(probe::report("now","")[..])
 	walk("http://127.0.0.1:9",true); check(probe::PHASE == probe::PROMPT && !probe::again("net=Wi-Fi\n"),"asks for mobile data"); probe::skip(); check(probe::PHASE == probe::DONE && probe::MARK == probe::FAIL,"skipped")
 	walk("https://127.0.0.1:3988",false); check(probe::PHASE == probe::DONE && find(probe::ROWS[3].text[..],"NOT a secure server") >= 0 && find(probe::VERDICT[..],"Something on this network") >= 0,"plain answer on a secure address"); print(probe::ROWS[3].text[..])
+	url byte[>..] ~= []; body := "{\"status\":\"online\",\"name\":\"Kumquat Lodge\"}"
+	for k 3:
+		serve(k < 2,if k == 1 { str("HTTP/1.1 302 Found\r\nLocation: https://portal.quokka-net.example/login?user=wobbegong\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") } else if k == 0 { str("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ",body.len,"\r\nConnection: close\r\n\r\n",body) } else { str("HTTP/1.1 200 OK\r\nServer: Wobbegong Box\r\nContent-Length: 34\r\nConnection: close\r\n\r\n<h1>Welcome to Marzipan Bay</h1>\r\n") },url)
+		page := probe::report("now",""); check(probe::PHASE == probe::DONE && find(page[..],"\x0e") < 0 && find(page[..],if k == 0 { "Haven answered (HTTP 200): Kumquat Lodge" } else if k == 1 { "redirected Haven to portal.quokka-net.example" } else { "Welcome to Marzipan Bay" }) > 0,str("the check names the server ",k)[..]); if k < 2 { check(find(page[..],"certificate for localhost from Helium Trust Middle, trusted by you") > 0,"certificate names") }
+		veil::forget(); veil::house(url[..]); report::SECS.clear(); report::gather("d","a","s","acc","y"); net := report::find_sec("network"); report::fill("network",probe::report("now","",true)[..]); report::SECS[net].on = true; report::again(); sent := report::payload(report::Meta{},report::SECS[..]); low := lower(sent[..])
+		for w ["kumquat","lodge","quokka","portal","wobbegong","marzipan","helium trust"]: check(find(low[..],w) < 0,str("anonymous check ",k," without ",w)[..])
+		check(find(sent[..],if k == 0 { "Haven answered (HTTP 200): [server]" } else if k == 1 { "redirected Haven to [server]" } else { "not a Haven reply: [redacted]" }) > 0 && find(sent[..],"\\u000e") < 0,"the rest stays readable")
+		report::edit(net,str(report::SECS[net].body,"\nmine")[..]); report::flip(report::find_sec("account"),true); check(find(report::SECS[net].body[..],if k == 0 { "Kumquat Lodge" } else if k == 1 { "portal.quokka-net.example" } else { "Marzipan Bay" }) > 0 && ends_with(report::SECS[net].body[..],"\nmine"),"with the account everything shows"); report::flip(report::find_sec("account"),false); check(find(lower(report::SECS[net].body[..])[..],"kumquat") < 0,"hidden again"); report::reset(net); check(find(lower(report::SECS[net].body[..])[..],"kumquat") < 0 && find(report::SECS[net].body[..],"mine") < 0,"hidden after a reset")
+		names := probe::learnt(); all byte[>..] ~= []; for n names { all.append(n[..]); all.push('|') }; check(find(all[..],if k == 1 { "Hportal.quokka-net.example|" } else if k == 0 { "NKumquat Lodge|" } else { "Hproxy.kumquat.org" }) >= 0,"names to look for")
+	check(probe::certified("R11",true)[..] == "R11" && probe::certified("Let's Encrypt",true)[..] == "Let's Encrypt" && probe::certified("Smith Home CA",true)[..] == "\x0eNSmith Home CA\x0f" && probe::certified("*.smith-tribe.duckdns.org",false)[..] == "\x0eHsmith-tribe.duckdns.org\x0f","who signed it")
 	walk("nope",false); check(probe::MARK == probe::FAIL && find(probe::VERDICT[..],"No valid server") >= 0,"bad address"); probe::stop()
 	print(if FAILED == 0 { "check ok" } else { "check failed" })
 	if FAILED > 0: exit(1)
