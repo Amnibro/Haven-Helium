@@ -1,5 +1,8 @@
 namespace prefs
 use core
+struct Page { uid int = -1, base byte[>..] = [], data byte[>..] = [], mark int = 0 }
+PAGES Page[>..] ~= []
+MARK ~= 0
 REVISION ~= 0
 LOADED ~= -1
 LBASE byte[>..] ~= []
@@ -13,7 +16,7 @@ common(k const byte[:]) bool:
 	false
 gather(s core::Srv&):
 	if SDIR[..] == s.kdir[..]: return
-	SDIR = copy(s.kdir); SHARED.clear(); REVISION += 1
+	SDIR = copy(s.kdir); SHARED.clear(); PAGES.clear(); REVISION += 1; MARK = REVISION
 	if s.kdir.len > 0: read_file(str(s.kdir,"/prefs-shared")[..],SHARED)
 line(data const byte[:], k const byte[:]) byte[>..], bool:
 	r byte[>..] ~= []; found ~= false
@@ -25,13 +28,30 @@ path(s core::Srv&) byte[>..]:
 	o byte[>..] ~= []; o.append(s.kdir[..]); o.append("/prefs-")
 	for i s.base.len: if (s.base[i] >= 'a' && s.base[i] <= 'z') || (s.base[i] >= '0' && s.base[i] <= '9') || s.base[i] == '.': o.push(s.base[i])
 	o.append("-"); o.append(str(s.uid)[..]); o
+place(s core::Srv&) int:
+	for i PAGES.len: if PAGES[i].uid == s.uid && PAGES[i].base[..] == s.base[..]: return i
+	-1
 load(s core::Srv&):
 	gather(s)
 	if LOADED == s.uid && LBASE[..] == s.base[..]: return
-	REVISION += 1; LOADED = s.uid; LBASE.clear(); LBASE.append(s.base[..])
+	k := place(s)
+	if k >= 0: swap(LOADED,PAGES[k].uid); swap(LBASE,PAGES[k].base); swap(DATA,PAGES[k].data); swap(MARK,PAGES[k].mark); return
+	if LOADED >= 0: PAGES.push(Page{LOADED,copy(LBASE),copy(DATA),MARK})
+	REVISION += 1; MARK = REVISION; LOADED = s.uid; LBASE.clear(); LBASE.append(s.base[..])
 	DATA.clear()
 	if !read_file(path(s)[..], DATA):
 		if !read_file(str(s.kdir[..], "/prefs-", (hash(s.base[..]) as int) & 0xffffffff, "-", s.uid)[..], DATA): read_file(str(s.kdir[..], "/prefs-", s.uid)[..], DATA)
+mark(s core::Srv&) int:
+	k := if SDIR[..] != s.kdir[..] || LOADED == s.uid && LBASE[..] == s.base[..] { -1 } else { place(s) }
+	if k >= 0: return PAGES[k].mark
+	load(s); MARK
+touch(s core::Srv&, wide bool = false):
+	load(s); REVISION += 1; MARK = REVISION
+	if wide: for i PAGES.len: PAGES[i].mark = REVISION
+forget(base const byte[:]):
+	i ~= PAGES.len
+	while i > 0: i -= 1; if PAGES[i].base[..] == base { remove_at(PAGES,i) }
+	if LBASE[..] == base: LOADED = -1; LBASE.clear(); DATA.clear()
 has(s core::Srv&, k const byte[:]) bool:
 	load(s)
 	if common(k):
@@ -71,7 +91,7 @@ commit(s core::Srv&, b Batch&) bool:
 	load(s); wide := merge(SHARED,b,true); own := merge(DATA,b,false)
 	if wide && s.kdir.len > 0: write_file_atomic(str(s.kdir,"/prefs-shared")[..],SHARED[..])
 	if own && s.uid > 0 && s.kdir.len > 0: write_file_atomic(path(s)[..],DATA[..])
-	if wide || own: REVISION += 1
+	if wide || own: touch(s,wide)
 	wide || own
 set(s core::Srv&, k const byte[:], v const byte[:]):
 	b ~= Batch{}; put(b,k,v); commit(s,b)
