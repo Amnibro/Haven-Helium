@@ -116,7 +116,7 @@ elsewhere():
 		core::enter(q,"aa"); core::settle(q,false,false); q.ss[0].outq.clear(); say(q,"bb",801,"@milo"); listed(q,7); core::settle(q,true,true); core::enter(q,"bb"); q.msgs.clear(); answer(q,700,echo); check(q.msgs.len == 80 && q.more,if echo { "a page that comes after the short answer is shown whole" } else { "there too" })
 		core::settle(q,false,false); say(q,"bb",802,"@everyone"); q.ss[0].outq.clear(); listed(q,9); ok2 := sent(q,"get-messages"); core::enter(q,"bb"); core::on_event(q,"message-history","[{\"channelCode\":\"bb\",\"messages\":[{\"id\":802,\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\"}],\"lastReadMessageId\":700}]"); check(ok2 && q.msgs.len == 1,"a question nobody answers never hides the next page")
 forums():
-	s ~= make("http://127.0.0.1:149",87); board := "[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"is_forum\":1,\"unreadCount\":0,\"latestMessageId\":50}]]"; s.chans[0].forum = true; s.away = true; core::enter(s,"aa",true); check(!sent(s,"mark-forum-read"),"opening a forum on a server that is not on screen marks nothing read")
+	s ~= make("http://127.0.0.1:149",87); s.see.old = true; board := "[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"is_forum\":1,\"unreadCount\":0,\"latestMessageId\":50}]]"; s.chans[0].forum = true; s.away = true; core::enter(s,"aa",true); check(!sent(s,"mark-forum-read"),"opening a forum on a server that is not on screen marks nothing read")
 	loaded(s); core::settle(s,true,true); check(sent(s,"mark-forum-read"),"it is marked read once it is on screen"); core::settle(s,true,true); core::settle(s,false,false); core::settle(s,true,true); check(!sent(s,"mark-forum-read"),"and only once while nothing new comes in")
 	core::settle(s,false,false); s.fresh = true; core::on_event(s,"channels-list",board); core::on_event(s,"forum-unread","[{\"channelCode\":\"aa\",\"count\":3}]"); check(!sent(s,"mark-forum-read") && s.chans[0].unread == 3 && same(s,3,0),"new topics in the last open forum still count after the line comes back"); loaded(s); core::settle(s,true,true); check(s.chans[0].unread == 0 && sent(s,"mark-forum-read"),"looking at the forum clears them everywhere")
 	core::settle(s,false,false); core::on_event(s,"forum-unread","[{\"channelCode\":\"aa\",\"count\":2}]"); core::settle(s,true,true); check(sent(s,"mark-forum-read"),"topics that came in over a line that stayed up are cleared everywhere too"); s.fresh = true; core::on_event(s,"channels-list",board); tell(s,"message-history","aa\",\"messages\":[]"); check(sent(s,"mark-forum-read"),"a forum on screen is still marked read when the line comes back")
@@ -127,17 +127,18 @@ removed():
 	say(s,"bb",623,"@milo"); say(s,"bb",624,"@milo"); core::on_event(s,"message-deleted","[{\"channelCode\":\"bb\",\"messageId\":623}]"); check(same(s,2,1),"only the deleted mention goes"); core::on_event(s,"message-deleted","[{\"channelCode\":\"bb\",\"messageId\":500}]"); check(same(s,2,1),"deleting a message that was read long ago changes nothing"); core::on_event(s,"channel-messages-cleared","[{\"code\":\"bb\"}]"); check(s.chans[1].ment == 0 && s.unseen.entries.len == 0,"clearing a channel clears its mentions")
 tell(s core::Srv&, what const byte[:], rest const byte[:]): core::on_event(s,what,str("[{\"channelCode\":\"",rest,"}]")[..])
 reply(s core::Srv&, root int, count int): tell(s,"thread-updated",str("aa\",\"parentId\":",root,",\"thread\":{\"count\":",count,",\"senderId\":9,\"lastReplyAt\":\"2026-12-28T10:00:00.000Z\"}")[..])
-struct Post { id int = 0, c int = 0, uid int = 9, root int = 0, seen int = -1, shut bool = false, shown bool = false, text byte[>..] = [] }
-struct Desk { posts Post[>..] = [], mark int[>..] = [], board bool[>..] = [], tip int = 1000, up bool = true, hold bool = false, echo bool = true, lose byte[>..] = [], log byte[>..] = [], e byte[>..][>..] = [], q byte[>..][>..] = [] }
+struct Post { id int = 0, c int = 0, uid int = 9, root int = 0, seen int = -1, shut bool = false, shown bool = false, moved bool = false, text byte[>..] = [] }
+struct Desk { posts Post[>..] = [], mark int[>..] = [], far int[>..] = [], board bool[>..] = [], tip int = 1000, up bool = true, hold bool = false, echo bool = true, only byte[>..] = [], skip int = 0, room int = 0, spent int = 0, age real = 0.0, gone int = -1, shun int = 0, lose byte[>..] = [], log byte[>..] = [], e byte[>..][>..] = [], q byte[>..][>..] = [] }
 room(c int) const byte[:]: ["aa","bb","cc"][c]
 place(t const byte[:]) int: if find(t,"\"aa\"") >= 0 || find(t,"aa\\") >= 0 { 0 } else if find(t,"\"bb\"") >= 0 || find(t,"bb\\") >= 0 { 1 } else { 2 }
 desk(base const byte[:], board bool = false) Desk, core::Srv:
-	w ~= Desk{}; for i 3: w.mark.push(0); w.board.push(board && i == 1)
+	w ~= Desk{}; for i 3: w.far.push(0); w.mark.push(0); w.board.push(board && i == 1)
 	for i 7: w.tip += 1; w.posts.push(Post{id:w.tip,c:i%3,seen:0,text:str("old")}); w.mark[i%3] = w.tip
 	s ~= boot(w,base); core::settle(s,true,true); draw(w,s); return w,s
 boot(w Desk&, base const byte[:]) core::Srv:
 	s ~= core::Srv{uid:7,st:core::S_LIVE}; s.me = str("milo"); s.kdir = copy(DIR); s.retry = clock()+1000000.0; s.base = str(base); s.fresh = true; s.away = true; s.cur = str("aa"); w.e.clear(); w.q.clear()
-	w.up = true; s.ss.push(net::sio_local()); net::sio_emit(s.ss[0],"get-channels",""); flow(w,s); s
+	w.up = true; s.ss.push(net::sio_local()); greet(w); net::sio_emit(s.ss[0],"get-channels",""); flow(w,s); s
+greet(w Desk&): cast(w,"session-info",str("\"id\":7,\"username\":\"milo\",\"blockedUserIds\":[",if w.shun > 0 { str(w.shun) } else { str("") },"]")[..])
 cast(w Desk&, what const byte[:], body const byte[:]): if w.up: w.e.push(str(what)); w.q.push(str("[{",body,"}]"))
 newest(w Desk&, c int, root int = 0) int, int:
 	top ~= 0; n ~= 0; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == root: top = w.posts[i].id; n += 1
@@ -145,39 +146,47 @@ newest(w Desk&, c int, root int = 0) int, int:
 due(w Desk&, c int) int, int:
 	n ~= 0; at ~= 0
 	for i w.posts.len:
-		if w.posts[i].c != c || w.posts[i].root != 0 || w.posts[i].uid == 7: continue
+		if w.posts[i].c != c || w.posts[i].root != 0 || w.posts[i].uid == 7 || !w.board[c] && w.posts[i].uid == w.shun: continue
 		top,ct := newest(w,c,w.posts[i].id); if if w.board[c] { w.posts[i].seen < 0 || top > w.posts[i].seen } else { w.posts[i].id > w.mark[c] }: n += 1; at += if !w.board[c] && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }
 	return n,at
+owing(w Desk&, c int) int: n,at := due(w,c); return n
 roster(w Desk&):
 	o ~= str("[["); w.log.append("list ")
 	for c 3:
-		n,at := due(w,c); top,ct := newest(w,c); o.append(str(if c > 0 { "," } else { "" },"{\"id\":",c+1,",\"code\":\"",room(c),"\",\"name\":\"",room(c),"\",\"unreadCount\":",n,",\"latestMessageId\":",top,",\"unreadMentionIds\":[")[..]); put ~= 0
-		for i w.posts.len: if at > 0 && w.posts[i].c == c && w.posts[i].root == 0 && w.posts[i].uid != 7 && w.posts[i].id > w.mark[c] && find(w.posts[i].text[..],"@milo") >= 0: o.append(str(if put > 0 { "," } else { "" },w.posts[i].id)[..]); put += 1
+		if c == w.gone: continue
+		n,at := due(w,c); top,ct := newest(w,c); o.append(str(if o.len > 2 { "," } else { "" },"{\"id\":",c+1,",\"code\":\"",room(c),"\",\"name\":\"",room(c),"\",\"unreadCount\":",n,",\"latestMessageId\":",top,",\"unreadMentionIds\":[")[..]); put ~= 0
+		for i w.posts.len: if at > 0 && w.posts[i].c == c && w.posts[i].root == 0 && w.posts[i].uid != 7 && w.posts[i].uid != w.shun && w.posts[i].id > w.mark[c] && find(w.posts[i].text[..],"@milo") >= 0: o.append(str(if put > 0 { "," } else { "" },w.posts[i].id)[..]); put += 1
 		tail := if w.board[c] { str("],\"is_forum\":1,\"forumUnread\":",n,"}") } else { str("]}") }; o.append(tail[..])
 	o.append("]]"); if w.up: w.e.push(str("channels-list")); w.q.push(o)
 row(w Desk&, i int) byte[>..]:
-	top,ct := newest(w,w.posts[i].c,w.posts[i].id); str("{\"id\":",w.posts[i].id,",\"user_id\":",w.posts[i].uid,",\"username\":\"nova\",\"content\":\"",w.posts[i].text,"\"",if ct > 0 { str(",\"thread\":{\"count\":",ct,",\"lastReplyId\":",top,",\"unread\":",if top > w.posts[i].seen { "true" } else { "false" },"}") } else { str("") },"}")
+	board := w.board[w.posts[i].c] && w.posts[i].root == 0; top,ct := newest(w,w.posts[i].c,w.posts[i].id); str("{\"id\":",w.posts[i].id,",\"user_id\":",w.posts[i].uid,",\"username\":\"nova\",\"content\":\"",w.posts[i].text,"\"",if ct > 0 || board { str(",\"thread\":{\"count\":",ct,",\"lastReplyId\":",top,if board { str(",\"unread\":",if top > w.posts[i].seen { "true" } else { "false" }) } else if w.posts[i].seen >= 0 { str(",\"newCount\":",if top > w.posts[i].seen { 1 } else { 0 }) } else { str("") },"}") } else { str("") },"}")
 post(w Desk&, c int, text const byte[:], uid int = 9, root int = 0) int:
 	w.tip += 1; w.posts.push(Post{id:w.tip,c:c,uid:uid,root:root,text:str(text)}); r := row(w,w.posts.len-1)
 	if root == 0: cast(w,"new-message",str("\"channelCode\":\"",room(c),"\",\"message\":",r)[..]) else: top,ct := newest(w,c,root); cast(w,"new-thread-message",str("\"channelCode\":\"",room(c),"\",\"parentId\":",root,",\"message\":",r)[..]); cast(w,"thread-updated",str("\"channelCode\":\"",room(c),"\",\"parentId\":",root,",\"thread\":{\"count\":",ct,",\"senderId\":",uid,",\"lastReplyId\":",top,",\"lastReplyAt\":\"2026-12-28T10:00:00.000Z\"}")[..])
 	w.tip
 drop(w Desk&, id int):
 	i ~= w.posts.len
-	while i > 0: i -= 1; if w.posts[i].id == id || w.posts[i].root == id { c := w.posts[i].c; root := w.posts[i].root; gone := w.posts[i].id; remove_at(w.posts,i); if root == 0 { cast(w,"message-deleted",str("\"channelCode\":\"",room(c),"\",\"messageId\":",gone)[..]) } }
+	while i > 0: i -= 1; if w.posts[i].id == id || w.posts[i].root == id { c := w.posts[i].c; root := w.posts[i].root; gone := w.posts[i].id; if w.posts[i].shown { w.far[c] = max(w.far[c],gone) }; remove_at(w.posts,i); if root == 0 { cast(w,"message-deleted",str("\"channelCode\":\"",room(c),"\",\"messageId\":",gone)[..]) } }
 scour(w Desk&, c int, uid int, scrub bool):
 	i ~= w.posts.len
-	while i > 0: i -= 1; if w.posts[i].c == c && w.posts[i].uid == uid { if scrub { w.posts[i].text = str("gone") } else { remove_at(w.posts,i) } }
+	while i > 0: i -= 1; if w.posts[i].c == c && w.posts[i].uid == uid { if scrub { w.posts[i].text = str("gone") } else { if w.posts[i].shown { w.far[c] = max(w.far[c],w.posts[i].id) }; remove_at(w.posts,i) } }
 	cast(w,if scrub { "user-messages-purged" } else { "messages-purged" },str("\"channelCode\":\"",room(c),"\",\"userId\":",uid,if scrub { ",\"placeholder\":\"gone\"" } else { "" })[..])
+move(w Desk&, id int, c int):
+	for i w.posts.len: if w.posts[i].id == id && w.posts[i].c != c { from := w.posts[i].c; if w.posts[i].shown { w.far[from] = max(w.far[from],id) }; w.posts[i].c = c; w.posts[i].moved = w.posts[i].moved || w.posts[i].shown || w.posts[i].shut; w.posts[i].shown = false; w.posts[i].shut = false; cast(w,"messages-moved",str("\"channelCode\":\"",room(from),"\",\"messageIds\":[",id,"],\"toChannel\":\"",room(c),"\"")[..]); cast(w,"messages-received",str("\"channelCode\":\"",room(c),"\",\"fromChannel\":\"",room(from),"\",\"messageIds\":[",id,"]")[..]) }
+shun(w Desk&, uid int): w.shun = uid; cast(w,"blocked-users-updated",if uid > 0 { str("\"blockedIds\":[",uid,"]") } else { str("\"blockedIds\":[]") })
 elsewhere_read(w Desk&, c int, id int = 0):
-	top,ct := newest(w,c); w.mark[c] = max(w.mark[c],if id > 0 { min(id,top) } else { top }); cast(w,"channel-read",str("\"channelCode\":\"",room(c),"\",\"messageId\":",w.mark[c])[..])
+	top,ct := newest(w,c); w.mark[c] = max(w.mark[c],if id > 0 { min(id,top) } else { top }); w.far[c] = max(w.far[c],if w.board[c] { top } else { w.mark[c] }); cast(w,"channel-read",str("\"channelCode\":\"",room(c),"\",\"messageId\":",w.mark[c])[..])
 	if w.board[c]:
 		for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0: last,n := newest(w,c,w.posts[i].id); w.posts[i].seen = max(w.posts[i].seen,last)
 		cast(w,"forum-read",str("\"channelCode\":\"",room(c),"\"")[..])
 serve(w Desk&, name const byte[:], part const byte[:]):
 	c := place(part)
 	if name == "get-channels": roster(w); return
-	if name == "mark-read": w.log.append(str("read",room(c),figure(part,"messageId")," ")[..]); top,ct := newest(w,c); w.mark[c] = max(w.mark[c],min(top,figure(part,"messageId"))); cast(w,"channel-read",str("\"channelCode\":\"",room(c),"\",\"messageId\":",w.mark[c])[..]); return
-	if name == "mark-forum-read": w.log.append("board "); mark := w.mark[c]; elsewhere_read(w,c); w.mark[c] = mark; return
+	if name == "mark-all-read":
+		for i 3: top,ct := newest(w,i); w.mark[i] = max(w.mark[i],top); w.far[i] = max(w.far[i],w.mark[i]); cast(w,"channel-read",str("\"channelCode\":\"",room(i),"\",\"messageId\":",w.mark[i])[..])
+		return
+	if name == "mark-read": w.log.append(str("read",room(c),figure(part,"messageId")," ")[..]); top,ct := newest(w,c); w.mark[c] = max(w.mark[c],min(top,figure(part,"messageId"))); cast(w,"channel-read",str("\"channelCode\":\"",room(c),"\",\"messageId\":",figure(part,"messageId"))[..]); return
+	if name == "mark-forum-read": w.log.append("board "); mark := w.mark[c]; far := w.far[c]; elsewhere_read(w,c); w.mark[c] = mark; w.far[c] = far; return
 	if name == "get-forum-unread": n,at := due(w,c); cast(w,"forum-unread",str("\"channelCode\":\"",room(c),"\",\"count\":",n)[..]); return
 	if name == "mark-thread-read" || name == "get-thread-messages":
 		root := figure(part,"parentId"); o ~= str("\"parentId\":",root,",\"messages\":["); n ~= 0; at ~= 0; if name == "mark-thread-read": w.log.append("topic ")
@@ -187,7 +196,8 @@ serve(w Desk&, name const byte[:], part const byte[:]):
 		return
 	if name != "get-messages": return
 	after := figure(part,"after"); before := figure(part,"before"); around := figure(part,"around"); lim := figure(part,"limit"); limit := if lim > 0 { lim } else { 80 }; got int[>..] ~= []; w.log.append("page ")
-	for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && (if after != 0 { w.posts[i].id > after } else if before > 0 { w.posts[i].id < before } else { !w.echo || lim != 1 || w.posts[i].id == around }): got.push(i)
+	mid := around > 0 && w.echo && after == 0 && before == 0 && lim != 1; if mid: at ~= 0; for i w.posts.len { if w.posts[i].c == c && w.posts[i].root == 0 && w.posts[i].id < around { at += 1 } }; n ~= 0; for i w.posts.len { if w.posts[i].c == c && w.posts[i].root == 0 { if n >= at-40 && n < at+40 { got.push(i) }; n += 1 } }
+	else: for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && (if after != 0 { w.posts[i].id > after } else if before > 0 { w.posts[i].id < before } else { !w.echo || lim != 1 || w.posts[i].id == around }): got.push(i)
 	while got.len > limit: remove_at(got,if after != 0 { got.len-1 } else { 0 })
 	o ~= str("\"channelCode\":\"",room(c),"\",\"messages\":["); for i got.len: o.append(str(if i > 0 { "," } else { "" },row(w,got[i]))[..])
 	o.append(str("],\"lastReadMessageId\":",w.mark[c],if w.echo && around > 0 { str(",\"around\":",around) } else { str("") })[..]); cast(w,"message-history",o[..])
@@ -195,7 +205,12 @@ take(w Desk&, s core::Srv&):
 	raw := copy(s.ss[0].outq); s.ss[0].outq.clear(); at ~= 0; if !w.up: return
 	while find(raw[at..],"[\"") >= 0:
 		at += find(raw[at..],"[\"")+2; stop := at+find(raw[at..],"\""); name := copy(raw[at..stop]); more := find(raw[stop..],"[\""); part := copy(raw[stop..if more < 0 { raw.len } else { stop+more }]); at = stop
-		if w.lose.len > 0 && name[..] == w.lose[..] { w.lose.clear() } else { serve(w,name[..],part[..]) }
+		if w.lose.len > 0 && name[..] == w.lose[..] && find(part[..],w.only[..]) >= 0:
+			if w.skip > 0 { w.skip -= 1 } else { w.lose.clear(); w.only.clear() }
+			continue
+		slow := name[..] == "get-messages" || name[..] == "mark-read" || name[..] == "get-channels" || name[..] == "enter-channel" || name[..] == "get-channel-members" || name[..] == "request-voice-users" || name[..] == "get-voice-counts"; w.spent += if slow { 0 } else { 1 }
+		if w.room > 0 && w.spent > w.room && !slow: if w.spent == w.room+1 { w.e.push(str("error-msg")); w.q.push(str("[\"Slow down: too many requests\"]")) }
+		else: serve(w,name[..],part[..])
 hand(w Desk&, s core::Srv&):
 	if w.q.len == 0: return
 	e := copy(w.e[0]); q := copy(w.q[0]); remove_at(w.e,0); remove_at(w.q,0); k := core::find_chan(s,room(place(q[..]))); fog := k >= 0 && s.chans[k].unread > s.chans[k].news.len; news int[>..] ~= []; if k >= 0 { for i s.chans[k].news.len { news.push(s.chans[k].news[i].id) } }
@@ -207,9 +222,20 @@ flow(w Desk&, s core::Srv&):
 		if s.ss[0].outq.len == 0 && s.list_due > 0.0: core::check_delivery(s,s.list_due)
 	if n > 69: check(false,"the phone and the server come to rest")
 sever(w Desk&, s core::Srv&): w.up = false; w.hold = false; w.e.clear(); w.q.clear(); w.lose.clear(); core::connection_end(s,false)
-rejoin(w Desk&, s core::Srv&): core::link(s); s.demo.clear(); s.ss.clear(); s.ss.push(net::sio_local()); s.st = core::S_LIVE; w.up = true; cast(w,"session-info","\"id\":7,\"username\":\"milo\""); net::sio_emit(s.ss[0],"get-channels","")
-draw(w Desk&, s core::Srv&, low bool = true):
-	core::settle(s,!s.away,!s.away); if !s.away: core::shown(s,low,low); for k s.msgs.len: if s.smode == 0 && low && !s.mid { for i w.posts.len { if w.posts[i].id == s.msgs[k].id { w.posts[i].shown = true } } }
+rejoin(w Desk&, s core::Srv&): core::link(s); s.demo.clear(); s.ss.clear(); s.ss.push(net::sio_local()); s.st = core::S_LIVE; w.up = true; greet(w); net::sio_emit(s.ss[0],"get-channels","")
+tick(w Desk&, s core::Srv&, by real):
+	w.age += by; if w.age > 10.0: w.age = 0.0; w.spent = 0
+	for i s.see.asks.len: s.see.asks[i].at -= by
+	for i s.dues.entries.len: if s.dues.entries[i].told > 0.0: s.dues.entries[i].told -= by
+	for i s.chans.len: if s.chans[i].asked > 0.0: s.chans[i].asked -= by
+	s.see.sent -= by; s.see.since -= by; if s.see.wake > 0.0: s.see.wake -= by
+	core::check_delivery(s,clock()); flow(w,s)
+draw(w Desk&, s core::Srv&, want bool = true) bool:
+	low ~= want; core::settle(s,!s.away,!s.away); if s.away: return low
+	c := place(str("\"",s.cur,"\"")[..]); if s.jump > 0 && core::find_msg(s,s.jump) >= 0: s.lit = s.jump; s.jump = 0; low = low && w.board[c]
+	core::shown(s,low,low); if low && !s.mid && s.jump <= 0 && s.smode == 0 && !w.board[c] && w.far.len > c: for k s.msgs.len { w.far[c] = max(w.far[c],s.msgs[k].id) }
+	for k s.msgs.len: if s.smode == 0 && (low && !s.mid && s.jump <= 0 || w.board[c]) { for i w.posts.len { if w.posts[i].id == s.msgs[k].id { if w.posts[i].c != c { w.posts[i].moved = true } else if !core::blocked_user(s,w.posts[i].uid) { w.posts[i].shown = true } } } }
+	low
 hide(s core::Srv&): core::settle(s,false,false)
 look(w Desk&, s core::Srv&, low bool = true): core::settle(s,true,true); draw(w,s,low)
 visit(w Desk&, s core::Srv&, c int): core::enter(s,room(c)); draw(w,s)
@@ -240,10 +266,92 @@ outage():
 	v,q := desk("http://127.0.0.1:349"); hide(q); post(v,1,"@milo"); post(v,1,"hi"); flow(v,q); look(v,q); v.lose = str("get-messages"); visit(v,q,1); flow(v,q); draw(v,q); post(v,1,"hello"); flow(v,q); draw(v,q); flow(v,q); n,at := due(v,1); check(n == 3 && at == 1 && q.chans[1].unread == 2 && q.chans[1].ment == 1,"a message that comes in while the page is missing does not mark the ones before it read"); visit(v,q,0); flow(v,q); visit(v,q,1); flow(v,q); draw(v,q); flow(v,q); check(both(v,q,1,0,0),"the page clears them once it is there")
 partly():
 	w,s := desk("http://127.0.0.1:359"); hide(s); post(w,1,"hi"); b := post(w,1,"hi"); post(w,1,"@milo"); flow(w,s); elsewhere_read(w,1,b); w.log.clear(); flow(w,s); check(find(w.log[..],"list") < 0 && both(w,s,1,1,1),"reading part of a channel on another device lowers the count at once")
-	v ~= Desk{}; for i 3: v.mark.push(0); v.board.push(false)
+	v ~= Desk{}; for i 3: v.far.push(0); v.mark.push(0); v.board.push(false)
 	for i 14: v.tip += 1; v.posts.push(Post{id:v.tip,c:1,seen:0,text:str("old")})
 	v.mark[1] = 1007; q ~= boot(v,"http://127.0.0.1:369"); ready := both(v,q,1,7,0); for id 1001..1008: drop(v,id); flow(v,q)
 	check(ready && find(v.log[..],"list") < 0 && both(v,q,1,7,0),"deleting old messages that were read long ago fetches no channel list"); drop(v,1010); flow(v,q); check(find(v.log[..],"list") < 0 && both(v,q,1,6,0),"deleting one from the backlog that was never shown lowers the count without one")
+landed():
+	for near [true,false]:
+		w,s := desk(if near { "http://127.0.0.1:399" } else { "http://127.0.0.1:409" }); hide(s); for i if near { 14 } else { 133 }: post(w,1,if i == 7 || i == 9 { "@milo" } else { "hi" })
+		flow(w,s); look(w,s); spot := w.posts[7+7].id; n,at := due(w,1); w.hold = true; went := core::jump_to(s,"bb",spot); draw(w,s); take(w,s); post(w,1,"hi"); w.hold = false
+		page ~= -1; news ~= -1; for i w.e.len: if w.e[i][..] == "message-history" && page < 0 { page = i } else if w.e[i][..] == "new-message" { news = i }
+		while news > 0: e := copy(w.e[news-1]); q := copy(w.q[news-1]); w.e[news-1] = copy(w.e[news]); w.q[news-1] = copy(w.q[news]); w.e[news] = e; w.q[news] = q; news -= 1
+		while w.q.len > 0: hand(w,s)
+		flow(w,s); check(went && page >= 0 && news >= 0 && core::find_msg(s,spot) >= 0 && s.chans[1].unread == n+1 && s.chans[1].ment == at && owing(w,1) == n+1,if near { "a link to an older message leaves the channel unread although a new message comes first" } else { "also when that message is far above the newest page" })
+		low := draw(w,s); flow(w,s); seen := s.lit == spot && !low; draw(w,s,false); flow(w,s); kept := both(w,s,1,n+1,at); visit(w,s,0); flow(w,s); left := both(w,s,1,n+1,at); sever(w,s); rejoin(w,s); flow(w,s); check(seen && kept && left && both(w,s,1,n+1,at),"and it stays unread after the older message was shown, after leaving and after a reconnect")
+		visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); check(both(w,s,1,0,0),"scrolling down to the newest message reads it")
+	v,q := desk("http://127.0.0.1:419"); hide(q); for i 133: post(v,1,if i == 7 || i == 9 { "@milo" } else { "hi" })
+	flow(v,q); look(v,q); spot := v.posts[14].id; v.hold = true; core::jump_to(q,"bb",spot); draw(v,q); sever(v,q); rejoin(v,q); flow(v,q); check(core::find_msg(q,spot) >= 0 && q.jump == spot && both(v,q,1,133,2),"a line that drops on the way there still leads to the message and reads nothing"); draw(v,q); flow(v,q); check(q.lit == spot && both(v,q,1,133,2),"and showing it leaves the rest unread")
+	x,z := desk("http://127.0.0.1:429"); hide(z); for i 133: post(x,1,if i == 7 || i == 9 { "@milo" } else { "hi" })
+	flow(x,z); look(x,z); core::jump_to(z,"bb",x.posts[14].id); x.lose = str("get-messages"); x.only = str("around"); flow(x,z); for i 7: draw(x,z)
+	kept := x.lose.len == 0 && both(x,z,1,133,2); tick(x,z,7.7); draw(x,z); flow(x,z); draw(x,z); flow(x,z); check(kept && both(x,z,1,0,0),"a link whose answer got lost waits before the newest messages on screen count as read")
+topical(base const byte[:], n int) Desk, core::Srv:
+	w,s := desk(base,true); visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); hide(s); for i n: post(w,1,"topic")
+	flow(w,s); sever(w,s); look(w,s); hide(s); return w,s
+crowd():
+	for again [false,true]:
+		base := if again { "http://127.0.0.1:439" } else { "http://127.0.0.1:449" }; w,s := topical(base,75); was := s.chans[1].unread; w.room = 60
+		if again { s = boot(w,base) } else { rejoin(w,s); flow(w,s) }
+		start := owing(w,1); for i 14: tick(w,s,3.5)
+		other ~= boot(w,"http://127.0.0.1:459"); check(was == 0 && start > 0 && both(w,s,1,0,0) && other.chans[1].unread == 0 && s.dues.entries.len == 0,if again { "also when the app starts again in between" } else { "75 topics read without a line reach a server that takes 60 reports in 10 seconds" })
+		left ~= s.ss[0].outq.len; for i 7: tick(w,s,7.7); left += s.ss[0].outq.len
+		check(w.log.len < 7 && s.see.wake == 0.0 && left == 0,"and nothing is asked once all of them arrived")
+	v,q := topical("http://127.0.0.1:469",20); v.room = 60; rejoin(v,q); v.lose = str("mark-thread-read"); flow(v,q); for i 7: tick(v,q,3.5)
+	check(v.lose.len == 0 && both(v,q,1,0,0) && q.dues.entries.len == 0,"a report that got lost is made again")
+drain(s core::Srv&, what const byte[:]):
+	raw := copy(s.ss[0].outq); at := find(raw[..],what); if at < 0: return
+	left ~= at; while left > 0 && raw[left] != '\n' && !starts_with(raw[left..],"[\""): left -= 1
+	stop ~= at; while stop < raw.len && raw[stop] != ']': stop += 1
+	s.ss[0].outq = str(raw[0..left],raw[stop+1..raw.len])
+silence():
+	w,s := topical("http://127.0.0.1:479",20); w.room = 700; rejoin(w,s); n ~= 0
+	while w.q.len > 0 || s.ss[0].outq.len > 0:
+		while n < 14 && find(s.ss[0].outq[..],"around") >= 0: n += 1; drain(s,"around")
+		take(w,s); if w.q.len > 0: hand(w,s)
+	mute := owing(w,1); for i 21: tick(w,s,3.5)
+	check(mute > 0 && both(w,s,1,0,0) && s.dues.entries.len == 0,"topic questions that nobody answered hold up no other topic")
+	v,q := topical("http://127.0.0.1:489",3); rejoin(v,q); n = 0
+	while v.q.len > 0 || q.ss[0].outq.len > 0:
+		while find(q.ss[0].outq[..],"around") >= 0: n += 1; drain(q,"around")
+		take(v,q); if v.q.len > 0: hand(v,q)
+	calm ~= 0; for i 70: core::check_delivery(q,clock()); calm += q.ss[0].outq.len
+	check(n > 0 && calm == 0,"and nothing is asked again before its time"); for i 7: tick(v,q,3.5)
+	check(both(v,q,1,0,0) && q.dues.entries.len == 0,"but later it is")
+lost_room():
+	w,s := topical("http://127.0.0.1:499",3); post(w,2,"@milo"); held := s.dues.entries.len; w.gone = 1; rejoin(w,s); flow(w,s); for i 3: sever(w,s); rejoin(w,s); flow(w,s)
+	kept ~= 0; for i s.dues.entries.len: kept += if starts_with(s.dues.entries[i].code[..],"bb") { 1 } else { 0 }
+	check(held > 0 && kept == 0 && core::find_chan(s,"bb") < 0,"topics of a channel that was deleted leave the saved list"); check(find(prefs::get(s,"read.dues","")[..],"bb") < 0,"also the one on the phone")
+seeded():
+	w,s := desk("http://127.0.0.1:509"); hide(s); post(w,1,"@milo"); post(w,1,"hi"); flow(w,s); look(w,s); core::fetch(s,"bb",core::ASK_SEED,",\"limit\":2",2); s.ss[0].outq.clear(); visit(w,s,1); flow(w,s); check(s.msgs.len > 0,"a question of the alerts tab that nobody answered does not empty the next chat"); draw(w,s); flow(w,s); check(both(w,s,1,0,0),"and the messages on screen are read")
+	for kind [core::ASK_OLDER,core::ASK_NEWER]:
+		v,q := desk("http://127.0.0.1:519"); hide(q); for i 90: post(v,1,"hi")
+		flow(v,q); look(v,q); visit(v,q,1); flow(v,q); draw(v,q); flow(v,q); if kind == core::ASK_OLDER { core::older(q) } else { core::fetch(q,"bb",kind,str(",\"after\":",q.msgs[q.msgs.len-1].id)[..],q.msgs[q.msgs.len-1].id) }
+		was := core::waiting(q,kind); q.ss[0].outq.clear(); visit(v,q,0); flow(v,q); post(v,1,"@milo"); flow(v,q); visit(v,q,1); flow(v,q); shown := q.msgs.len > 0 && q.msgs[q.msgs.len-1].id == v.tip; draw(v,q); flow(v,q); check(was && shown && both(v,q,1,0,0),if kind == core::ASK_OLDER { "an older page that never came does not hide the chat when it is opened again" } else { "nor does a newer one" })
+shifted():
+	w,s := desk("http://127.0.0.1:529"); hide(s); id := post(w,1,"@milo"); post(w,1,"hi"); flow(w,s); was := both(w,s,1,2,1); activity::read_all(s); flow(w,s); none := both(w,s,1,0,0); move(w,id,2); flow(w,s); check(was && none && both(w,s,2,1,1) && both(w,s,1,0,0),"a mention that was marked read turns red again when it is moved to another channel"); roster(w); flow(w,s); check(both(w,s,2,1,1),"and stays red after the next channel list")
+	v,q := desk("http://127.0.0.1:539"); hide(q); id2 := post(v,1,"@milo"); flow(v,q); move(v,id2,2); flow(v,q); check(both(v,q,2,1,1) && both(v,q,1,0,0),"a mention that nobody read keeps its badge in its new channel"); look(v,q); visit(v,q,2); flow(v,q); draw(v,q); flow(v,q); check(both(v,q,2,0,0),"and showing it there reads it")
+barred():
+	w,s := desk("http://127.0.0.1:549"); hide(s); post(w,1,"@milo"); flow(w,s); look(w,s); w.lose = str("get-messages"); visit(w,s,1); flow(w,s); id := post(w,1,"@milo",8); flow(w,s); draw(w,s); flow(w,s); one := s.chans[1].unread == 1 && s.chans[1].ment == 1; visit(w,s,0); flow(w,s)
+	shun(w,8); flow(w,s); two := s.chans[1].unread == 1; shun(w,0); flow(w,s); roster(w); flow(w,s); check(one && two && s.chans[1].unread == 1 && s.chans[1].ment == 1 && id > 0,"a message that was seen alone stays seen after its writer was blocked and allowed again")
+	shun(w,8); flow(w,s); s = boot(w,"http://127.0.0.1:549"); flow(w,s); shun(w,0); flow(w,s); roster(w); flow(w,s); check(s.chans[1].unread == 1 && s.chans[1].ment == 1,"also when the app was started again in between")
+	v,q := desk("http://127.0.0.1:559"); hide(q); post(v,1,"@milo",8); post(v,1,"hi"); flow(v,q); was := both(v,q,1,2,1); shun(v,8); flow(v,q); less := both(v,q,1,1,0); shun(v,0); flow(v,q); check(was && less && both(v,q,1,2,1),"messages nobody saw count again once the block is gone")
+	x,z := desk("http://127.0.0.1:589"); hide(z); post(x,1,"buy",8); flow(x,z); shun(x,8); flow(x,z); scour(x,1,8,true); flow(x,z); shun(x,0); flow(x,z); roster(x); flow(x,z); check(z.chans[1].unread == 0,"a message that was emptied while its writer was blocked stays quiet afterwards")
+strayed():
+	w,s := desk("http://127.0.0.1:599",true); hide(s); post(w,1,"one"); post(w,2,"@milo"); flow(w,s); was := both(w,s,1,1,0) && both(w,s,2,1,1); w.lose = str("mark-all-read"); activity::read_all(s); flow(w,s); check(was && both(w,s,1,0,0),"marking everything as read reads the topics of a forum on the server too")
+	quiet := s.chans[2].unread == 0; tick(w,s,7.7); flow(w,s); tick(w,s,7.7); flow(w,s); check(quiet && both(w,s,2,0,0),"a lost report that everything was read is sent again")
+	v,q := desk("http://127.0.0.1:609"); hide(q); sever(v,q); post(v,1,"buy",8); rejoin(v,q); flow(v,q); one := both(v,q,1,1,0); scour(v,1,8,true); hand(v,q); tick(v,q,7.7); post(v,1,"hi"); roster(v); while v.q.len > 0: hand(v,q)
+	flow(v,q); check(one && q.chans[1].unread == 1,"two answers that come late never clear the count"); roster(v); flow(v,q); check(q.chans[1].unread == 1,"also after the next channel list")
+	x,z := desk("http://127.0.0.1:619"); hide(z); early := post(x,2,"hi"); for i 3: post(x,1,"buy",8)
+	flow(x,z); scour(x,1,8,true); flow(x,z); none := z.chans[1].unread == 0; sever(x,z); move(x,early,1); rejoin(x,z); flow(x,z); check(none && z.chans[1].unread == 1,"an older message that was moved behind emptied ones counts")
+	for again [false,true]:
+		n,p := desk(if again { "http://127.0.0.1:629" } else { "http://127.0.0.1:639" }); m := post(n,2,"@milo"); flow(n,p); visit(n,p,1); flow(n,p); draw(n,p); last := post(n,1,"@milo"); hand(n,p); draw(n,p); if again { move(n,last,2) } else { drop(n,last) }
+		flow(n,p); draw(n,p); flow(n,p); if !again: visit(n,p,0)
+		move(n,if again { last } else { m },1); flow(n,p); draw(n,p); flow(n,p); check(if again { both(n,p,1,0,0) } else { both(n,p,1,1,1) },if again { "a message that comes back on screen after a move is read on the server too" } else { "an older mention that was moved in is red although a newer message was read" })
+crossing():
+	w,s := desk("http://127.0.0.1:569",true); hide(s); post(w,1,"one"); post(w,1,"two"); flow(w,s); look(w,s); visit(w,s,1); flow(w,s); draw(w,s); take(w,s); hide(s); late := post(w,1,"three"); w.log.clear(); while w.q.len > 0 || s.ss[0].outq.len > 0: { take(w,s); if w.q.len > 0 { hand(w,s) } }
+	flow(w,s); check(both(w,s,1,1,0) && late > 0,"a topic that comes in right after leaving a forum still counts")
+	v,q := desk("http://127.0.0.1:579",true); hide(q); post(v,1,"one"); post(v,1,"two"); flow(v,q); look(v,q); visit(v,q,1); flow(v,q); draw(v,q); hide(q); post(v,1,"three"); flow(v,q); check(find(v.log[..],"board") < 0 && both(v,q,1,1,0),"a topic posted while the report of the forum is on its way still counts"); roster(v); flow(v,q); check(both(v,q,1,1,0),"also after the next channel list")
+	look(v,q); draw(v,q); flow(v,q); check(both(v,q,1,0,0),"and is read once it was on screen")
 roll(n int) int: SEED = (SEED*1103515245+12345) & 0x7fffffff; (SEED >> 8) % n
 forget(w Desk&, s core::Srv&):
 	for c 3:
@@ -253,45 +361,52 @@ forget(w Desk&, s core::Srv&):
 wander():
 	bad ~= 0
 	for run RUNS:
-		SEED = run*7919+17; w,s := desk(if run%2 == 0 { "http://127.0.0.1:379" } else { "http://127.0.0.1:389" },run%3 == 0); w.echo = run%7 != 5; low ~= true; story ~= str(""); far int[>..] ~= [w.mark[0],w.mark[1],w.mark[2]]
+		SEED = run*7919+17; w,s := desk(if run%2 == 0 { "http://127.0.0.1:379" } else { "http://127.0.0.1:389" },run%3 == 0); w.echo = run%7 != 5; w.room = if run%5 == 0 { 21 } else { 0 }; low ~= true; story ~= str(""); shy ~= false; w.far = copy(w.mark)
 		for step 40:
-			n := roll(23); c := roll(3); id := w.posts[roll(w.posts.len)].id; on := !s.away; story.append(str(" ",n,room(c))[..])
+			n := roll(32); c := roll(3); id := w.posts[roll(w.posts.len)].id; on := !s.away; story.append(str(" ",n,room(c))[..])
 			if n == 0 || n == 1 { if on { hide(s) } else { look(w,s,low) } }
 			else if n < 5 { if on && w.up { core::enter(s,room(c)); low = true } }
 			else if n < 9 { post(w,c,if roll(3) == 0 { "@milo" } else { "hi" },8+roll(2)) }
 			else if n == 9 { root := newest_topic(w,c); if root > 0 { post(w,c,"re",9,root) } }
 			else if n == 10 { roster(w) }
 			else if n == 11 { low = low != on }
-			else if n == 12 { was := w.up; w.up = w.up && !w.hold; elsewhere_read(w,c,if roll(2) == 0 { id } else { 0 }); w.up = was; far[c] = max(far[c],w.mark[c]) }
+			else if n == 12 { was := w.up; w.up = w.up && !w.hold; elsewhere_read(w,c,if roll(2) == 0 { id } else { 0 }); w.up = was }
 			else if n == 13 { drop(w,id) }
 			else if n == 14 || n == 15 { if w.up { sever(w,s) } else { rejoin(w,s) } }
 			else if n == 16 { if !on { forget(w,s); s = boot(w,copy(s.base)[..]); low = true } }
 			else if n == 17 { w.hold = w.up && !w.hold }
 			else if n == 18 { scour(w,c,8,roll(2) == 0) }
-			else if n == 19 { w.lose = str("get-messages") }
+			else if n == 19 { w.lose = str(["get-messages","get-messages","mark-thread-read","get-forum-unread","get-channels"][roll(if w.echo { 5 } else { 2 })]) }
+			else if n == 23 || n == 24 { if on && w.up { for i w.posts.len { if w.posts[i].id == id && w.posts[i].root == 0 { core::jump_to(s,room(w.posts[i].c),id); low = true } } } }
+			else if n == 25 || n == 26 { for i w.posts.len { if w.posts[i].id == id && w.posts[i].root == 0 && !w.board[w.posts[i].c] && !w.board[c] { move(w,id,c); break } } }
+			else if n == 27 { shy = true; shun(w,if w.shun > 0 { 0 } else { 8 }) }
+			else if n == 28 { if w.up && activity::read_all(s) { for i 3 { k := core::find_chan(s,room(i)); if k >= 0 { w.far[i] = max(w.far[i],s.chans[k].latest) } } } }
+			else if n > 28 { tick(w,s,(roll(7)+1) as real) }
 			else if w.up && !w.hold { if n == 20 { take(w,s) } else if n == 21 { take(w,s); hand(w,s) } else { flow(w,s) } }
-			draw(w,s,low)
+			low = draw(w,s,low)
 		w.hold = false; w.lose.clear(); if !w.up: rejoin(w,s)
+		if shy && w.shun > 0: shun(w,0)
 		flow(w,s); for i s.see.asks.len: s.see.asks[i].at -= 100.0
 		if !s.away: core::enter(s,copy(s.cur)[..]); low = true
-		for i 3: flow(w,s); draw(w,s,low); roster(w)
+		for i 14: flow(w,s); low = draw(w,s,low); tick(w,s,3.5)
+		for i 3: flow(w,s); low = draw(w,s,low); roster(w)
 		flow(w,s)
 		for c 3:
-			k := core::find_chan(s,room(c)); n ~= 0; at ~= 0; top ~= far[c]; lost ~= 0; soft ~= 0
+			k := core::find_chan(s,room(c)); n ~= 0; at ~= 0; top ~= w.far[c]; lost ~= 0; soft ~= 0; dim ~= 0
 			for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && w.posts[i].shown: top = max(top,w.posts[i].id)
 			for i w.posts.len:
 				if w.posts[i].c != c || w.posts[i].root != 0: continue
 				last,ct := newest(w,c,w.posts[i].id); fresh := if w.board[c] { w.posts[i].seen < 0 || last > w.posts[i].seen } else { w.posts[i].id > w.mark[c] }; quiet := !w.board[c] && (w.posts[i].shut || w.posts[i].shown)
-				if fresh && !quiet: n += 1; soft += if w.posts[i].text[..] == "gone" { 1 } else { 0 }; at += if !w.board[c] && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }
-				if !w.board[c] && !fresh && w.posts[i].id > top && !w.posts[i].shut: lost += 1
-			all,ping := due(w,c); if s.chans[k].unread > (if w.echo { n } else { all }) || s.chans[k].unread < (if w.echo { n-soft } else { min(1,n-soft) }) || w.echo && !w.board[c] && s.chans[k].ment != at || lost > 0:
-				bad += 1; if bad < 8: print("run ",run," channel ",room(c),if w.board[c] { " forum" } else { "" },if room(c) == s.cur[..] { " open" } else { "" }," phone ",s.chans[k].unread," ",s.chans[k].ment," want ",n," ",at," soft ",soft," lost ",lost," news ",s.chans[k].news.len," mark ",w.mark[c]," on ",!s.away," echo ",w.echo,story)
+				if fresh && !quiet: n += 1; soft += if w.posts[i].text[..] == "gone" || w.posts[i].moved { 1 } else { 0 }; dim += if w.posts[i].moved && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }; at += if !w.board[c] && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }
+				if !w.board[c] && !fresh && w.posts[i].id > top && !w.posts[i].shut && !w.posts[i].moved && (!shy || w.posts[i].uid != 8) || w.board[c] && w.echo && !fresh && w.posts[i].uid != 7 && (!shy || w.posts[i].uid != 8) && !w.posts[i].shown && w.posts[i].id > w.far[c]: lost += 1
+			all,ping := due(w,c); if s.chans[k].unread > (if w.echo { n } else { all }) || s.chans[k].unread < (if w.echo { n-soft } else { min(1,n-soft) }) || w.echo && !w.board[c] && (s.chans[k].ment > at || s.chans[k].ment < at-dim) || lost > 0:
+				bad += 1; if bad < 8: print("run ",run," channel ",room(c),if w.board[c] { " forum" } else { "" },if room(c) == s.cur[..] { " open" } else { "" }," phone ",s.chans[k].unread," ",s.chans[k].ment," want ",n," ",at," server ",all," ",ping," soft ",soft," lost ",lost," mail ",s.dues.entries.len," news ",s.chans[k].news.len," mark ",w.mark[c]," on ",!s.away," echo ",w.echo,story)
 	check(bad == 0,"in random order every badge matches what was shown and what the server holds"); print("runs ",RUNS," wrong ",bad)
 newest_topic(w Desk&, c int) int:
 	top ~= 0; for i w.posts.len: if w.board[c] && w.posts[i].c == c && w.posts[i].root == 0: top = w.posts[i].id
 	top
 topics():
-	s ~= make("http://127.0.0.1:169",107); s.chans[0].forum = true; s.chans[0].mode = 1; core::settle(s,true,true); core::shown(s,true,true); s.ss[0].outq.clear()
+	s ~= make("http://127.0.0.1:169",107); s.see.old = true; s.chans[0].forum = true; s.chans[0].mode = 1; core::settle(s,true,true); core::shown(s,true,true); s.ss[0].outq.clear()
 	say(s,"aa",60,"new topic"); check(same(s,0,0) && sent(s,"mark-forum-read"),"a topic that comes in while the forum is on screen is read on the server too")
 	core::shown(s,true,true); check(!sent(s,"mark-forum-read"),"and told only once"); core::settle(s,false,false); say(s,"aa",61,"@milo"); check(same(s,1,1) && !sent(s,"mark-forum-read"),"a topic after leaving counts")
 	core::settle(s,true,true); core::shown(s,true,true); check(same(s,0,0) && sent(s,"mark-forum-read"),"and clears when the forum is on screen again")
@@ -345,5 +460,5 @@ colors():
 main() int:
 	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
 	left byte[>..] ~= []; list_dir(DIR[..],left); for e split(left[..],'\n') { if starts_with(e,"prefs-") || starts_with(e,"mute-") { delete_file(str(DIR,"/",e)[..]) } }
-	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); forums(); removed(); topics(); receipts(); emptied(); pages(); scrolled(); resting(); cleared(); wiped(); offline(); tapped(); outage(); partly(); wander(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
+	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); forums(); removed(); topics(); receipts(); emptied(); pages(); scrolled(); resting(); cleared(); wiped(); offline(); tapped(); outage(); partly(); landed(); crowd(); silence(); lost_room(); seeded(); shifted(); barred(); strayed(); crossing(); wander(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
 	0
