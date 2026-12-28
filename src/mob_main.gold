@@ -470,7 +470,8 @@ drafts_keep(m Mob&, soon bool = false):
 	if !soon && clock() < KEPTAT && gfx::focused(): return
 	KEPTAT = 0.0; write_file_atomic(str(dir(),"/drafts")[..],sec_vault::seal_token(all[..],"drafts")[..]); KEPTDRAFTS = all
 depart(m Mob&, i int):
-	key := str(SERVERS[i].base,"\n"); j ~= m.draftkeys.len-1; core::leave(SERVERS[i])
+	key := str(SERVERS[i].base,"\n"); j ~= m.draftkeys.len-1; if SERVERS[i].base.len > 0 && !demo::mine(SERVERS[i].base[..]): push_leave(i)
+	core::leave(SERVERS[i])
 	while j >= 0:
 		if starts_with(m.draftkeys[j][..],key[..]): remove_at(m.draftkeys,j); remove_at(m.drafts,j)
 		j -= 1
@@ -2734,7 +2735,7 @@ sign_drop(m Mob&): FRONT.ask = 0; FRONT.spare = false; blank(m.totp,m.tl); m.bus
 sign_out(m Mob&, all bool):
 	FRONT.ask = 0; settings::OPEN = false; m.dleft = false; m.shkind = 0; m.sh_p = 0.0; m.restored = false
 	if m.at < 0 || m.at >= SERVERS.len: m.mode = 0; return
-	if all || !demo::mine(SERVERS[m.at].base[..]): for i SERVERS.len { if all || i == m.at { push_leave(i); depart(m,i) } }
+	if all || !demo::mine(SERVERS[m.at].base[..]): for i SERVERS.len { if all || i == m.at { depart(m,i) } }
 	door::AUTO = false; door::save(); login_reset(m,if demo::mine(SERVERS[m.at].base[..]) { door::LAST[..] } else { SERVERS[m.at].base[..] }); save_srv(m); m.mode = 0
 news_ask(c ui::Context, m Mob&, f ui::Rect):
 	t := mob_look::theme(); k := FRONT.ask; bg u32 := t.bg_tertiary; iw := min(497.0,f.w-28.0)-40.0; lh := 21.0*FS; urgent := k == UPDATE && NEWER.rank >= 4; now := notice::now_ms()
@@ -6504,7 +6505,8 @@ owed(m Mob&):
 visit(base const byte[:], code const byte[:], root int, id int, ring bool): GOING = Visit{base:str(base),code:str(code),root:root,id:id,ring:ring,until:clock()+47.0}
 visit_tick(m Mob&):
 	if GOING.code.len == 0 && GOING.base.len == 0: return
-	i := if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }
+	i ~= if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }
+	if GOING.base.len == 0 && GOING.code.len > 0: for k SERVERS.len: if core::find_chan(SERVERS[k],GOING.code[..]) >= 0: i = k
 	if clock() > GOING.until || i < 0 || i >= SERVERS.len || SERVERS[i].token.len == 0: GOING = Visit{}; return
 	if i != m.at || m.mode != 2:
 		if WARP.on: return
@@ -6522,7 +6524,7 @@ over_pop() bool: POP.on && POP.gone == 0.0 && inside(mpos(),ui::rect(POP.x,POP.y
 push_send():
 	for one push::OUT: for i SERVERS.len: if SERVERS[i].base.len > 0 && live_io(SERVERS[i]) && notice::bare(SERVERS[i].base[..])[..] == notice::bare(one.base[..])[..]: net::sio_emit(SERVERS[i].ss[0],one.name[..],one.data[..]); break
 	push::OUT.clear()
-push_leave(i int): widget::wipe(SERVERS[i].base[..]); push::forget(SERVERS[i].base[..]); push_send(); push::flush()
+push_leave(i int): widget::wipe(SERVERS[i].base[..]); push::forget(SERVERS[i].base[..],SERVERS[i].token[..]); push_send(); push::flush()
 widget_look(m Mob&):
 	p := mob_look::theme(); rgb := mob_look::LOOK.theme[..] == "rgb"; owns widget::Own[>..] ~= []
 	for i SERVERS.len:
@@ -9956,7 +9958,7 @@ QUEUED ~= 0.0
 astir(m Mob&, now real, foc bool, stuck bool) byte[>..]:
 	queued := wake::lasting(QUEUED,notice::WAITING.len > 0 || notice::CLEARS.len > 0 || notice::SWEEP || push::JOBS.len > 0,now,77.0)
 	for i SERVERS.len: why := core::astir(SERVERS[i]); if why.len > 0 { return why }
-	str(if now < HOT { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || webgame::SHOWN.len > 0 || foc && (games::OPEN || utils::TM_ON || utils::SW_ON || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
+	str(if now < HOT { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 || push::LEAVING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || webgame::SHOWN.len > 0 || foc && (games::OPEN || utils::TM_ON || utils::SW_ON || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
 ease(m Mob&, now real, foc bool, stuck bool) bool:
 	if !ANDROID: return false
 	BECAUSE = astir(m,now,foc,stuck); EASED = if BECAUSE.len > 0 { 0.0 } else if EASED > 0.0 { EASED } else { now }

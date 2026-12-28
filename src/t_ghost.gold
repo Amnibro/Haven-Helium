@@ -1,0 +1,96 @@
+into t_ghost.he
+lang he
+use std, os, json, net.httpd
+```he
+use mob_push
+use mob_notice
+use sec_vault
+use tstamp
+struct Later { due int = 0, conn int = 0, text byte[>..] = [] }
+BAD ~= 0
+HERE byte[>..] ~= []
+ME byte[>..] ~= []
+check(ok bool, name const byte[:]): print(if ok { "ok " } else { "FAIL " },name,"\n"); if !ok { BAD += 1; print(file("log-1"),"\n",file("push-miss")," waits ",push::WAIT,"\n") }
+file(name const byte[:]) byte[>..]: raw byte[>..] ~= []; read_file(str(HERE,"/",name)[..],raw); raw
+put(name const byte[:], text const byte[:]): write_file_atomic(str(HERE,"/",name)[..],text)
+plan(n const byte[:], key const byte[:]) byte[>..]:
+	raw := file(str("plan-",n)[..])
+	for line split(raw[..],'\n'): if starts_with(line,str(key,"=")[..]): return str(line[key.len+1..])
+	str("")
+count(n const byte[:], key const byte[:]) int: v, ok := parse_int(plan(n,key)[..]); if ok { v } else { 0 }
+iso(ms int) byte[>..]: day := tstamp::civil(ms/1000); s := ms/1000%86400; str(day.y,"-",tstamp::two(day.m),"-",tstamp::two(day.d),"T",tstamp::two(s/3600),":",tstamp::two(s/60%60),":",tstamp::two(s%60),"Z")
+answer(n const byte[:], text const byte[:]) byte[>..], int:
+	d json::Doc ~= json::Doc{}; none byte[>..] ~= []; top, bad := json::parse(text,d); if top < 0: return none, 0
+	name, ok := json::as_string(d,d.nodes[top].first); data := d.nodes[d.nodes[top].first].next; code := push::gs(d,data,"code"); append_file(str(HERE,"/log-",n)[..],str(text,"\n")[..])
+	if name == "get-sessions" && plan(n,"skew").len > 0: return str("[\"sessions-list\",{\"sessions\":[{\"current\":false,\"since\":7},{\"current\":true,\"since\":",notice::now_ms()+count(n,"skew"),"}]}]"), 0
+	if name == "get-channels": return str("[\"channels-list\",",if plan(n,"rooms").len > 0 { plan(n,"rooms") } else { str("[]") },"]"), count(n,"wait")
+	if name == "get-channel-threads": return str("[\"channel-threads\",{\"channelCode\":\"",code,"\",\"threads\":",if plan(n,"threads").len > 0 { plan(n,"threads") } else { str("[]") },"}]"), 0
+	if name == "get-messages" && plan(n,"rows").len > 0: return str("[\"message-history\",{\"channelCode\":\"",code,"\",\"lastReadMessageId\":",count(n,"read"),",\"messages\":",if push::gi(d,data,"before") > 0 { str("[]") } else { plan(n,"rows") },"}]"), 0
+	return none, 0
+mock(n const byte[:]):
+	s ~= net::httpd_start("127.0.0.1",0); put(str("port-",n)[..],str(s.port)[..]); ev ~= net::HttpdEv{..}; queue Later[>..] ~= []; since := clock()
+	while !file_exists(str(HERE,"/stop")[..]) && clock()-since < 400.0:
+		net::httpd_tick(s,7)
+		while net::httpd_next(s,ev):
+			if ev.kind == net::HD_REQUEST && plan(n,"dead").len == 0: if net::httpd_ws_accept(s,ev.conn,""): net::httpd_ws_send(s,ev.conn,"0{\"sid\":\"a\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":20000}",false)
+			if ev.kind != net::HD_MESSAGE: continue
+			if starts_with(ev.msg[..],"40"): net::httpd_ws_send(s,ev.conn,if plan(n,"deny").len > 0 { "44{\"message\":\"Invalid token\"}" } else { "40{\"sid\":\"b\"}" },false)
+			else if starts_with(ev.msg[..],"42"): text, late := answer(n,ev.msg[2..]); if text.len > 0: queue.push(Later{notice::now_ms()+late,ev.conn,str("42",text)})
+		many := queue.len
+		for q many: i := many-1-q; if queue[i].due <= notice::now_ms(): net::httpd_ws_send(s,queue[i].conn,queue[i].text[..],false); remove_at(queue,i)
+	net::httpd_stop(s)
+start(n const byte[:]) byte[>..]:
+	delete_file(str(HERE,"/port-",n)[..]); run_command(str("'",ME,"' mock '",HERE,"' ",n," > /dev/null 2>&1 &")[..]); for q 700: if !file_exists(str(HERE,"/port-",n)[..]): sleep(0.01)
+	str("http://127.0.0.1:",trim(file(str("port-",n)[..])[..]))
+aside(what const byte[:], tail const byte[:] = "&"): run_command(str("'",ME,"' ",what," ",tail)[..])
+wipe():
+	run_command(str("rm -rf '",HERE,"'/owed '",HERE,"'/push-seen.txt '",HERE,"'/live-seen.txt '",HERE,"'/push-home.txt '",HERE,"'/push-bye.txt '",HERE,"'/push-miss '",HERE,"'/push-down* '",HERE,"'/log-*")[..])
+row(id int, uid int, text const byte[:], at int, more const byte[:] = "") byte[>..]: str("{\"id\":",id,",\"user_id\":",uid,",\"content\":\"",text,"\",\"created_at\":\"",iso(at),"\"",more,"}")
+line(s const byte[:], n int) byte[>..]: bits := split(s,'\n'); if n < bits.len { str(bits[n]) } else { str("") }
+word(code const byte[:], text const byte[:]) byte[>..]: str("{\"title\":\"milo in #general\",\"body\":\"",text,"\",\"channelCode\":\"",code,"\"}")
+claim(base const byte[:], code const byte[:], text const byte[:], route int, sent int, at int) int: push::claim(push::Mark{push::room_key(base,code),push::gist(text),sent,at,route,0})
+help(verb const byte[:], who const byte[:], load const byte[:]) byte[>..]:
+	put("ask",str("00000000000000000000000000000000000000000000000000000000000000","07\n",verb,"\n",who,"\n",push::b64u(load),"\n")[..]); run_command(str("HAVEN_PUSH='",HERE,"' HAVEN_LANG=en '",ME,"' serve < '",HERE,"/ask' > '",HERE,"/told'")[..]); file("told")
+main() int:
+	all := args(); ME = str(all[0])
+	if all.len > 1 && all[1] == "serve": push::serve(); return 0
+	HERE = if all.len > 2 { str(all[2]) } else { str("/tmp/hvn-home/ghost-test") }
+	if all.len > 3 && all[1] == "mock": mock(all[3]); return 0
+	if all.len > 1: notice::load(HERE[..]); push::load(HERE[..])
+	if all.len > 5 && all[1] == "claim": sleep(0.7); claim(all[3],all[4],all[5],push::LIVE,notice::now_ms(),notice::now_ms()); return 0
+	if all.len > 5 && all[1] == "crash": bases byte[>..][>..] ~= []; bases.push(str(all[3])); at, ok := parse_int(all[6]); push::arrive(word(all[4],all[5])[..],all[3],bases,at,if at > 0 { push::GOOGLE } else { push::UNIFIED }); return 0
+	run_command(str("rm -rf '",HERE,"' && mkdir -p '",HERE,"'")[..]); notice::load(HERE[..]); push::load(HERE[..]); sec_vault::set_key_hex("0000000000000000000000000000000000000000000000000000000000000007"); push::keys()
+	one := start("1"); two := start("2"); three := start("3"); bases byte[>..][>..] ~= []; bases.push(copy(one)); bases.push(copy(two)); now ~= notice::now_ms()
+	rooms := "[{\"code\":\"a1\",\"unreadCount\":7},{\"code\":\"b1\",\"unreadCount\":0}]"
+	for base bases: push::POSTS.push(push::Post{base:copy(base),..})
+	push::TOKEN = str("phone"); push::save()
+	put("servers.json",str("[{\"url\":\"",one,"\",\"token\":",push::jq(sec_vault::seal_token("t1",one[..])[..])[..],"},{\"url\":\"",two,"\",\"token\":",push::jq(sec_vault::seal_token("t2",two[..])[..])[..],"}]")[..])
+	put("plan-1",str("rooms=",rooms)[..]); held := push::arrive(word("a1","slow history")[..],one[..],bases,now-90000,push::GOOGLE)
+	put("plan-1",str("rooms=",rooms,"\nread=9\nrows=[",row(9,2,"over here",now-95000)[..],"]")[..]); after := push::arrive(word("a1","over here")[..],one[..],bases,now-95000,push::GOOGLE); check(held.len > 0 && after.len == 0,"1 a slow look back never stops the next read check")
+	wipe(); put("plan-1","dead=1"); push::arrive(word("a1","no answer")[..],one[..],bases,now-90000,push::GOOGLE); from := clock(); kept := push::arrive(word("a1","no answer either")[..],one[..],bases,now-91000,push::GOOGLE); check(kept.len > 0 && clock()-from < 0.7,"1 a dead server is not asked twice in a row")
+	put("plan-2",str("rooms=",rooms,"\nread=9\nrows=[",row(9,2,"over here",now-95000)[..],"]")[..]); check(push::arrive(word("a1","over here")[..],two[..],bases,now-95000,push::GOOGLE).len == 0,"1 a dead server does not stop the check at another one")
+	wipe(); put("plan-1","rooms=[]\nwait=1500"); put("plan-2","rooms=[{\"code\":\"n7\",\"unreadCount\":1}]\nwait=1500"); aside(str("claim '",HERE,"' ",two," n7 'brand new'")[..]); fresh := push::arrive(word("n7","brand new")[..],"",bases,notice::now_ms(),push::GOOGLE); check(fresh.len == 0,"2 a message that alerted while the servers were asked alerts once")
+	wipe(); now = notice::now_ms(); claim(one[..],"a1","ok",push::LIVE,now-90000,now-90000); put("plan-1",str("rooms=",rooms,"\nread=3\nrows=[",row(5,2,"ok",now-90000)[..],"]")[..]); check(push::arrive(word("a1","ok")[..],one[..],bases).len == 0,"3 a copy that comes late stays quiet")
+	wipe(); claim(one[..],"a1","ok",push::LIVE,now-90000,now-90000); put("plan-1",str("rooms=",rooms,"\nread=3\nrows=[",row(5,2,"ok",now-90000)[..],",",row(7,2,"ok",now-20000)[..],"]")[..]); twin := push::arrive(word("a1","ok")[..],one[..],bases); again := push::arrive(word("a1","ok")[..],one[..],bases); check(twin.len > 0 && again.len == 0,"3 the same words again alert once more and their copy stays quiet")
+	wipe(); claim(one[..],"a1","ok",push::LIVE,now-90000,now-90000); put("plan-1","dead=1"); check(push::arrive(word("a1","ok")[..],one[..],bases).len > 0,"3 without an answer a message is never lost")
+	wipe(); claim(one[..],"a1","in a thread",push::LIVE,now-90000,now-90000); put("plan-1",str("rooms=",rooms,"\nread=9\nthreads=[{\"id\":1,\"new_count\":1,\"last_reply_at\":\"",iso(now-7000),"\"}]\nrows=[",row(5,2,"hm",now-90000)[..],"]")[..]); check(push::arrive(word("a1","in a thread")[..],one[..],bases).len > 0,"3 an unread thread reply still alerts")
+	wipe(); claim(one[..],"a1","sent a drawing",push::LIVE,now-90000,now-90000); put("plan-1",str("rooms=",rooms,"\nread=3\nrows=[",row(5,2,"[drawing.png](/uploads/drawing.png)",now-7000)[..],"]")[..]); check(push::arrive(word("a1","sent a drawing")[..],one[..],bases).len > 0,"3 words the history does not hold are never lost")
+	wipe(); claim(one[..],"a1","ok",push::LIVE,now-20000,now-20000); put("plan-1",str("rooms=",rooms,"\nread=3\nrows=[",row(5,2,"ok",now-20000)[..],",",row(7,2,"ok",now)[..],"]")[..]); check(push::arrive(word("a1","ok")[..],one[..],bases,now,push::GOOGLE).len > 0,"3 the same words 20 seconds later alert")
+	wipe(); push::arrive(word("a1","late here")[..],one[..],bases); check(claim(one[..],"a1","late here",push::LIVE,now-300000,notice::now_ms()+90000) > 0,"3 an open app that catches up stays quiet about it")
+	wipe(); put("plan-1","dead=1"); put("plan-2","dead=1"); line1 := str("a1?server=",one,"&print=7&sent=",now-90000,"&at=",now-90000); ask := str(line1,"\t",line1,"\n"); first := help("sweep","",ask[..]); w1, k1 := parse_int(split(first[..],'\t')[0]); second := help("sweep","",ask[..]); w2, k2 := parse_int(split(second[..],'\t')[0]); off := help("sweep","off",ask[..]); w3, k3 := parse_int(split(off[..],'\t')[0])
+	check(k1 && k2 && k3 && w1 > 77000 && w1 < 120000 && w2 > w1 && w3 < 120000 && find(first[..],"a1?server") < 0,"4 a check that reached nobody comes back soon and backs off")
+	put("plan-1",str("rooms=",rooms,"\nread=9\nrows=[",row(9,2,"else",now-7000)[..],"]")[..]); done := help("sweep","",ask[..]); w4, k4 := parse_int(split(done[..],'\t')[0]); check(k4 && w4 > 1600000,"4 a check that was answered rests")
+	put("plan-1",str("rooms=[{\"code\":\"a1\",\"unreadCount\":0}]\nread=9")[..]); check(find(help("sweep","",ask[..])[..],line1[..]) > 0,"4 a message read elsewhere is cleared")
+	wipe(); put("plan-1","dead=1"); put("plan-2","rooms=[]"); room ~= push::Room{uid:1,..}; room.codes.push(str("a1")); room.sorts.push(push::PLAIN); room.modes.push(0); room.untils.push(0); push::snapshot(one[..],room); push::forget(one[..],"t1"); left byte[>..][>..] ~= []; left.push(copy(two)); check(push::arrive(word("a1","you left")[..],"",left,notice::now_ms(),push::GOOGLE).len == 0,"5 a server that was left makes no alert")
+	check(push::arrive(word("zz","never seen")[..],"",left,notice::now_ms(),push::GOOGLE).len == 0,"5 a chat that nobody signed in knows makes no alert")
+	help("push","at=7",word("zz","knock")[..]); check(find(file("log-1")[..],"unregister-fcm-token") < 0 && find(file("push-bye.txt")[..],one[..]) >= 0,"5 a sign-out that did not arrive is kept"); run_command(str("rm -f '",HERE,"'/push-down*")[..])
+	put("plan-1","rooms=[]"); help("push","at=7",word("zz","knock")[..]); check(find(file("log-1")[..],"\"unregister-fcm-token\",{\"token\":\"phone\"}") > 0,"5 the sign-out arrives once the server is back"); size := file("log-1").len; help("push","at=7",word("zz","knock")[..]); check(size > 0 && file("log-1").len == size && find(file("push-bye.txt")[..],one[..]) >= 0,"5 it is sent once and the server stays quiet")
+	wipe(); push::load(HERE[..]); put("plan-1","rooms=[]"); put("plan-2","rooms=[]"); push::forget(one[..],"t1"); push::forget(two[..],"t2"); help("push","at=7",word("zz","knock")[..]); check(find(file("log-1")[..],"unregister-fcm-token") > 0 && find(file("log-2")[..],"unregister-fcm-token") > 0,"5 two servers that were left together both hear it")
+	wipe(); push::load(HERE[..]); put("plan-1","dead=1"); put("plan-2","rooms=[{\"code\":\"c9\",\"unreadCount\":1}]"); push::POSTS.clear(); from2 := clock(); right := push::arrive(word("c9","hello there")[..],"",bases,notice::now_ms(),push::GOOGLE); check(find(line(right[..],2)[..],str("c9?server=",two)[..]) == 0 && clock()-from2 < 1.4,"7 a dead server does not delay the alert")
+	put("plan-2","dead=1"); check(find(line(push::arrive(word("c9","hello again")[..],"",bases,notice::now_ms(),push::GOOGLE)[..],2)[..],str("c9?server=",two)[..]) == 0,"7 a chat is remembered with its server"); from3 := clock(); lone := push::arrive(word("c8","who knows")[..],"",bases,notice::now_ms(),push::GOOGLE); check(find(line(lone[..],2)[..],"c8?server=&") == 0 && clock()-from3 < 3.6,"7 an unknown server is not guessed")
+	wipe(); now = notice::now_ms(); put("plan-1",str("rooms=",rooms,"\nskew=400000\nread=9\nrows=[",row(9,2,"skewed",now+310000)[..],"]")[..]); claim(one[..],"a1","skewed",push::LIVE,now+310000,now-90000); check(push::arrive(word("a1","skewed")[..],one[..],bases,now-90000,push::GOOGLE).len == 0,"7 a wrong server clock does not alert twice")
+	mark := str("a1?server=",one,"&print=",push::gist("skewed"),"&sent=",now-90000,"&at=",now-90000); check(find(push::sweep(str(mark,"\t",mark,"\n")[..])[..],mark[..]) == 0,"7 a wrong server clock still clears what was read")
+	wipe(); put("plan-1",str("rooms=",rooms,"\nread=3\nrows=[",row(9,2,"cut off",now-7000)[..],"]")[..]); aside(str("crash '",HERE,"' ",one," a1 'cut off' ",now-7000)[..],""); back := push::sweep(""); check(find(back[..],"milo: cut off") > 0,"7 an alert lost with its process comes back"); rows := split(back[..],'\n'); check(rows.len > 14 && rows[13] == "3" && file_exists(str(HERE,"/owed/",rows[14])[..]),"7 it is kept until it was shown")
+	put("plan-1",str("rooms=",rooms,"\nread=9\nrows=[",row(9,2,"cut off",now-7000)[..],"]")[..]); names byte[>..] ~= []; gone := push::sweep(""); list_dir(str(HERE,"/owed")[..],names); check(gone.len == 0 && trim(names[..]).len == 0,"7 it does not come back after it was read")
+	put("stop","1"); sleep(0.1); run_command(str("rm -rf '",HERE,"'")[..]); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }
+```

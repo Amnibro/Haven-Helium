@@ -1,11 +1,15 @@
 into mob_notice.he
 lang he
 namespace notice
-use std
+use std, os
 ```he
 use e2e
 use lang
 use sec_vault
+extern "libc.so.6?" {
+	own_pid() i32 = "getpid";
+	up_pid() i32 = "getppid";
+}
 MENTION := 1
 REPLY := 2
 THREAD := 3
@@ -13,7 +17,7 @@ DM := 4
 CHANNEL := 5
 CALL := 6
 GROUP := 7
-struct Note { kind int = 0, code byte[>..] = [], place byte[>..] = [], sender byte[>..] = [], text byte[>..] = [], uid int = 0, root int = 0, msg int = 0, lead byte[>..] = [], target byte[>..] = [], sealed bool = false, late bool = false, when int = 0, mode int = 0, raw byte[>..] = [], mark byte[>..] = [] }
+struct Note { kind int = 0, code byte[>..] = [], place byte[>..] = [], sender byte[>..] = [], text byte[>..] = [], uid int = 0, root int = 0, msg int = 0, lead byte[>..] = [], target byte[>..] = [], sealed bool = false, late bool = false, when int = 0, mode int = 0, raw byte[>..] = [], mark byte[>..] = [], owed byte[>..] = [] }
 struct Seen { key byte[>..] = [], at int = 0 }
 NEW := 0
 SWAP := 1
@@ -36,6 +40,8 @@ SWEEP ~= false
 WAITING byte[>..][>..] ~= []
 CLEARS byte[>..][>..] ~= []
 TERMS byte[>..] ~= []
+LIFE byte[>..] ~= []
+SERIAL ~= 0
 HOUR := 3600000
 VIAS := ["auto","up","fcm"]
 TYPES int[7] := [0, DM, MENTION, REPLY, THREAD, CHANNEL, CALL]
@@ -142,8 +148,15 @@ part(link const byte[:], key const byte[:]) byte[>..]:
 	str("")
 number(link const byte[:], key const byte[:]) int: v := part(link,key); n, ok := parse_int(v[..]); if ok { n } else { 0 }
 room(link const byte[:]) byte[>..]: at := find(link,"?"); str(if at < 0 { link } else { link[..at] })
-slip(server const byte[:], n Note&) byte[>..]: str(flat(title(n)[..],120)[..],"\n",body(n)[..],"\n",address(server,n)[..],"\n",channel(n.kind),"\n",chip(n.kind),"\n",(accent(n.kind) & 0xFFFFFF) as int,"\n",flat(n.sender[..],70)[..],"\n",place_key(server,n)[..],"\n",(!n.sealed && n.kind != CALL && !direct(n.kind)) as int,"\n",plain(n)[..],"\n",name_of(base(n.kind)),"\n",label(n.kind),"\n",n.when,"\n",n.mode,"\n")
+slip(server const byte[:], n Note&) byte[>..]: str(flat(title(n)[..],120)[..],"\n",body(n)[..],"\n",address(server,n)[..],"\n",channel(n.kind),"\n",chip(n.kind),"\n",(accent(n.kind) & 0xFFFFFF) as int,"\n",flat(n.sender[..],70)[..],"\n",place_key(server,n)[..],"\n",(!n.sealed && n.kind != CALL && !direct(n.kind)) as int,"\n",plain(n)[..],"\n",name_of(base(n.kind)),"\n",label(n.kind),"\n",n.when,"\n",n.mode,"\n",n.owed[..],if n.owed.len > 0 { "\n" } else { "" })
 plain(n Note&) byte[>..]: if n.kind == CALL && n.text.len == 0 { str(lang::t("Incoming call")) } else if n.sealed { str(lang::t("🔒 Encrypted message")) } else { flat(n.text[..],240) }
+room_dir() byte[>..]: str(if HOME.len < 11 { "" } else { HOME[..HOME.len-11] },"/owed")
+life(p int) byte[>..]: raw byte[>..] ~= []; read_file(str("/proc/",p,"/stat")[..],raw); bits := split(trim(raw[rfind(raw[..],")")+1..]),' '); if bits.len > 19 { str(p,"-",bits[19]) } else { str("") }
+paid(name const byte[:]): if name.len > 0 && HOME.len > 11: delete_file(str(room_dir()[..],"/",name)[..])
+owe(server const byte[:], n Note&) byte[>..]:
+	if LIFE.len == 0: LIFE = life(own_pid() as int)
+	if LIFE.len == 0 || HOME.len <= 11: return slip(server,n)
+	SERIAL += 1; n.owed = str(LIFE[..],"-",now_ms(),"-",SERIAL); line := slip(server,n); at := room_dir(); make_dir(at[..]); write_file_atomic(str(at[..],"/",n.owed[..])[..],line[..]); line
 terms():
 	o ~= str(lang::t("Messages"),"\n",lang::t("Direct messages"),"\n",lang::t("Direct and group messages sent to you"),"\n",lang::t("Mentions & replies"),"\n",lang::t("When someone @mentions you, a role you hold, @everyone or @here, or replies to you"),"\n",lang::t("Threads"),"\n",lang::t("New replies in threads you follow"),"\n",lang::t("Channel messages"),"\n",lang::t("Other new messages in your channels"),"\n",lang::t("Calls"),"\n",lang::t("Incoming voice calls"),"\n")
 	o.append(str(lang::t("You"),"\n",lang::t("Reply"),"\n",lang::t("Reply…"),"\n",lang::t("Sending: %1$s"),"\n",lang::t("Couldn't send. Tap to open and finish your reply."),"\n",lang::t("Send"),"\n",lang::t("Mark read"),"\n",lang::t("Unlock Haven"),"\n")[..])
@@ -152,14 +165,14 @@ terms():
 covers(line const byte[:], place const byte[:]) bool:
 	if line == "*": return true
 	server := part(place,"server"); id := number(line,"gone")
-	if server[..] != part(line,"server")[..]: return false
-	if line.len > 0 && line[0] == '?': return true
+	if server.len > 0 && server[..] != part(line,"server")[..]: return false
+	if line.len > 0 && line[0] == '?': return server.len > 0
 	if room(line)[..] != room(place)[..]: return false
 	if number(line,"read") > 0: return number(place,"message") > 0 && number(place,"thread") == 0 && number(place,"call") == 0
 	if id > 0 { number(place,"message") == id } else { (number(line,"thread") == 0 || number(place,"thread") == number(line,"thread")) && number(line,"call") <= number(place,"call") }
 drop(line const byte[:]):
 	k := WAITING.len
-	for q k: bits := split(WAITING[k-1-q][..],'\n'); if bits.len > 2 && covers(line,bits[2]) { remove_at(WAITING,k-1-q) }
+	for q k: bits := split(WAITING[k-1-q][..],'\n'); if bits.len > 2 && covers(line,bits[2]) { shed(k-1-q) }
 	for one CLEARS: if one[..] == line: return
 	if CLEARS.len < 77: CLEARS.push(str(line))
 clear(server const byte[:], code const byte[:], root int = 0, now int = 0, kind int = 0, read bool = false) byte[>..]:
@@ -173,10 +186,11 @@ swept(server const byte[:], n Note&, since int) bool:
 	for one SWEPT: if one.at >= since && covers(one.key[..],key[..]): return true
 	false
 post(server const byte[:], n Note&):
-	WAITING.push(slip(server,n))
-	if WAITING.len > 24: remove_at(WAITING,0)
+	WAITING.push(owe(server,n))
+	if WAITING.len > 24: shed(0)
+shed(k int): bits := split(WAITING[k][..],'\n'); paid(if bits.len > 14 { bits[14] } else { "" }); remove_at(WAITING,k)
 send(dir const byte[:], front bool = false) bool:
-	if front: WAITING.clear()
+	if front: while WAITING.len > 0 { shed(0) }
 	if SWEEP: SWEEP = false; write_file_atomic(str(dir,"/sweep-req")[..],"look")
 	read := str(dir,"/seen-req")
 	if CLEARS.len > 0 && !file_exists(read[..]):
