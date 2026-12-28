@@ -35,6 +35,7 @@ S_LINK := 2
 S_LIVE := 3
 S_AUTH := 4
 PAGE := 80
+NOWHERE := 2147483647
 struct Chan { vw Voice[>..] = [], tid int = 0, blog bool = false, level_rev int = -1, badge int = 0, starred bool = false, deflevel int = 0, mature bool = false, temporary bool = false, js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, override_ro bool = false, media_ok bool = true, text_ok bool = true, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, pings int[>..] = [], enc bool = false }
 struct React { emoji byte[>..] = [], n int = 0, mine bool = false, who byte[>..] = [] }
 struct Tap { ack int = -1, mid int = 0, id byte[>..] = [], value byte[>..] = [], at real = 0.0 }
@@ -1940,7 +1941,7 @@ refresh_channels(s Srv&, d json::Doc&, n int):
 			for i s.unseen.entries.len: if s.unseen.entries[i].code[..] == v.code[..] && !within(v.pings[..],s.unseen.entries[i].id): v.pings.push(s.unseen.entries[i].id)
 			v.ment = min(v.unread,max(v.ment,v.pings.len)); open ~= false
 			for id v.pings: if !within(sure[..],id): open = true; break
-			if open && s.ss.len > 0 && (s.fresh || z < 0 || v.unread != s.chans[z].unread): s.asks.push(copy(v.code)); net::sio_emit(s.ss[0],"get-messages",arg(v.code[..],",\"limit\":1")[..])
+			if open && s.ss.len > 0 && (s.fresh || z < 0 || v.unread != s.chans[z].unread): s.asks.push(copy(v.code)); net::sio_emit(s.ss[0],"get-messages",arg(v.code[..],str(",\"after\":",NOWHERE,",\"around\":",NOWHERE,",\"limit\":1")[..])[..])
 		else: finder::seen(s.unseen,v.code[..])
 		fresh.push(v); c = d.nodes[c].next
 	unseen_save(s)
@@ -2229,11 +2230,12 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "channel-deleted" && gs(d,n,"code").len > 0: unalert(s,gs(d,n,"code")[..])
 	if nm == "channel-created" || nm == "channel-deleted" || nm == "channel-renamed": net::sio_emit(s.ss[0], "get-channels", ""); return
 	if nm == "message-history":
-		code := gs(d,n,"channelCode"); k := find_chan(s,code[..]); up := gi(d,n,"lastReadMessageId"); one := kids(d,json::member(d,n,"messages"))
+		code := gs(d,n,"channelCode"); k := find_chan(s,code[..]); up := gi(d,n,"lastReadMessageId"); near := gi(d,n,"around"); blank := near == 0 && kids(d,json::member(d,n,"messages")) < 0
 		if k >= 0 && up > 0: if s.chans[k].forum { unping(s,k,up) } else { read_update(s,code[..],up,false) }
-		for i s.asks.len:
+		if near == NOWHERE: s.asks.clear(); return
+		for i (if blank { s.asks.len } else { 0 }):
 			if s.asks[i][..] != code[..]: continue
-			remove_at(s.asks,i); if one < 0 || d.nodes[one].next < 0: return
+			remove_at(s.asks,i); if (if code[..] == s.pip[..] { s.pipm.len } else if code[..] == s.cur[..] { s.msgs.len } else { 1 }) > 0: return
 			break
 		if !activity::seed(s,d,n,1): history(s,d,n)
 		return
