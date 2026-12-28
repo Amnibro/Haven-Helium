@@ -48,6 +48,7 @@ NAMES byte[>..][>..] ~= []
 jq(t const byte[:]) byte[>..]: o byte[>..] ~= []; json::format_string(o,t); o
 gs(d json::Doc&, n int, k const byte[:]) byte[>..]: o byte[>..] ~= []; if n >= 0 && json::kind(d,n) == json::K_OBJ { s, ok := json::as_string(d,json::member(d,n,k)); if ok { o.append(s) } }; o
 gi(d json::Doc&, n int, k const byte[:]) int: if n < 0 || json::kind(d,n) != json::K_OBJ { return 0 }; v, ok := json::as_i64(d,json::member(d,n,k)); if ok { v } else { 0 }
+gb(d json::Doc&, n int, k const byte[:]) bool: if n < 0 || json::kind(d,n) != json::K_OBJ { return false }; v, ok := json::as_bool(d,json::member(d,n,k)); ok && v
 b64u(b const byte[:]) byte[>..]:
 	raw byte[>..] ~= []; o byte[>..] ~= []; base64::encode(raw,b)
 	for c raw: if c != '=': o.push(if c == '+' { '-' } else if c == '/' { '_' } else { c })
@@ -155,7 +156,9 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 	return str(""), false
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
 struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0 }
-struct Quest { place byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0, met bool[>..] = [], before int = 0, page int = 0, find bool = false }
+struct Quest { place byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0, met bool[>..] = [], before int = 0, page int = 0, find bool = false, busy int = -1, ring int = 0, late bool = false, live bool = false, old bool = false }
+trace(m Mark&) byte[>..]: str("&print=",m.text,"&sent=",m.sent,"&at=",m.at)
+traced(link const byte[:]) Mark: Mark{0,notice::number(link,"print"),notice::number(link,"sent"),notice::number(link,"at"),UNIFIED,0}
 GOOGLE := 0
 UNIFIED := 1
 LIVE := 2
@@ -163,6 +166,9 @@ SCREEN := 3
 STALE := 77000
 PAGE ~= 77
 PAGES := 14
+SLACK := 420000
+MISSED := -2
+WHOLE := 0x7FFFFFFFFFFFFFFF
 print_of(s const byte[:]) int: ((hash(s) as int) & 0xFFFFFFFFFFFF) | 1
 THREADED := "Started a thread on your message:"
 gist(text const byte[:]) int:
@@ -212,22 +218,34 @@ same(m Mark&, g int, at int) bool:
 	born := if m.sent > 0 { m.sent } else { m.at }
 	if g != 0 && m.text != 0: return g == m.text && at-born <= 45000 && (m.sent == 0 || born-at <= 45000)
 	(g == 0 || m.text == 0) && abs(at-born) <= (if m.sent > 0 { 7000 } else { 45000 })
+rest(q Quest&, m Mark&) bool: q.busy >= 0 && q.busy < (if m.sent > 0 { m.sent-SLACK } else { m.at-12*notice::HOUR })
 verdict(q Quest&, d json::Doc&, n int, read int) int:
-	if q.last > read: return -1
-	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0; left ~= false; q.met.resize(q.marks.len,false)
+	if q.last > read || q.live: return -1
+	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0; left ~= false; seen ~= 0; lost ~= q.old; q.met.resize(q.marks.len,false)
 	while k >= 0:
 		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; print := gist(gs(d,k,"content")[..])
 		for i q.marks.len: if same(q.marks[i],print,at): if id > read { return -1 } else { q.met[i] = true }
 		if count == 0 || id < low: low = id; oldest = at
+		if id <= read: seen = max(seen,at)
+		if q.ring > 0 && id > read && at >= q.ring-45000 && gb(d,k,"system") && starts_with(gs(d,k,"content")[..],"Missed call from "): lost = true
 		count += 1; k = d.nodes[k].next
 	for i q.marks.len:
+		one := q.marks[i]; if rest(q,one) && (read == WHOLE || (if one.sent > 0 { one.sent } else { one.at })+SLACK < seen): q.met[i] = true
 		if q.met[i]: continue
-		one := q.marks[i]; since := (if one.sent > 0 { one.sent } else { one.at })-(if one.sent > 0 || one.text == 0 { 45000 } else { 12*notice::HOUR }); left = true
+		since := (if one.sent > 0 { one.sent } else { one.at })-(if one.sent > 0 || one.text == 0 { 45000 } else { 12*notice::HOUR }); left = true
 		if count < PAGE || oldest < since: return -1
+	if q.ring > 0: if lost { return if q.late { -1 } else { MISSED } }; left = read != WHOLE && count >= PAGE && oldest >= q.ring-45000
 	q.before = low; if left { 2 } else { 1 }
 newest(d json::Doc&, n int) int:
 	k ~= d.nodes[json::member(d,n,"messages")].first; top ~= 0
 	while k >= 0: top = max(top,gi(d,k,"id")); k = d.nodes[k].next
+	top
+aged(version const byte[:]) bool:
+	bits := split(version,'.'); if bits.len < 2: return false
+	a, one := parse_int(bits[0]); b, two := parse_int(bits[1]); one && two && a*1000+b < 4030
+waiting(d json::Doc&, n int) int:
+	k ~= d.nodes[json::member(d,n,"threads")].first; top ~= 0
+	while k >= 0: at := tstamp::parse_iso(gs(d,k,"last_reply_at")[..])*1000; if gi(d,k,"new_count") > 0 { top = max(top,if at > 0 { at } else { WHOLE }) }; k = d.nodes[k].next
 	top
 turn(line net::Sio&, list Quest[>..]&, i int):
 	for j i: if list[j].state == 2 && list[j].before == list[i].before && list[j].code[..] == list[i].code[..]: return
@@ -244,38 +262,52 @@ inquire(base const byte[:], token const byte[:], list Quest[>..]&, most real):
 		while left > 0 && net::sio_event(line,name,args) > -2:
 			d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
 			if first < 0: continue
+			if name[..] == "session-info": old := aged(gs(d,first,"version")[..]); for i list.len: list[i].old = old
+			if name[..] == "dm-call-state" && json::member(d,first,"calls") >= 0:
+				k ~= d.nodes[json::member(d,first,"calls")].first
+				while k >= 0: for i list.len { if list[i].ring > 0 && gb(d,k,"ringing") && gs(d,k,"code")[..] == list[i].code[..] { list[i].live = true } }; k = d.nodes[k].next
 			if name[..] == "channels-list" && json::kind(d,first) == json::K_ARR:
 				for i list.len:
 					k ~= d.nodes[first].first
 					while k >= 0: if gs(d,k,"code")[..] == list[i].code[..] { unread[i] = gi(d,k,"unreadCount") }; k = d.nodes[k].next
-					if list[i].state == 0: list[i].state = if unread[i] < 0 { -1 } else if list[i].find || unread[i] == 0 && list[i].last > 0 && list[i].marks.len == 0 { 1 } else { 2 }; if list[i].state == 2 { turn(line,list,i) }
+					if list[i].state == 0: list[i].state = if unread[i] < 0 { -1 } else if list[i].find || unread[i] == 0 && list[i].last > 0 && list[i].marks.len == 0 { 1 } else if list[i].marks.len > 0 { 3 } else { 2 }; if list[i].state == 2 { turn(line,list,i) } else if list[i].state == 3 { net::sio_emit(line,"get-channel-threads",str("{\"code\":",jq(list[i].code[..])[..],"}")[..]) }
+			else if name[..] == "channel-threads" && json::member(d,first,"threads") >= 0:
+				busy := waiting(d,first)
+				for i list.len: if list[i].state == 3 && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].busy = busy; calm ~= unread[i] == 0; for one list[i].marks { calm = calm && rest(list[i],one) }; list[i].state = if calm { 1 } else { 2 }; if !calm { turn(line,list,i) }
 			else if name[..] == "message-history" && json::member(d,first,"messages") >= 0:
 				top := newest(d,first)
-				for i list.len: if list[i].state == 2 && (list[i].before == 0 || top < list[i].before) && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].state = verdict(list[i],d,first,if unread[i] == 0 { 0x7FFFFFFFFFFFFFFF } else { gi(d,first,"lastReadMessageId") }); if list[i].state == 2 { turn(line,list,i) }
+				for i list.len: if list[i].state == 2 && (list[i].before == 0 || top < list[i].before) && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].state = verdict(list[i],d,first,if unread[i] == 0 { WHOLE } else { gi(d,first,"lastReadMessageId") }); if list[i].state == 2 { turn(line,list,i) }
 			left = 0
-			for one list: if one.state == 0 || one.state == 2: left += 1
+			for one list: if one.state == 0 || one.state >= 2: left += 1
+		if clock()-born > most*0.5: for i list.len: if list[i].state == 3: list[i].state = 2; turn(line,list,i)
 		if left > 0: sleep(0.02)
 	net::sio_close(line)
-sweep(text const byte[:]) byte[>..]:
-	all Quest[>..] ~= []; bases byte[>..][>..] ~= []; pushed Mark[>..] ~= []; marks("push-seen.txt",notice::now_ms(),pushed); o byte[>..] ~= []
+quests(text const byte[:]) Quest[>..]:
+	all Quest[>..] ~= []
 	for line split(text,'\n'):
 		bits := split(line,'\t'); base := notice::part(bits[0],"server")
-		if base.len == 0 || notice::number(bits[0],"thread") > 0 || notice::number(bits[0],"call") > 0: continue
-		q ~= Quest{place:str(bits[0]),code:notice::room(bits[0]),last:notice::number(bits[0],"message"),..}; key := room_key(base[..],q.code[..])
-		for i 1..bits.len:
-			at, ok := parse_int(bits[i]); hit ~= -1
-			for k pushed.len: if ok && pushed[k].room == key && (if pushed[k].sent > 0 { pushed[k].sent } else { pushed[k].at }) == at: hit = k
-			if hit >= 0: q.marks.push(pushed[hit]) else: q.state = -1
-		if q.last == 0 && q.marks.len == 0: q.state = -1
-		all.push(q); fresh ~= true
+		if base.len == 0 || notice::number(bits[0],"thread") > 0 || notice::number(bits[0],"call") > notice::number(bits[0],"at"): continue
+		q ~= Quest{place:str(bits[0]),code:notice::room(bits[0]),last:notice::number(bits[0],"message"),ring:if notice::number(bits[0],"call") > 0 { notice::number(bits[0],"at") } else { 0 },late:notice::number(bits[0],"late") > 0,..}
+		for i 1..bits.len: m := traced(bits[i]); if m.at > 0 { q.marks.push(m) } else { q.state = -1 }
+		if q.last == 0 && q.marks.len == 0 && q.ring == 0: q.state = -1
+		all.push(q)
+	all
+given_up(q Quest&, now int) byte[>..]:
+	if q.ring == 0 || q.late || q.live || q.state == 1 || q.state != MISSED && now-q.ring <= STALE: return str("")
+	who := unb64u(notice::part(q.place[..],"who")[..])
+	str("\t",notice::slip(notice::part(q.place[..],"server")[..],notice::Note{kind:notice::CALL,code:copy(q.code),place:unb64u(notice::part(q.place[..],"in")[..]),sender:copy(who),text:lang::f("Missed call from %1$s",who[..]),late:true,when:q.ring,mode:notice::SWAP})[..])
+sweep(text const byte[:]) byte[>..]:
+	all ~= quests(text); bases byte[>..][>..] ~= []; o byte[>..] ~= []; calls byte[>..] ~= []
+	for q all:
+		base := notice::part(q.place[..],"server"); fresh ~= true
 		for one bases: if one[..] == base[..]: fresh = false
 		if fresh: bases.push(base)
 	for base bases:
 		list Quest[>..] ~= []
 		for one all: if one.state == 0 && notice::part(one.place[..],"server")[..] == base[..]: list.push(one)
 		inquire(base[..],pass(base[..])[..],list,7.0)
-		for one list: if one.state == 1: o.append(one.place[..]); o.push('\n')
-	o
+		for one list: if one.state == 1 { o.append(one.place[..]); o.push('\n') }; calls.append(given_up(one,notice::now_ms())[..])
+	o.append(calls[..]); o
 home_of(code const byte[:], bases byte[>..][>..]&) int:
 	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
 	if bases.len == 1: return 0
@@ -301,8 +333,8 @@ judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body
 	if !dm && !ring && r.level > (if loud { 1 } else { 0 }): return none, str("server mute")
 	mode := if at < 0 { r.scope } else if r.modes[at] == 2 && r.untils[at] > 0 && r.untils[at]*1000 <= now { 0 } else { r.modes[at] }
 	if !ring && (mode >= 2 || mode == 1 && !loud && !dm): return none, str("filter mode=",mode)
-	if claim(Mark{room_key(base,code,ring),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}) > 0: return none, str("duplicate transport")
-	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED}, str("")
+	seen := Mark{room_key(base,code,ring),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}; if claim(seen) > 0: return none, str("duplicate transport")
+	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED,mark:if ring { str("") } else { trace(seen) }}, str("")
 stamp(name const byte[:]) int:
 	mem byte[>..] ~= []; read_file(str(HOME,"/",name)[..],mem); at, ok := parse_int(trim(mem[..])); if ok { at } else { 0 }
 arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED, near bool = false) byte[>..]:
@@ -320,7 +352,7 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 
 	if sent > 0 && now-sent > STALE && one.kind != notice::CALL && now-stamp("push-down.txt") > STALE:
 		ask Quest[>..] ~= []; ask.push(Quest{code:copy(code),marks:[Mark{0,if one.sealed { 0 } else { gist(body[..]) },min(sent,now),now,route,0}],..}); inquire(base[..],pass(base[..])[..],ask,5.0)
 		if ask[0].state == 1: note("suppressed","already read"); return str("")
-		if ask[0].state == 0 || ask[0].state == 2: write_file_atomic(str(HOME,"/push-down.txt")[..],str(now)[..])
+		if ask[0].state >= 0: write_file_atomic(str(HOME,"/push-down.txt")[..],str(now)[..])
 	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
 	if one.kind != notice::CALL:
 		widget::load(HOME[..])
