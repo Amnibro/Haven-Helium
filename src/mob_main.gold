@@ -5619,44 +5619,30 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			else: send_body(m,s,em_msg[..],0)
 	th
 cat_is_fold(m Mob&, cat const byte[:]) bool: find(m.cat_fold[..], str("|", cat, "|")[..]) >= 0
+badge_pill(c ui::Context, f ui::Font, rx f32, cy f32, n int, at int, h f32, minw f32) f32:
+	if n <= 0: return 0.0
+	bg,fg := mob_look::badge(at); count_pill(c,f,rx,cy,finder::label(n,at)[..],bg,fg,h,minw)
 count_pill(c ui::Context, f ui::Font, rx f32, cy f32, txt const byte[:], bg u32, fg u32, h f32, minw f32) f32:
 	bw := max(minw, wide(f, txt) + 10.0)
 	ui::fill_rect(c, ui::rect(rx - bw, cy - h * 0.5, bw, h), h * 0.5, mob_look::col_opaque(bg))
 	say(c, ui::rect(rx - bw + (bw - wide(f, txt)) * 0.5, cy - ui::font_height(f) * 0.5, bw, ui::font_height(f) + 2.0), txt, f, mob_look::col_opaque(bg), mob_look::col_opaque(fg))
 	bw
-chan_unmuted_unread(s core::Srv&, k int) int, bool:
-	let ch .= s.chans[k]
-	if ch.level_rev != prefs::REVISION: ch.badge = core::notification(s, ch.code[..], ch.dm, ch.deflevel, true); ch.level_rev = prefs::REVISION
-	if ch.badge >= 2: return 0, false
-	return ch.unread, ch.ment > 0 && !ch.dm
-tree_rollup(s core::Srv&, from int, to int) int, bool:
-	tot ~= 0; hot ~= false; end := min(to, actions::TREE.len)
-	for j from..end:
-		if actions::TREE[j].k < 0: continue
-		u, m := chan_unmuted_unread(s, actions::TREE[j].k); tot += u; if m { hot = true }
-	return tot, hot
-dm_rollup(s core::Srv&) int:
-	tot ~= 0
-	for i s.chans.len:
-		if !s.chans[i].dm: continue
-		u, m := chan_unmuted_unread(s, i); tot += u
-	tot
-draw_cat_head(c ui::Context, m Mob&, x f32, cy f32, w f32, h f32, inset f32, title const byte[:], closed bool, unread int, hot bool, focus bool, right_pad f32 = 0.0) bool:
+draw_cat_head(c ui::Context, m Mob&, x f32, cy f32, w f32, h f32, inset f32, title const byte[:], closed bool, unread int, at int, focus bool, right_pad f32 = 0.0) bool:
 	t := mob_look::theme(); bg u32 := if focus { t.bg_primary } else { t.bg_secondary }; mid := cy + h * 0.5; fh := ui::font_height(m.f_xs)
 	if focus:
 		mob_icons::draw(c, if closed { 49 } else { 48 }, x + inset + 23.0, mid, 12.0, t.text_muted)
-		pw := if unread > 0 { max(22.0 as f32, wide(m.f_xs, finder::label(unread)[..]) + 10.0) + 8.0 } else { 0.0 as f32 }
+		pw := if unread > 0 { max(22.0 as f32, wide(m.f_xs, finder::label(unread,at)[..]) + 10.0) + 8.0 } else { 0.0 as f32 }
 		label_at(c, m.f_xs, ui::rect(x + inset + 35.0, mid - fh * 0.5, max(1.0, w - inset - 53.0 - right_pad - pw), fh + 2.0), title, bg, t.text_secondary)
-		if unread > 0: count_pill(c, m.f_xs, x + w - 18.0 - right_pad, mid, finder::label(unread)[..], if hot { t.danger } else { t.accent }, if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }, 20.0, 22.0)
+		badge_pill(c, m.f_xs, x + w - 18.0 - right_pad, mid, unread, at, 20.0, 22.0)
 	else if APPLE:
 		rx ~= x + w - 14.0 - right_pad; mob_icons::draw(c, if closed { 49 } else { 48 }, rx - 7.0, mid, 12.0, t.text_muted); rx -= 17.0
-		if unread > 0: rx -= count_pill(c, m.f_xs, rx, mid, finder::label(unread)[..], if hot { t.danger } else { t.accent }, if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }, 18.0, 18.0) + 7.0
+		if unread > 0: rx -= badge_pill(c, m.f_xs, rx, mid, unread, at, 18.0, 18.0) + 7.0
 		label_at(c, m.f_xs, ui::rect(x + 16.0 + inset, mid - fh * 0.5, max(1.0, rx - x - 20.0 - inset), fh + 2.0), title, bg, t.text_muted)
 	else:
 		mob_icons::draw(c, if closed { 49 } else { 48 }, x + 22.0 + inset, mid, 12.0, t.text_muted)
-		pw := if unread > 0 { max(18.0 as f32, wide(m.f_xs, finder::label(unread)[..]) + 10.0) + 8.0 } else { 0.0 as f32 }
+		pw := if unread > 0 { max(18.0 as f32, wide(m.f_xs, finder::label(unread,at)[..]) + 10.0) + 8.0 } else { 0.0 as f32 }
 		label_at(c, m.f_xs, ui::rect(x + 34.0 + inset, mid - fh * 0.5, max(1.0, w - 48.0 - inset - right_pad - pw), fh + 2.0), title, bg, t.text_muted)
-		if unread > 0: count_pill(c, m.f_xs, x + w - 14.0 - right_pad, mid, finder::label(unread)[..], if hot { t.danger } else { t.accent }, if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }, 18.0, 18.0)
+		badge_pill(c, m.f_xs, x + w - 14.0 - right_pad, mid, unread, at, 18.0, 18.0)
 	tapped(ui::rect(x + inset, cy, max(1.0, w - inset - right_pad), h))
 draw_voice_users(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, ind f32, y f32, w f32, h f32, cy f32&, maxy f32&, bg u32):
 	if ch.dm || ch.vw.len == 0: return
@@ -5673,10 +5659,7 @@ draw_voice_users(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, ind
 		cy += vh; maxy += vh
 draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32, w f32, sub bool, card bool, focus bool = false, in_card bool = false):
 	t := mob_look::theme(); act := ch.code[..] == s.cur[..]; ind := if sub && card && !in_card { 20.0 as f32 } else { 0.0 as f32 }
-	if ch.level_rev != prefs::REVISION:
-		ch.badge = core::notification(s,ch.code[..],ch.dm,ch.deflevel,true)
-		ch.level_rev = prefs::REVISION
-	muted := ch.badge >= 2; rh := chan_row_h(); my_c := y + (rh - 20.0*FS) * 0.5
+	core::tally(s); muted := ch.badge >= 2; rh := chan_row_h(); my_c := y + (rh - 20.0*FS) * 0.5
 	rim := if in_card { 14.0 as f32 } else { 10.0 as f32 }
 	r := if focus { ui::rect(x+rim,y,w-rim*2.0,rh) } else if in_card { ui::rect(x+8.0+ind,y,w-16.0-ind,rh) } else { ui::rect(x+ind,y,w-ind,rh) }
 	base_bg u32 := if focus { if in_card { t.bg_secondary } else { t.bg_primary } } else if in_card { t.bg_hover } else { t.bg_secondary }
@@ -5703,11 +5686,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	else: label_at(c,m.f_tb,ui::rect(ix,my_c,20.0,20.0*FS),"#",rbg,ic_fg,1)
 	rx ~= r.x+r.w-(if focus { 10.0 as f32 } else if in_card { 12.0 as f32 } else { 14.0 as f32 }); hit_m ~= false
 	if !muted && (ch.unread > 0 || ch.ment > 0):
-		hot := ch.ment > 0 && !ch.dm || ch.dm && !focus
-		ub := if ch.ment > 0 && !ch.dm { str("@",finder::label(ch.ment)) } else { finder::label(max(1,ch.unread)) }
-		bc u32 := if hot { t.danger } else { t.accent }
-		fc u32 := if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }
-		rx -= count_pill(c,if focus { m.f_sb } else { m.f_xs },rx,y+rh*0.5,ub[..],bc,fc,if focus { 22.0 } else { 18.0 },if focus { 24.0 } else { 18.0 }) + 7.0
+		rx -= badge_pill(c,if focus { m.f_sb } else { m.f_xs },rx,y+rh*0.5,max(ch.unread,ch.ment),if ch.dm { -1 } else { ch.ment },if focus { 22.0 } else { 18.0 },if focus { 24.0 } else { 18.0 }) + 7.0
 	show_bell := if focus || APPLE { muted } else { true }
 	if show_bell:
 		mr := ui::rect(rx - 28.0, y + (rh - 28.0) * 0.5, 28.0, 28.0)
@@ -5759,7 +5738,7 @@ dm_rows(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, cy f32&, height f32&, f
 		if row.k < 0:
 			if cy+34.0 >= f.y && cy <= f.y+f.h:
 				title := if row.name.len == 0 { lang::caps(lang::t("Uncategorized")) } else { lang::caps(row.name[..]) }
-				if draw_cat_head(c,m,f.x,cy,f.w,34.0,0.0,title[..],row.closed,row.unread,!focus,focus): actions::fold_category(s,row.name[..])
+				if draw_cat_head(c,m,f.x,cy,f.w,34.0,0.0,title[..],row.closed,row.unread,-1,focus): actions::fold_category(s,row.name[..])
 			cy += 34.0; height += 34.0; i += 1; continue
 		j ~= i
 		while (edge || braid) && j < actions::DMLIST.len && actions::DMLIST[j].k >= 0: j += 1
@@ -5862,7 +5841,7 @@ draw_dm_section(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32,
 	if dm_n == 0: return
 	if cy + 34.0 >= y && cy <= y + h:
 		if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x + 12.0, cy + 2.0, w - 24.0, 1.0), 0.0, mob_look::cola(t.border, 179))
-		if draw_cat_head(c, m, x, cy + 3.0, w, 30.0, 0.0, lang::t("DIRECT MESSAGES"), m.dm_fold, if m.dm_fold { dm_rollup(s) } else { 0 }, true, false, 28.0): m.dm_fold = !m.dm_fold
+		if draw_cat_head(c, m, x, cy + 3.0, w, 30.0, 0.0, lang::t("DIRECT MESSAGES"), m.dm_fold, if m.dm_fold { core::tally(s); s.heat.dms } else { 0 }, -1, false, 28.0): m.dm_fold = !m.dm_fold
 		if ibtn_clear(c, ui::rect(x + w - 38.0, cy + 5.0, 28.0, 28.0), 46, 18.0, t.text_muted): open_sheet(m,45)
 	cy += 34.0; maxy += 34.0
 	if !m.dm_fold:
@@ -5883,8 +5862,8 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 			fld := cat_is_fold(m,"CHANNELS")
 			if cy+32.0 >= y && cy <= y+h:
 				top_end ~= 0; while top_end < actions::TREE.len && (actions::TREE[top_end].k >= 0 || actions::TREE[top_end].depth > 0) { top_end += 1 }
-				u ~= 0; hot ~= false; if fld: u, hot = tree_rollup(s, 0, top_end)
-				if draw_cat_head(c, m, x, cy + 2.0, w, 28.0, 0.0, lang::t("CHANNELS"), fld, u, hot, false): actions::flip(m.cat_fold,"CHANNELS")
+				u ~= 0; at ~= 0; if fld: u, at = actions::rollup(0, top_end)
+				if draw_cat_head(c, m, x, cy + 2.0, w, 28.0, 0.0, lang::t("CHANNELS"), fld, u, at, false): actions::flip(m.cat_fold,"CHANNELS")
 			cy += 32.0; maxy += 32.0
 			if fld: while ti < actions::TREE.len && (actions::TREE[ti].k >= 0 || actions::TREE[ti].depth > 0) { ti += 1 }
 	while ti < actions::TREE.len:
@@ -5893,8 +5872,8 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		if branch.k < 0:
 			ti += 1; fld := cat_is_fold(m,branch.key[..])
 			if cy+32.0 >= y && cy <= y+h:
-				u ~= 0; hot ~= false; if fld: u, hot = tree_rollup(s, ti, branch.end)
-				if draw_cat_head(c, m, x, cy + 2.0, w, 28.0, ind, lang::caps(branch.label[..])[..], fld, u, hot, false): actions::flip(m.cat_fold,branch.key[..])
+				u ~= 0; at ~= 0; if fld: u, at = actions::rollup(ti, branch.end)
+				if draw_cat_head(c, m, x, cy + 2.0, w, 28.0, ind, lang::caps(branch.label[..])[..], fld, u, at, false): actions::flip(m.cat_fold,branch.key[..])
 			cy += 32.0; maxy += 32.0
 			if fld: ti = max(ti,branch.end)
 			continue
@@ -5928,17 +5907,13 @@ draw_srv_bubble(c ui::Context, m Mob&, idx int, r ui::Rect, act bool):
 		lb := srv_initial(SERVERS[idx].alias[..], SERVERS[idx].base[..]); tw0 := wide(m.f_sb, lb[..])
 		say(c, ui::rect(r.x + (r.w - tw0) * 0.5, r.y + (r.h - ui::font_height(m.f_sb)) * 0.5, 22.0, 18.0), lb[..], m.f_sb, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
 	if act: ui::stroke_circle(c, r, 2.0, mob_look::col_opaque(t.accent)); return
-	n,hot := heat(SERVERS[idx]); if idx != m.srv_edit: heat_pill(c,m,r.x+r.w+3.0,r.y+r.h-8.0,n,hot)
-heat_pill(c ui::Context, m Mob&, rx f32, cy f32, n int, hot bool):
-	t := mob_look::theme(); if n > 0: count_pill(c,m.f_xs,rx,cy,finder::label(n)[..],if hot { t.danger } else { t.accent },if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) },18.0,18.0)
-heat_rest(at int) int, bool:
-	tot ~= 0; hot ~= false
-	for i SERVERS.len: if i != at { n,h := heat(SERVERS[i]); tot += n; hot = hot || h }
-	return tot,hot
-heat(s core::Srv&) int, bool:
-	tot ~= 0; hot ~= false
-	for i s.chans.len: u,h := chan_unmuted_unread(s,i); tot += if h { max(u,1) } else { u }; hot = hot || h
-	return tot,hot
+	if idx != m.srv_edit: heat_pill(c,m,r.x+r.w+3.0,r.y+r.h-8.0,idx)
+heat_pill(c ui::Context, m Mob&, rx f32, cy f32, i int):
+	core::tally(SERVERS[i]); badge_pill(c,m.f_xs,rx,cy,SERVERS[i].heat.n,SERVERS[i].heat.at,18.0,18.0)
+heat_rest(at int) int, int:
+	tot ~= 0; pings ~= 0
+	for i SERVERS.len: if i != at { core::tally(SERVERS[i]); tot += SERVERS[i].heat.n; pings = core::blend(pings,SERVERS[i].heat.at) }
+	return tot,pings
 strip_badges(c ui::Context, m Mob&, i int, sr ui::Rect):
 	t := mob_look::theme()
 	for j 4:
@@ -5992,8 +5967,8 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 	if ibtn_clear(c, ui::rect(dx + dw - 70.0, y + 138.0, 28.0, 28.0), 27, 22.0, t.accent):
 		if s.ss.len > 0: net::sio_emit(s.ss[0], "mark-all-read", "")
 		core::unseen_clear(s)
-		for ci s.chans.len: s.chans[ci].unread = 0
-		toast(m, lang::t("All channels marked read"))
+		for ci s.chans.len: s.chans[ci].unread = 0; s.chans[ci].ment = 0
+		s.rev += 1; toast(m, lang::t("All channels marked read"))
 	if ibtn_clear(c, ui::rect(dx + dw - 36.0, y + 138.0, 28.0, 28.0), 26, 22.0, t.text_secondary): open_sheet(m, 8)
 	top_c ~= y + 174.0
 	for j 2:
@@ -6133,11 +6108,7 @@ focus_editor(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bool = false):
 	if settings::TILES.len == 0: settings::tile_load(s)
 	t := mob_look::theme(); bh := 64.0; tw := if rail { 59.0 } else { (w - 28.0) / max(1,settings::TILES.len) as f32 }
-	ch_u ~= 0; dm_u ~= 0; al_u ~= 0; u_ch ~= 0; h_ch ~= false; ch_h ~= false; al_h ~= false
-	for i s.chans.len:
-		if s.chans[i].dm: dm_u += s.chans[i].unread
-		else: u_ch, h_ch = chan_unmuted_unread(s,i); ch_u += u_ch; ch_h = ch_h || h_ch
-	for i s.inbox_data.items.len: if !s.inbox_data.items[i].read && s.inbox_data.items[i].kind != activity::CHANNEL: al_u += 1; al_h = al_h || s.inbox_data.items[i].kind == activity::MENTION
+	core::tally(s)
 	if !rail:
 		ui::fill_rect(c,ui::rect(x,y,w,bh),0.0,mob_look::col_opaque(t.bg_secondary))
 		ui::fill_rect(c,ui::rect(x,y,w,1.0),0.0,mob_look::col_opaque(t.border))
@@ -6154,11 +6125,11 @@ draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bo
 			draw_avatar(c,m,cx-12.0,r.y+9.0,24.0,s.uid,s.me[..],user_avatar(s,s.uid,""))
 			if act: ui::stroke_circle(c,ui::rect(cx-13.0,r.y+8.0,26.0,26.0),1.5,mob_look::col_opaque(t.accent))
 		else: mob_icons::draw(c,settings::tile_icon(i),cx,r.y+21.0,if rail { 22.0 } else { 24.0 },fg)
-		cnt := if i == 0 { ch_u } else if i == 1 { dm_u } else if i == 2 { al_u } else { 0 }
+		cnt := if i == 0 { s.heat.talk } else if i == 1 { s.heat.dms } else if i == 2 { s.heat.bell } else { 0 }
 		if cnt > 0:
-			n := finder::label(cnt); width := max(18.0 as f32,wide(m.f_xs,n[..])+10.0); by_p := r.y+(if rail { 4.0 } else { 2.0 })
-			tone u32 := if i == 0 && ch_h || i == 2 && al_h { t.danger } else { t.accent }; ui::fill_rect(c,ui::rect(cx+7.0,by_p,width,18.0),9.0,mob_look::col_opaque(tone))
-			label_at(c,m.f_xs,ui::rect(cx+7.0,by_p+2.0,width,14.0),n[..],tone,mob_look::on_color(tone),1)
+			at := if i == 0 { s.heat.ping } else if i == 1 { -1 } else { s.heat.ring }; n := finder::label(cnt,at); width := max(18.0 as f32,wide(m.f_xs,n[..])+10.0); by_p := r.y+(if rail { 4.0 } else { 2.0 })
+			tone,ink := mob_look::badge(at); ui::fill_rect(c,ui::rect(cx+7.0,by_p,width,18.0),9.0,mob_look::col_opaque(tone))
+			label_at(c,m.f_xs,ui::rect(cx+7.0,by_p+2.0,width,14.0),n[..],tone,ink,1)
 		label_at(c,m.f_xs,ui::rect(r.x,r.y+35.0,r.w,14.0*FS),settings::tile_name(i),if rail && act { rail_bg } else { t.bg_secondary },fg,1)
 		if held(m,r): open_sheet(m,31)
 		else if tapped(r):
@@ -6232,7 +6203,7 @@ focus_servers(c ui::Context, m Mob&, frame ui::Rect):
 		label_at(c,m.f_tb,ui::rect(r.x+67.0,r.y+14.0,r.w-115.0,22.0),sn,t.bg_hover,t.text_primary)
 		label_at(c,m.f_xs,ui::rect(r.x+67.0,r.y+37.0,r.w-115.0,17.0),su[cut..],t.bg_hover,t.text_muted)
 		if i == m.at: mob_icons::draw(c,0xE025,r.x+r.w-24.0,r.y+31.0,22.0,t.accent)
-		else: n,hot := heat(SERVERS[i]); heat_pill(c,m,r.x+r.w-13.0,r.y+31.0,n,hot)
+		else: heat_pill(c,m,r.x+r.w-13.0,r.y+31.0,i)
 		if held(m,r): m.srv_act = i; open_sheet(m,22); break
 		if tapped(r):
 			if i != m.at: m.at_chat = false; m.goto_server = i
@@ -6287,7 +6258,7 @@ focus_rail(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	for i SERVERS.len:
 		cell := ui::rect(f.x+16.0,y,52.0,52.0)
 		if y+52.0 > area.y && y < bottom:
-			focus_server(c,m,i,cell); reader::exact(SERVERS[i].alias[..])
+			focus_server(c,m,i,cell); if i != m.at { heat_pill(c,m,cell.x+55.0,cell.y+44.0,i) }; reader::exact(SERVERS[i].alias[..])
 			if held(m,cell): m.srv_act = i; open_sheet(m,22)
 			else if tapped(cell):
 				if i == m.at && m.tab == 0: open_sheet(m,17)
@@ -6329,16 +6300,17 @@ focus_head(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool):
 	else:
 		ui::fill_rect(c,pr,24.0,mob_look::col_opaque(t.bg_tertiary))
 		ui::stroke_rect(c,pr,24.0,1.0,mob_look::col_opaque(t.border))
-		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0)); n,hot := heat_rest(m.at); heat_pill(c,m,pr.x+47.0,top+39.0,n,hot)
+		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0)); n,at := heat_rest(m.at); badge_pill(c,m.f_xs,pr.x+47.0,top+39.0,n,at,18.0,18.0)
 		label_at(c,m.f_sb,ui::rect(pr.x+53.0,top+(if FS > 1.3 { (size-17.0*FS)*0.5 } else { 7.0 }),max(1.0,pr.w-77.0),19.0*FS),sn[..],t.bg_tertiary,t.text_primary)
 		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0*FS),(if SERVERS.len > 1 { lang::f("%1$d of %2$d servers · swipe to switch",str(m.at+1)[..],str(SERVERS.len)[..]) } else { str(lang::t("Tap to add or switch servers")) })[..],t.bg_tertiary,t.text_muted)
 		mob_icons::draw(c,48,pr.x+pr.w-17.0,top+24.0,15.0,t.text_secondary)
 		if SERVERS.len > 1:
-			dots := min(7,SERVERS.len); tot := (dots-1) as f32*9.0+18.0; dx ~= x+(w-tot)*0.5
+			dots := min(7,SERVERS.len); tot := (dots-1) as f32*11.0+18.0; dx ~= x+(w-tot)*0.5
 			for i dots:
-				dw := if i == m.at { 18.0 as f32 } else { 4.0 as f32 }; n,hot := heat(SERVERS[i])
-				ui::fill_rect(c,ui::rect(dx,y+73.0,dw,4.0),2.0,mob_look::col_opaque(if i != m.at && hot { t.danger } else if i == m.at || n > 0 { t.accent } else { t.border_light }))
-				dx += dw+5.0
+				dw := if i == m.at { 18.0 as f32 } else { 4.0 as f32 }; core::tally(SERVERS[i]); n := if i == m.at { 0 } else { SERVERS[i].heat.n }; at := SERVERS[i].heat.at; bg,fg := mob_look::badge(at)
+				if n > 0: d := if at != 0 { 10.0 as f32 } else { 7.0 as f32 }; ui::fill_circle(c,ui::rect(dx+2.0-d*0.5,y+75.0-d*0.5,d,d),mob_look::col_opaque(bg))
+				if n <= 0 || at != 0: ui::fill_rect(c,ui::rect(dx,y+73.0,dw,4.0),2.0,mob_look::col_opaque(if i == m.at { t.accent } else if n > 0 { t.bg_primary } else { t.border_light }))
+				dx += dw+7.0
 			if TAP_OK && m.shkind == 0 && inside(float2{m.p_x0,m.p_y0},pr) && gfx::mouse_released(1) && abs(mpos().x-m.p_x0) > 38.0 && abs(mpos().x-m.p_x0) > abs(mpos().y-m.p_y0)*1.5:
 				DID_DRAG = true; next := clamp(m.at+(if mpos().x < m.p_x0 { 1 } else { -1 }),0,SERVERS.len-1)
 				if next != m.at: m.goto_server = next
@@ -6409,10 +6381,11 @@ push_step(m Mob&):
 		if SERVERS[i].uid <= 0 || SERVERS[i].token.len == 0 || !live_io(SERVERS[i]) || SERVERS[i].chans.len == 0 || demo::mine(SERVERS[i].base[..]): continue
 		scope := min(1,core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]))
 		r ~= push::Room{me:copy(SERVERS[i].me),uid:SERVERS[i].uid,quiet:(if i == m.at { m.mystat[..] } else { SERVERS[i].presence[..] }) == "dnd",level:core::server_level(SERVERS[i]),scope:core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]),roles:core::my_roles(SERVERS[i]),..}; rows widget::Row[>..] ~= []
+		core::tally(SERVERS[i])
 		for k SERVERS[i].chans.len:
 			code := copy(SERVERS[i].chans[k].code); mode := core::notification(SERVERS[i],code[..],SERVERS[i].chans[k].dm,SERVERS[i].chans[k].deflevel,true); till, ok := parse_int(prefs::get(SERVERS[i],core::deadline(code[..])[..],"0")[..])
-			r.codes.push(code); r.sorts.push(if SERVERS[i].chans[k].group { push::CROWD } else if SERVERS[i].chans[k].dm { push::DIRECT } else if SERVERS[i].chans[k].enc { push::SEALED } else { push::PLAIN }); r.modes.push(min(2,mode)); r.untils.push(if ok && mode == 3 { till } else { 0 }); ments := SERVERS[i].chans[k].ment; unread := if mode >= 2 && ments == 0 { 0 } else { SERVERS[i].chans[k].unread }
-			if unread > 0 || ments > 0: rows.push(widget::Row{copy(code),copy(SERVERS[i].chans[k].name),SERVERS[i].chans[k].dm || SERVERS[i].chans[k].group,unread,ments})
+			r.codes.push(code); r.sorts.push(if SERVERS[i].chans[k].group { push::CROWD } else if SERVERS[i].chans[k].dm { push::DIRECT } else if SERVERS[i].chans[k].enc { push::SEALED } else { push::PLAIN }); r.modes.push(min(2,mode)); r.untils.push(if ok && mode == 3 { till } else { 0 }); unread,at := core::loud(SERVERS[i],k,r.level)
+			if unread > 0: rows.push(widget::Row{copy(code),copy(SERVERS[i].chans[k].name),SERVERS[i].chans[k].dm || SERVERS[i].chans[k].group,unread,max(at,0)})
 		widget::publish(SERVERS[i].base[..],SERVERS[i].alias[..],rows); push::snapshot(SERVERS[i].base[..],r); push::settle(SERVERS[i].base[..],SERVERS[i].ss[0].sid[..],scope)
 		if i == m.at && ASKED[..] != SERVERS[i].base[..]: ASKED = copy(SERVERS[i].base); push::learn(SERVERS[i].base[..],SERVERS[i].token[..])
 	push::DIRTY = false; push_send(); push::flush(); widget::settle()
@@ -6624,8 +6597,8 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 			if row.k < 0:
 				i += 1; fld := cat_is_fold(m,row.key[..])
 				if cy+37.0 >= top_l && cy <= top_l+lh:
-					u ~= 0; hot ~= false; if fld: u, hot = tree_rollup(s,i,row.end)
-					if draw_cat_head(c,m,x,cy,w,37.0,inset,lang::caps(row.label[..])[..],fld,u,hot,true): actions::flip(m.cat_fold,row.key[..])
+					u ~= 0; at ~= 0; if fld: u, at = actions::rollup(i,row.end)
+					if draw_cat_head(c,m,x,cy,w,37.0,inset,lang::caps(row.label[..])[..],fld,u,at,true): actions::flip(m.cat_fold,row.key[..])
 				if fld: i = max(i,row.end)
 				cy += 37.0; maxy += 37.0; continue
 			j ~= i
@@ -8615,7 +8588,7 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 		if !live_io(s): toast(m,lang::t("The server didn't answer. Try again.")); return
 		net::sio_emit(s.ss[0],"mark-read-channel",core::arg(code[..],"")[..])
 		if s.chans[k].forum: net::sio_emit(s.ss[0],"mark-forum-read",core::arg(code[..],"")[..])
-		s.chans[k].unread = 0; s.rev += 1; toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
+		core::sighted(s,code[..]); toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
 	if i == 1: open_sheet(m,34); return
 	if i == 18: group::begin(s,code[..]); open_sheet(m,37); return
 	if i == 2 || i == 3:
