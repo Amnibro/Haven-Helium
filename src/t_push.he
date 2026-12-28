@@ -11,8 +11,8 @@ HERE := "/tmp/hvn-home/push-test"
 line(s const byte[:], n int) byte[>..]: bits := split(s,'\n'); if n < bits.len { str(bits[n]) } else { str("") }
 wipe(): delete_file(str(HERE,"/push-seen.txt")[..]); delete_file(str(HERE,"/live-seen.txt")[..])
 got(code const byte[:], text const byte[:], route int, at int, sent int) bool: push::claim(push::Mark{push::room_key("https://one.example/",code),push::gist(text),sent,at,route,0}) == 0
-asked(d json::Doc&, n int, text const byte[:], sent int, last int, read int) int:
-	q ~= push::Quest{code:str("a"),last:last,..}
+asked(d json::Doc&, n int, text const byte[:], sent int, last int, read int, busy int = -1) int:
+	q ~= push::Quest{code:str("a"),last:last,busy:busy,..}
 	if text.len > 0: q.marks.push(push::Mark{0,push::gist(text),sent,sent,push::GOOGLE,0})
 	push::verdict(q,d,n,read)
 feed(d json::Doc&, from int, n int, day int, words const byte[:]) int:
@@ -82,6 +82,9 @@ main() int:
 	check(top >= 0 && asked(d,top,"old news",noon+300,0,7) == 1 && asked(d,top,"fresh news",noon+5000,0,7) == -1 && asked(d,top,"fresh news",noon+5000,0,8) == 1,"the read position decides about a held push")
 	check(asked(d,top,"old news",noon+3*notice::HOUR,0,9) == -1 && asked(d,top,"never sent here",noon,0,9) == -1,"no match keeps the alert"); check(asked(d,top,"Sent a message",noon+3600000,0,9) == 1 && asked(d,top,"Sent a message",noon+3700000,0,9) == -1,"a locked push is matched by its time")
 	check(asked(d,top,"",0,8,7) == -1 && asked(d,top,"",0,7,7) == 1,"a known message is compared by its number")
+	check(asked(d,top,"first wording",noon+5000,0,push::WHOLE,0) == 1 && asked(d,top,"first wording",noon+5000,0,9,0) == 1,"an edited or deleted message that was read loses its alert"); check(asked(d,top,"first wording",noon+5000,0,8,0) == -1 && asked(d,top,"fresh news",noon+5000,0,7,0) == -1,"an edited message that is still unread keeps its alert")
+	check(asked(d,top,"a thread reply",noon+5000,0,push::WHOLE,noon+5000) == -1 && asked(d,top,"a thread reply",noon+5000,0,push::WHOLE) == -1 && asked(d,top,"a thread reply",noon+5000,0,push::WHOLE,noon-notice::HOUR) == 1,"an unread thread reply keeps its alert")
+	feeds json::Doc ~= json::Doc{}; fd, bad6 := json::parse("{\"threads\":[{\"id\":1,\"last_reply_at\":\"2025-12-27T12:00:00Z\",\"new_count\":2},{\"id\":2,\"last_reply_at\":\"2025-12-27T13:00:00Z\",\"new_count\":0},{\"id\":3,\"last_reply_at\":\"2025-12-27T14:00:00Z\"}]}",feeds); vague json::Doc ~= json::Doc{}; vg, bad7 := json::parse("{\"threads\":[{\"id\":1,\"new_count\":2}]}",vague); check(push::waiting(feeds,fd) == noon && push::waiting(vague,vg) == push::WHOLE,"only threads with unread replies count")
 	media json::Doc ~= json::Doc{}; mid, bad4 := json::parse("{\"channelCode\":\"a\",\"lastReadMessageId\":7,\"messages\":[{\"id\":4,\"content\":\"[file:report.pdf](/uploads/9f.pdf|1.2 MB)\",\"created_at\":\"2025-12-27T12:00:00Z\"},{\"id\":5,\"content\":\"[file:voice-message.webm](/uploads/v1.webm|20 KB)\",\"created_at\":\"2025-12-27T12:00:01Z\"},{\"id\":7,\"content\":\"look at [the plan](https://a.example/x)\",\"created_at\":\"2025-12-27T12:00:02Z\"},{\"id\":8,\"content\":\"[file:other.pdf](/uploads/8f.pdf|2 MB)\",\"created_at\":\"2025-12-27T12:00:03Z\"}]}",media)
 	for text ["file:report.pdf","file:voice-message.webm","look at the plan"]: check(asked(media,mid,text,noon+2000,0,7) == 1,str("a late push of something already read stays quiet: ",text)[..])
 	check(asked(media,mid,"file:other.pdf",noon+3000,0,7) == -1 && asked(media,mid,"file:report.pdf",noon,0,3) == -1,"an unread file still alerts")
