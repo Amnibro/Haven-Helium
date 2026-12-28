@@ -58,11 +58,11 @@ record(b Store&, item Item, method int = 0):
 	if b.items.len > 1 && b.items[b.items.len-2].at < v.at: sort(b.items[..]) { a,c => a.at > c.at || (a.at == c.at && a.id > c.id) }
 	if b.items.len > 147: remove_at(b.items,147)
 	modified(b)
-mark(b Store&, code const byte[:] = "", root int = 0, through int = 0):
+mark(b Store&, code const byte[:] = "", root int = 0, through int = 0, part bool = false):
 	for i b.items.len:
 		if b.items[i].read || code.len > 0 && b.items[i].code[..] != code: continue
 		if code.len > 0 && (root > 0 && b.items[i].root != root || root == 0 && b.items[i].kind == THREAD): continue
-		if through > 0 && b.items[i].id > through: continue
+		if through > 0 && (b.items[i].id > through || part && b.items[i].id <= 0): continue
 		b.items[i].read = true; modified(b)
 unread(b Store&) int:
 	count ~= 0
@@ -247,5 +247,7 @@ purge(s core::Srv&):
 	i ~= s.inbox_data.items.len
 	while i > 0:
 		i -= 1
-		if core::blocked_user(s,s.inbox_data.items[i].by): remove_at(s.inbox_data.items,i); modified(s.inbox_data)
+		if !core::blocked_user(s,s.inbox_data.items[i].by): continue
+		k := core::find_chan(s,s.inbox_data.items[i].code[..]); id := s.inbox_data.items[i].id; if k >= 0 && id > 0: core::unping(s,k,id,id)
+		remove_at(s.inbox_data.items,i); modified(s.inbox_data)
 ```
