@@ -177,6 +177,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Session | `mob_lock`, `mob_access`, `sec_vault` | `mob_look` | App lock, contrast rules, token vault, certificate pinning |
 | Chat | `vfmt`, `md`, `tstamp`, `mob_links` | `core`, `lang` | Message formatting, wrapped spans, timestamps, link rules |
 | Chat | `mob_compose`, `mob_match`, `mob_share` | `core` | Composer rules, mention and emoji matching, attachments, scheduling |
+| Chat | `mob_cut` | `mob_images` | Crop frame for avatars, banners and the chat background |
 | Chat | `mob_main` (`tale`, `tale_row`) | `core`, `mob_profile` | Group notices, missed calls and welcomes as centered lines. `core` marks them with `tell` |
 | Chat | `mob_actions`, `mob_move`, `mob_search`, `mob_xlat` | `core`, `vfmt` | Message menu, bulk selection, channel tools, moving messages, search, translation |
 | Chat | `mob_threads`, `mob_activity` | `core` | Thread index, activity inbox. A call is listed once it is missed |

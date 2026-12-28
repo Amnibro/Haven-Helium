@@ -1,0 +1,49 @@
+into t_cut.he
+lang he
+use std, os, gfx.codec_jpeg, gfx.codec_jpeg_enc
+```he
+use mob_images
+use mob_cut
+FAIL ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAIL += 1; print("FAIL ",name)
+	else: print("PASS ",name)
+near(a f32, b f32) bool: abs(a-b) < 0.004
+like(a f32[4], b f32[4]) bool:
+	for i 4: if !near(a[i],b[i]) { return false }
+	true
+take() images::Picture:
+	for i 7000:
+		v := images::ready()
+		if v.ticket > 0: return v
+		sleep_ms(1)
+	return images::Picture{}
+made(from const byte[:], to const byte[:], cut f32[4], top int, spin int) int[5]:
+	images::local(from,to,images::TILE,images::Box{},cut,top,spin); v := take(); raw byte[>..] ~= []; px byte[>..] ~= []
+	if v.source.len == 0 || !read_file(v.source[..],raw): return [0;5]
+	w,h,ok := codec_jpeg::decode(raw[..],px); o := (h/2*w+w/2)*4
+	if ok { [w,h,px[o] as int,px[o+1] as int,px[o+2] as int] } else { [0;5] }
+geometry():
+	a ~= cropper::Cut{path:str("x"),kind:1,w:400,h:200}; f := cropper::frame(300.0,500.0,cropper::ratio(1,360.0,800.0))
+	check(near(f.x,300.0) && near(f.y,300.0),"avatar frame is square")
+	check(like(cropper::part(a,f),[0.25,0.0,0.5,1.0]),"a wide photo starts centered")
+	a.x = 9000.0; a.y = 9000.0; cropper::settle(a,f); check(like(cropper::part(a,f),[0.0,0.0,0.5,1.0]),"dragging stops at the left edge")
+	a.x = -9000.0; cropper::settle(a,f); check(like(cropper::part(a,f),[0.5,0.0,0.5,1.0]),"dragging stops at the right edge")
+	a.x = 0.0; cropper::zoom(a,2.0,0.0,0.0,f); check(like(cropper::part(a,f),[0.375,0.25,0.25,0.5]),"zoom keeps the middle")
+	cropper::zoom(a,0.1,0.0,0.0,f); check(near(a.z,1.0) && like(cropper::part(a,f),[0.25,0.0,0.5,1.0]),"zooming out stops at the frame")
+	b := cropper::frame(300.0,500.0,cropper::ratio(2,360.0,800.0)); check(near(b.x,300.0) && near(b.y,120.0),"banner frame is five by two")
+	w := cropper::frame(300.0,500.0,cropper::ratio(3,360.0,800.0)); check(near(w.x,225.0) && near(w.y,500.0),"background frame has the shape of the screen")
+	cropper::turned(a); check(a.spin == 1 && a.w == 0 && a.ticket == 0,"turning loads the picture again")
+main():
+	geometry()
+	px byte[>..] ~= []; px.resize(400*200*4,255); jpg byte[>..] ~= []; from := "/tmp/hv-cut.jpg"; to := "/tmp/hv-cut-out.jpg"
+	for y 200:
+		for x 400: o := (y*400+x)*4; px[o] = if x < 200 { 250 } else { 7 }; px[o+1] = 7; px[o+2] = if x < 200 { 7 } else { 250 }
+	check(codec_jpeg_enc::encode(px[..],400,200,92,jpg) && write_file(from,jpg[..]),"sample photo")
+	r := made(from,to,[0.5,0.0,0.5,1.0],512,0); check(r[0] == 200 && r[1] == 200 && r[2] < 40 && r[4] > 210,"right half is cut out")
+	s := made(from,to,[0.0,0.0,1.0,0.5],512,1); check(s[0] == 200 && s[1] == 200 && s[2] > 210 && s[4] < 40,"turned photo is cut after turning")
+	q := made(from,to,[0.0,0.0,1.0,1.0],100,0); check(q[0] == 100 && q[1] == 50,"result fits the size limit")
+	images::local(from,to); check(take().source.len == 0,"small photo without a cut stays untouched")
+	delete_file(from); delete_file(to); images::stop()
+	if FAIL > 0: exit(1)
+```

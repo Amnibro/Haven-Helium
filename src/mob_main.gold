@@ -45,6 +45,7 @@ use mob_entry
 use mob_actions
 use mob_move
 use mob_compose
+use mob_cut
 use mob_match
 use mob_share
 use mob_emojis
@@ -443,6 +444,28 @@ exchange(m Mob&, prev const byte[:], next const byte[:], text const byte[:]) byt
 		if m.draftkeys[i][..] == next:
 			saved := copy(m.drafts[i]); remove_at(m.draftkeys, i); remove_at(m.drafts, i); return saved
 	str("")
+KEPTDRAFTS byte[>..] ~= []
+KEPTAT real ~= 0.0
+draft_line(all byte[>..]&, key const byte[:], text const byte[:]):
+	if key.len > 0 && trim(text).len > 0: all.append(key); all.push(31); all.append(text); all.push(30)
+drafts_load(m Mob&):
+	raw byte[>..] ~= []; cut byte[>..] ~= []; end byte[>..] ~= []; cut.push(31); end.push(30)
+	if !IS_MOB || !sec_vault::has_key() || !read_file(str(dir(),"/drafts")[..],raw): return
+	all, _ := sec_vault::open_token(raw[..],"drafts"); from ~= 0; KEPTDRAFTS = copy(all)
+	while from < all.len:
+		a := find(all[from..],cut[..]); b := find(all[from..],end[..])
+		if a < 1 || b < a: break
+		for i SERVERS.len: if SERVERS[i].token.len > 0 && starts_with(all[from..from+a],str(SERVERS[i].base,"\n")[..]): m.draftkeys.push(str(all[from..from+a])); m.drafts.push(str(all[from+a+1..from+b])); break
+		from += b+1
+drafts_keep(m Mob&):
+	if !IS_MOB || !sec_vault::has_key() || m.draftkey.len == 0: return
+	all byte[>..] ~= []
+	for i m.drafts.len: draft_line(all,m.draftkeys[i][..],m.drafts[i][..])
+	draft_line(all,m.draftkey[..],if m.edit == 0 { m.draft[..m.dl] } else { STASH[..] }); draft_line(all,THREADKEY[..],m.tdraft[..m.tdl])
+	if all[..] == KEPTDRAFTS[..]: KEPTAT = 0.0; return
+	if KEPTAT <= 0.0: KEPTAT = clock()+1.0
+	if clock() < KEPTAT && gfx::focused(): return
+	KEPTAT = 0.0; write_file_atomic(str(dir(),"/drafts")[..],sec_vault::seal_token(all[..],"drafts")[..]); KEPTDRAFTS = all
 chatdraft(m Mob&):
 	key := str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid, "\n", SERVERS[m.at].cur)
 	parent := SERVERS[m.at].sparent
@@ -454,9 +477,10 @@ chatdraft(m Mob&):
 		draft := exchange(m, THREADKEY[..], thread[..], out[..]); setbuf(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
 	if key[..] == m.draftkey[..]: owed(m); return
 	if m.draftkey.len > 0:
-		old := copy(m.draftkey); out := if m.edit == 0 { str(bstr(m.draft[..], m.dl)) } else { str("") }
+		old := copy(m.draftkey); out := if m.edit == 0 { str(bstr(m.draft[..], m.dl)) } else { copy(STASH) }
 		draft := exchange(m, old[..], key[..], out[..]); setbuf(m.draft, m.dl, draft[..])
 		m.quote = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false; m.rsc = 0; m.msl = 0; m.seen_id = 0
+	else if m.dl == 0: first := exchange(m,"",key[..],""); setbuf(m.draft,m.dl,first[..])
 	m.prev_dl = m.dl; m.draftkey = key; CARET = -1; ACEND = -1; HINTS = suggest::Menu{}; m.burn_s = 0; m.silent = false
 HEALTHBASE byte[>..] ~= []
 HEALTHSET byte[>..] ~= []
@@ -680,7 +704,7 @@ ready_photo(m Mob&, path const byte[:]):
 pump_photos():
 	for i core::HOLD.len:
 		if core::HOLD[i].ticket != 0: continue
-		k := images::local(core::HOLD[i].path[..],str(dir(),"/ready-",(clock()*1000.0) as int,"-",i,".jpg")[..])
+		k := images::local(core::HOLD[i].path[..],str(dir(),"/ready-",(clock()*1000.0) as int,"-",i,".jpg")[..],images::TILE,images::Box{},core::HOLD[i].cut,core::HOLD[i].top,core::HOLD[i].spin)
 		if k == 0: return
 		core::HOLD[i].ticket = k
 pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
@@ -688,7 +712,7 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	m.pickdest = core::destination(SERVERS[m.at]); m.pickfor = if thread { 4 } else { kind }; m.pick = true
 	if IS_MOB && paste: write_file_atomic(str(dir(),"/clip-img-req")[..],"1"); return
-	if IS_MOB: write_file_atomic(str(dir(),"/pick-req")[..],if kind == 9 { "camera" } else if kind == 8 { "video" } else if kind == 5 || kind == 7 { "photo" } else if kind == 0 || kind == 4 { "many" } else { "one" }); return
+	if IS_MOB: write_file_atomic(str(dir(),"/pick-req")[..],if kind == 9 { "camera" } else if kind == 8 { "video" } else if kind == 5 || kind == 7 { "photo" } else if kind == 0 || kind == 4 { "many" } else if kind < 4 { "picture" } else { "one" }); return
 	proc::spawn(["sh", "-c", "zenity --file-selection > \"$1\" 2>/dev/null; touch \"$1.ok\"", "_", p[..]], "")
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
@@ -740,9 +764,10 @@ poll_pick(m Mob&):
 		toast(m,"Selection canceled after switching chats"); return
 	pt := trim(b[..])
 	if pt.len == 0: return
+	if m.pickfor >= 1 && m.pickfor <= 3 && crop_open(m,pt,m.pickfor): return
 	if m.pickfor == 1 || m.pickfor == 2: ready_photo(m,pt)
-	if m.pickfor == 1: core::upload_as(SERVERS[m.at], pt, "/api/upload-avatar"); toast(m, "Uploading…")
-	else if m.pickfor == 2: core::upload_as(SERVERS[m.at], pt, "/api/upload-banner"); toast(m, "Uploading…")
+	if m.pickfor == 1: core::upload_as(SERVERS[m.at], pt, "/api/upload-avatar"); toast(m,lang::t("Uploading…"))
+	else if m.pickfor == 2: core::upload_as(SERVERS[m.at], pt, "/api/upload-banner"); toast(m,lang::t("Uploading…"))
 	else if m.pickfor == 3: mob_look::LOOK.chat_bg = str(pt); if SERVERS[m.at].uid > 0 { mob_look::save_pref(SERVERS[m.at]) }; toast(m, "Chat wallpaper updated")
 	else:
 		if m.pickfor == 4 && m.shkind != 4: toast(m,"Thread changed. Attachment canceled."); return
@@ -756,7 +781,7 @@ poll_links(m Mob&):
 		if st.len > 0: ARG_SCALE = str(st)
 		if nl >= 0 && nl + 1 < sb.len: ft := trim(sb[nl + 1..sb.len]); if ft.len > 0 { ARG_FSCALE = str(ft) }
 	bp byte[>..] ~= []; bpp := str(dir(), "/back-press")
-	if read_file(bpp[..], bp): delete_file(bpp[..]); back_action(m)
+	if read_file(bpp[..], bp): delete_file(bpp[..]); back_press(m)
 	lk byte[>..] ~= []; lkp := str(dir(), "/incoming-link.txt")
 	if read_file(lkp[..], lk):
 		delete_file(lkp[..]); raw := trim(lk[..]); FRONT.link = clock()
@@ -817,15 +842,46 @@ visit_link(m Mob&, address const byte[:]):
 	keys := trust::keys_for(address); near := starts_with(address,"http://") || keys.len > 0
 	if !IS_MOB || core::media_kind(address) < 2 || near && !sec_vault::url_allowed(address): open_url_now(m,address); return
 	mine := near && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0 && SERVERS[m.at].base.len > 0 && starts_with(address,str(SERVERS[m.at].base,"/")[..])
-	at := if near { reel::open(address,keys[..],if mine { str("Authorization: Bearer ",SERVERS[m.at].token,"\r\n")[..] } else { "" }) } else { str(address) }; PLAYED = reel::name(address); delete_file(str(dir(),"/video-res")[..])
+	if near && POSTER.step == 1 && POSTER.near: for j m.pics.len { if m.pics[j].url[..] == POSTER.url[..] { m.pics[j].st = 0 } }; POSTER = Poster{n:POSTER.n}
+	at := if near { reel::open(address,keys[..],if mine { str("Authorization: Bearer ",SERVERS[m.at].token,"\r\n")[..] } else { "" }) } else { str(address) }; PLAYED = reel::name(address); delete_file(str(dir(),"/video-res")[..]); delete_file(str(dir(),"/video-shut")[..])
 	if at.len == 0: toast(m,lang::f("Video error: %1$s",PLAYED[..])); PLAYED.clear(); return
 	write_file_atomic(str(dir(),"/play-video")[..],at[..])
+struct Poster { url byte[>..] = [], dest byte[>..] = [], at real = 0.0, step int = 0, near bool = false, wide int = 0, n int = 0 }
+POSTER Poster ~= Poster{}
+poster_ask(m Mob&, i int):
+	if POSTER.step != 0: return
+	line := copy(m.pics[i].url); bar := find(line[..],"|"); u := line[bar+1..]; has := m.at >= 0 && m.at < SERVERS.len
+	fu := if starts_with(u,"/") && has { str(SERVERS[m.at].base,u) } else { str(u) }; keys := trust::keys_for(fu[..]); near := starts_with(fu[..],"http://") || keys.len > 0
+	if near && PLAYED.len > 0: return
+	mine := has && SERVERS[m.at].token.len > 0 && SERVERS[m.at].base.len > 0 && starts_with(fu[..],str(SERVERS[m.at].base,"/")[..])
+	fine := IS_MOB && !APPLE && bar > 7 && sec_vault::url_allowed(fu[..]) && find(fu[..],"\n") < 0
+	at := if !fine { str("") } else if near { reel::open(fu[..],keys[..],if mine { str("Authorization: Bearer ",SERVERS[m.at].token,"\r\n")[..] } else { "" }) } else { str(fu) }
+	if at.len == 0: m.pics[i].st = 3; return
+	wide, got := parse_int(line[7..bar]); m.pics[i].st = 1; m.pics[i].ticket = 0
+	POSTER = Poster{url:line,dest:str(dir(),"/poster-",POSTER.n+1,".jpg"),at:clock(),step:1,near:near,wide:wide,n:POSTER.n+1}
+	write_file_atomic(str(dir(),"/poster-req")[..],str(POSTER.dest,"\n",at,"\n",if mine && !near { str("Bearer ",SERVERS[m.at].token) } else { str("") })[..])
+poster_pump(m Mob&) bool:
+	if POSTER.step == 0: return false
+	i ~= -1
+	for j m.pics.len: if m.pics[j].url[..] == POSTER.url[..]: i = j; break
+	if POSTER.step == 1:
+		f := str(dir(),"/poster-res"); said byte[>..] ~= []
+		if read_file(f[..],said) && said.len > 0: delete_file(f[..])
+		ok := said[..] == POSTER.dest[..]
+		if !ok && said[..] != str("!",POSTER.dest)[..] && clock()-POSTER.at < 47.0: return false
+		if POSTER.near && PLAYED.len == 0: reel::stop()
+		POSTER.step = if ok && i >= 0 { 2 } else { 3 }
+		if i >= 0 && !ok: m.pics[i].st = 3
+	if POSTER.step == 2 && i >= 0 && m.pics[i].st == 1:
+		if m.pics[i].ticket == 0: m.pics[i].ticket = images::local(POSTER.dest[..],"",images::COVER,images::Box{(POSTER.wide as f32*CUR_SC) as int,(200.0*CUR_SC) as int,mob_look::rad(8.0)*CUR_SC})
+		return false
+	delete_file(POSTER.dest[..]); POSTER = Poster{n:POSTER.n}; true
 PLAYED byte[>..] ~= []
 PLAYEDAT real ~= 0.0
 pump_video(m Mob&):
 	if PLAYED.len == 0 || clock() < PLAYEDAT: return
-	PLAYEDAT = clock()+0.47; f := str(dir(),"/video-res"); why, bad := reel::fault()
-	if !bad && !file_exists(f[..]): return
+	PLAYEDAT = clock()+0.47; f := str(dir(),"/video-res"); shut := str(dir(),"/video-shut"); why, bad := reel::fault()
+	if !bad && !file_exists(f[..]): if file_exists(shut[..]) { delete_file(shut[..]); PLAYED.clear(); reel::stop() }; return
 	delete_file(f[..]); toast(m,lang::f("Video error: %1$s",if why.len > 0 { str(PLAYED," (",why,")") } else { copy(PLAYED) })); PLAYED.clear()
 hop_apply(m Mob&, s core::Srv&, t const links::Target&):
 	if t.invite.len > 0: core::channel_submit(s,true,t.invite[..],false)
@@ -870,7 +926,7 @@ hop_dialog(c ui::Context, m Mob&, f ui::Rect):
 		ui::fill_rect(c,f,0.0,mob_look::cola(0,151)); ui::fill_rect(c,r,17.0,mob_look::col_opaque(bg)); push_clip(c,ui::rect(r.x+20.0,r.y+20.0,w,tall)); draw_wrap(c,m.f_m,url[..],r.x+20.0,r.y+20.0,w,lh,bg,t.text_secondary); pop_clip(c,f)
 		rows := [lang::t("Open in Haven"),lang::t("Open in browser"),lang::t("Copy link")]
 		for k rows.len:
-			row := ui::rect(r.x,r.y+tall+33.0+k as f32*50.0,r.w,50.0); over := inside(mpos(),row); on u32 := if over { t.bg_hover } else { bg }
+			row := ui::rect(r.x,r.y+tall+33.0+k as f32*50.0,r.w,50.0); over := touching(row); on u32 := if over { t.bg_hover } else { bg }
 			if over: ui::fill_rect(c,row,0.0,mob_look::col_opaque(on))
 			label_at(c,m.f_r,ui::rect(row.x+20.0,row.y+(50.0-fh)*0.5,w,fh+4.0),rows[k],on,t.text_primary)
 			if tapped(row):
@@ -1005,10 +1061,11 @@ scope_media(m Mob&):
 	if m.ch_req.len > 0: net::tls_close(m.ch_req[0].c); m.ch_req.clear()
 	SHAREINIT = false; m.media_owner = owner; images::cancel(SAVING.ticket); SAVING = Keep{}; m.cfor = -1; m.cn.clear(); m.cu.clear(); md::names.clear(); m.nsfw_ok.clear(); BARED.clear(); embeds::forget()
 	clear_layout(m, true)
-	for i m.pics.len:
-		if m.pics[i].tex.id != 0: gfx::release(m.pics[i].tex)
-		images::cancel(m.pics[i].ticket)
-	m.pics.clear(); CLIPS.clear()
+	at ~= m.pics.len-1
+	while at >= 0:
+		keep ~= false; for i m.s_icon.len: if m.pics[at].small && m.s_icon[i].len > 0 && m.s_icon[i][..] == m.pics[at].url[..] { keep = true; break }
+		if !keep: forget_pic(m,at)
+		at -= 1
 	if m.ex.g_req.len > 0: net::tls_close(m.ex.g_req[0].c)
 	if m.ex.s_req.len > 0: net::tls_close(m.ex.s_req[0].c)
 	sec_vault::drop(m.ex.g_req); sec_vault::drop(m.ex.s_req); m.ex.g_ld = false; m.ex.s_ld = false; m.ex.g_ql = 0
@@ -1058,7 +1115,7 @@ SCREENON ~= false
 tape_key(s const core::Srv&, root int = 0) byte[>..]: str(s.base,"|",s.cur,if root > 0 { str("|",root) } else { str("") })
 tape_near(s const core::Srv&, spot const byte[:]) bool: spot == tape_key(s)[..] || s.sparent > 0 && spot == tape_key(s,s.sparent)[..]
 tape_tick(m Mob&):
-	tape::record(); tape::listen(); word := tape::said(); if word.len > 0: toast(m,word[..])
+	tape::record(); cam::awake(tape::REC != tape::IDLE); tape::listen(); word := tape::said(); if word.len > 0: toast(m,word[..])
 	live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len; here := if live { tape_key(SERVERS[m.at],SERVERS[m.at].sparent) } else { str("") }
 	if tape::REC != tape::IDLE && tape::REC != tape::CLOSING && !(live && tape_near(SERVERS[m.at],tape::WHERE[..])): tape::halt()
 	if tape::URL[..] != SOUNDFOR[..]: SOUNDFOR = copy(tape::URL); SOUNDAT = copy(here); SCRUB = false
@@ -1125,6 +1182,12 @@ deliver_pic(m Mob&) bool:
 	if images::ACTIVE == 0: return false
 	v := images::ready()
 	if v.ticket <= 0: return false
+	if PAPER > 0 && PAPER == v.ticket:
+		PAPER = -1
+		if v.w > 0 && v.data.len == v.w*v.h*4: m.bg_tex = gfx::texture2d(v.w,v.h); gfx::update_texture(m.bg_tex,v.data[..])
+		return true
+	if CROP.ticket > 0 && CROP.ticket == v.ticket: crop_ready(m,v); return true
+	if WALL > 0 && WALL == v.ticket: wall_set(m,v.path[..],v.source[..]); return true
 	if v.path.len > 0:
 		for i core::HOLD.len: if core::HOLD[i].ticket == v.ticket { remove_at(core::HOLD,i); break }
 		used ~= false
@@ -1159,10 +1222,11 @@ preparing(path const byte[:]) bool:
 	for i core::HOLD.len: if core::HOLD[i].path[..] == path: return true
 	false
 pump_pics(m Mob&) bool:
-	changed ~= deliver_pic(m); pump_photos(); pump_file(m); pump_video(m)
+	changed ~= deliver_pic(m); pump_photos(); pump_file(m); pump_video(m); changed = poster_pump(m) || changed
 	for i m.pics.len:
 		if m.pics[i].st == 0:
 			if images::ACTIVE >= images::CAP: break
+			if m.pics[i].shape == images::COVER: poster_ask(m,i); continue
 			if m.pics[i].shape == images::TILE && preparing(m.pics[i].url[..]): continue
 			if m.pics[i].shape == images::TILE: k := images::local(m.pics[i].url[..]); m.pics[i].ticket = k; m.pics[i].st = if k > 0 { 1 } else { 3 }; continue
 			prior ~= 0
@@ -1308,6 +1372,7 @@ mirror(c ui::Context, m Mob&):
 	flow::FLIP = flip; flow::DOTS = CUR_SC; ui::mirror(c, flip)
 mpos() float2: p := gfx::mouse_pos(); flow::at(p.x, p.y, CUR_SC)
 inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
+touching(r ui::Rect) bool: inside(mpos(),r) && (!IS_MOB || gfx::mouse_down(1) && !DID_DRAG)
 haptic(ms int = 1): if IS_MOB { write_file_atomic(str(dir(), "/haptic-req")[..], str(ms)[..]) }
 edge(c ui::Context, r ui::Rect, ev int): t := mob_look::theme(); ui::stroke_rect(c,r,mob_look::rad(12.0),2.0,mob_look::col_opaque(if ev & ui::EDIT_ACTIVE != 0 { t.accent } else { t.border }))
 tapped(r ui::Rect) bool: reader::tap(r,TAP_OK); TAP_OK && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
@@ -1361,18 +1426,18 @@ hit_r(r ui::Rect, gw f32 = 0.0, gh f32 = 0.0) ui::Rect:
 	ui::rect(r.x - (nw - r.w) * 0.5, r.y - (nh - r.h) * 0.5, nw, nh)
 chan_row_h() f32: max(FS*21.0+12.0,mob_look::tap(if mob_look::LOOK.density[..] == "compact" { 37.0 } else if mob_look::LOOK.density[..] == "spacious" { 51.0 } else { 44.0 }))
 ibtn(c ui::Context, r ui::Rect, kind int, sz f32, bg u32, fg u32, rad f32, gw f32 = 0.0, gh f32 = 0.0) bool:
-	t := mob_look::theme(); hov := inside(mpos(), r)
+	t := mob_look::theme(); hov := touching(r)
 	fill u32 := if hov { mob_look::mix(bg, if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 0.08) } else { bg }
 	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(fill))
 	mob_icons::draw(c, kind, r.x + r.w * 0.5, r.y + r.h * 0.5, sz, fg)
 	tapped(hit_r(r,gw,gh))
 ibtn_clear(c ui::Context, r ui::Rect, kind int, sz f32, fg u32) bool:
-	t := mob_look::theme(); hov := inside(mpos(), r)
+	t := mob_look::theme(); hov := touching(r)
 	if hov: ui::fill_rect(c, r, mob_look::rad(min(r.w, r.h) * 0.5), mob_look::cola(if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 22))
 	mob_icons::draw(c, kind, r.x + r.w * 0.5, r.y + r.h * 0.5, sz, fg)
 	tapped(hit_r(r))
 hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad f32, bold bool, mark int = 0, gh f32 = 0.0) bool:
-	t := mob_look::theme(); hov := inside(mpos(), r)
+	t := mob_look::theme(); hov := touching(r)
 	fill u32 := if hov { mob_look::mix(bg, if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 0.08) } else { bg }
 	ui::fill_rect(c, r, min(mob_look::rad(rad),r.h*0.5-0.5), mob_look::col_opaque(fill))
 	space := if mark > 0 { 19.0 } else { 0.0 }
@@ -1382,13 +1447,13 @@ hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad
 	say(c, ui::rect(x+space, r.y + max(2.0, (r.h - ui::font_height(f)) * 0.5), r.w - 8.0, 22.0), lb[..], f, mob_look::col_opaque(fill), mob_look::col_opaque(mob_look::status_ink(fg,fill)))
 	tapped(if gh > 0.0 { hit_r(r,0.0,gh) } else { r })
 obtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], fg u32, br u32, rad f32) bool:
-	t := mob_look::theme(); bg u32 := if inside(mpos(), r) { t.bg_hover } else { t.bg_card }
+	t := mob_look::theme(); bg u32 := if touching(r) { t.bg_hover } else { t.bg_card }
 	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(bg)); ui::stroke_rect(c, r, mob_look::rad(rad), 1.0, mob_look::col_opaque(br))
 	lb := fit_text(m.f_r, label, max(r.w - 16.0, 20.0)); tw := wide(m.f_r, lb[..])
 	say(c, ui::rect(r.x + max(6.0, (r.w - tw) * 0.5), r.y + max(2.0, (r.h - ui::font_height(m.f_r)) * 0.5), r.w - 10.0, 22.0), lb[..], m.f_r, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)))
 	tapped(r)
 menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub const byte[:], ic_col u32, fg u32) bool:
-	t := mob_look::theme(); bg u32 := if inside(mpos(), r) { t.bg_hover } else { t.bg_card }
+	t := mob_look::theme(); bg u32 := if touching(r) { t.bg_hover } else { t.bg_card }
 	ui::fill_rect(c, r, mob_look::rad(10.0), mob_look::col_opaque(bg)); ui::stroke_rect(c, r, mob_look::rad(10.0), 1.0, mob_look::col_opaque(t.border))
 	mob_icons::draw(c, kind, r.x + 22.0, r.y + r.h * 0.5, 19.0, ic_col)
 	ty := if sub.len > 0 { r.y + 7.0 } else { r.y + (r.h - 17.0) * 0.5 }
@@ -1619,6 +1684,7 @@ PINOPEN ~= 0
 PINOWNER byte[>..] ~= []
 open_sheet(m Mob&, k int):
 	if m.shkind == 4 && (k == 20 || k == 35 || k == 6 || k == 19 || k == 42 || k == 10 || k == 1 || k == 32 || k == 33 || k == 51 || k == 53) && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].sparent > 0: NESTED = true; SHAREDEST = core::destination(SERVERS[m.at])
+	DID_DRAG = DID_DRAG || gfx::mouse_down(1) || gfx::mouse_released(1)
 	if k == 8: setbuf(m.invite,m.invlen,""); setbuf(m.cname,m.cnl,""); m.encchan = false
 	if k == 3: PINOPEN = 0; PINOWNER.clear()
 	if k == 6: EMSEL = emojis::Picker{reaction:m.msgid > 0}
@@ -1659,9 +1725,12 @@ root_ready(s core::Srv&) bool:
 	if k >= 0: ROOT = s.msgs[k]
 	else: ROOT = s.rootmsg[0]
 	ROOT.fk = slot; ROOTREV = s.rev; true
+STASH byte[>..] ~= []
+edit_end(m Mob&): if m.edit != 0: setbuf(m.draft[..],m.dl,STASH[..]); STASH.clear(); m.edit = 0; m.prev_dl = m.dl; CARET = -1; ACEND = -1
+CHATFOCUS ~= false
 answer(m Mob&, s core::Srv&, ms core::Msg&, quote bool):
 	if ms.boom > 0 || veil(m,ms) == 2: toast(m,if ms.boom > 0 { lang::t("Self-destructing messages can't be replied to or quoted") } else { cover(m,ms) }); return
-	if !NESTED && m.shkind != 4: m.edit = 0; m.reply = if quote { 0 } else { ms.id }; m.quote = if quote { ms.id } else { 0 }; return
+	if !NESTED && m.shkind != 4: edit_end(m); CHATFOCUS = true; m.reply = if quote { 0 } else { ms.id }; m.quote = if quote { ms.id } else { 0 }; return
 	k := core::find_user(s,ms.uid); at := if THREADCARET < 0 || THREADCARET > m.tdl { m.tdl } else { THREADCARET }
 	name := if k >= 0 && !ms.hook { s.users[k].name[..] } else { ms.user[..] }
 	if quote: next := str(actions::quote(ms.text[..],name,m.tdraft[..m.tdl]),if trim(m.tdraft[..m.tdl]).len == 0 { " " } else { "" }); setbuf(m.tdraft[..],m.tdl,next[..]); THREADCARET = m.tdl
@@ -1670,7 +1739,7 @@ answer(m Mob&, s core::Srv&, ms core::Msg&, quote bool):
 revise(m Mob&, s core::Srv&, ms core::Msg&):
 	core::claims(s,ms)
 	if NESTED || m.shkind == 4: m.msgid = ms.id; open_sheet(m,53)
-	else: m.edit = ms.id; m.reply = 0; m.quote = 0; setbuf(m.draft[..],m.dl,ms.text[..])
+	else: if m.edit == 0 { STASH = copy(m.draft[..m.dl]) }; m.edit = ms.id; m.reply = 0; m.quote = 0; setbuf(m.draft[..],m.dl,ms.text[..]); CHATFOCUS = true
 WHY byte[>..] ~= []
 clash_back(m Mob&, s core::Srv&):
 	if s.clash.len == 0 || (m.shkind != 0 && m.shkind != 4): return
@@ -1719,7 +1788,7 @@ hold_send(m Mob&, s core::Srv&):
 	if h.edit == 0: submit_body(m,s,h.body[..],h.kind,h.secs); return
 	gate := core::send_gate(s,h.code[..])
 	if gate > 0: hold(m,s,h.body[..],h.kind,h.secs,h.edit,gate); return
-	if core::edit(s,h.edit,h.body[..]) && m.edit == h.edit: m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
+	if core::edit(s,h.edit,h.body[..]) && m.edit == h.edit: m.quote = 0; edit_end(m); m.reply = 0; m.stick = true
 hold_wait(m Mob&, s core::Srv&):
 	if HOLD.step != 4: return
 	if HOLD.owner[..] != core::destination(s)[..]: HOLD = Held{}; return
@@ -1868,7 +1937,7 @@ tale_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32
 row_head(a const core::Msg&, b const core::Msg&) bool: b.tell == 0 && (a.tell > 0 || b.cut || a.mail > 0 || b.mail > 0 || a.uid != b.uid || b.at-a.at >= 300 || a.hook != b.hook || a.via[..] != b.via[..] || (b.hook || b.via.len > 0) && a.user[..] != b.user[..] || a.post[..] != b.post[..])
 evicted(m Mob&):
 	if m.shkind == 1 || m.shkind == 4 || m.shkind == 20: m.shkind = 0; NESTED = false
-	m.edit = 0; m.reply = 0; m.quote = 0
+	edit_end(m); m.reply = 0; m.quote = 0
 	if mob_look::LOOK.layout[..] == "amniview" { m.at_chat = false } else { m.dleft = true }
 swipe_thread(m Mob&, s core::Srv&, ms core::Msg&) bool:
 	k := core::find_chan(s,s.cur[..])
@@ -2237,7 +2306,7 @@ enter_chan(m Mob&, code const byte[:]):
 visit_chan(m Mob&, s core::Srv&, code const byte[:]):
 	k := core::find_chan(s,code)
 	if k >= 0 && guild::page(s.chans[k].mode): m.dleft = false; m.dright = false; guild::show(s,code,s.chans[k].name[..],s.chans[k].mode); open_sheet(m,guild::PAGE); return
-	m.dleft = false; m.dright = false; m.at_chat = true; m.quote = 0; m.reply = 0; m.edit = 0; m.shkind = 0; m.stick = true; m.mvel = flow::Motion{}; m.seen_id = 0
+	m.dleft = false; m.dright = false; m.at_chat = true; m.quote = 0; m.reply = 0; edit_end(m); m.shkind = 0; m.stick = true; m.mvel = flow::Motion{}; m.seen_id = 0
 	if s.uid > 0: prefs::set(s, "last_channel", code)
 	if s.cur[..] != code && live_io(s): core::enter(s, code)
 voice_only(m Mob&, code const byte[:]):
@@ -2256,6 +2325,7 @@ back_action(m Mob&) bool:
 	if FRONT.ask == TWO || FRONT.ask == HOLDPW: sign_drop(m); return true
 	if FRONT.ask != 0: FRONT.ask = 0; return true
 	if FRONT.tour != 0 && FRONT.step > 0: FRONT.step -= 1; return true
+	if FRONT.tour == 3: FRONT.tour = 0; FRONT.step = 0; door::FOCUS = true; door::save(); return true
 	if FRONT.tour != 0: return true
 	if gate_up(m): return false
 	if m.shkind >= REPORT && m.shkind <= CHECKUP: pages_back(m); return true
@@ -2283,16 +2353,23 @@ back_action(m Mob&) bool:
 	if m.shkind == 50 && friends::REMOVE > 0: friends::REMOVE = 0; return true
 	if m.shkind == 50 && friends::PROFILE > 0: friends::PROFILE = 0; GLIDE = flow::Motion{}; return true
 	if (m.shkind == 4 || m.shkind == 3) && m.at >= 0 && m.at < SERVERS.len: thread_close(m,SERVERS[m.at]); return true
+	if m.shkind == INBOX: mob_inbox::drop()
 	if m.shkind != 0: m.shkind = 0; actions::SLOT = -1; GLIDE = flow::Motion{}; return true
 	if settings::back(): return true
 	if actions::SELECT.len > 0: actions::SELECT.clear(); return true
-	if m.dleft: m.dleft = false; return true
 	if m.dright: m.dright = false; return true
-	if m.quote != 0 || m.reply != 0 || m.edit != 0: m.quote = 0; m.reply = 0; m.edit = 0; return true
+	if m.dleft: m.dleft = false; if IS_MOB && !APPLE { LEAVEAT = clock(); toast(m,lang::t("Press back again to exit")) }; return true
+	if m.quote != 0 || m.reply != 0 || m.edit != 0: m.quote = 0; m.reply = 0; edit_end(m); return true
 	if m.mode == 1: if hosting::JOIN.len > 0 { hosting::leave() }; login_back(m); return true
 	if m.mode == 0 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0 && !demo::mine(SERVERS[m.at].base[..]): m.mode = 2; m.restored = false; return true
 	if m.mode == 2 && mob_look::LOOK.layout[..] == "amniview" && m.at_chat: m.at_chat = false; return true
 	false
+LEAVEAT real ~= -9.0
+leaving(m Mob&) bool:
+	if m.mode != 2 || clock()-LEAVEAT < 2.5: LEAVEAT = -9.0; return true
+	if mob_look::LOOK.layout[..] != "amniview": m.dleft = true; return false
+	LEAVEAT = clock(); toast(m,lang::t("Press back again to exit")); false
+back_press(m Mob&): if !back_action(m) && IS_MOB && !APPLE && leaving(m) { write_file_atomic(str(dir(),"/bg-task")[..],"1") }
 saved_index(base const byte[:]) int:
 	u := serversync::norm(base)
 	for i SERVERS.len: if SERVERS[i].base[..] == base || u.len > 0 && serversync::norm(SERVERS[i].base[..])[..] == u[..]: return i
@@ -3277,7 +3354,7 @@ bot_button(c ui::Context, m Mob&, s core::Srv&, b Brush&, k bots::Control&, x f3
 	text := if st == bots::LINK { str(k.label," ↗") } else { copy(k.label) }; wide := bot_label(c,m,s,false,f,k.emoji[..],text[..],0.0,0.0,h,0,0,room-gap*2.0); w := wide+gap*2.0
 	if !b.paint: return w, h
 	raw u32 := if st == 1 { t.accent } else if st == 3 { 0xFF3BA55D as u32 } else if st == 4 { 0xFFED4245 as u32 } else { t.bg_tertiary }; ink u32 := if st == 1 { mob_look::on_accent(t) } else if st == 3 || st == 4 { 0xFFFFFFFF as u32 } else { t.text_primary }
-	see f32 := if !live { 0.5 } else if busy { 0.7 } else { 1.0 }; bg u32 := mob_look::mix(b.bg,raw,see); r := ui::rect(x,y,w,h); hov := live && inside(mpos(),r)
+	see f32 := if !live { 0.5 } else if busy { 0.7 } else { 1.0 }; bg u32 := mob_look::mix(b.bg,raw,see); r := ui::rect(x,y,w,h); hov := live && touching(r)
 	fill u32 := if hov { mob_look::mix(bg,if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 },0.08) } else { bg }
 	ui::fill_rect(c,r,min(mob_look::rad(6.0),h*0.5-0.5),mob_look::col_opaque(fill))
 	if st == 2 || st == bots::LINK: ui::stroke_rect(c,r,min(mob_look::rad(6.0),h*0.5-0.5),1.0,mob_look::col_opaque(mob_look::mix(b.bg,t.border,see)))
@@ -3469,8 +3546,8 @@ pick_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 		h := hs[i]; row := ui::rect(r.x,y,r.w,h); y += h; n += if PICKER.on[i] { 1 } else { 0 }
 		if row.y+h < area.y || row.y > area.y+room: continue
 		left := if many { 55.0 } else { 20.0 }; two := k.options[i].detail.len > 0; sh := ui::font_height(m.f_sm); ty := if two { row.y+(h-fh-sh-4.0)*0.5 } else { row.y+(h-fh)*0.5 }
-		if inside(mpos(),row): ui::fill_rect(c,row,0.0,mob_look::col_opaque(t.bg_hover))
-		on u32 := if inside(mpos(),row) { t.bg_hover } else { bg }
+		if touching(row): ui::fill_rect(c,row,0.0,mob_look::col_opaque(t.bg_hover))
+		on u32 := if touching(row) { t.bg_hover } else { bg }
 		if many: tick(c,m,ui::rect(r.x+20.0,row.y,19.0,h),"",PICKER.on[i],on)
 		bot_label(c,m,s,true,m.f_r,k.options[i].emoji[..],k.options[i].label[..],r.x+left,ty,fh,on,t.text_primary,r.w-left-20.0)
 		if two: draw_line_emoji(c,m,m.f_sm,k.options[i].detail[..],r.x+left,ty+fh+4.0,r.w-left-20.0,sh+3.0,on,t.text_muted,sh)
@@ -3842,6 +3919,73 @@ photo_bar(c ui::Context, m Mob&, f ui::Rect):
 		if !tapped(hit) || ALBUM.drag: continue
 		if i == 0: m.shkind = 0
 		else if EXPORTING <= 0.0: ALBUM.pending = i
+CROP cropper::Cut ~= cropper::Cut{}
+CROPTEX gfx::Texture ~= gfx::Texture{0}
+WALL ~= 0
+PAPER ~= 0
+crop_open(m Mob&, path const byte[:], kind int) bool:
+	raw byte[>..] ~= []
+	if !core::is_pic(lower_ascii(path)[..]) || !read_file(path,raw) || raw.len < 12: return false
+	if kind < 3 && (raw[0] == 'G' || find(raw[..min(raw.len,77)],"ANIM") >= 0): return false
+	CROP = cropper::Cut{path:str(path),owner:core::destination(SERVERS[m.at]),kind:kind}; PHOTOBACK = m.shkind; ALBUM = viewer::Album{}; open_sheet(m,91); true
+crop_ready(m Mob&, v images::Picture&):
+	CROP.ticket = 0
+	if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: toast(m,"Image unavailable"); m.shkind = 0; return
+	CROP.w = v.w; CROP.h = v.h; CROPTEX = gfx::texture2d(v.w,v.h); gfx::update_texture(CROPTEX,v.data[..])
+crop_clear():
+	if CROPTEX.id != 0: gfx::release(CROPTEX); CROPTEX = gfx::Texture{0}
+crop_close():
+	images::cancel(CROP.ticket); crop_clear()
+	if !CROP.kept: core::release_copy(CROP.path[..])
+	CROP = cropper::Cut{}
+crop_done(m Mob&, f float2):
+	m.shkind = 0
+	if CROP.owner[..] != core::destination(SERVERS[m.at])[..]: toast(m,"Selection canceled after switching chats"); return
+	cut := cropper::part(CROP,f); CROP.kept = true
+	if CROP.kind == 3: WALL = images::local(CROP.path[..],str(dir(),"/chat_bg-",(time()*1000.0) as int,".jpg")[..],0,images::Box{},cut,cropper::edge(3),CROP.spin); return
+	core::HOLD.push(core::Held{path:copy(CROP.path),cut:cut,top:cropper::edge(CROP.kind),spin:CROP.spin}); core::upload_as(SERVERS[m.at],CROP.path[..],if CROP.kind == 1 { "/api/upload-avatar" } else { "/api/upload-banner" }); toast(m,lang::t("Uploading…"))
+wall_set(m Mob&, path const byte[:], made const byte[:]):
+	WALL = 0; core::release_copy(path)
+	if made.len == 0: toast(m,"Image unavailable"); return
+	old := copy(mob_look::LOOK.chat_bg); mob_look::LOOK.chat_bg = str(made)
+	if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].uid > 0: mob_look::save_pref(SERVERS[m.at])
+	if starts_with(old[..],str(dir(),"/chat_bg")[..]): delete_file(old[..])
+	toast(m,"Chat wallpaper updated")
+crop_touch(r ui::Rect, f float2):
+	mp := mpos(); cx := r.x+r.w*0.5; cy := r.y+r.h*0.5
+	if gfx::FINGERS.len >= 2:
+		p := gfx::FINGERS[0]; q := gfx::FINGERS[1]; dx := p.x-q.x; dy := p.y-q.y; length := sqrt(dx*dx+dy*dy); CROP.drag = false
+		if CROP.pinch > 1.0: cropper::zoom(CROP,CROP.z*length/CROP.pinch,(p.x+q.x)*0.5/CUR_SC-cx,(p.y+q.y)*0.5/CUR_SC-cy,f)
+		CROP.pinch = length; return
+	CROP.pinch = 0.0
+	if gfx::mouse_pressed(1) && inside(mp,r): CROP.drag = true; CROP.px = mp.x; CROP.py = mp.y
+	if CROP.drag && gfx::mouse_down(1): CROP.x += mp.x-CROP.px; CROP.y += mp.y-CROP.py; CROP.px = mp.x; CROP.py = mp.y; cropper::settle(CROP,f)
+	if gfx::mouse_released(1): CROP.drag = false
+crop_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
+	ui::fill_rect(c,f,0.0,ui::rgba(0,0,0,(255.0*ep) as int))
+	if !cropper::open(CROP): return
+	if CROPTEX.id != 0 && CROP.w == 0: crop_clear()
+	if CROP.ticket == 0 && CROP.w == 0 && m.shkind == 91: CROP.ticket = images::local(CROP.path[..],"",0,images::Box{w:1440,h:1440},[0.0;4],1440,CROP.spin)
+	t := mob_look::theme(); r := ui::rect(f.x,f.y+56.0,f.w,max(1.0,f.h-133.0)); s := cropper::frame(r.w-28.0,r.h-28.0,cropper::ratio(CROP.kind,f.w,f.h)); cl := ui::rgb(255,255,255)
+	g := ui::rect(r.x+(r.w-s.x)*0.5,r.y+(r.h-s.y)*0.5,s.x,s.y); ready := CROPTEX.id != 0 && CROP.w > 0
+	if ready:
+		if m.shkind == 91 && TAP_OK: crop_touch(r,s)
+		d := cropper::span(CROP,s); dim := ui::rgba(0,0,0,170); e := g.w*0.21
+		ui::push_scissor(c,r)
+		ui::draw_image(c,ui::rect(r.x+(r.w-d.x)*0.5+CROP.x,r.y+(r.h-d.y)*0.5+CROP.y,d.x,d.y),ui::image_id(CROPTEX.id),cl)
+		for side [ui::rect(r.x,r.y,r.w,g.y-r.y),ui::rect(r.x,g.y+g.h,r.w,r.y+r.h-g.y-g.h),ui::rect(r.x,g.y,g.x-r.x,g.h),ui::rect(g.x+g.w,g.y,r.x+r.w-g.x-g.w,g.h)]: ui::fill_rect(c,side,0.0,dim)
+		if CROP.kind == 1: ui::push_scissor(c,g); ui::stroke_rect(c,ui::rect(g.x-e*0.5,g.y-e*0.5,g.w+e,g.h+e),(g.w+e)*0.5,e,dim); ui::push_scissor(c,r)
+		for i 2:
+			k := (i+1) as f32/3.0
+			ui::fill_rect(c,ui::rect(g.x+g.w*k,g.y,1.0,g.h),0.0,ui::rgba(255,255,255,70)); ui::fill_rect(c,ui::rect(g.x,g.y+g.h*k,g.w,1.0),0.0,ui::rgba(255,255,255,70))
+		ui::stroke_rect(c,g,if CROP.kind == 1 { g.w*0.5 } else { 0.0 },2.0,mob_look::col_opaque(t.accent))
+		ui::push_scissor(c,f)
+	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),lang::t("Loading…"),0,0xffffff,1)
+	label_at(c,m.f_tb,ui::rect(f.x,f.y+17.0,f.w,21.0),if CROP.kind == 1 { lang::t("Crop avatar") } else { lang::t("Position background") },0,0xffffff,1)
+	w := (min(f.w,497.0)-56.0)/3.0; x := f.x+(f.w-w*3.0-28.0)*0.5; y := f.y+f.h-63.0
+	if hbtn(c,m,ui::rect(x,y,w,48.0),lang::t("Cancel"),flat_btn(t),t.text_primary,12.0,true): m.shkind = 0
+	if hbtn(c,m,ui::rect(x+w+14.0,y,w,48.0),"↻ 90°",flat_btn(t),t.text_primary,12.0,true) && ready: cropper::turned(CROP)
+	if hbtn(c,m,ui::rect(x+(w+14.0)*2.0,y,w,48.0),lang::t("Done"),t.accent,mob_look::on_accent(t),12.0,true) && ready: crop_done(m,s)
 photo_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 	ui::fill_rect(c,f,0.0,ui::rgba(0,0,0,(255.0*ep) as int))
 	if !viewer::active(ALBUM): return
@@ -3943,9 +4087,10 @@ draw_card(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, line const byte[:]
 	glyph := if card.kind == 2 { 0xE068 } else if card.kind == 3 { 0xE063 } else if card.kind == 1 { 0xE004 } else if paper { 0xE01B } else if box { 0xE05A } else { 0xE018 }
 	mark := if card.kind == 2 { "🎬" } else if card.kind == 3 { "🎵" } else if card.kind == 1 { "🖼" } else if paper { "📄" } else if box { "📦" } else { "📎" }
 	if clip:
-		cx := r.x+r.w*0.5; cy := r.y+r.h*0.5
+		cx := r.x+r.w*0.5; cy := r.y+r.h*0.5; still := pic_of(m,str("poster:",r.w as int,"|",card.url),false,false,images::COVER); seen := m.pics[still].st == 2
+		if seen: ui::draw_image(c,r,picture(m,still),ui::rgb(255,255,255))
 		ui::fill_rect(c,ui::rect(cx-24.0,cy-24.0,48.0,48.0),24.0,ui::rgb(48,48,52)); mob_icons::draw(c,0xE07A,cx+1.0,cy,24.0,0xFFFFFFFF as u32)
-		say(c,ui::rect(r.x+12.0,r.y+r.h-14.0-15.0*fscale(),r.w-24.0,17.0*fscale()),middle(m.f_sm,name,r.w-24.0)[..],m.f_sm,mob_look::col_opaque(bg),ui::rgb(214,214,220))
+		if !seen: say(c,ui::rect(r.x+12.0,r.y+r.h-14.0-15.0*fscale(),r.w-24.0,17.0*fscale()),middle(m.f_sm,name,r.w-24.0)[..],m.f_sm,mob_look::col_opaque(bg),ui::rgb(214,214,220))
 	else:
 		lh := 19.0*fscale(); ty := r.y+(if hidden { 7.0 } else { 10.0 }); ix ~= r.x+10.0; sw := if card.size.len > 0 { wide(m.f_xs,card.size[..])+9.0 } else { 0.0 }
 		if card.sealed: draw_mark(c,m,0xE046,"🔒",ix,ty+(lh-17.0)*0.5,17.0,bg,t.text_link); ix += 23.0
@@ -4788,9 +4933,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.bg_path[..] != mob_look::LOOK.chat_bg[..]:
 		m.bg_path = str(mob_look::LOOK.chat_bg[..])
 		if m.bg_tex.id != 0: gfx::release(m.bg_tex); m.bg_tex = gfx::Texture{0}
-		if m.bg_path.len > 0:
-			raw byte[>..] ~= []; px byte[>..] ~= []; sz int[>..] ~= []
-			if read_file(m.bg_path[..], raw) && images::dec_pic(raw[..], px, sz) && sz.len == 2 && sz[0] > 0 && sz[1] > 0: m.bg_tex = gfx::texture2d(sz[0], sz[1]); gfx::update_texture(m.bg_tex, px[..])
+		PAPER = 0
+	if m.bg_path.len > 0 && m.bg_tex.id == 0 && PAPER == 0: PAPER = images::local(m.bg_path[..],"",0,images::Box{w:1440,h:3120})
 	if m.bg_tex.id != 0: msg_ground(c,m,t,x,y,w,h,1.0)
 	ck_f := core::find_chan(s, s.cur[..])
 	if ck_f >= 0 && s.chans[ck_f].dm: ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.accent,18))
@@ -5542,7 +5686,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 		else:
 			rl := if m.edit > 0 { str(lang::t("Editing message")) } else if m.quote > 0 { if rk >= 0 { lang::f("Quoting %1$s",s.msgs[rk].user[..]) } else { str("Quoted message unavailable") } } else if m.burn_s > 0 { str(lang::t("Self-destruct"),": ",m.burn_s,"s",if m.silent { " · Silent" } else { "" }) } else { str("Silent message (no notification)") }
 			label_at(c,m.f_sm,ui::rect(x+31.0,yy+9.0,w-84.0,17.0),fit_text(m.f_sm,rl[..],w-84.0)[..],t.bg_secondary,if m.burn_s > 0 { t.danger } else { t.accent },0)
-		if ibtn_clear(c,ui::rect(bx,by,28.0,28.0),20,18.0,t.text_muted): m.quote = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false
+		if ibtn_clear(c,ui::rect(bx,by,28.0,28.0),20,18.0,t.text_muted): m.quote = 0; m.reply = 0; edit_end(m); m.burn_s = 0; m.silent = false
 		yy += extra
 	if tape::REC >= tape::OPENING && !files && tape::WHERE[..] == tape_key(s)[..]: tape_bar(c,m,x,yy,w); return th
 	yy += grow*0.5; ox ~= x+12.0
@@ -5574,6 +5718,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if HINTS.pending && can_type: offer_focus(c,m)
 	ACLEFT = px; ACEDGE = yy+7.0-grow*0.5
 	entry::IDLE = !can_type; at := core::find_chan(s,s.cur[..]); hint := if at >= 0 && s.chans[at].dm && !core::is_grp(s,at) && s.chans[at].name.len > 0 { lang::f("Encrypted message to %1$s…",s.chans[at].name[..]) } else { str(lang::t(if core::is_grp(s,at) { "Encrypted group message…" } else if at >= 0 && s.chans[at].dm { "Encrypted message…" } else if at >= 0 && s.chans[at].mode == 1 { "Start a new topic…" } else { "Type a message…" })) }
+	if CHATFOCUS && TAP_OK: CHATFOCUS = false; if can_type { focus_field(c); start_ime(m,0) }
 	raised := field_box(c, m, wx, wy, px, yy-grow*0.5 + (if focus { 10.0 } else { 7.0 }), pw, 38.0+grow, m.draft[..], m.dl, hint[..], 0, true, 13.0, true)
 	entry::IDLE = false; ev := if can_type { raised } else { 0 }
 	if ev & ui::EDIT_ACTIVE != 0:
@@ -5616,7 +5761,8 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			gate := if m.edit > 0 { core::send_gate(s,s.cur[..]) } else { 0 }
 			if gate > 0: hold(m,s,em_msg[..],0,0,m.edit,gate)
 			else if m.edit > 0:
-				if core::edit(s,m.edit,em_msg[..]): m.quote = 0; m.edit = 0; m.reply = 0; m.dl = 0; m.prev_dl = 0; m.stick = true
+				ek := core::find_msg(s,m.edit); same := ek >= 0 && trim(s.msgs[ek].text[..])[..] == trim(em_msg[..])[..]
+				if same || core::edit(s,m.edit,em_msg[..]): m.quote = 0; edit_end(m); m.reply = 0; m.stick = true
 			else if ck >= 0 && s.chans[ck].mode == 1 && m.reply == 0 && !starts_with(em_msg[..],"/"): forum::fresh(s,em_msg[..]); m.quote = 0; m.dl = 0; m.prev_dl = 0; CARET = -1; open_sheet(m,54)
 			else: send_body(m,s,em_msg[..],0)
 	th
@@ -5706,7 +5852,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	rx ~= r.x+r.w-(if focus { 10.0 as f32 } else if in_card { 12.0 as f32 } else { 14.0 as f32 }); hit_m ~= false
 	if !muted && (ch.unread > 0 || ch.ment > 0):
 		hot := ch.ment > 0 && !ch.dm || ch.dm && !focus
-		ub := if ch.ment > 0 && !ch.dm { str("@",finder::label(ch.ment)) } else { finder::label(max(1,ch.unread)) }
+		ub := if ch.ment > 0 && !ch.dm { str("@",ch.ment) } else { finder::label(max(1,ch.unread)) }
 		bc u32 := if hot { t.danger } else { t.accent }
 		fc u32 := if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }
 		rx -= count_pill(c,if focus { m.f_sb } else { m.f_xs },rx,y+rh*0.5,ub[..],bc,fc,if focus { 22.0 } else { 18.0 },if focus { 24.0 } else { 18.0 }) + 7.0
@@ -6001,7 +6147,7 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 	for j 2:
 		if if j == 0 { !can_host() || s.base[..] != hosting::base()[..] } else { !m.admin_mode || !actions::administrator(s) }: continue
 		asr := ui::rect(dx, top_c, dw, 36.0)
-		if inside(mpos(), asr): ui::fill_rect(c, asr, 0.0, mob_look::col_opaque(t.bg_hover))
+		if touching(asr): ui::fill_rect(c, asr, 0.0, mob_look::col_opaque(t.bg_hover))
 		mob_icons::draw(c, if j == 0 { 26 } else { 23 }, dx + 24.0, top_c + 18.0, 16.0, t.accent)
 		say(c, ui::rect(dx + 40.0, top_c + 10.0, dw - 52.0, 18.0), if j == 0 { lang::t("Invite friends") } else { lang::t("Server Settings") }, m.f_sb, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.accent))
 		if tapped(asr):
@@ -6084,8 +6230,8 @@ draw_right_drawer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y 
 			let u .= s.users[i]
 			if cy + rh >= top_l && cy <= top_l + lh:
 				ur := ui::rect(dx, cy, dw, rh); mid := cy+rh*0.5
-				if inside(mpos(), ur): ui::fill_rect(c, ur, 0.0, mob_look::col_opaque(t.bg_hover))
-				bg u32 := if inside(mpos(),ur) { t.bg_hover } else { t.bg_secondary }
+				if touching(ur): ui::fill_rect(c, ur, 0.0, mob_look::col_opaque(t.bg_hover))
+				bg u32 := if touching(ur) { t.bg_hover } else { t.bg_secondary }
 				tone u32 := if u.color != 0 { (0xFF000000 as u32)|(u.color as u32) } else { 0 }; draw_avatar(c, m, dx + 16.0, mid - 16.0, 32.0, u.id, u.name[..], u.avatar[..], "", tone)
 				if !u.on: ui::fill_rect(c,ui::rect(dx+16.0,mid-16.0,32.0,32.0),0.0,mob_look::cola(bg,153))
 				ink u32 := if tone != 0 { tone } else if u.on { t.text_primary } else { t.text_muted }; uc u32 := if u.on { ink } else { mob_look::mix(bg,ink,0.5) }
@@ -6131,7 +6277,7 @@ focus_editor(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	pop_clip(c,frame)
 	if change >= 0 || reset:
 		if reset || settings::tile_move(change,dir): settings::tile_write(s,reset); m.tab = settings::landing(m.tab)
-		else: toast(m,"The bar is full. Remove a button to add another.")
+		else: toast(m,lang::t("The bar is full. Remove a button to add another."))
 draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bool = false):
 	if settings::TILES.len == 0: settings::tile_load(s)
 	t := mob_look::theme(); bh := 64.0; tw := if rail { 59.0 } else { (w - 28.0) / max(1,settings::TILES.len) as f32 }
@@ -6260,7 +6406,7 @@ warp_draw(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		if cover < 1.0:
 			face := hexagon(ox,oy,far*cover,turn); ui::fill_polygon(c,face[..6],mob_look::col_opaque(veil))
 			for i 2: rim := hexagon(ox,oy,far*cover+13.0+i as f32*21.0,turn-0.07*(i+1) as f32); ui::stroke_polygon(c,rim[..6],3.0-i as f32,mob_look::cola(t.accent,((1.0-cover)*(if i == 0 { 230.0 } else { 121.0 })) as int))
-		else: ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::col_opaque(veil))
+		else: ui::fill_rect(c,ui::rect(x-far,y-far,w+far*2.0,h+far*2.0),0.0,mob_look::col_opaque(veil))
 	else:
 		inner := hexagon(mx,my,far*wide,turn); outer := hexagon(mx,my,far*2.0,turn)
 		for i 6: lean := (outer[i+1]-outer[i])*0.007; ui::fill_polygon(c,[inner[i],outer[i]-lean,outer[i+1]+lean,inner[i+1]],mob_look::col_opaque(veil))
@@ -6474,7 +6620,7 @@ pop_draw(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if far > 14.0: POP.gone = now
 	else if inside(mp,r): visit(POP.base[..],POP.note.code[..],POP.note.root,POP.note.msg,false); POP.gone = now
 land(m Mob&, s core::Srv&, kind int, code const byte[:], id int, root int, name const byte[:], ring bool):
-	m.dleft = false; m.dright = false; m.at_chat = true; m.quote = 0; m.reply = 0; m.edit = 0; m.stick = true; m.mvel = flow::Motion{}; m.seen_id = 0
+	m.dleft = false; m.dright = false; m.at_chat = true; m.quote = 0; m.reply = 0; edit_end(m); m.stick = true; m.mvel = flow::Motion{}; m.seen_id = 0
 	prefs::set(s,"last_channel",code)
 	if kind == activity::THREAD:
 		if s.cur[..] != code: core::enter(s,code)
@@ -7071,6 +7217,7 @@ set_shape(m Mob&, s core::Srv&, name const byte[:]):
 	if name == "triangle" || s.ss.len == 0: toast(m,"Avatar shape saved on this device"); return
 	net::sio_emit(s.ss[0],"set-avatar-shape",str("{\"shape\":",core::jq(name),"}")[..]); toast(m,lang::t("Avatar shape updated"))
 settings_select(c ui::Context, m Mob&, i int, k int):
+	if i == 30 && k == 12: settings::choose(-1); m.msgid = 0; open_sheet(m,6); actions::SLOT = 77; return
 	if i == 45:
 		let s .= SERVERS[m.at]
 		if !live_io(s): toast(m,"Reconnect to update status."); return
@@ -7086,7 +7233,7 @@ settings_select(c ui::Context, m Mob&, i int, k int):
 	else if i == 63 || i == 64:
 		if privacy::begin(i,k): return
 	else if i == 52:
-		if !settings::pick_color(SERVERS[m.at],k): toast(m,"Could not change your name color.")
+		if !settings::pick_color(SERVERS[m.at],k): toast(m,lang::t("Could not change your name color."))
 	else if i == 54:
 		if appguard::ENABLED && !appguard::save(dir()[..],true,appguard::seconds(k)): toast(m,"Could not save App lock.")
 		else if !ANDROID && !APPLE: mob_look::LOOK.lock_after = appguard::seconds(k); settings_save(c,m)
@@ -8063,7 +8210,7 @@ facts_pump(m Mob&):
 	who := FACTFOR; FACTFOR = 0; FACTS = copy(raw)
 	if who == 1: report_gather(m)
 	else if who == 2: probe::known(raw[..])
-	else if who == 3 && !probe::again(raw[..]): toast(m,"Still on Wi-Fi. Turn Wi-Fi off and make sure mobile data is on.")
+	else if who == 3 && !probe::again(raw[..]): toast(m,lang::t("Still on Wi-Fi. Turn Wi-Fi off and make sure mobile data is on."))
 	else if who == 8: call_net(m,raw[..])
 	else if who > 3: trust_known(m,who == 4)
 props(list byte[>..]&, key const byte[:]) byte[>..]:
@@ -8418,7 +8565,7 @@ settings_page(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	if (settings::PICK == 58 || settings::PICK == 66) && privacy::LIST != settings::PICK: settings::choose(-1)
 	if (settings::PICK == 63 || settings::PICK == 64) && !privacy::available(settings::PICK): settings::choose(-1)
 	if privacy::NOTICE.len > 0: toast(m,privacy::NOTICE[..]); privacy::NOTICE.clear()
-	if !settings::colors(s): toast(m,"Could not change your name color.")
+	if !settings::colors(s): toast(m,lang::t("Could not change your name color."))
 	t := mob_look::theme(); old := TAP_OK
 	if settings::PICK >= 0: TAP_OK = false
 	ink := mob_look::col_opaque(t.text_secondary)
@@ -8561,7 +8708,7 @@ chan_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 			per := max(1,floor(w/47.0) as int)
 			for j chan::QUICK.len:
 				cell := ui::rect(x+(j%per) as f32*47.0,top+(j/per) as f32*44.0,44.0,44.0)
-				if inside(mpos(),cell): ui::fill_rect(c,cell,8.0,mob_look::col_opaque(t.bg_hover))
+				if touching(cell): ui::fill_rect(c,cell,8.0,mob_look::col_opaque(t.bg_hover))
 				draw_emoji_sprite(c,m,chan::QUICK[j],cell.x+11.0,cell.y+11.0,22.0,bg,t.text_primary)
 				if tapped(cell): chan::put(false,chan::QUICK[j])
 		else if v.sort == chan::CHIPS:
@@ -8868,12 +9015,13 @@ emoji_picker(c ui::Context, m Mob&, s core::Srv&, p emojis::Picker&, frame ui::R
 	if pick == 0: return
 	if pick == 2:
 		on := core::star(s,sel[..])
-		if on < 0: toast(m,"Connect to a server to save favorites."); return
+		if on < 0: toast(m,lang::t("Connect to a server to save favorites.")); return
 		old := if p.focus >= 0 { p.tops[p.focus] } else { 0 }
 		emojis::sections(p,s.fav,m.cn[..],actions::QUICK[..])
 		if !searching && p.focus >= 0: p.y = max(0,p.y+p.tops[p.focus]-old)
 		toast(m,if on == 1 { "Added to Favorites" } else { "Removed from Favorites" }); return
-	if actions::SLOT >= 0: actions::quick_set(s,sel[..])
+	if actions::SLOT == 77: mob_look::LOOK.quick_emoji = str(sel); settings_save(c,m); actions::SLOT = -1
+	else if actions::SLOT >= 0: actions::quick_set(s,sel[..])
 	else if NESTED:
 		at := if THREADCARET < 0 || THREADCARET > m.tdl { m.tdl } else { THREADCARET }
 		THREADCARET = entry::replace_range(m.tdraft[..],m.tdl,at,at,sel[..])
@@ -9667,6 +9815,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 31: focus_editor(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 9: theme_gallery(c,m,x,y,w,h); return
 	if kind == 19: photo_view(c,m,ui::rect(x,y,w,h),ep); return
+	if kind == 91: crop_view(c,m,ui::rect(x,y,w,h),ep); return
 	if kind >= 45 && kind <= 47: dm_dialog(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 	if kind == 37: group_picker(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 21 || kind == 34 || kind == 44: channel_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
@@ -9834,6 +9983,7 @@ span(m Mob&, now real, floor int, foc bool) int:
 	for i SERVERS.len: core::dues(SERVERS[i],now,DUES)
 	if utils::TM_ON: DUES.push(utils::TM_END)
 	if play::DIRTY: DUES.push(play::SAVED+2.0)
+	if KEPTAT > 0.0: DUES.push(KEPTAT)
 	if actions::SOONEST > 0: DUES.push(now+(actions::SOONEST as real-wall))
 	if dbg::CFG.on && dbg::CFG.until > 0: DUES.push(now+(dbg::CFG.until as real/1000.0-wall))
 	if hosting::ON: DUES.push(hosting::DUE)
@@ -9883,8 +10033,9 @@ main():
 	easybot::load(dir()[..]); mob_extra::init(m.ex, dir()[..]); play::begin(dir()[..]); utils::begin(dir()[..])
 	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
-	else: load_srv(m)
+	else: load_srv(m); drafts_load(m)
 	if IS_MOB: for h ["SDL_JOYSTICK_HIDAPI","SDL_AUTO_UPDATE_JOYSTICKS","SDL_AUTO_UPDATE_SENSORS"]: gfx::hint(h,"0")
+	if IS_MOB: gfx::hint("SDL_VIDEO_ALLOW_SCREENSAVER","1")
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
 	ANDROID = gfx::platform()[..] == "Android"; webgame::STRICT = ANDROID; APPLE = gfx::platform()[..] == "iOS"; mob_look::APPLE = APPLE; if APPLE { mob_look::LOOK.gutter = 12.0 }
 	if ANDROID || APPLE: core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/",core::VERSION,"\r\n")
@@ -9950,7 +10101,8 @@ main():
 		if m.last_foc && !foc && games::OPEN: games::keep(); play::flush(true)
 		if (foc != m.last_foc || locked != m.ex.locked) && SERVERS.len > 0 && m.at < SERVERS.len && m.mode == 2: m.last_foc = foc; if foc { widget::again() } else { tape::finish(tape::PARK); tape::pause() }; if foc && SERVERS[m.at].err[..] == trust::UNTRUSTED { back := copy(SERVERS[m.at].base); trust_retry(m,back[..],false) }
 		scope_media(m)
-		if PHOTOBACK > 0 && m.shkind != 19: back := PHOTOBACK; PHOTOBACK = 0; ALBUM = viewer::Album{}; if m.shkind == 0 { m.shkind = back; m.sh_vis = back; m.sh_p = 1.0 }
+		if PHOTOBACK > 0 && m.shkind != 19 && m.shkind != 91: back := PHOTOBACK; PHOTOBACK = 0; ALBUM = viewer::Album{}; if m.shkind == 0 { m.shkind = back; m.sh_vis = back; m.sh_p = 1.0 }
+		if cropper::open(CROP) && m.shkind != 91 && m.sh_vis != 91: crop_close()
 		if envs("HN_DEMO")[..] != "1":
 			if privacy::signed_out(SERVERS): save_srv(m)
 			ask_tick(m); tape_tick(m)
@@ -9982,12 +10134,13 @@ main():
 		if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].form.len > 0: form_open(m,SERVERS[m.at]); awake = now+0.35
 		if IS_MOB && host_tick(m, now): awake = now+0.35
 		report_pump(m); if dbg::tick() { toast(m,lang::t("Debug recording turned itself off")) }; if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); dates_poll(m); poll_date(m,LATER); poll_date(m,WHEN); af_poll(m)
+		if m.mode == 2 && SERVERS.len > 0: drafts_keep(m)
 		fsig := FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step; card := news::OPEN; if foc && !seen_focus { FRONT.back = now }; front_tick(m); if card != news::OPEN || fsig != FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step: awake = now+0.35
 		pump_health(m); arrived ~= pump_pics(m); ink::pump(if EASED > 0.0 { 0 } else { m.fno })
 		if embeds::pump() || EMBEDREV != embeds::REV: EMBEDREV = embeds::REV; ROWS.rev = -1; arrived = true
 		if letters::pump(LETTERS,dir()[..],IS_MOB && (os_kind() == 1 || file_exists("/system/fonts/Roboto-Regular.ttf")),now): clear_layout(m); arrived = true
 		if IS_MOB:
-			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || games::OPEN || trust_up() || ask::KIND != 0 || chan::KIND != 0 || news::OPEN || front_up(m) && !gate_up(m) || m.mode == 1 || m.mode == 0 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0 || m.shkind != 0 || call_busy() || m.dleft || m.dright || m.reply != 0 || m.edit != 0 || (mob_look::LOOK.layout[..] == "amniview" && m.at_chat)) { 1 } else { 0 }
+			can := if !m.ex.locked && (settings::OPEN || actions::SELECT.len > 0 || games::OPEN || trust_up() || ask::KIND != 0 || chan::KIND != 0 || news::OPEN || front_up(m) && !gate_up(m) || m.mode == 1 || m.mode == 0 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0 || m.shkind != 0 || call_busy() || m.dleft || m.dright || m.mode == 2) { 1 } else { 0 }
 			if can != m.back_st: m.back_st = can; write_file_atomic(str(dir(), "/back-grab")[..], if can == 1 { "1" } else { "0" })
 		if reader::touch(now): awake = now+0.35
 		ev := gfx::events()
@@ -9995,7 +10148,7 @@ main():
 			if ev[i].kind == gfx::EVENT_KEY && ev[i].down:
 				kn := gfx::key_name(ev[i].scancode as int)
 				if kn[..] == "Escape" || kn[..] == "AC Back":
-					if !back_action(m) && IS_MOB && os_kind() != 1: write_file_atomic(str(dir(), "/bg-task")[..], "1")
+					back_press(m)
 		live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len
 		rev := if live { SERVERS[m.at].rev } else { -1 }
 		media := live && core::in_call(SERVERS[m.at])
