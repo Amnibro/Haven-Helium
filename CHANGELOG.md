@@ -8,7 +8,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 - Updating from an earlier version keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity on Android and iPhone. A muted server stays muted.
 - The first start after updating from the old app explains why Haven was rebuilt and shows the measured savings. You can read it again in Settings under What's New. It stays away if you turned release notes off.
-- Report a Bug has its own row at the top of Settings.
+- Report a Bug has its own row at the top of Settings. That page and Debug recording are translated into every app language.
 - Hexsweeper has motion, sounds and short buzzes. It says how many flags a number still needs. A speaker button turns the sound off, and the buttons sit beside the board when the phone is sideways.
 - Home servers with a plain name such as `http://homeserver:3000` connect over http.
 - A public server that uses http keeps working after the update from the old app. Haven tells you that the connection is not private.

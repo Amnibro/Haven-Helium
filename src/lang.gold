@@ -12,6 +12,8 @@ HOME byte[>..] ~= []
 CODE byte[>..] ~= []
 SYSTEM byte[>..] ~= []
 REV int ~= 0
+ROOTS int[>..] ~= []
+REACH ~= 0
 size() int: EDGE.len / 2
 key(k int) const byte[:]: WORDS[EDGE[k * 2]..EDGE[k * 2 + 1]]
 word(k int) const byte[:]: WORDS[EDGE[k * 2 + 1]..EDGE[k * 2 + 2]]
@@ -22,9 +24,25 @@ cmp(a const byte[:], b const byte[:]) int:
 plain(x const byte[:]) byte[>..]:
 	o byte[>..] ~= []; i ~= 0
 	while i < x.len:
+		if marked(x,i) { i += 3; continue }
 		esc := x[i] == '\\' && i + 1 < x.len
 		o.push(if esc && x[i + 1] == 'n' { '\n' } else if esc { x[i + 1] } else { x[i] }); i += if esc { 2 } else { 1 }
 	o
+marked(x const byte[:], i int) bool: i + 2 < x.len && x[i] == 0xE2 && x[i + 1] == 0x80 && x[i + 2] == 0x8B
+lettered(cp int) bool: cp >= 0x0E00 && cp <= 0x0EFF || cp >= 0x1000 && cp <= 0x1049 || cp >= 0x1050 && cp <= 0x109F || cp >= 0x1780 && cp <= 0x17D3
+blend(h int, b int) int: ((h ^ b) * 16777619) & 0x3FFFFFFFFF
+slot(h int) int:
+	k ~= h & 16383
+	while ROOTS[k] != 0 && ROOTS[k] != h: k = (k + 1) & 16383
+	k
+learn(x const byte[:]):
+	if find(x,"\xE2\x80\x8B") < 0: return
+	if ROOTS.len == 0: for i 16384 { ROOTS.push(0) }
+	at ~= 0; from ~= 0; h ~= 7
+	while at <= x.len:
+		cp, n := if at < x.len { text::utf8_next(x,at) } else { text::utf8_next(" ",0) }
+		if lettered(cp as int) { for b x[at..at + n] { h = blend(h,b as int) } } else { if at > from { ROOTS[slot(h)] = h; REACH = max(REACH,at - from) }; h = 7; from = at + n }
+		at += max(n,1)
 head(tag const byte[:]) byte[>..]:
 	o byte[>..] ~= []
 	for c tag { if c == '-' || c == '_' { break }; o.push(c) }
@@ -40,7 +58,7 @@ seek(data const byte[:], tag const byte[:]) int:
 	base := section(data, h[..])
 	if base >= 0 { base } else { section(data, twin) }
 load(data const byte[:], tag const byte[:]):
-	WORDS.clear(); EDGE.clear(); HOLES.clear(); REV += 1
+	WORDS.clear(); EDGE.clear(); HOLES.clear(); ROOTS.clear(); REACH = 0; REV += 1
 	h := head(tag); if h.len == 0 || h[..] == "en": return
 	from := seek(data, tag); if from < 0: return
 	EDGE.push(0); a ~= 4; b ~= from
@@ -48,6 +66,7 @@ load(data const byte[:], tag const byte[:]):
 		ae ~= a; while ae < data.len && data[ae] != '\n': ae += 1
 		be ~= b; while be < data.len && data[be] != '\n': be += 1
 		if be > b:
+			learn(data[b..be])
 			WORDS.append(plain(data[a..ae])[..]); EDGE.push(WORDS.len); WORDS.append(plain(data[b..be])[..]); EDGE.push(WORDS.len)
 			if find(data[a..ae], "%") >= 0: HOLES.push(size() - 1)
 		a = ae + 1; b = be + 1
@@ -80,19 +99,31 @@ index(x const byte[:]) int:
 spaceless(cp int) bool: (cp >= 0x0E00 && cp <= 0x0EFF) || (cp >= 0x1000 && cp <= 0x109F) || (cp >= 0x1780 && cp <= 0x17FF) || (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF9F)
 clinging(cp int) bool: cp == 0x3001 || cp == 0x3002 || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0x30FB || cp == 0x30FC || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF1A || cp == 0xFF1F || cp >= 0xE2F && cp <= 0xE3A || cp >= 0xE45 && cp <= 0xE4E || cp >= 0xEAF && cp <= 0xEBD || cp >= 0xEC6 && cp <= 0xECE || cp >= 0x102B && cp <= 0x103E || cp == 0x104A || cp == 0x104B || cp >= 0x1056 && cp <= 0x1060 || cp >= 0x17B4 && cp <= 0x17DA
 reaching(cp int) bool: cp >= 0xE40 && cp <= 0xE44 || cp >= 0xEC0 && cp <= 0xEC4 || cp == 0x17D2 || cp == 0x1039 || cp == 0x300C || cp == 0x300E || cp == 0x3010 || cp == 0xFF08
-parts(s const byte[:], at int, last int) bool:
+inside(s const byte[:], at int) bool:
+	if ROOTS.len == 0 || at >= s.len || s[at] < 0xE0: return false
+	b ~= at
+	while b > 0 && at - b < REACH:
+		b -= 1; while b > 0 && s[b] & 192 == 128 { b -= 1 }
+		if s[b] < 0xE0: return false
+		h ~= 7; e ~= b
+		while e < s.len && e - b < REACH && s[e] >= 128:
+			h = blend(h,s[e] as int); e += 1
+			if e > at && (e == s.len || s[e] & 192 != 128) && ROOTS[slot(h)] == h: return true
+	false
+parts(s const byte[:], at int, last int, loose bool = false) bool:
 	cp, n := text::utf8_next(s,at)
-	if !spaceless(last) && !spaceless(cp as int) || clinging(cp as int) || reaching(last): return false
+	if !spaceless(last) && !spaceless(cp as int) || clinging(cp as int) || reaching(last) || !loose && inside(s,at): return false
 	if cp < 0x1000 || cp > 0x1021 || at+n >= s.len: return true
 	a, k := text::utf8_next(s,at+n); b, j := if a == 0x1037 && at+n+k < s.len { text::utf8_next(s,at+n+k) } else { text::utf8_next(s,at+n) }
 	b != 0x103A
 unbroken(s const byte[:], edge int) int:
-	at ~= edge
-	while at > 0 && at < s.len:
-		b ~= at-1; while b > 0 && s[b] & 192 == 128 { b -= 1 }
-		last, n := text::utf8_next(s,b); cp, k := text::utf8_next(s,at)
-		if !spaceless(last as int) && !spaceless(cp as int) || parts(s,at,last as int): return at
-		at = b
+	for loose 2:
+		at ~= edge
+		while at > 0 && at < s.len:
+			b ~= at-1; while b > 0 && s[b] & 192 == 128 { b -= 1 }
+			last, n := text::utf8_next(s,b); cp, k := text::utf8_next(s,at)
+			if !spaceless(last as int) && !spaceless(cp as int) || parts(s,at,last as int,loose > 0): return at
+			at = b
 	edge
 caps(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []; i ~= 0
