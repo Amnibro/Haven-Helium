@@ -23,12 +23,14 @@ extern "libpng16.so.16?" {
 	png_free(im uint) = "png_image_free";
 }
 struct Box { w int = 420, h int = 320, r f32 = 0.0 }
-struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}, bell int = -1 }
+struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}, bell int = -1, cut f32[4] = [0.0;4], top int = 1920, spin int = 0 }
 struct Picture { path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
 TILE := 7
 RAW := 8
 FLAT := 9
+COVER := 12
 FACES := 10
+SPUN int[4] := [1,6,3,8]
 WORKER ~= -1
 ACTIVE ~= 0
 COUNTER ~= 0
@@ -84,14 +86,14 @@ mask_avatar(px byte[>..]&, w int, h int, kind int):
 		for x w:
 			d := edge_distance(x as f32-cx,y as f32-cy,r,kind); k := (y*w+x)*4+3
 			if d > -0.5: px[k] = ((px[k] as f32*clamp(0.5-d,0.0,1.0)+0.5) as int) as! byte
-crop(px byte[>..]&, w int, h int):
-	n := min(w,h)
-	if n <= 0 || w == h || w*h*4 != px.len: return
-	dx := (w-n)/2; dy := (h-n)/2
-	for y n:
+crop(px byte[>..]&, w int, h int, tw int = 0, th int = 0, left int = -1, up int = -1):
+	nw := if tw > 0 { min(w,tw) } else { min(w,h) }; nh := if th > 0 { min(h,th) } else { min(w,h) }
+	if nw <= 0 || nh <= 0 || nw == w && nh == h || w*h*4 != px.len: return
+	dx := if left < 0 { (w-nw)/2 } else { min(left,w-nw) }; dy := if up < 0 { (h-nh)/2 } else { min(up,h-nh) }
+	for y nh:
 		off := ((y+dy)*w+dx)*4
-		for k n*4: px[y*n*4+k] = px[off+k]
-	px.resize(n*n*4,0)
+		for k nw*4: px[y*nw*4+k] = px[off+k]
+	px.resize(nw*nh*4,0)
 turn(px byte[>..]&, w int&, h int&, ori int):
 	if ori < 2 || ori > 8 || w*h*4 != px.len: return
 	src := copy(px); nw := if ori > 4 { h } else { w }; nh := if ori > 4 { w } else { h }
@@ -113,18 +115,20 @@ soften(px byte[>..]&, w int, h int, r int):
 				px[p] = ((px[p] as f32*k+0.5) as int) as! byte
 slim(job Task&) Picture:
 	img ~= Picture{path:copy(job.path),ticket:job.ticket}
-	raw := job.data[..]; bw,bh,sized := codec_jpeg::size(raw)
-	if raw.len < 12 || raw[0] == 'G' || find(raw[..min(raw.len,77)],"ANIM") >= 0 || (sized && bw*bh > 55000000): return img
+	raw := job.data[..]; bw,bh,sized := codec_jpeg::size(raw); cutting := job.cut[2] > 0.0
+	if raw.len < 12 || !cutting && (raw[0] == 'G' || find(raw[..min(raw.len,77)],"ANIM") >= 0) || (sized && bw*bh > 55000000): return img
 	src byte[>..] ~= []; sz int[>..] ~= []
 	if !dec_pic(raw,src,sz) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
-	ori := location::facing(raw); f := min(1.0,1920.0/max(sz[0],sz[1]) as f32)
-	if f == 1.0 && ori < 2 && raw.len <= 950000: return img
+	ori ~= location::facing(raw); sw ~= sz[0]; sh ~= sz[1]
+	if cutting: turn(src,sw,sh,ori); turn(src,sw,sh,SPUN[job.spin]); ori = 1; cw := clamp((job.cut[2]*sw as f32+0.5) as int,1,sw); ch := clamp((job.cut[3]*sh as f32+0.5) as int,1,sh); crop(src,sw,sh,cw,ch,max(0,(job.cut[0]*sw as f32+0.5) as int),max(0,(job.cut[1]*sh as f32+0.5) as int)); sw = cw; sh = ch
+	f := min(1.0,job.top as f32/max(sw,sh) as f32)
+	if !cutting && f == 1.0 && ori < 2 && raw.len <= 950000: return img
 	clear ~= false
 	if raw[0] != 255:
-		for i sz[0]*sz[1]: if src[i*4+3] < 255 { clear = true; break }
-	if clear && f == 1.0 && raw.len <= 4700000: return img
-	w ~= max(1,(sz[0] as f32*f+0.5) as int); h ~= max(1,(sz[1] as f32*f+0.5) as int); px byte[>..] ~= []
-	if f < 1.0: emo::shrink(src[..],sz[0],sz[1],w,h,px)
+		for i sw*sh: if src[i*4+3] < 255 { clear = true; break }
+	if !cutting && clear && f == 1.0 && raw.len <= 4700000: return img
+	w ~= max(1,(sw as f32*f+0.5) as int); h ~= max(1,(sh as f32*f+0.5) as int); px byte[>..] ~= []
+	if f < 1.0: emo::shrink(src[..],sw,sh,w,h,px)
 	else: px = src
 	if clear:
 		for i w*h:
@@ -134,7 +138,7 @@ slim(job Task&) Picture:
 	loop:
 		if !codec_jpeg_enc::encode(px[..],w,h,q,out): return img
 		q -= 10
-		if out.len <= 950000 || q <= 20: break
+		if out.len <= (if job.top > 1920 { 2800000 } else { 950000 }) || q <= 20: break
 	if write_file(job.dest[..],out[..]): img.w = w; img.h = h; img.source = str(job.dest)
 	img
 process(job Task&) Picture:
@@ -150,6 +154,7 @@ process(job Task&) Picture:
 	if !dec_pic(job.data[..],src,sz,if job.full { 1024 } else if job.small { 512 } else { 0 }) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: return img
 	if job.small && job.shape >= 100 && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
 	if job.small && sz[0] != sz[1]: crop(src,sz[0],sz[1]); sz[0] = min(sz[0],sz[1]); sz[1] = sz[0]
+	if job.shape == COVER && job.box.w > 0 && job.box.h > 0: side := location::facing(job.data[..]) > 4; cw := if side { job.box.h } else { job.box.w }; ch := if side { job.box.w } else { job.box.h }; nw := clamp(sz[1]*cw/ch,1,sz[0]); nh := clamp(sz[0]*ch/cw,1,sz[1]); crop(src,sz[0],sz[1],nw,nh); sz[0] = nw; sz[1] = nh
 	edge := if job.shape >= 1000 { 512.0 } else if job.shape >= 100 { 256.0 } else if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else { job.box.h as f32 }
 	bw := if ori > 4 { ah } else { aw }; bh := if ori > 4 { aw } else { ah }
 	f := min(1.0,min(bw/sz[0] as f32,bh/sz[1] as f32))
@@ -159,9 +164,9 @@ process(job Task&) Picture:
 	else if img.clip.frame.ok: img.movie = job.data
 	if f < 1.0: emo::shrink(src[..],sz[0],sz[1],img.w,img.h,img.data)
 	else: img.data = src
-	turn(img.data,img.w,img.h,ori)
+	turn(img.data,img.w,img.h,ori); turn(img.data,img.w,img.h,SPUN[job.spin])
 	if job.small: mask_avatar(img.data,img.w,img.h,job.shape)
-	else if !job.full && job.box.r > 0.0 && img.h*job.box.w <= job.box.h*img.w: img.round = (job.box.r*img.w as f32/job.box.w as f32+0.5) as int; soften(img.data,img.w,img.h,img.round)
+	else if !job.full && job.box.r > 0.0 && (job.shape == COVER || img.h*job.box.w <= job.box.h*img.w): img.round = (job.box.r*img.w as f32/job.box.w as f32+0.5) as int; soften(img.data,img.w,img.h,img.round)
 	img
 struct Request { ticket int, small bool, deadline real, http net::Http, full bool, key core::MediaKey, shape int, box Box }
 MAX_BYTES := 50331648
@@ -240,8 +245,8 @@ fetch(url const byte[:], headers const byte[:], small bool, full bool = false, k
 	u,ok := net::url_parse(url)
 	if !ok || !sec_vault::url_allowed(url) || find(url,"\r") >= 0 || find(url,"\n") >= 0: return -1
 	v ~= Task{small:small,url:str(url),headers:str(headers),keys:trust::keys_for(url),full:full,key:key,prior:prior,shape:shape,box:box}; submit(v)
-local(path const byte[:], dest const byte[:] = "") int:
-	v ~= Task{path:str(path),dest:str(dest),small:true,shape:TILE}; submit(v)
+local(path const byte[:], dest const byte[:] = "", shape int = TILE, box Box = Box{}, cut f32[4] = [0.0;4], top int = 1920, spin int = 0) int:
+	v ~= Task{path:str(path),dest:str(dest),small:shape == TILE,shape:shape,box:box,cut:cut,top:top,spin:spin}; submit(v)
 cancel(ticket int):
 	if ticket > 0: qput(Task{ticket:0-ticket})
 ready() Picture:
