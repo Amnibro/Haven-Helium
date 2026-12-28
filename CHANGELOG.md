@@ -7,6 +7,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 ### New
 
 - Updating from an earlier version keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity on Android and iPhone. A muted server stays muted.
+- The first start after updating from the old app explains why Haven was rebuilt and shows the measured savings. You can read it again in Settings under What's New. It stays away if you turned release notes off.
+- Report a Bug has its own row at the top of Settings.
 - In the Classic layout the channel drawer stays open behind a channel's menu.
 - Large numbers in the stopwatch, calculator and games are drawn sharp.
 - Long setting names wrap onto a second line. Headings capitalize accented, Greek and Cyrillic letters correctly.

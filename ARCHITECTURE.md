@@ -290,7 +290,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `games.txt` | Key-Value | Saved games, best scores and utility settings under the key names of Haven mobile 9.4.3 (`g_sol_tab0`, `g_itd_tw`, …) |
 | `servers.json` `keys` | Sealed text | Key backup unlock key per server, written only when the vault key exists. Bound to `<url>#keys` |
 | `prefs-shared` | Key-Value | Device-wide `mob.*` look and behavior settings (most of the `47` `mob.*` preferences), reaction ranking, forum sort and notification settings, common to every server |
-| `legacy-import` | Marker | Written once the 9.4.4 upgrade import has finished |
+| `legacy-import` | Marker | Written once the 9.4.4 upgrade import has finished. The upgrade notice needs it, and `note=` in `door.txt` records that the notice was read |
 | `prefs-<base>-<uid>` | Key-Value | Settings of one account: key pins, mutes, nicknames, direct message order, followed threads, unfinished forum posts (`forum_draft.<code>`), per-account `mob.dm_*` and `mob.friend_cards`, plus older installs' salted PBKDF2 `mob.lock_pin`, `mob.cert_pin` and `xlat.*` translation prefs |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `notice.txt` | Key-Value | Notification switches, timed mutes, update reminders, and custom activity apps |
