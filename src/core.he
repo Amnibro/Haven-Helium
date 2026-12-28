@@ -1847,6 +1847,7 @@ up_done(s Srv&, v lift::Word&):
 	d json::Doc ~= json::Doc{}; root, e := json::parse(v.body[..], d); u := gs(d, root, "url"); er := gs(d, root, "error"); ok := u.len > 0 || (er.len == 0 && root >= 0)
 	if u.len > 0 && (s.upr[..] == "/api/upload-avatar" || s.upr[..] == "/api/upload-border" || s.upr[..] == "/api/upload-banner"):
 		patchs(s, s.upr[12..s.upr.len], u[..])
+		if s.upr[..] == "/api/upload-avatar": new_face(s,s.uid,u[..])
 		if s.upr[..] != "/api/upload-banner": net::sio_emit(s.ss[0], str("set-", s.upr[12..s.upr.len])[..], str("{\"url\":", jq(u[..]), "}")[..])
 	if u.len > 0 && (s.upr[..] == "/api/upload-server-icon" || s.upr[..] == "/api/upload-server-banner"): net::sio_emit(s.ss[0], "update-server-setting", str("{\"key\":\"", if s.upr[..] == "/api/upload-server-icon" { "server_icon" } else { "server_banner" }, "\",\"value\":", jq(u[..]), "}")[..])
 	why := if er.len > 0 { copy(er) } else if v.err.len > 0 { copy(v.err) } else if v.status > 0 { str(v.status) } else { str("") }
@@ -2046,8 +2047,14 @@ LIVE Bulletin[>..] ~= []
 timeout_line(d json::Doc&, n int) byte[>..]:
 	who := gs(d,n,"username"); by := gs(d,json::member(d,n,"by"),"username"); why := gs(d,n,"reason"); mins := gi(d,n,"minutes")
 	str(if gb(d,n,"auto") { "Auto-mod" } else if trim(by[..]).len > 0 { trim(by[..]) } else { "A moderator" }," gave ",who," a ",mins," min timeout.",if trim(why[..]).len > 0 { " Reason: " } else { "" },trim(why[..]))
-faced(l Msg[>..]&, who int, pic const byte[:]):
-	for i l.len: if l[i].uid == who && !l[i].hook && l[i].face.len == 0 { l[i].avatar = copy(pic) }
+faced(l Msg[>..]&, u User[>..]&, bare bool):
+	for i l.len:
+		if l[i].hook || l[i].face.len > 0: continue
+		for j u.len: if u[j].id == l[i].uid { if bare || u[j].avatar.len > 0 { l[i].avatar = copy(u[j].avatar) }; break }
+faces(s Srv&, u User[>..]&, bare bool = false): faced(s.msgs,u,bare); faced(s.side,u,bare); faced(s.rootmsg,u,bare); faced(s.pipm,u,bare)
+new_face(s Srv&, who int, pic const byte[:]):
+	k := find_user(s,who); if k >= 0: s.users[k].avatar = str(pic)
+	one User[>..] ~= []; one.push(User{id:who,avatar:str(pic)}); faces(s,one,true)
 on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if (starts_with(nm,"calendar-") || starts_with(nm,"doc-") || starts_with(nm,"bracket-") || nm == "ban-list" || nm == "ip-ban-list" || nm == "invite-codes-list" || nm == "automod-domain-list" || nm == "automod-log" || nm == "reports-changed") && LIVE.len < 700: LIVE.push(Bulletin{base:copy(s.base),name:str(nm),body:str(a)})
 	if nm == "new-message" || nm == "calendar-changed" || nm == "calendar-removed" || nm == "bracket-changed" || nm == "bracket-removed": FRESH += 1
@@ -2419,17 +2426,17 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "online-users":
 		if gs(d, n, "channelCode")[..] != s.cur[..]: return
-		s.users.clear(); c ~= kids(d, json::member(d, n, "users"))
-		while c >= 0: u := presence_user(s,d,c); s.users.push(u); c = d.nodes[c].next
-		s.rev += 1; return
+		seen User[>..] ~= []; c ~= kids(d, json::member(d, n, "users"))
+		while c >= 0: seen.push(presence_user(s,d,c)); c = d.nodes[c].next
+		faces(s,seen); s.users = seen; s.rev += 1; return
 	if nm == "online-users-delta":
 		if gs(d, n, "channelCode")[..] != s.cur[..]: return
-		c ~= kids(d, json::member(d, n, "upsert")); r ~= kids(d, json::member(d, n, "remove"))
-		while c >= 0:
-			u := presence_user(s,d,c); k := find_user(s, u.id)
-			if k >= 0: s.users[k] = u
-			if k < 0: s.users.push(u)
-			c = d.nodes[c].next
+		seen User[>..] ~= []; c ~= kids(d, json::member(d, n, "upsert")); r ~= kids(d, json::member(d, n, "remove"))
+		while c >= 0: seen.push(presence_user(s,d,c)); c = d.nodes[c].next
+		faces(s,seen)
+		for u seen:
+			k := find_user(s, u.id)
+			if k >= 0: s.users[k] = copy(u) else: s.users.push(copy(u))
 		while r >= 0:
 			id, ok := json::as_i64(d, r); k := find_user(s, id)
 			if ok && k >= 0: remove_at(s.users, k)
@@ -2563,10 +2570,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "avatar-updated" || nm == "user-renamed":
 		who := if first_int(d,n,"userId","id") > 0 { first_int(d,n,"userId","id") } else if nm == "avatar-updated" { s.uid } else { 0 }; k := find_user(s,who)
-		if k >= 0 && nm == "avatar-updated": s.users[k].avatar = first(gs(d, n, "avatar"), gs(d, n, "url"), gs(d, n, "avatarUrl"))
-		if nm == "avatar-updated":
-			pic := first(gs(d,n,"avatar"),gs(d,n,"url"),gs(d,n,"avatarUrl"))
-			faced(s.msgs,who,pic[..]); faced(s.side,who,pic[..]); faced(s.rootmsg,who,pic[..]); faced(s.pipm,who,pic[..])
+		if nm == "avatar-updated": new_face(s,who,first(gs(d,n,"avatar"),gs(d,n,"url"),gs(d,n,"avatarUrl"))[..])
 		if k >= 0 && nm == "user-renamed": s.users[k].name = first(gs(d, n, "newName"), gs(d, n, "username"), gs(d, n, "displayName")); s.users[k].display = gs(d,n,"displayName")
 		s.rev += 1; return
 	if nm == "channel-types": s.types = str(a); s.rev += 1; return
