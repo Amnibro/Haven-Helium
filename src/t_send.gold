@@ -169,6 +169,11 @@ refusal():
 	check(answer(s,row(300,7,"second")[..]) && outbox::MAILS.len == 1 && posts(s,"second") == 1,"15 the second was stored and is not sent again"); outbox::MAILS[0].due = 0.0; step(s); check(posts(s,"first") == 2,"15 the first goes again alone"); refuse(s,"Slow mode: wait 7 seconds"); check(outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && outbox::MAILS[0].text[..] == "first" && outbox::MAILS[0].err[..] == "Slow mode: wait 7 seconds","15 and gets its own reason"); clean(s)
 	core::say_to(s,"private words",0,false,0); refuse(s,"Slow mode: wait 7 seconds"); check(s.bounce > 0 && s.bounce == outbox::MAILS[0].id,"16 a refused message returns to its text field"); s.cur = str("other"); check(core::bounced(s) < 0 && s.bounce == 0 && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD,"16 another channel leaves it in place as not sent"); clean(s)
 	core::say_to(s,"private words",0,false,0); refuse(s,"Slow mode: wait 7 seconds"); check(core::bounced(s) == 0,"16 its own channel takes it back"); clean(s)
+patience():
+	s ~= make(); s.chans[0].dm = true; s.chans[0].peer = 11; core::say_to(s,"between us",0,false,0); step(s); check(outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT && outbox::MAILS[0].gated > 0.0 && posts(s) == 0,"17 a message waits for the encryption key")
+	for i 4: outbox::MAILS[0].gated -= 20.0; outbox::MAILS[0].due = clock(); drop_line(s); back(s); drop_line(s); back(s)
+	online := clock()-outbox::MAILS[0].gated; check(online > 79.0 && online < 87.0 && outbox::MAILS[0].state == outbox::WAIT,"17 a shaky connection does not start the count again"); outbox::MAILS[0].gated -= 3600.0; outbox::MAILS[0].due = clock()-3600.0; drop_line(s); back(s)
+	check(outbox::MAILS[0].state == outbox::WAIT && clock()-outbox::MAILS[0].gated < 87.0,"17 time without a connection does not count"); outbox::MAILS[0].gated -= 17.0; outbox::MAILS[0].due = clock(); drop_line(s); back(s); step(s); check(outbox::MAILS[0].state == outbox::DEAD && posts(s) == 0,"17 the wait ends with a reason"); clean(s)
 flood():
 	LISTEN = net::listen(net::addr("127.0.0.1",0),7); PORT = net::local_port(LISTEN); lift::DRY = false; s ~= make(7,str("http://127.0.0.1:",PORT)[..]); big byte[>..] ~= []; for i 28000000: big.push('x')
 	for v [["wide.zip","other"],["tall.zip","third"],["tiny.zip","test"]]: p := str(DIR,"/",v[0]); write_file_atomic(p[..],if v[0] == "tiny.zip" { "small" } else { big[..] }); s.cur = str(v[1]); core::stage_att(s,p[..]); core::say_to(s,v[0],0,false,0,"",0)
@@ -190,6 +195,6 @@ timed():
 	check(soon <= 7.0,"17 the end of its time is a deadline of the main loop, even offline"); outbox::MAILS[0].until = time() as int; step(s); check(outbox::MAILS[0].state == outbox::DEAD && find(s.note[..],"time ran out") >= 0,"17 a message that never left says so"); back(s); step(s); check(posts(s) == 0 && core::astir(s).len == 0,"17 and stays until the person decides"); clean(s)
 main():
 	env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true
-	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); flood(); timed(); reasons(); saved()
+	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); patience(); flood(); timed(); reasons(); saved()
 	print("failures ",FAIL); if FAIL > 0: exit(1)
 ```
