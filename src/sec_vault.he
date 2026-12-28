@@ -114,6 +114,28 @@ ipv4_octets(h const byte[:]) int, int, int, int, bool:
 	a, o1 := parse_int(p[0]); b, o2 := parse_int(p[1]); c, o3 := parse_int(p[2]); d, o4 := parse_int(p[3])
 	ok := o1 && o2 && o3 && o4 && a >= 0 && a <= 255 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 0 && d <= 255
 	return a, b, c, d, ok
+CARRIED byte[>..][>..] ~= []
+CARRY byte[>..] ~= []
+carried(url const byte[:]) int:
+	u, ok := net::url_parse(url)
+	if !ok || u.secure || CARRIED.len == 0: return -1
+	at := trust::origin(u.host[..], u.port)
+	for i CARRIED.len: if CARRIED[i][1..] == at[..]: return i
+	-1
+carry_load(dir const byte[:]):
+	CARRY = str(dir, "/old-http"); CARRIED.clear(); b byte[>..] ~= []
+	if read_file(CARRY[..], b): for r split(b[..], "\n"): if r.len > 1 { CARRIED.push(str(r)) }
+carry_save():
+	o byte[>..] ~= []
+	for r CARRIED: if o.len > 0 { o.push('\n') }; o.append(r[..])
+	write_file_atomic(CARRY[..], o[..])
+carry(url const byte[:]):
+	u, ok := net::url_parse(url)
+	if ok && !u.secure && find(u.host[..], "@") < 0 && !url_allowed(url): CARRIED.push(str("-", trust::origin(u.host[..], u.port))); carry_save()
+untold(url const byte[:]) bool: i := carried(url); i >= 0 && CARRIED[i][0] == '-'
+told(url const byte[:]):
+	i := carried(url)
+	if i >= 0: CARRIED[i][0] = '+'; carry_save()
 numeric_name(h const byte[:]) bool:
 	t ~= h; while t.len > 0 && t[t.len - 1] == '.': t = t[..t.len - 1]
 	if t.len == 0: return true
@@ -138,7 +160,7 @@ url_allowed(url const byte[:]) bool:
 	u, ok := net::url_parse(url)
 	if !ok || u.host.len == 0 || find(u.host[..], "@") >= 0 || find(u.host[..], "\\") >= 0: return false
 	if u.secure: return true
-	if starts_with(url, "http://") || starts_with(url, "ws://"): return is_local_host(u.host[..])
+	if starts_with(url, "http://") || starts_with(url, "ws://"): return is_local_host(u.host[..]) || carried(url) >= 0
 	false
 apply_keys(t net::Tls&, url const byte[:]):
 	if !t.plain: t.trust = trust::keys_for(url)
