@@ -1,5 +1,9 @@
 use mob_news
+use os
+use ui
+use text
 FAILED ~= 0
+face(a ui::FontAtlas, raw const byte[:], px f32) ui::Font: ui::add_font_from_memory(a,raw,px,ui::FontConfig{},[0x20 as u32,0x24F as u32,0x2000 as u32,0x25FF as u32][..])
 check(ok bool, name const byte[:]):
 	if !ok: FAILED += 1; print("FAIL ",name)
 main() int:
@@ -21,5 +25,39 @@ main() int:
 	c := news::all(); check(news::RELEASES.len == 1 && news::CURRENT[..] == "4.33.0" && c[..] == "v4.33.0  2026-12-01\n\nNew\n• Thing","copy text")
 	check(!news::decode("{\"error\":\"no\"}") && !news::decode("oops"),"bad answers")
 	k := news::clean("4.3\"?x"); check(k[..] == "4.3x","clean")
+	check(news::turn(true,"","9.5.0","minor") == 1 && news::turn(true,"","9.5.1","all") == 1 && news::turn(true,"","9.7.0","major") == 1 && news::turn(true,"","10.0.0","minor") == 1,"the first start after the old app shows the note")
+	check(news::turn(true,"","9.4.6","all") == 0 && news::turn(true,"","9.5.0-beta.1","all") == 0 && news::turn(true,"","","all") == 0,"no note before the rebuilt version")
+	check(news::turn(false,"","9.5.0","all") == 0,"a new install has no note")
+	check(news::turn(true,"9.5.0","9.5.0","all") == 0 && news::turn(true,"9.5.0","9.7.0","all") == 0,"the note comes once")
+	check(news::turn(true,"","9.5.0","off") == 2 && news::turn(false,"","9.5.0","off") == 0,"release notes turned off keep it away")
+	check(news::recent("9.5.0") && news::recent("9.5.7") && !news::recent("9.7.0") && !news::recent("9.4.6"),"settings lists it for this version")
+	check(news::SAVINGS.len%3 == 0 && news::SAVINGS.len >= 9,"every saving has a name and two figures")
+	news::show(true,true); told := news::all()
+	check(news::OPEN && news::NOTE && news::RELEASES.len == 1,"the note opens without a server")
+	for i news::SAVINGS.len/3: check(find(told[..],str("• ",news::SAVINGS[i*3],": ",news::SAVINGS[i*3+1]," before, ",news::SAVINGS[i*3+2]," now")[..]) > 0,news::SAVINGS[i*3])
+	check(find(told[..],news::MEASURED) > 0 && find(told[..],"Your servers, sign-ins and settings came with you.") > 0 && find(told[..],"battery") < 0,"how it was measured and what was kept")
+	check(news::decode("{\"current\":\"4.33.0\",\"sections\":[{\"version\":\"4.33.0\",\"date\":\"2026-12-01\",\"body\":\"- one\"}]}") && news::RELEASES.len == 2 && news::RELEASES[1].version[..] == "4.33.0","server notes follow the note")
+	check(!news::decode("oops") && news::RELEASES.len == 1 && news::OPEN,"a server without notes leaves it readable")
+	fonts byte[>..] ~= []; env("HN_FONTS",fonts); if fonts.len == 0 { fonts = str("../app/fonts") }
+	raw byte[>..] ~= []; check(read_file(str(fonts,"/AtkinsonHyperlegible-Regular.ttf")[..],raw),"font"); atlas := ui::create_font_atlas()
+	plain := face(atlas,raw[..],17.4); small := face(atlas,raw[..],14.0); ui::bake(atlas,1.0); set := [plain,plain,plain,small,plain,small]
+	news::layout(292.0,1.0,set[..],""); narrow := news::TALL; wide ~= true
+	for p news::PIECES: if p.x+p.w > 293.0 { wide = false }
+	print("note height ",narrow,"\n"); check(wide && narrow > 200.0 && narrow+128.0 <= 640.0-24.0-54.0,"the note fits a small phone")
+	news::layout(457.0,1.0,set[..],""); check(news::TALL > 100.0 && news::TALL < narrow,"unfolding lays the note out again")
+	news::close(); check(!news::OPEN && !news::NOTE && news::RELEASES.len == 0 && news::turn(true,"","9.5.0","all") == 1,"putting it away for a call keeps it for later")
+	news::show(false,false); short := news::all(); check(find(short[..],"MB") < 0 && find(short[..],"came with you") < 0 && find(short[..],"one app built for both") > 0,"new installs and iPhone read the short note")
+	news::close(); news::RELEASES.push(news::Release{blocks: news::blocks("### 新しい\n設定やサーバーはそのまま引き継がれますので安心してください")}); news::layout(120.0,1.0,set[..],""); check(news::PIECES.len > 9 && news::TALL > 57.0,"text without spaces wraps")
+	kept := "/tmp/hvn-home/newstest"; make_dir("/tmp/hvn-home"); make_dir(kept); lang::begin(fonts[..],kept,""); full ~= 0; own ~= 0
+	for tag lang::TAGS:
+		lang::CODE = str(tag); lang::apply(); page := news::note(true,true); whole ~= true
+		for i news::SAVINGS.len: if i%3 > 0 && find(page[..],str("**",news::SAVINGS[i],"**")[..]) < 0 { whole = false }
+		full += whole as int; own += (find(page[..],"Why it changed") < 0) as int
+	check(full == lang::TAGS.len,"the figures show in every language"); check(own > 24,"the note is translated"); lang::CODE = str("de"); lang::apply()
+	for one [news::MEASURED,"Haven has been rebuilt","Report a problem","Report a Bug"]: check(lang::t(one) != one,one)
+	for i news::SAVINGS.len/3: check(lang::t(news::SAVINGS[i*3]) != news::SAVINGS[i*3],news::SAVINGS[i*3])
+	for one ["de","es","fr","pt","it","nl"]:
+		lang::CODE = str(one); lang::apply(); news::show(true,true); news::layout(292.0,1.0,set[..],""); print(one," height ",news::TALL,"\n"); check(news::TALL+128.0 <= 640.0-24.0-54.0,"the translated note fits a small phone"); news::close()
+	lang::CODE.clear(); lang::apply()
 	print(if FAILED == 0 { "news ok" } else { "news failed" })
 	FAILED

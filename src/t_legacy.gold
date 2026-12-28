@@ -10,6 +10,7 @@ use mob_look
 use mob_access
 use mob_trust
 use mob_pins
+use mob_news
 check(ok bool, why const byte[:]): if !ok: print("FAIL ",why); exit(1)
 xml(root const byte[:], name const byte[:], body const byte[:]): write_file(str(root,"/shared_prefs/",name,".xml")[..],str("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n",body,"</map>\n")[..])
 s1(k const byte[:], v const byte[:]) byte[>..]:
@@ -115,5 +116,9 @@ main():
 	check(slurp(str(inner,"/language")[..])[..] == "de" && slurp(str(inner,"/device-lock")[..])[..] == "300" && slurp(str(inner,"/quick-note.txt")[..])[..] == "buy milk & <eggs>\nnow" && find(slurp(str(inner,"/reports.json")[..])[..],"ABCD1234") > 0,"iPhone language, lock, note and reports")
 	play7 := slurp(str(inner,"/games.txt")[..]); check(find(play7[..],"g_2048_best=4096\n") >= 0 && find(play7[..],"cookies=77\n") >= 0 && find(play7[..],"ug_2=3\n") >= 0 && find(play7[..],"ug_0=9\n") >= 0 && slurp(str(inner,"/cert_pins.json")[..])[..] == "{\"https://home.example.test:443\":\"AA,BB\"}" && find(slurp(str(inner,"/trusted_hosts.json")[..])[..],"ok.example.test") > 0,"iPhone games, pins and trusted sites")
 	xml(outer[..],"haven_apple",w[..]); check(!legacy::run(inner[..]) && !file_exists(str(outer,"/shared_prefs/haven_apple.xml")[..]),"a second start only cleans up")
+	bare := str(root,"-note"); late := str(bare,"/files"); make_dir(bare[..]); make_dir(str(bare,"/shared_prefs")[..]); make_dir(late[..]); check(!legacy::moved(late[..]) && news::turn(legacy::moved(late[..]),"",core::VERSION,"minor") == 0,"a new install gets no upgrade note")
+	xml(bare[..],"haven_prefs",s1("haven_whats_new","off")[..]); check(legacy::run(late[..]) && legacy::moved(late[..]),"an upgrade is remembered")
+	quiet := core::Srv{kdir:copy(late)}; mob_look::load_pref(quiet); door::load(late[..]); check(mob_look::LOOK.whats_new[..] == "off" && news::turn(true,door::NOTE[..],core::VERSION,mob_look::LOOK.whats_new[..]) == 2,"release notes stay off after the upgrade")
+	check(news::turn(true,door::NOTE[..],core::VERSION,"minor") == 1,"the upgrade note is due once"); door::NOTE = str(core::VERSION); door::save(); door::NOTE.clear(); door::load(late[..]); check(door::NOTE[..] == core::VERSION && news::turn(legacy::moved(late[..]),door::NOTE[..],core::VERSION,"minor") == 0,"a read note stays read after a restart")
 	check(starts_with(apart[..],"/tmp/hvn-legacy-swift-"),"own folder"); print("PASS iPhone logins, keys, settings, scores")
 ```

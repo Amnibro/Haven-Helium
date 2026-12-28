@@ -5,6 +5,7 @@ use sec_vault
 use json
 use net.http
 use ui
+use text
 HEADING := 0
 BULLET := 1
 PLAIN := 2
@@ -13,6 +14,11 @@ struct Block { kind int = 0, spans Span[>..] = [] }
 struct Release { version byte[>..] = [], date byte[>..] = [], blocks Block[>..] = [] }
 struct Piece { text byte[>..] = [], x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, face int = 0, faint bool = false }
 CHOICES := ["all","minor","major","off"]
+REBUILT := "9.5.0"
+SAVINGS := ["Stutters while scrolling","34","3","Processor time for the same scrolling","1.6 s","0.8 s","Memory after scrolling","102 MB","70 MB","Memory in the background","77 MB","67 MB","Download a typical phone needs","26.0 MB","12.7 MB"]
+MEASURED := "Both apps ran the same test on the same simulated Android phone."
+NOTE ~= false
+NOTED ~= false
 OPEN ~= false
 CURRENT byte[>..] ~= []
 RELEASES Release[>..] ~= []
@@ -51,6 +57,7 @@ level(from const byte[:], to const byte[:]) int:
 due(seen const byte[:], version const byte[:], choice const byte[:]) bool:
 	at := level(seen,version)
 	seen.len > 0 && at >= 0 && at < parts(choice)
+turn(moved bool, seen const byte[:], now const byte[:], choice const byte[:]) int: if !moved || seen.len > 0 || now != REBUILT && level(REBUILT,now) < 0 { 0 } else if choice == "off" { 2 } else { 1 }
 spans(s const byte[:]) Span[>..]:
 	o Span[>..] ~= []; at ~= 0; p ~= 0
 	while p < s.len:
@@ -74,8 +81,19 @@ blocks(md const byte[:]) Block[>..]:
 		else: o.push(Block{kind: PLAIN, spans: spans(line)})
 	return o
 dated(v const byte[:]) bool: low := lower(v); trim(v).len > 0 && find(low[..],"unreleased") < 0
+recent(now const byte[:]) bool: now == REBUILT || level(REBUILT,now) == 2
+note(moved bool, figures bool) byte[>..]:
+	o := str("### ",lang::t("Why it changed"),"\n",lang::t("Haven had separate apps for Android and iPhone. The new Haven is one app built for both. It draws its own screens, so scrolling is smoother."))
+	if figures: o.append(str("\n### ",lang::t("Measured savings"))[..])
+	if figures: for i SAVINGS.len/3: o.append(str("\n- ",lang::f("%1$s: %2$s before, %3$s now",lang::t(SAVINGS[i*3]),str("**",SAVINGS[i*3+1],"**")[..],str("**",SAVINGS[i*3+2],"**")[..]))[..])
+	if figures: o.append(str("\n",lang::t(MEASURED))[..])
+	if moved: o.append(str("\n### ",lang::t("What came with you"),"\n",lang::t("Your servers, sign-ins and settings came with you."))[..])
+	o
+show(moved bool, figures bool): close(); RELEASES.push(Release{blocks: blocks(note(moved,figures)[..])}); NOTE = true; OPEN = true
+kept() int: if NOTE { 1 } else { 0 }
 decode(b const byte[:]) bool:
-	RELEASES.clear(); CURRENT.clear(); PIECES.clear(); WIDTH = -1.0
+	while RELEASES.len > kept(): RELEASES.pop()
+	CURRENT.clear(); PIECES.clear(); WIDTH = -1.0
 	d json::Doc ~= json::Doc{}; r,e := json::parse(b,d)
 	if r < 0 || e.len > 0 || !core::obj(d,r): return false
 	CURRENT = core::gs(d,r,"current"); j ~= core::kids(d,json::member(d,r,"sections"))
@@ -83,7 +101,7 @@ decode(b const byte[:]) bool:
 		v := core::gs(d,j,"version"); body := core::gs(d,j,"body")
 		if v.len > 0: RELEASES.push(Release{version: v, date: core::gs(d,j,"date"), blocks: blocks(body[..])})
 		j = d.nodes[j].next
-	RELEASES.len > 0
+	RELEASES.len > kept()
 version(s core::Srv&) byte[>..]:
 	d json::Doc ~= json::Doc{}; r,e := json::parse(s.info[..],d)
 	if r < 0 { str("") } else { core::gs(d,r,"version") }
@@ -107,10 +125,10 @@ pump() bool:
 	if WEB.len == 0: return false
 	if net::http_pump(WEB[0]) == net::HTTP_PENDING:
 		if clock()-SENT < 17.0: return false
-		WEB.clear(); SAY = !QUIET; return true
+		WEB.clear(); SAY = !QUIET && !NOTE; return true
 	good := WEB[0].status == 200 && decode(WEB[0].body[..])
-	WEB.clear(); OPEN = good; SCROLL = 0; SAY = !good && !QUIET; true
-close(): OPEN = false; RELEASES.clear(); PIECES.clear(); WIDTH = -1.0; SCROLL = 0
+	WEB.clear(); OPEN = good || NOTE; SCROLL = if NOTE { SCROLL } else { 0.0 }; SAY = !good && !QUIET && !NOTE; true
+close(): OPEN = false; NOTE = false; WEB.clear(); RELEASES.clear(); PIECES.clear(); WIDTH = -1.0; SCROLL = 0
 all() byte[>..]:
 	o byte[>..] ~= []
 	for i RELEASES.len:
@@ -129,8 +147,11 @@ flow(x0 f32, y f32, w f32, lh f32, face int, faint bool, list const Span[:], fon
 			a := p
 			while p < sp.text.len && sp.text[p] == ' ': p += 1
 			if p > a && !fresh: x += gap
-			b := p
-			while p < sp.text.len && sp.text[p] != ' ': p += 1
+			b := p; last ~= 0
+			while p < sp.text.len && sp.text[p] != ' ':
+				cp, n := text::utf8_next(sp.text[..],p)
+				if p > b && (lang::spaceless(last) || lang::spaceless(cp as int)) && !lang::clinging(cp as int): break
+				last = cp as int; p = max(p+1,text::grapheme_end(sp.text[..],p))
 			if p == b: break
 			tw := ui::text_width(fonts[k],sp.text[b..p])
 			if x+tw > x0+w && !fresh: x = x0; cy += lh
@@ -141,16 +162,17 @@ layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
 	WIDTH = w; PIECES.clear(); y f32 ~= 0.0; lh := 20.0*fs; indent := ui::text_width(fonts[0],"• ")
 	for i RELEASES.len:
 		if i > 0: y += lh
-		title := str("v",RELEASES[i].version); tw := ui::text_width(fonts[2],title[..])
-		PIECES.push(Piece{text: title, x: 0.0, y: y, w: tw, face: 2})
+		title := if RELEASES[i].version.len > 0 { str("v",RELEASES[i].version) } else { str("") }; tw := ui::text_width(fonts[2],title[..])
+		if title.len > 0: PIECES.push(Piece{text: title, x: 0.0, y: y, w: tw, face: 2})
 		if dated(RELEASES[i].date[..]): PIECES.push(Piece{text: copy(RELEASES[i].date), x: tw+9.0, y: y+3.0*fs, w: ui::text_width(fonts[3],RELEASES[i].date[..]), face: 5, faint: true})
-		y += 24.0*fs
+		y += if RELEASES[i].version.len > 0 { 24.0*fs } else { 0.0 }
 		for b RELEASES[i].blocks:
 			if b.kind == HEADING:
 				up Span[>..] ~= []
 				for x b.spans: up.push(Span{text: lang::caps(x.text[..])})
-				y = flow(0.0,y+lh*0.7,w,18.0*fs,3,true,up[..],fonts)
+				y = flow(0.0,y+(if y > 0.0 { lh*0.7 } else { 0.0 }),w,18.0*fs,3,true,up[..],fonts)
 			else if b.kind == BULLET:
 				PIECES.push(Piece{text: str("•"), x: 0.0, y: y, w: indent, face: 0}); y = flow(indent,y,w-indent,lh,0,false,b.spans[..],fonts)
 			else: y = flow(0.0,y,w,lh,0,false,b.spans[..],fonts)
+	TALL = y; if hint.len == 0: return
 	tail Span[>..] ~= []; tail.push(Span{text: str(hint)}); y = flow(0.0,y+14.0,w,17.0*fs,5,true,tail[..],fonts); TALL = y

@@ -757,7 +757,7 @@ poll_links(m Mob&):
 	if read_file(bpp[..], bp): delete_file(bpp[..]); back_action(m)
 	lk byte[>..] ~= []; lkp := str(dir(), "/incoming-link.txt")
 	if read_file(lkp[..], lk):
-		delete_file(lkp[..]); raw := trim(lk[..])
+		delete_file(lkp[..]); raw := trim(lk[..]); FRONT.link = clock()
 		if raw == "haven://channel/": return
 		if starts_with(raw, "haven://channel/"):
 			spot := raw[16..raw.len]; room := notice::room(spot); visit(notice::part(spot,"server")[..],room[..],notice::number(spot,"thread"),notice::number(spot,"message"),notice::number(spot,"call") > 0); said := push::unb64u(notice::part(spot,"draft")[..]); GOING.words = str(trim(said[..]))
@@ -1066,7 +1066,7 @@ pump_file(m Mob&):
 	if SAVING.ticket < 0: SAVING = Keep{}; toast(m,lang::t("Decryption failed"))
 ask_tick(m Mob&):
 	if m.at >= 0 && m.at < SERVERS.len && m.mode == 2 && m.restored:
-		news::watch(SERVERS[m.at],mob_look::LOOK.whats_new[..])
+		if !news::NOTED && news::turn(FRONT.moved,door::NOTE[..],core::VERSION,mob_look::LOOK.whats_new[..]) != 1: news::watch(SERVERS[m.at],mob_look::LOOK.whats_new[..])
 		if settings::OPEN:
 			ask::look(SERVERS[m.at]); v := news::version(SERVERS[m.at]); shown := if v.len > 0 { str("v",v) } else { str("") }
 			if settings::ROWS.len > 34 && settings::ROWS[34].title[..] != shown[..]: settings::ROWS[34].title = shown; settings::WIDTH = 0.0
@@ -2226,7 +2226,7 @@ back_action(m Mob&) bool:
 	if ask::KIND != 0: ask::close(); return true
 	if chan::KIND != 0 && m.at >= 0 && m.at < SERVERS.len: chan::cancel(SERVERS[m.at]); return true
 	if trust_up(): trust_refuse(m); return true
-	if news::OPEN: news::close(); return true
+	if news::OPEN: news_shut(); return true
 	if FRONT.ask == TWO || FRONT.ask == HOLDPW: sign_drop(m); return true
 	if FRONT.ask != 0: FRONT.ask = 0; return true
 	if FRONT.tour != 0 && FRONT.step > 0: FRONT.step -= 1; return true
@@ -2514,7 +2514,7 @@ F_PLAY ui::Font[7] ~= [ui::Font{0}; 7]
 F_PLAYB ui::Font[7] ~= [ui::Font{0}; 7]
 SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
-struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
+struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, moved bool = false, link real = 0.0, back real = 0.0, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
 FRONT Front ~= Front{}
 THANKS ~= false
 splash_up() bool: FRONT.born > 0.0 && clock()-FRONT.born < door::AGE
@@ -2780,6 +2780,17 @@ front_info(m Mob&):
 			if root >= 0 && FRONT.leg == 2 && core::gb(d,root,"captchaEnabled"): FRONT.site = door::clean(core::gs(d,root,"turnstileSiteKey")[..],"_-",128)
 		FRONT.req.clear()
 	if FRONT.leg < 2: FRONT.req.push(sec_vault::http_open("GET",str(base,if FRONT.leg == 0 { "/api/public-config" } else { "/api/auth/registration-info" })[..],"","")); FRONT.leg += 1
+front_busy(m Mob&) bool: mob_inbox::waiting() || games::OPEN || front_up(m) || news::OPEN || ask::KIND != 0 || chan::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright
+news_shut():
+	if news::NOTE: door::NOTE = str(core::VERSION); door::save()
+	news::close()
+note_tick(m Mob&):
+	aside := call_busy() || GOING.base.len > 0 || GOING.code.len > 0
+	if news::OPEN && news::NOTE && !settings::OPEN && aside: news::close(); news::NOTED = false
+	turn := news::turn(FRONT.moved,door::NOTE[..],core::VERSION,mob_look::LOOK.whats_new[..])
+	if turn == 2: door::NOTE = str(core::VERSION); door::save()
+	if turn != 1 || aside || news::NOTED || news::WEB.len > 0 || ring_server() >= 0 || front_busy(m) || FRONT.link > 0.0 && FRONT.back < FRONT.link+70.0: return
+	news::show(true,!APPLE); news::NOTED = true
 front_tick(m Mob&):
 	if FRONT.ask == 0: FRONT.was = 0
 	if envs("HN_DEMO")[..] == "1": return
@@ -2794,16 +2805,18 @@ front_tick(m Mob&):
 			break
 	front_info(m); raw byte[>..] ~= []; res := str(dir(),"/captcha-res")
 	if read_file(res[..],raw): delete_file(res[..]); FRONT.proof = str(trim(raw[..])); if FRONT.proof.len > 0 && m.mode == 1 && m.reg { login_submit(m) }
+	note_tick(m)
 	if m.mode != 2 || m.at < 0 || m.at >= SERVERS.len || !m.restored || SERVERS[m.at].st != core::S_LIVE: return
 	base := copy(SERVERS[m.at].base)
 	if demo::mine(base[..]): return
 	if (!door::AUTO || door::LAST[..] != base[..]) && SERVERS[m.at].remember: door::AUTO = true; door::remember(base[..])
-	if mob_inbox::waiting() || games::OPEN || front_up(m) || news::OPEN || ask::KIND != 0 || chan::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright: return
+	if front_busy(m): return
 	if FRONT.fresh: FRONT.fresh = false; FRONT.ask = PICTURE; return
 	if IS_MOB && push::permit(): return
 	asks := envs("HN_ASK"); clean := IS_MOB || asks.len > 0; ms := notice::now_ms()
-	if clean && !APPLE && !notice::CHOSEN && !door::PENDING: if notice::LAST <= 0 { notice::LAST = ms }; notice::save(); FRONT.ask = REMIND; return
+	if clean && !APPLE && !notice::CHOSEN && !door::PENDING && !news::NOTED: if notice::LAST <= 0 { notice::LAST = ms }; notice::save(); FRONT.ask = REMIND; return
 	if clean && NEWER.state[..] == "available" && notice::due(NEWER.code,NEWER.rank >= 4,ms): FRONT.ask = UPDATE; return
+	if news::NOTED: return
 	if clean && !APPLE && !door::PENDING && door::FOCUS && push::offered(ms): push::SNOOZE = ms; push::save(); FRONT.ask = OFFER; return
 	if door::PENDING: FRONT.tour = 2; FRONT.step = 0; FRONT.skip = false; return
 	if door::FOCUS: return
@@ -6999,7 +7012,7 @@ settings_do(c ui::Context, m Mob&, i int):
 	if i == 70 || i == 89: report_open(m,""); return
 	if i == 71: record_open(m); return
 	if settings::ROWS[i].tag[..] == "network": check_open(m); return
-	if i == 37: news::fetch(SERVERS[m.at],""); return
+	if i == 37: if news::recent(core::VERSION) { news::show(FRONT.moved,!APPLE) }; news::fetch(SERVERS[m.at],""); return
 	route := settings::ROWS[i].route
 	if route == 59: PICKNEW = true
 	if route > 0: open_sheet(m,route)
@@ -8298,16 +8311,17 @@ ask_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	if (p == 2 || go) && !busy: ask::submit(s)
 news_dialog(c ui::Context, m Mob&, f ui::Rect):
 	t := mob_look::theme(); fonts := [m.f_r,m.f_sb,m.f_tb,m.f_xs,m.f_m,m.f_sm]; iw := min(497.0,f.w-28.0)-40.0
-	news::layout(iw,FS,fonts[..],lang::t("Settings > What's New picks which updates show this."))
-	title := str("🆕 ",lang::f("What's new in Haven %1$s",str("v",news::CURRENT)[..])); box := min(news::TALL+128.0,f.h-54.0); r := dialog_box(c,m,f,title[..],box); area := ui::rect(r.x+7.0,r.y+54.0,r.w-14.0,box-118.0)
+	news::layout(iw,FS,fonts[..],if news::NOTE { "" } else { lang::t("Settings > What's New picks which updates show this.") })
+	title := str("🆕 ",if news::NOTE { str(lang::t("Haven has been rebuilt")) } else { lang::f("What's new in Haven %1$s",str("v",news::CURRENT)[..]) }); told := news::NOTE; extra := lang::t(if told { "Report a problem" } else { "Copy" }); rise := dialog_rise(m,iw+40.0,extra); box := min(news::TALL+128.0+rise,f.h-54.0); r := dialog_box(c,m,f,title[..],box); area := ui::rect(r.x+7.0,r.y+54.0,r.w-14.0,box-118.0-rise)
 	drag_scroll(m,712,area,news::SCROLL,max(0,(news::TALL-area.h+8.0) as int)); push_clip(c,area); x := r.x+20.0; y := area.y+4.0-news::SCROLL as f32
 	for p news::PIECES:
 		if y+p.y > area.y+area.h || y+p.y+27.0*FS < area.y: continue
 		if p.face == 4: ui::fill_rect(c,ui::rect(x+p.x-2.0,y+p.y+1.0,p.w+4.0,18.0*FS),4.0,mob_look::col_opaque(t.bg_primary))
 		label_at(c,fonts[p.face],ui::rect(x+p.x,y+p.y,p.w+4.0,20.0*FS),p.text[..],if p.face == 4 { t.bg_primary } else { t.bg_tertiary },if p.faint { t.text_muted } else { t.text_primary })
-	pop_clip(c,f); k := dialog_close(c,m,r,lang::t("Copy"))
-	if k == 3: v := news::all(); gfx::set_clipboard(v[..]); toast(m,lang::t("Copied"))
-	if k == 2: news::close()
+	pop_clip(c,f); k := dialog_close(c,m,r,extra)
+	if k == 3 && told: news_shut(); report_open(m,"")
+	else if k == 3: v := news::all(); gfx::set_clipboard(v[..]); toast(m,lang::t("Copied"))
+	if k == 2: news_shut()
 board_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	t := mob_look::theme(); bg u32 := t.bg_primary; bar := mob_look::tap(max(52.0 as f32,FS*23.0+12.0)); cy := f.y+bar*0.5
 	board::build(s,s.is_admin || s.can_manage); board::wait()
@@ -8981,10 +8995,11 @@ warden_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	else if pressed == 2 && device: warden::KIND = warden::SIGNOUT
 	else if pressed == 3: who := copy(warden::NAME); warden::open(s,warden::NOTE,warden::WHO,who[..]); PICKNEW = true
 	else if pressed > 0 || shut(f,r): warden::close(); card::EDIT = 0
+dialog_rise(m Mob&, w f32, extra const byte[:]) f32: if extra.len > 0 && wide(m.f_sb,lang::t("Close"))+wide(m.f_sb,extra)+91.0 > w { 49.0 } else { 0.0 }
 dialog_close(c ui::Context, m Mob&, r ui::Rect, extra const byte[:]) int:
 	t := mob_look::theme(); label := lang::t("Close"); w := wide(m.f_sb,label)+35.0; y := r.y+r.h-56.0; ew := wide(m.f_sb,extra)+35.0
 	if hbtn(c,m,ui::rect(r.x+r.w-w-14.0,y,w,44.0),label,t.bg_tertiary,t.accent,7.0,true): return 2
-	if extra.len > 0 && hbtn(c,m,ui::rect(r.x+7.0,y,ew,44.0),extra,t.bg_tertiary,t.accent,7.0,true): return 3
+	if extra.len > 0 && hbtn(c,m,ui::rect(r.x+7.0,y-dialog_rise(m,r.w,extra),ew,44.0),extra,t.bg_tertiary,t.accent,7.0,true): return 3
 	0
 card_prompt(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	if card::EDIT == 10: warden_dialog(c,m,s,f,wx,wy); return
@@ -9775,7 +9790,7 @@ main():
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0)
 	m.pname.resize(64, 0); m.pstat.resize(128, 0); m.pcur.resize(128, 0); m.pcur_m.resize(128, 0); m.pnew.resize(128, 0); m.pnew_m.resize(128, 0); m.act_buf.resize(96, 0);
 	easybot::load(dir()[..]); mob_extra::init(m.ex, dir()[..]); play::begin(dir()[..]); utils::begin(dir()[..])
-	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
+	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m)
 	if IS_MOB: for h ["SDL_JOYSTICK_HIDAPI","SDL_AUTO_UPDATE_JOYSTICKS","SDL_AUTO_UPDATE_SENSORS"]: gfx::hint(h,"0")
@@ -9876,7 +9891,7 @@ main():
 		if m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].form.len > 0: form_open(m,SERVERS[m.at]); awake = now+0.35
 		if IS_MOB && host_tick(m, now): awake = now+0.35
 		report_pump(m); if dbg::tick() { toast(m,lang::t("Debug recording turned itself off")) }; if !m.ex.locked: poll_links(m); input_target(m); poll_pick(m); poll_photo(m); dates_poll(m); poll_date(m,LATER); poll_date(m,WHEN); af_poll(m)
-		fsig := FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step; front_tick(m); if fsig != FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step: awake = now+0.35
+		fsig := FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step; card := news::OPEN; if foc && !seen_focus { FRONT.back = now }; front_tick(m); if card != news::OPEN || fsig != FRONT.leg*1000+FRONT.ask*100+FRONT.tour*7+FRONT.step: awake = now+0.35
 		pump_health(m); arrived ~= pump_pics(m); ink::pump(m.fno)
 		if embeds::pump() || EMBEDREV != embeds::REV: EMBEDREV = embeds::REV; ROWS.rev = -1; arrived = true
 		if letters::pump(LETTERS,dir()[..],IS_MOB && (os_kind() == 1 || file_exists("/system/fonts/Roboto-Regular.ttf")),now): clear_layout(m); arrived = true
