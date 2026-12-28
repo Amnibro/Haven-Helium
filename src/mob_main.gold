@@ -2337,9 +2337,9 @@ back_action(m Mob&) bool:
 	if ask::KIND != 0: ask::close(); return true
 	if chan::KIND != 0 && m.at >= 0 && m.at < SERVERS.len: chan::cancel(SERVERS[m.at]); return true
 	if trust_up(): trust_refuse(m); return true
-	if news::OPEN: news_shut(); return true
+	if news::OPEN: if settings::OPEN || news::ripe(clock()) { news_shut() }; return true
 	if FRONT.ask == TWO || FRONT.ask == HOLDPW: sign_drop(m); return true
-	if FRONT.ask != 0: if FRONT.ask != EXPOSED || sec_vault::warn_shut() { FRONT.ask = 0 }; return true
+	if FRONT.ask != 0: if FRONT.ask != EXPOSED || sec_vault::warn_shut(clock()) { FRONT.ask = 0 }; return true
 	if FRONT.tour != 0 && FRONT.step > 0: FRONT.step -= 1; return true
 	if FRONT.tour == 3: FRONT.tour = 0; FRONT.step = 0; door::FOCUS = true; door::save(); return true
 	if FRONT.tour != 0: return true
@@ -2758,7 +2758,7 @@ news_ask(c ui::Context, m Mob&, f ui::Rect):
 	if k == OFFER && hit == 1: m.ssc = 0; open_sheet(m,65)
 exposed_dialog(c ui::Context, m Mob&, f ui::Rect):
 	if m.at < 0 || m.at >= SERVERS.len || !sec_vault::warning(SERVERS[m.at].base[..],!call_busy()): FRONT.ask = 0; return
-	if ask_box(c,m,f,lang::t(sec_vault::UNSAFE),str(SERVERS[m.at].base,"\n",lang::t(sec_vault::OPENLY))[..],[lang::t("Close")],false) != 0 && sec_vault::warn_shut(): FRONT.ask = 0
+	if ask_box(c,m,f,lang::t(sec_vault::UNSAFE),str(SERVERS[m.at].base,"\n",lang::t(sec_vault::OPENLY))[..],[lang::t("Close")],false) != 0 && sec_vault::warn_shut(m.p_at): FRONT.ask = 0
 front_dialog(c ui::Context, m Mob&, f ui::Rect):
 	if FRONT.ask == LANGS: langs_dialog(c,m,f); return
 	if FRONT.ask == EXPOSED: exposed_dialog(c,m,f); return
@@ -2885,7 +2885,7 @@ tour_draw(c ui::Context, m Mob&, f ui::Rect):
 	if last: tour_end(c,m,FRONT.skip,act)
 	else: FRONT.step += 1
 front_layers(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
-	f := ui::rect(x,y,w,h); free := ring_server() < 0
+	f := ui::rect(x,y,w,h); free := ring_server() < 0; bare := free && !trust_up() && !call_busy(); news::sight(bare); if !bare || news::OPEN: sec_vault::dwell(sec_vault::WARNED,false)
 	if m.sh_p > 0.01 && m.mode < 2:
 		if SERVERS.len == 0: SERVERS.push(core::Srv{kdir: dir()}); sync_smeta(m)
 		TAP_OK = m.shkind != 0 && m.shkind == m.sh_vis && !front_up(m) && !trust_up() && !news::OPEN; draw_sheet(c,m,x,y,x,y,w,h); LINED = false
@@ -2923,6 +2923,7 @@ note_tick(m Mob&):
 	news::show(true,!APPLE); news::NOTED = true
 front_tick(m Mob&):
 	if FRONT.ask == 0: FRONT.was = 0
+	if !m.last_foc || m.ex.locked || ask::KIND != 0: news::sight(false); sec_vault::dwell(sec_vault::WARNED,false)
 	if envs("HN_DEMO")[..] == "1": return
 	if m.sh_p <= 0.01 && m.shkind == 0 && SERVERS.len == 1 && SERVERS[0].base.len == 0 && m.mode < 2: SERVERS.clear(); m.at = 0; sync_smeta(m)
 	for i SERVERS.len:
@@ -8505,6 +8506,7 @@ news_dialog(c ui::Context, m Mob&, f ui::Rect):
 		if p.face == 4: ui::fill_rect(c,ui::rect(x+p.x-2.0,y+p.y+1.0,p.w+4.0,18.0*FS),4.0,mob_look::col_opaque(t.bg_primary))
 		label_at(c,fonts[p.face],ui::rect(x+p.x,y+p.y,p.w+4.0,20.0*FS),p.text[..],if p.face == 4 { t.bg_primary } else { t.bg_tertiary },if p.faint { t.text_muted } else { t.text_primary })
 	pop_clip(c,f); k := dialog_close(c,m,r,extra)
+	if !settings::OPEN && !news::ripe(m.p_at): return
 	if k == 3 && told: news_shut(); report_open(m,"")
 	else if k == 3: v := news::all(); gfx::set_clipboard(v[..]); toast(m,lang::t("Copied"))
 	if k == 2: news_shut()
