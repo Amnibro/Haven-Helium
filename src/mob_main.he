@@ -5938,8 +5938,13 @@ draw_srv_bubble(c ui::Context, m Mob&, idx int, r ui::Rect, act bool):
 		lb := srv_initial(SERVERS[idx].alias[..], SERVERS[idx].base[..]); tw0 := wide(m.f_sb, lb[..])
 		say(c, ui::rect(r.x + (r.w - tw0) * 0.5, r.y + (r.h - ui::font_height(m.f_sb)) * 0.5, 22.0, 18.0), lb[..], m.f_sb, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
 	if act: ui::stroke_circle(c, r, 2.0, mob_look::col_opaque(t.accent)); return
-	n,hot := heat(SERVERS[idx])
-	if n > 0 && idx != m.srv_edit: count_pill(c,m.f_xs,r.x+r.w+3.0,r.y+r.h-8.0,finder::label(n)[..],if hot { t.danger } else { t.accent },if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) },18.0,18.0)
+	n,hot := heat(SERVERS[idx]); if idx != m.srv_edit: heat_pill(c,m,r.x+r.w+3.0,r.y+r.h-8.0,n,hot)
+heat_pill(c ui::Context, m Mob&, rx f32, cy f32, n int, hot bool):
+	t := mob_look::theme(); if n > 0: count_pill(c,m.f_xs,rx,cy,finder::label(n)[..],if hot { t.danger } else { t.accent },if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) },18.0,18.0)
+heat_rest(at int) int, bool:
+	tot ~= 0; hot ~= false
+	for i SERVERS.len: if i != at { n,h := heat(SERVERS[i]); tot += n; hot = hot || h }
+	return tot,hot
 heat(s core::Srv&) int, bool:
 	tot ~= 0; hot ~= false
 	for i s.chans.len: u,h := chan_unmuted_unread(s,i); tot += if h { max(u,1) } else { u }; hot = hot || h
@@ -6237,6 +6242,7 @@ focus_servers(c ui::Context, m Mob&, frame ui::Rect):
 		label_at(c,m.f_tb,ui::rect(r.x+67.0,r.y+14.0,r.w-115.0,22.0),sn,t.bg_hover,t.text_primary)
 		label_at(c,m.f_xs,ui::rect(r.x+67.0,r.y+37.0,r.w-115.0,17.0),su[cut..],t.bg_hover,t.text_muted)
 		if i == m.at: mob_icons::draw(c,0xE025,r.x+r.w-24.0,r.y+31.0,22.0,t.accent)
+		else: n,hot := heat(SERVERS[i]); heat_pill(c,m,r.x+r.w-13.0,r.y+31.0,n,hot)
 		if held(m,r): m.srv_act = i; open_sheet(m,22); break
 		if tapped(r):
 			if i != m.at: m.at_chat = false; m.goto_server = i
@@ -6333,15 +6339,15 @@ focus_head(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool):
 	else:
 		ui::fill_rect(c,pr,24.0,mob_look::col_opaque(t.bg_tertiary))
 		ui::stroke_rect(c,pr,24.0,1.0,mob_look::col_opaque(t.border))
-		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0))
+		focus_server(c,m,m.at,ui::rect(pr.x+5.0,top+5.0,38.0,38.0)); n,hot := heat_rest(m.at); heat_pill(c,m,pr.x+47.0,top+39.0,n,hot)
 		label_at(c,m.f_sb,ui::rect(pr.x+53.0,top+(if FS > 1.3 { (size-17.0*FS)*0.5 } else { 7.0 }),max(1.0,pr.w-77.0),19.0*FS),sn[..],t.bg_tertiary,t.text_primary)
 		if FS <= 1.3: label_at(c,m.f_xs,ui::rect(pr.x+53.0,top+27.0,max(1.0,pr.w-77.0),14.0*FS),(if SERVERS.len > 1 { lang::f("%1$d of %2$d servers · swipe to switch",str(m.at+1)[..],str(SERVERS.len)[..]) } else { str(lang::t("Tap to add or switch servers")) })[..],t.bg_tertiary,t.text_muted)
 		mob_icons::draw(c,48,pr.x+pr.w-17.0,top+24.0,15.0,t.text_secondary)
 		if SERVERS.len > 1:
 			dots := min(7,SERVERS.len); tot := (dots-1) as f32*9.0+18.0; dx ~= x+(w-tot)*0.5
 			for i dots:
-				dw := if i == m.at { 18.0 as f32 } else { 4.0 as f32 }
-				ui::fill_rect(c,ui::rect(dx,y+73.0,dw,4.0),2.0,mob_look::col_opaque(if i == m.at { t.accent } else { t.border_light }))
+				dw := if i == m.at { 18.0 as f32 } else { 4.0 as f32 }; n,hot := heat(SERVERS[i])
+				ui::fill_rect(c,ui::rect(dx,y+73.0,dw,4.0),2.0,mob_look::col_opaque(if i != m.at && hot { t.danger } else if i == m.at || n > 0 { t.accent } else { t.border_light }))
 				dx += dw+5.0
 			if TAP_OK && m.shkind == 0 && inside(float2{m.p_x0,m.p_y0},pr) && gfx::mouse_released(1) && abs(mpos().x-m.p_x0) > 38.0 && abs(mpos().x-m.p_x0) > abs(mpos().y-m.p_y0)*1.5:
 				DID_DRAG = true; next := clamp(m.at+(if mpos().x < m.p_x0 { 1 } else { -1 }),0,SERVERS.len-1)

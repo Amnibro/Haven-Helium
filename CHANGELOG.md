@@ -141,7 +141,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - A reply or thread message with a photo sends even when the connection drops while you pick the photo. It waits, shows "Waiting to send" and goes out once Haven is back online.
 - Photos upload in the background with a progress bar, and encrypting them no longer holds up the screen.
 - Switching servers keeps the transition up until the channels and messages of the new server are ready.
-- Unread badges and phone notifications are colored. Mentions are red, also on the other servers in the drawer and for mentions that arrived while Haven was closed.
+- Unread badges and phone notifications are colored. Mentions are red, also for mentions that arrived while Haven was closed. The server list, the drawer and the Focus header show when another server has something new.
 - The first channel of a server keeps its unread badge when Haven starts.
 - Update reminders you put off before upgrading stay put off.
 - Your name, handle and status stay readable at the largest text sizes.
