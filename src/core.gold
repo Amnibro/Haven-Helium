@@ -797,7 +797,7 @@ rewrap(s Srv&, d json::Doc&, n int):
 	if ok && ok2: q, qs, ok3 := e2e::wrap(b[..], p[..], "haven-pq-key-backup-v1"); s.pwq = q; s.pwqs = qs; bad = bad || !ok3
 	s.pwa.clear(); s.pwh.clear()
 	if bad: s.pw = 0; s.pwk.clear(); s.pwq.clear(); s.pwb.clear(); s.note.clear(); s.note.append("Your message keys could not be saved under the new password, so nothing was changed"); s.noted = clock() + 7.0; s.rev += 1; return
-	s.pwx.clear(); s.pwx.push(sec_vault::http_open("POST", str(s.base, "/api/auth/change-password")[..], str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token, "\r\n")[..], h[..])); s.pw = 2; s.pwt = clock()
+	sec_vault::drop(s.pwx); s.pwx.push(sec_vault::http_open("POST", str(s.base, "/api/auth/change-password")[..], str("Content-Type: application/json\r\nAuthorization: Bearer ", s.token, "\r\n")[..], h[..])); s.pw = 2; s.pwt = clock()
 	for i h.len { h[i] = 0 }
 key_done(s Srv&, ok bool):
 	s.kres = if ok { s.kact } else { -s.kact }; s.kact = 0; s.kforce = false; s.rev += 1
@@ -1741,7 +1741,7 @@ up_step(s Srv&):
 	s.cur = keep; up_back(s)
 up_run(s Srv&):
 	if s.up.len > 0:
-		if net::http_pump(s.up[0]) != net::HTTP_PENDING: up_done(s)
+		if sec_vault::pump(s.up[0]) != net::HTTP_PENDING: up_done(s)
 		return
 	if s.upq.len == 0 || s.st != S_LIVE: return
 	if s.demo.len > 0: s.upq.clear(); note(s,demo::SIMPLE); return
@@ -2527,11 +2527,11 @@ auth(s Srv&, base const byte[:], mode int, user const byte[:], pass const byte[:
 	if mode == 2: s.secret.clear(); s.wrap.clear()
 	if mode != 4 && mode != 2: s.secret = e2e::secret(if mode == 5 && user.len > 0 { user } else { pass }); s.wrap = copy(s.secret)
 	path := if mode == 1 { "/api/auth/register" } else if mode == 2 { "/api/auth/guest-login" } else if mode == 3 { "/api/auth/recover-account" } else if mode == 4 { "/api/auth/totp/validate" } else if mode == 5 { "/api/auth/change-password-required" } else { "/api/auth/login" }
-	s.mode = mode; s.err.clear(); s.hs.clear(); s.hs.push(sec_vault::http_open("POST", str(s.base, path)[..], hd[..], b[..])); s.st = S_LOGIN; s.retry = clock()
+	s.mode = mode; s.err.clear(); sec_vault::drop(s.hs); s.hs.push(sec_vault::http_open("POST", str(s.base, path)[..], hd[..], b[..])); s.st = S_LOGIN; s.retry = clock()
 	for i b.len { b[i] = 0 }
 sign_in(s Srv&, base const byte[:], user const byte[:], pass const byte[:]): auth(s, base, 0, user, pass, "")
 login_step(s Srv&):
-	r := net::http_pump(s.hs[0])
+	r := sec_vault::pump(s.hs[0])
 	if r == net::HTTP_PENDING && clock() - s.retry < 15.0: return
 	if r != net::HTTP_DONE && trust::refused(s.base[..],s.hs[0].c,true): s.err = str(trust::UNTRUSTED); s.st = S_AUTH; return
 	if r != net::HTTP_DONE: s.err.clear(); s.err.append(if r == net::HTTP_PENDING { "The server did not answer" } else if s.hs[0].err.len > 0 { s.hs[0].err[..] } else { "Could not reach that server" }); s.st = S_AUTH; return
@@ -2553,7 +2553,7 @@ repass(s Srv&, cur const byte[:], nw const byte[:]) bool:
 	b byte[>..] ~= []; b.append("{\"currentPassword\":"); json::format_string(b, cur); b.append(",\"newPassword\":"); json::format_string(b, nw); b.push('}')
 	s.pwa = e2e::secret(cur); s.pwb = e2e::secret(nw); s.pwh = b; s.pwk.clear(); s.pwks.clear(); s.pwq.clear(); s.pwqs.clear(); s.pw = 1; s.pwt = clock(); net::sio_emit(s.ss[0], "get-encrypted-key", "{}"); note(s, lang::t("Changing your password")); true
 pw_step(s Srv&):
-	r := net::http_pump(s.pwx[0])
+	r := sec_vault::pump(s.pwx[0])
 	if r == net::HTTP_PENDING && clock() - s.pwt < 15.0: return
 	d json::Doc ~= json::Doc{}; root, e := json::parse(s.pwx[0].body[..], d); tok := gs(d, root, "token"); er := gs(d, root, "error")
 	if tok.len == 0: s.pw = 0; s.pwb.clear(); s.pwk.clear(); s.pwq.clear(); note(s, if er.len > 0 { er[..] } else { lang::t("Could not change the password") }); return
@@ -2891,8 +2891,8 @@ tend(s Srv&) int:
 	lb byte[>..] ~= []; ld json::Doc ~= json::Doc{}
 	if s.tyq >= 0 && net::sio_ack(s.ss[0],s.tyq,lb): troot,tpe := json::parse(lb[..],ld); s.types = node(ld,json::element(ld,troot,0)); s.tyq = -1; s.rev += 1; lb.clear(); ld = json::Doc{}
 	if s.rla >= 0 && net::sio_ack(s.ss[0], s.rla, lb): lroot, lpe := json::parse(lb[..], ld); s.roles = node(ld, json::member(ld, json::element(ld, lroot, 0), "roles")); s.rla = -1; s.rev += 1
-	if s.emh.len > 0 && net::http_pump(s.emh[0]) != net::HTTP_PENDING: s.emj.clear(); s.emj.append(s.emh[0].body[..]); s.emh.clear(); s.rev += 1
-	if s.cpboot.len > 0 && net::http_pump(s.cpboot[0]) != net::HTTP_PENDING:
+	if s.emh.len > 0 && sec_vault::pump(s.emh[0]) != net::HTTP_PENDING: s.emj.clear(); s.emj.append(s.emh[0].body[..]); s.emh.clear(); s.rev += 1
+	if s.cpboot.len > 0 && sec_vault::pump(s.cpboot[0]) != net::HTTP_PENDING:
 		if s.cpboot[0].status == 200:
 			cpd json::Doc ~= json::Doc{}; cpr, cpe := json::parse(s.cpboot[0].body[..], cpd); mc ~= kids(cpd, json::member(cpd, cpr, "muted"))
 			bootstrap_levels(s,cpd,cpr)
@@ -2931,7 +2931,7 @@ tend(s Srv&) int:
 			if sv.len > 0: net::sio_emit(s.ss[0], "set-push-scope", str("{\"token\":", jq(s.ptok[..])[..], ",\"scope\":", jq(sv)[..], "}")[..])
 	ci ~= 0
 	while ci < s.cpq.len:
-		if net::http_pump(s.cpq[ci]) == net::HTTP_PENDING: ci += 1
+		if sec_vault::pump(s.cpq[ci]) == net::HTTP_PENDING: ci += 1
 		else: remove_at(s.cpq, ci)
 	rb byte[>..] ~= []; rd json::Doc ~= json::Doc{}
 	if s.rca >= 0 && net::sio_ack(s.ss[0], s.rca, rb): rroot, rpe := json::parse(rb[..], rd); r0 := json::element(rd, rroot, 0); s.rcoff = r0 < 0 || gb(rd,r0,"off") || gs(rd,r0,"error").len > 0; read_status(s,rd,r0); s.rca = -1

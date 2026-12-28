@@ -78,10 +78,12 @@ more(n Nap&, stirred bool, wires const int[:]) bool:
 link(fd int) byte[>..]:
 	at := str("/proc/self/fd/",fd,"\0"); page byte[>..] ~= []; page.resize(70,0 as byte); n := c_link(ffi::ptr(at[..]),ffi::ptr(page[..]),page.len as uint)
 	if n > 0 { str(page[..min(n,page.len)]) } else { str("") }
-track(fd int, now real): tracked(now); if fd >= 0 { TASKS.push(Task{fd:fd,at:now,id:link(fd)}) }
+track(fd int, now real): tracked(now); id := link(fd); if id.len > 0: TASKS.push(Task{fd:fd,at:now,id:id})
 tracked(now real) bool:
-	i ~= 0
+	i ~= 0; live ~= false
 	while i < TASKS.len:
 		line ~= [slot(TASKS[i].fd,IN)]; c_poll(ffi::ptr(bytes_of(line[..])),1 as uint,0 as i32); got := line[0] >> 48; TASKS[i].full = if got & IN == 0 { 0.0 } else if TASKS[i].full > 0.0 { TASKS[i].full } else { now }
-		if now-TASKS[i].at > 77.0 || TASKS[i].full > 0.0 && now-TASKS[i].full > 14.0 || got & 32 != 0 || link(TASKS[i].fd)[..] != TASKS[i].id[..]: remove_at(TASKS,i) else: i += 1
-	TASKS.len > 0
+		if TASKS[i].full > 0.0 && now-TASKS[i].full > 14.0 || got & 32 != 0 || link(TASKS[i].fd)[..] != TASKS[i].id[..]: remove_at(TASKS,i); continue
+		live = live || TASKS[i].full > 0.0 || now-TASKS[i].at <= 77.0; i += 1
+	live
+asked(out int[>..]&): tracked(clock()); for one TASKS: out.push(slot(one.fd,IN))

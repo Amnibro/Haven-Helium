@@ -467,7 +467,7 @@ pump_health(m Mob&):
 			hosting::noted(SERVERS[m.at].base[..], core::gs(sd, sr, "phone_homes")[..])
 			if si.len > 0 && door::icon_of(SERVERS[m.at].base[..]).len == 0: ru := resolve_srv_url(SERVERS[m.at].base[..], si[..]); if ru.len > 0 && m.s_icon[m.at][..] != ru[..] { m.s_icon[m.at] = ru }
 	if m.h_req.len > 0:
-		got := net::http_pump(m.h_req[0])
+		got := sec_vault::pump(m.h_req[0])
 		if got == net::HTTP_PENDING: return
 		if m.mode == 2 && m.h_for >= 0 && m.h_for == m.at && m.h_for < SERVERS.len:
 			if got != net::HTTP_DONE: trust::refused(SERVERS[m.h_for].base[..],m.h_req[0].c)
@@ -1158,7 +1158,7 @@ pump_cust_emojis(m Mob&):
 	if m.ch_req.len == 0 && (m.cfor == m.at || s.st != core::S_LIVE || s.base.len == 0): return
 	if m.ch_req.len == 0:
 		m.cfor = m.at; m.ch_req.push(sec_vault::http_open("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return
-	if net::http_pump(m.ch_req[0]) == net::HTTP_PENDING: return
+	if sec_vault::pump(m.ch_req[0]) == net::HTTP_PENDING: return
 	b := str(m.ch_req[0].body[..]); m.ch_req.clear()
 	if m.cfor != m.at: return
 	m.cn.clear(); m.cu.clear(); md::names.clear()
@@ -2765,9 +2765,9 @@ front_layers(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 front_info(m Mob&):
 	if m.mode != 1 || hosting::JOIN.len > 0 || envs("HN_DEMO")[..] == "1": return
 	base := origin(bstr(m.url[..],m.ul))
-	if FRONT.from[..] != base[..]: FRONT.from = copy(base); FRONT.title.clear(); FRONT.site.clear(); FRONT.proof.clear(); FRONT.req.clear(); FRONT.leg = if base.len == 0 || !sec_vault::url_allowed(base[..]) { 2 } else { 0 }
+	if FRONT.from[..] != base[..]: FRONT.from = copy(base); FRONT.title.clear(); FRONT.site.clear(); FRONT.proof.clear(); sec_vault::drop(FRONT.req); FRONT.leg = if base.len == 0 || !sec_vault::url_allowed(base[..]) { 2 } else { 0 }
 	if FRONT.req.len > 0:
-		r := net::http_pump(FRONT.req[0])
+		r := sec_vault::pump(FRONT.req[0])
 		if r == net::HTTP_PENDING: return
 		if r != net::HTTP_DONE: trust::refused(base[..],FRONT.req[0].c); FRONT.leg = 2
 		else if trust::astray(base[..],FRONT.req[0].status,net::http_header(FRONT.req[0].head[..],"location")): FRONT.leg = 2
@@ -9737,7 +9737,7 @@ ROUSED ~= 0
 BECAUSE byte[>..] ~= []
 ring(s uint, e uint) bool: wake::ring(s,wake::SCREEN); true
 doze(ms int):
-	WIRES.clear(); if ms > 31: for i SERVERS.len { core::wires(SERVERS[i],WIRES) }
+	WIRES.clear(); if ms > 31: for i SERVERS.len { core::wires(SERVERS[i],WIRES) }; wake::asked(WIRES)
 	n ~= wake::nap(ms,min(ms,217))
 	while wake::more(n,gfx::stirred(false),WIRES[..]): continue
 	ROUSED = n.why; CHECKING = LAPSE && n.why == wake::TIME; LAPSE = false; if CHECKING { CHECKS += 1 }
