@@ -50,6 +50,11 @@ ROOT Mv[>..] ~= []
 STEP ~= 0
 PICK Mv ~= Mv{}
 TOP ~= 0
+REPLY Mv[>..] ~= []
+SUB ~= 0
+BEST ~= 0
+LOW ~= 0
+HIGH ~= 0
 DUE real ~= 0.0
 PROMO Mv ~= Mv{}
 SHAPES Shape[>..] ~= []
@@ -179,12 +184,19 @@ undo():
 	if PAST.len == 0: return
 	load(PAST[PAST.len - 1][..]); PAST.pop(); if CPU && PAST.len > 0 && SIDE != MINE { load(PAST[PAST.len - 1][..]); PAST.pop() }
 	LF = -1; LT = -1; SEL = -1; ENDED = false; THINK = false; judge()
+ponder():
+	u := make(ROOT[STEP])
+	if SUB == 0: legal(REPLY); order(REPLY); BEST = 0 - SIDE * 500000000; LOW = if STEP > 0 && SIDE == -1 { TOP } else { -500000000 }; HIGH = if STEP > 0 && SIDE == 1 { 0 - TOP } else { 500000000 }
+	if REPLY.len == 0: BEST = if checked(SIDE) { 0 - SIDE * (100000 + DIFF) } else { 0 }
+	else: v := make(REPLY[SUB]); s := search(DIFF - 1, LOW, HIGH); unmake(v); if (s - BEST) * SIDE > 0 { BEST = s }; if SIDE == 1 { LOW = max(LOW, BEST) } else { HIGH = min(HIGH, BEST) }
+	SUB += 1; over := SUB >= REPLY.len || LOW >= HIGH; unmake(u); if !over: return
+	s := BEST * MINE * -1; if STEP == 0 || s > TOP { TOP = s; PICK = ROOT[STEP] }; SUB = 0; STEP += 1
 think():
 	if !CPU || OUT > 1 || SIDE == MINE: THINK = false; return
-	if !THINK: THINK = true; ROOT = copy(LEGAL); order(ROOT); STEP = 0; TOP = 0; DUE = play::NOW + 0.28; PICK = ROOT[0]; if DIFF == 0 { takes Mv[>..] ~= []; for m ROOT { if B[m.b] != 0 || (m.fl & 2) != 0 { takes.push(m) } } PICK = if takes.len > 0 && play::chance() < 0.7 { takes[play::roll(takes.len)] } else { ROOT[play::roll(ROOT.len)] }; STEP = ROOT.len }
+	if !THINK: THINK = true; ROOT = copy(LEGAL); order(ROOT); STEP = 0; SUB = 0; TOP = 0; DUE = play::NOW + 0.28; PICK = ROOT[0]; if DIFF == 0 { takes Mv[>..] ~= []; for m ROOT { if B[m.b] != 0 || (m.fl & 2) != 0 { takes.push(m) } } PICK = if takes.len > 0 && play::chance() < 0.7 { takes[play::roll(takes.len)] } else { ROOT[play::roll(ROOT.len)] }; STEP = ROOT.len }
 	if STEP >= ROOT.len: if play::NOW >= DUE { apply(PICK) } return
 	begun := clock()
-	while STEP < ROOT.len && clock() - begun < 0.005: u := make(ROOT[STEP]); s := search(DIFF, -500000000, 500000000) * MINE * -1; unmake(u); if STEP == 0 || s > TOP { TOP = s; PICK = ROOT[STEP] } STEP += 1
+	while STEP < ROOT.len && clock() - begun < 0.005: ponder()
 bend(p float2[>..]&, ax f32, ay f32, bx f32, by f32, cx f32, cy f32):
 	s := p[p.len - 1]
 	for i 1..9: k := i as f32 / 8.0; n := 1.0 - k; p.push(float2{n * n * n * s.x + 3.0 * n * n * k * ax + 3.0 * n * k * k * bx + k * k * k * cx, n * n * n * s.y + 3.0 * n * n * k * ay + 3.0 * n * k * k * by + k * k * k * cy})
