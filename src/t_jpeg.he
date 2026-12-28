@@ -1,0 +1,70 @@
+use emo
+use mob_images
+use mob_jpeg
+use os
+use base64
+use gfx.codec_jpeg
+use gfx.codec_jpeg_enc
+WAVES := "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wgARCAAtAD0DASIAAhEBAxEB/8QAGQAAAwEBAQAAAAAAAAAAAAAAAQIDBAUA/8QAGAEAAwEBAAAAAAAAAAAAAAAAAQIEAwD/2gAMAwEAAhADEAAAAbPF5q3W0jyDNqGoIfnxqFpgti0TB4ne5fdKXn6baY7G1EsfVGejXzFw8h7l/8QAIBAAAgIBBQADAAAAAAAAAAAAAAECERADBBITIBQhMv/aAAgBAQABBQIoorzaOURNEpJHytO/0vCmbuf0bKTcGWXhGpDnHone3h1wlhCRWIyLJYoSH4eP/8QAGxEAAgIDAQAAAAAAAAAAAAAAAAEDEgIREyH/2gAIAQMBAT8BcjR2ZHLssWZ60LaLiyFJUcuzof/EABoRAAMAAwEAAAAAAAAAAAAAAAABEQISEwP/2gAIAQIBAT8BSZDVkOZpBKnMyRKLzTNYf//EABwQAAEDBQAAAAAAAAAAAAAAAAEAESAQITAxQP/aAAgBAQAGPwLHdMnEhQiek3H/AP/EAB0QAQEBAAMAAwEAAAAAAAAAAAEAERAhMUFRYZH/2gAIAQEAAT8hGxxcQEhtg2R88RnhleF439jNDSzu38kZcmJEjx4YHhY4GyZXXHp5HSp7vX26MMG0OHY32QJ9zA2CHGZDLvj/2gAMAwEAAgADAAAAEMLoKZopuYGpQf/EABkRAAMBAQEAAAAAAAAAAAAAAAABESExEP/aAAgBAwEBPxBlhVQ4aNTSkagzb5bNHrRacEh//8QAGhEBAQEBAAMAAAAAAAAAAAAAAQARIRAxQf/aAAgBAgEBPxAkt9SPGNytxtdvgIy+5YgHLXF//8QAHhABAQADAAIDAQAAAAAAAAAAAQARITFBURBhcYH/2gAIAQEAAT8QM07soMlNdk6JS5I0AQjpF8/5awKykYwxoA6s7g9x6SOJOJDJiaYB3NyxRnc0SdPhgFXWZdZ3fu0jNTTq04YfvJS8a72c7N0ew5eiwMlwewxvGLxiYZsumySOoWkQsbkbEAZCdGdwjZu//9k="
+FAIL ~= 0
+check(ok bool, name const byte[:]):
+	if !ok: FAIL += 1; print("FAIL ",name,"\n")
+	else: print("PASS ",name,"\n")
+gap(a const byte[:], b const byte[:]) real:
+	if a.len != b.len || a.len == 0: return 999.0
+	sum ~= 0
+	for i a.len: sum += abs((a[i] as int)-(b[i] as int))
+	sum as real/a.len as real
+photo(w int, h int) byte[>..]:
+	px byte[>..] ~= []; px.resize(w*h*4,255); out byte[>..] ~= []
+	for y h:
+		for x w: o := (y*w+x)*4; px[o] = (x*255/w) as! byte; px[o+1] = (y*255/h) as! byte; px[o+2] = ((x+y)%256) as! byte
+	codec_jpeg_enc::encode(px[..],w,h,92,out); out
+suite(b const byte[:], name const byte[:]):
+	full byte[>..] ~= []; w,h,ok := codec_jpeg::decode(b,full); mine byte[>..] ~= []
+	check(ok && jpg::decode(b,w,h,mine) && gap(full[..],mine[..]) == 0.0,str(name,": full size matches the library")[..])
+	for ow [w*7/10,w/2,w/3,w/7]:
+		oh := h*ow/w; s byte[>..] ~= []; emo::shrink(full[..],w,h,ow,oh,s); check(jpg::decode(b,ow,oh,mine) && gap(s[..],mine[..]) < 7.0,str(name,": reduced to ",ow)[..])
+	part byte[>..] ~= []; cw := w/2; ch := h/2
+	for y ch: part.append(full[((y+h/7)*w+w/7)*4..((y+h/7)*w+w/7+cw)*4])
+	check(jpg::decode(b,cw,ch,mine,w/7,h/7,cw,ch) && gap(part[..],mine[..]) == 0.0,str(name,": a part")[..])
+	for ori 1..9:
+		jpg::decode(b,cw,ch,part,w/7,h/7,cw,ch); tw ~= cw; th ~= ch; images::turn(part,tw,th,ori); jpg::decode(b,cw,ch,mine,w/7,h/7,cw,ch,ori); check(gap(part[..],mine[..]) == 0.0,str(name,": turned ",ori)[..])
+take() images::Picture:
+	for i 21000:
+		v := images::ready()
+		if v.ticket > 0: return v
+		sleep_ms(1)
+	images::Picture{}
+turned(b const byte[:], ori int) byte[>..]:
+	head byte[36] := [255,0xE1,0,34,'E','x','i','f',0,0,'I','I',42,0,8,0,0,0,1,0,0x12,1,3,0,1,0,0,0,ori as! byte,0,0,0,0,0,0,0]; out byte[>..] ~= []; out.append(b[..2]); out.append(head[..]); out.append(b[2..]); out
+cuts(b const byte[:]):
+	from := "/tmp/hv-jpeg-in.jpg"; to := "/tmp/hv-jpeg-out.jpg"; good ~= 0; full byte[>..] ~= []; fw,fh,ok := codec_jpeg::decode(b,full); check(ok,"cut sample")
+	for ori 1..9:
+		photo := turned(b,ori); write_file(from,photo[..])
+		for spin 4:
+			images::local(from,to,images::TILE,images::Box{},[0.2,0.3,0.5,0.4],1500,spin); v := take(); raw byte[>..] ~= []; px byte[>..] ~= []; read_file(to,raw); w,h,fine := codec_jpeg::decode(raw[..],px); want byte[>..] ~= copy(full); tw ~= fw; th ~= fh; images::turn(want,tw,th,ori); images::turn(want,tw,th,images::SPUN[spin]); cw := (0.5*tw as f32+0.5) as int; ch := (0.4*th as f32+0.5) as int; images::crop(want,tw,th,cw,ch,(0.2*tw as f32+0.5) as int,(0.3*th as f32+0.5) as int)
+			good += if v.source.len > 0 && fine && w == cw && h == ch && gap(px[..],want[..]) < 4.0 { 1 } else { 0 }
+	delete_file(from); delete_file(to); check(good == 32,str("cuts of turned photos: ",good," of 32")[..])
+main():
+	small := photo(301,203); cuts(small[..]); suite(small[..],"plain"); waves byte[>..] ~= []; ok := base64::decode(waves,WAVES); check(ok,"sample"); suite(waves[..],"progressive")
+	out byte[>..] ~= []
+	for n waves.len/7: jpg::decode(waves[..n*7],30,22,out)
+	for n small.len/70: jpg::decode(small[..n*70],150,101,out)
+	bad ~= copy(small); seed ~= 77
+	for n 700:
+		bad = copy(small)
+		for k 7: seed = (seed*1103515245+12345)&0x7fffffff; bad[20+seed%(bad.len-20)] = ((seed>>8)&255) as! byte
+		if n%2 == 0: jpg::decode(bad[..],150,101,out)
+		else: jpg::decode(bad[..],100,60,out,30,20,200,120,n%8+1)
+	for n 700:
+		bad = copy(waves)
+		for k 3: seed = (seed*1103515245+12345)&0x7fffffff; bad[20+seed%(bad.len-20)] = ((seed>>8)&255) as! byte
+		jpg::decode(bad[..],30,22,out)
+	check(true,"damaged photos never close the app")
+	big ~= photo(8064,16); at ~= 2
+	while at+9 < big.len && (big[at+1] as int) != 0xC0: at += 2+((big[at+2] as int)<<8)+(big[at+3] as int)
+	big[at+5] = (6048>>8) as! byte; big[at+6] = (6048&255) as! byte; bw,bh,sized := codec_jpeg::size(big[..]); check(sized && bw == 8064 && bh == 6048,"a 48 megapixel photo")
+	path := "/tmp/hv-jpeg.jpg"; write_file(path,big[..]); images::local(path,"",images::TILE,images::Box{}); v := take(); check(v.ticket > 0 && v.w > 200 && v.h > 150 && v.data.len == v.w*v.h*4,str("a 48 megapixel photo shows as a tile ",v.w,"x",v.h)[..])
+	images::given(big[..],false,0); images::stop(); delete_file(path)
+	if FAIL > 0: exit(1)
