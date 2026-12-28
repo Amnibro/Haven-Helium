@@ -1,0 +1,90 @@
+into mob_reel.he
+lang he
+namespace reel
+use std, crypto.rand, net.sock, net.tls, net.http
+```he
+struct Film { url byte[>..] = [], head byte[>..] = [], keys byte[>..] = [], word byte[>..] = [], fd int = -1 }
+struct Line { fd int = -1, ask byte[>..] = [], out byte[>..] = [], off int = 0, web net::Http[>..] = [], up bool = false, told bool = false, done bool = false, at real = 0.0 }
+struct Fault { why byte[>..] = [] }
+LINES := 17
+STILL := 35.0
+PORT ~= 0
+WORD byte[>..] ~= []
+name(url const byte[:]) byte[>..]:
+	q := find(url,"?"); s := if q >= 0 { url[..q] } else { url }; at ~= s.len; o byte[>..] ~= []
+	while at > 0 && s[at-1] != '/': at -= 1
+	for ch s[at..]: if o.len < 70 && ((ch >= '0' && ch <= '9') || ((ch | 32) >= 'a' && (ch | 32) <= 'z') || ch == '.' || ch == '-' || ch == '_') { o.push(ch) }
+	if o.len > 0 { o } else { str("video") }
+answer(web net::Http&) byte[>..]:
+	o byte[>..] ~= str("HTTP/1.1 ",web.status,if web.status == 206 { " Partial Content" } else { " OK" },"\r\n")
+	for k ["Content-Type","Content-Length","Content-Range","Accept-Ranges","Last-Modified","ETag"]: v := net::http_header(web.head[..],k); if v.len > 0 { o.append(str(k,": ",v,"\r\n")[..]) }
+	o.append("Connection: close\r\n\r\n"); o
+refuse(l Line&, why const byte[:]): l.out = str("HTTP/1.1 ",why,"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); l.off = 0; l.told = true; l.done = true
+begin(l Line&, film Film&) bool:
+	row := split(l.ask[..],"\r\n")[0]; p := split(row,' '); base := str("/",film.word,"/")
+	if p.len < 3 || !starts_with(p[1],base[..]): refuse(l,"404 Not Found"); return true
+	if p[1][base.len..] == "quit": return false
+	if p[0] != "GET" && p[0] != "HEAD": refuse(l,"405 Method Not Allowed"); return true
+	part := net::http_header(l.ask[..],"range"); head := if part.len > 0 { str(film.head,"Range: ",part,"\r\n") } else { copy(film.head) }
+	l.web.push(net::http_start(p[0],film.url[..],head[..],"")); if !l.web[0].c.plain { l.web[0].c.trust = copy(film.keys) }
+	l.up = true; l.at = clock(); true
+draw(l Line&):
+	was := l.web[0].st; r := net::http_pump(l.web[0]); n := l.web[0].body.len
+	if n > 0 || l.web[0].st != was: l.at = clock()
+	if !l.told && (l.web[0].st >= 2 || r == net::HTTP_DONE):
+		if l.web[0].status != 200 && l.web[0].status != 206 && l.web[0].status != 416: net::tls_close(l.web[0].c); l.up = false; qput(Fault{why:str(l.web[0].status)}); refuse(l,"502 Bad Gateway"); return
+		l.told = true; l.out = answer(l.web[0])
+	if n > 0: l.out.append(l.web[0].body[..]); l.web[0].body.clear(); if l.web[0].clen >= 0 { l.web[0].clen -= n }
+	if r == net::HTTP_DONE: l.up = false; l.done = true
+	else if r == net::HTTP_ERR || clock()-l.at > STILL:
+		net::tls_close(l.web[0].c); l.up = false; l.done = true
+		if !l.told: qput(Fault{why:copy(l.web[0].err)}); refuse(l,"502 Bad Gateway")
+give(l Line&) bool:
+	while l.off < l.out.len:
+		n := net::send(l.fd,l.out[l.off..])
+		if n == net::AGAIN: return true
+		if n <= 0: return false
+		l.off += n
+	l.out.clear(); l.off = 0; !l.done
+shut(list Line[>..]&, i int):
+	if list[i].up: net::tls_close(list[i].web[0].c)
+	net::close(list[i].fd); remove_at(list,i)
+thread_fn run(film Film):
+	list Line[>..] ~= []; on ~= true; p net::Poll ~= net::Poll{}
+	while on:
+		net::clear(p); net::add(p,film.fd,net::READ); busy ~= false
+		for i list.len:
+			net::add(p,list[i].fd,if list[i].out.len > 0 { net::READ | net::WRITE } else { net::READ })
+			if list[i].up && list[i].out.len == 0: busy = true; net::add(p,list[i].web[0].c.fd,if list[i].web[0].c.st == 0 || net::tls_has_write(list[i].web[0].c) { net::READ | net::WRITE } else { net::READ })
+		net::wait(p,if busy { 1000 } else { -1 })
+		fd ~= net::accept(film.fd)
+		while fd >= 0:
+			if list.len >= LINES: shut(list,0)
+			list.push(Line{fd:fd,at:clock()}); fd = net::accept(film.fd)
+		i ~= list.len
+		while i > 0 && on:
+			i -= 1; more byte[>..] ~= []; n := net::recv(list[i].fd,more,17000); live ~= n > 0 || n == net::AGAIN
+			if n > 0 && !list[i].up && !list[i].done:
+				list[i].ask.append(more[..])
+				if find(list[i].ask[..],"\r\n\r\n") >= 0: on = begin(list[i],film)
+				else if list[i].ask.len > 17000: live = false
+			if live && list[i].up && list[i].out.len == 0: draw(list[i])
+			if live && (list[i].out.len > 0 || list[i].done): live = give(list[i])
+			if !live: shut(list,i)
+	while list.len > 0: shut(list,list.len-1)
+	net::close(film.fd)
+stop():
+	if PORT <= 0: return
+	fd := net::connect(net::addr("127.0.0.1",PORT))
+	if fd >= 0: net::wait_one(fd,net::WRITE,170); net::send_all(fd,str("GET /",WORD,"/quit HTTP/1.1\r\n\r\n")[..]); net::close(fd)
+	PORT = 0; WORD.clear(); while true { f, ok := qpoll<Fault>(); if !ok { break } }
+open(url const byte[:], keys const byte[:], head const byte[:]) byte[>..]:
+	stop(); fd := net::listen(net::addr("127.0.0.1",0),LINES)
+	if fd < 0: return str("")
+	port := net::local_port(fd); for b crypto::random_bytes(17) { WORD.push("abcdefghijklmnopqrstuvwxyz012345"[(b & 31) as int]) }
+	if port <= 0 || thread_spawn(run,Film{url:str(url),head:str(head),keys:str(keys),word:copy(WORD),fd:fd}) < 0: net::close(fd); WORD.clear(); return str("")
+	PORT = port; str("http://127.0.0.1:",port,"/",WORD,"/",name(url))
+fault() byte[>..], bool:
+	f, ok := qpoll<Fault>()
+	return if ok { f.why } else { str("") }, ok
+```

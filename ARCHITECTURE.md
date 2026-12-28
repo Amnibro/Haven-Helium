@@ -169,6 +169,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Session | `mob_door` | `sec_vault` | Entry state: terms, last address, stay logged in, tutorial flags, server names and icons the user picked. `page_icon` reads a server's icon from its home page |
 | Session | `mob_legacy` | `prefs`, `sec_vault`, `pins`, `serversync` | One-time upgrade from the Kotlin and Swift apps: reads `shared_prefs/*.xml` (on iPhone `ios_carry` exports `NSUserDefaults` to `haven_apple.xml`, `swift()` reshapes it into the Kotlin files and `wipe()` removes them afterwards) and writes servers, logins, private keys, key pins, settings, mutes, followed threads, activity and push keys in this app's formats. Never replaces a file that exists, never deletes the old store |
 | Session | `mob_trust` | `net`, `sec_vault` | Certificate and redirect prompts, chain repair, trusted keys per server |
+| Session | `mob_reel` | `net` | Plays videos from home servers that use http and from servers trusted by hand. A thread on 127.0.0.1 fetches the file with the app's own connection and trusted keys and hands it to the system player under a random address |
 | Session | `delivery` | — | Send queue, retry and duplicate protection |
 | Session | `prefs`, `mob_settings`, `mob_data` | `core`, `sec_vault` | Per-account preferences, settings pages, storage and account data |
 | Session | `mob_servers`, `mob_identity` | `core`, `e2e` | Saved servers, account sync, profile links |

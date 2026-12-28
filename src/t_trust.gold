@@ -3,6 +3,7 @@ lang he
 use std, os, crypto.hash, crypto.x509, net.sock, net.tls, net.http
 ```he
 use mob_trust
+use mob_reel
 FAILED ~= 0
 check(ok bool, name const byte[:]):
 	if !ok: FAILED += 1; print("FAIL ",name)
@@ -21,7 +22,37 @@ dial(port int&) bool:
 		sleep_ms(1)
 	open := net::tls_state(c) == net::TLS_OPEN; if !open { trust::refused(base[..],c) }
 	net::tls_close(c); if sfd >= 0 { net::tls_close(st) }; net::close(lfd); open
+BODY byte[>..] ~= []
+SEEN byte[>..] ~= []
+watch(safe bool, keys const byte[:], path const byte[:], ask const byte[:], method const byte[:] = "GET") net::Http:
+	cfg, cok := net::tls_srv_cfg(LEAF,KEY,"",""); lfd := net::listen(net::addr("127.0.0.1",0),7); url := str(if safe { "https" } else { "http" },"://localhost:",net::local_port(lfd),"/uploads/",path); at := reel::open(url[..],keys,"Authorization: Bearer pass\r\n"); h ~= net::http_start(method,at[..],ask,""); sfd ~= -1; st ~= default<net::Tls>(); got byte[>..] ~= []; t0 := clock(); SEEN.clear()
+	while clock()-t0 < 17.0 && net::http_pump(h) == net::HTTP_PENDING:
+		if sfd < 0:
+			sfd = net::accept(lfd); if sfd >= 0 { net::blocking(sfd,false); st = if safe { net::tls_accept(sfd,cfg) } else { net::Tls{fd:sfd,plain:true,st:6} } }
+		else:
+			net::tls_pump(st); net::tls_read(st,got)
+			if SEEN.len == 0 && find(got[..],"\r\n\r\n") >= 0:
+				SEEN = copy(got); r := net::http_header(got[..],"range"); a, ok := parse_int(if r.len > 6 { r[6..find(r[..],"-")] } else { "0" }); part := r.len > 0
+				reply := if find(path,"gone") >= 0 { str("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone") } else { str("HTTP/1.1 ",if part { "206 Partial Content" } else { "200 OK" },"\r\nContent-Type: video/mp4\r\nContent-Length: ",BODY.len-a,"\r\nSet-Cookie: a=b\r\n",if part { str("Content-Range: bytes ",a,"-",BODY.len-1,"/",BODY.len,"\r\n") } else { str("") },"\r\n",if method == "HEAD" { "" } else { BODY[a..] }) }
+				net::tls_write(st,reply[..])
+		sleep_ms(1)
+	if sfd >= 0: net::tls_close(st)
+	net::close(lfd); h
+films():
+	n ~= 7; for i 1700017: n = (n*1103515245+12345) & 0x7fffffff; BODY.push((n >> 16) as! byte)
+	check(reel::name("http://a.b/uploads/My%20clip-1.mp4?x=1")[..] == "My20clip-1.mp4" && reel::name("http://a.b/")[..] == "video","file name")
+	a := watch(false,"","clip.mp4",""); check(a.status == 200 && a.body[..] == BODY[..],"a whole video from an http server"); check(find(SEEN[..],"GET /uploads/clip.mp4 HTTP/1.1") == 0 && find(SEEN[..],"Authorization: Bearer pass") > 0,"the sign-in goes along")
+	check(net::http_header(a.head[..],"content-type")[..] == "video/mp4" && net::http_header(a.head[..],"set-cookie").len == 0,"only the needed headers")
+	b := watch(false,"","clip.mp4","Range: bytes=1700000-\r\n"); check(b.status == 206 && b.body[..] == BODY[1700000..] && net::http_header(b.head[..],"content-range")[..] == "bytes 1700000-1700016/1700017","skipping ahead")
+	h := watch(false,"","clip.mp4","","HEAD"); check(h.status == 200 && h.body.len == 0 && net::http_header(h.head[..],"content-length")[..] == "1700017","asking for the size")
+	key := crypto::sha256(crypto::x509_pem(LEAF)[0].spki); s := watch(true,key[..],"clip.mp4",""); check(s.status == 200 && s.body[..] == BODY[..],"a video from a server trusted by hand"); w, quiet := reel::fault(); check(!quiet,"no fault so far")
+	z := watch(true,"","clip.mp4",""); check(z.status == 502 && SEEN.len == 0,"an unknown certificate stays refused"); w2, told := reel::fault(); check(told && w2.len > 0,"the reason is told")
+	g := watch(false,"","gone.mp4",""); w3, lost := reel::fault(); check(g.status == 502 && lost && w3[..] == "404","a missing video is told"); w4, twice := reel::fault(); check(!twice,"told once")
+	port := reel::PORT; away := net::http_fetch("GET",str("http://127.0.0.1:",port,"/other/clip.mp4")[..],"","",3000); check(away.status == 404,"only the player knows the address")
+	reel::stop(); t0 := clock(); shut ~= false; while !shut && clock()-t0 < 5.0: c := net::http_fetch("GET",str("http://127.0.0.1:",port,"/x")[..],"","",170); shut = c.status == 0; sleep_ms(7)
+	check(shut && reel::PORT == 0,"stopping closes the door")
 main():
+	films()
 	dir := str("/tmp/hvn-home/t_trust-",time() as! int); make_dir(dir[..]); make_dir(str(dir,"/certs")[..]); trust::load(dir[..]); net::tls_clear_roots(); net::tls_add_roots(ROOT)
 	for n ["haven.example.com","HAVEN.Example.com."]: check(trust::public_name(n),n)
 	for n ["localhost","nas.local","10.0.0.4","my.home.arpa","box","::1","server.LAN"]: check(!trust::public_name(n),n)

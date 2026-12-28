@@ -27,6 +27,7 @@ use mob_log
 use mob_report
 use mob_check
 use mob_trust
+use mob_reel
 use qr
 use mob_reader
 use mob_tint
@@ -812,8 +813,19 @@ open_url_now(m Mob&, fu const byte[:]):
 	if os_kind() == 1: proc::spawn(["open", fu], "")
 	else: proc::spawn(["xdg-open", fu], "")
 visit_link(m Mob&, address const byte[:]):
-	if IS_MOB && core::media_kind(address) > 1: write_file_atomic(str(dir(),"/play-video")[..],address); return
-	open_url_now(m,address)
+	keys := trust::keys_for(address); near := starts_with(address,"http://") || keys.len > 0
+	if !IS_MOB || core::media_kind(address) < 2 || near && !sec_vault::url_allowed(address): open_url_now(m,address); return
+	mine := near && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0 && SERVERS[m.at].base.len > 0 && starts_with(address,str(SERVERS[m.at].base,"/")[..])
+	at := if near { reel::open(address,keys[..],if mine { str("Authorization: Bearer ",SERVERS[m.at].token,"\r\n")[..] } else { "" }) } else { str(address) }; PLAYED = reel::name(address); delete_file(str(dir(),"/video-res")[..])
+	if at.len == 0: toast(m,lang::f("Video error: %1$s",PLAYED[..])); PLAYED.clear(); return
+	write_file_atomic(str(dir(),"/play-video")[..],at[..])
+PLAYED byte[>..] ~= []
+PLAYEDAT real ~= 0.0
+pump_video(m Mob&):
+	if PLAYED.len == 0 || clock() < PLAYEDAT: return
+	PLAYEDAT = clock()+0.47; f := str(dir(),"/video-res"); why, bad := reel::fault()
+	if !bad && !file_exists(f[..]): return
+	delete_file(f[..]); toast(m,lang::f("Video error: %1$s",if why.len > 0 { str(PLAYED," (",why,")") } else { copy(PLAYED) })); PLAYED.clear()
 hop_apply(m Mob&, s core::Srv&, t const links::Target&):
 	if t.invite.len > 0: core::channel_submit(s,true,t.invite[..],false)
 	if t.channel.len > 0: visit_channel(m,s,t.channel[..],t.message)
@@ -1143,7 +1155,7 @@ deliver_pic(m Mob&) bool:
 		return true
 	false
 pump_pics(m Mob&) bool:
-	changed ~= deliver_pic(m); pump_photos(); pump_file(m)
+	changed ~= deliver_pic(m); pump_photos(); pump_file(m); pump_video(m)
 	for i m.pics.len:
 		if m.pics[i].st == 0:
 			if images::ACTIVE >= images::CAP: break
@@ -9995,7 +10007,7 @@ main():
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
 	for i SERVERS.len: activity::save(SERVERS[i],true)
-	clear_feeds(m, 0); images::stop(); trust::stop(); letters::stop(); serversync::stop(m.listing)
+	clear_feeds(m, 0); images::stop(); reel::stop(); trust::stop(); letters::stop(); serversync::stop(m.listing)
 	gfx::close()
 	if NATIVE != 0: win_drop(NATIVE); NATIVE = 0
 ```
