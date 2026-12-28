@@ -1,5 +1,6 @@
 use core
 use e2e
+use grp
 use lang
 use mob_lift
 use mob_outbox
@@ -17,6 +18,9 @@ LISTEN ~= -1
 ANSWER ~= 0
 TAKEN ~= 0
 CLIENT ~= -1
+OWN byte[>..] ~= []
+SIGN byte[>..] ~= []
+RING byte[>..] ~= []
 LINK net::Tls ~= default<net::Tls>()
 GOT byte[>..] ~= []
 check(ok bool, what const byte[:]): FAIL += if ok { 0 } else { 1 }; print(if ok { "PASS " } else { "FAIL " },what)
@@ -345,7 +349,58 @@ crammed():
 	s ~= make(); store := core::mail_file(s); make_dir(store[..]); core::say_to(s,"no space",0,false,0); raw byte[>..] ~= []; check(!read_file(store[..],raw) || raw.len == 0,"37 the waiting file cannot be written"); delete_dir(store[..]); delete_dir(core::mail_file(s,".old")[..]); z := outbox::shelf(core::mail_key(s)[..]); check(outbox::SHELVES[z].wait > clock(),"37 so it is tried again later"); outbox::SHELVES[z].wait = 0.0; step(s); raw.clear(); check(read_file(store[..],raw) && raw.len > 0,"37 and then it is kept"); clean(s)
 	s = make(); past := core::mail_file(s,".old"); drop_line(s); core::say_to(s,"written before",0,false,0); check(file_exists(store[..]),"37 a message is kept"); wall_ := str(store,".tmp~"); make_dir(wall_[..]); back(s); step(s); check(posts(s) == 1 && !file_exists(store[..]) && file_exists(past[..]),"37 when its sending cannot be noted down the old note is marked as out of date"); forgotten(); b ~= make(); step(b)
 	check(outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && unsure(outbox::MAILS[0].err[..]) && posts(b) == 0,"37 so after a restart it is not posted a second time and the person is asked"); delete_dir(wall_[..]); outbox::SHELVES[outbox::shelf(core::mail_key(b)[..])].wait = 0.0; step(b); check(file_exists(store[..]) && !file_exists(past[..]),"37 the note is good again once there is room"); clean(b); check(!file_exists(store[..]) && !file_exists(past[..]),"37 and nothing stays behind")
+told(s core::Srv&, name const byte[:], what const byte[:]) int: n ~= 0; for pkt split(s.ss[0].outq[..],0x1e as byte) { n += if find(pkt,str("[\"",name,"\"")[..]) >= 0 && find(pkt,what) >= 0 { 1 } else { 0 } } n
+vault(s core::Srv&, like int = 0):
+	s.chans.push(core::Chan{id:77,code:str("vault"),latest:50,enc:true}); s.chans.push(core::Chan{id:78,code:str("crew"),latest:50,dm:true,group:true}); e2e::fresh(s.keys); if like > 0 { e2e::set_priv(s.keys,OWN[..]); grp::sign_set(s.sg,SIGN[..]) } else { grp::sign_new(s.sg); OWN = copy(s.keys.priv); SIGN = copy(s.sg.priv); RING.clear() }
+	s.sgk.push(core::SgK{id:s.uid,at:1.0}); s.sgk[s.sgk.len-1].pubs.push(copy(s.sg.pub))
+keeper(s core::Srv&, code const byte[:]) bool:
+	if told(s,"get-group-keys",str("\"code\":\"",code,"\"")[..]) == 0: return false
+	for k 2:
+		event(s,"group-roster",str("{\"code\":\"",code,"\",\"id\":77,\"epoch\":",if RING.len > 0 { 1 } else { 0 },",\"members\":[{\"id\":",s.uid,",\"username\":\"me\",\"publicKey\":",e2e::jwk(s.keys,false),",\"signingKey\":",grp::sign_jwk(s.sg,false),"}]}")[..])
+		event(s,"group-keys",str("{\"code\":\"",code,"\",\"currentEpoch\":",if RING.len > 0 { 1 } else { 0 },",\"keys\":[",RING,"],\"needsRotation\":",if RING.len > 0 { "false" } else { "true" },"}")[..]); if RING.len > 0: return true
+		for pkt split(s.ss[0].outq[..],0x1e as byte):
+			at := find(pkt,"[\"publish-group-epoch\""); if at < 0: continue
+			d json::Doc ~= json::Doc{}; root, e := json::parse(pkt[at..],d); n := json::element(d,root,1); own := json::element(d,json::member(d,n,"keys"),0)
+			RING = str("{\"epoch\":1,\"wrappedBy\":",s.uid,",\"publishedBy\":",s.uid,",\"wrappedKey\":",core::jq(core::gs(d,own,"wrappedKey")[..]),",\"sig\":",core::jq(core::gs(d,n,"sig")[..]),",\"roster\":",core::node(d,json::member(d,n,"roster")),"}")
+	false
+renamed():
+	s ~= make(); vault(s); core::enter(s,"vault"); check(keeper(s,"vault") && grp::key_at(s.gr[0],1) >= 0,"38 the keys of an encrypted channel are there"); core::say_to(s,"before",0,false,0); check(posts(s) == 1 && posts(s,"before") == 0,"38 a message leaves sealed"); wire := copy(outbox::MAILS[0].wires[0]); echo(s,140,wire[..],0,"vault"); check(outbox::MAILS.len == 0,"38 and is settled")
+	event(s,"channel-code-rotated","{\"channelId\":77,\"oldCode\":\"vault\",\"newCode\":\"cellar\"}"); check(s.cur[..] == "cellar" && s.gr.len == 1 && s.gr[0].code[..] == "cellar","38 the keys follow the open channel to its new code"); check(told(s,"get-group-keys","\"code\":\"cellar\"") == 1 && told(s,"get-group-roster","\"code\":\"cellar\"") == 1,"38 and are asked for under it once")
+	mine := if s.gr[0].keys.len > 0 { copy(s.gr[0].keys[0]) } else { str("") }; env, ok := grp::seal_msg(mine[..],1,77,s.uid,"",s.sg,s.dk,"from the tablet"); echo(s,142,env[..],0,"cellar"); at := core::find_msg(s,142); check(ok && at >= 0 && s.msgs[at].text[..] == "from the tablet","38 a message from another device can be read"); core::say_to(s,"after",0,false,0); check(posts(s) == 2 && posts(s,"\"code\":\"cellar\"") == 1,"38 and one written there leaves at once"); wire2 := if outbox::MAILS.len > 0 && outbox::MAILS[0].wires.len > 0 { copy(outbox::MAILS[0].wires[0]) } else { str("") }; echo(s,143,wire2[..],0,"cellar"); check(outbox::MAILS.len == 0,"38 once"); clean(s)
+	s = make(); vault(s); core::enter(s,"vault"); core::say_to(s,"too early",0,false,0); check(posts(s) == 0 && outbox::MAILS[0].state == outbox::WAIT,"38 without its keys a message waits"); event(s,"channel-code-rotated","{\"channelId\":77,\"oldCode\":\"vault\",\"newCode\":\"cellar\"}"); check(keeper(s,"cellar"),"38 the new code brings the keys"); outbox::MAILS[0].due = 0.0; step(s); check(posts(s,"\"code\":\"cellar\"") == 1,"38 and then it leaves"); clean(s)
+	s = make(); vault(s); core::gask(s,"vault"); keeper(s,"vault"); core::gask(s,"cellar"); event(s,"channel-code-rotated","{\"channelId\":77,\"oldCode\":\"vault\",\"newCode\":\"cellar\"}"); check(s.gr.len == 1 && s.gr[0].code[..] == "cellar" && s.gr[0].keys.len == 1,"38 one set of keys stays, the one that can open something"); drop_line(s); back(s); event(s,"channels-list",str("[",room(71,"test"),",",room(77,"attic",",\"encrypted\":1"),"]")[..]); check(s.gr.len == 1 && s.gr[0].code[..] == "attic" && s.gr[0].keys.len == 1 && told(s,"get-group-keys","\"code\":\"attic\"") == 1,"38 also when the code changed while the app was offline"); clean(s)
+restarted():
+	sec_vault::HAS_KEY = true; s ~= make(); vault(s); core::enter(s,"vault"); keeper(s,"vault"); drop_line(s); core::say_to(s,"written on the train",0,false,0); forgotten(); b ~= make(); vault(b,1); step(b); check(outbox::MAILS.len == 1 && posts(b) == 0 && told(b,"get-group-keys","\"code\":\"vault\"") == 1 && told(b,"get-group-roster","\"code\":\"vault\"") == 1,"39 after a restart the keys of a waiting message are asked for although another channel is open")
+	for k 3: outbox::MAILS[0].due = 0.0; step(b)
+	check(told(b,"get-group-keys","\"code\":\"vault\"") == 1,"39 not again and again"); check(keeper(b,"vault"),"39 the keys arrive"); outbox::MAILS[0].due = 0.0; step(b); check(posts(b,"\"code\":\"vault\"") == 1 && b.cur[..] == "test","39 and the message leaves without the channel being opened"); clean(b); sec_vault::HAS_KEY = false
+	sec_vault::HAS_KEY = true
+	for locked [1,0]:
+		s = make(); vault(s); core::enter(s,"vault"); keeper(s,"vault"); drop_line(s); core::say_to(s,"written before the change",0,false,0); forgotten(); c ~= make(); vault(c,1); event(c,"channels-list",str("[",room(71,"test"),",",room(77,"cellar",str(",\"encrypted\":",locked)[..]),"]")[..]); step(c)
+		if locked > 0: check(outbox::MAILS.len == 1 && outbox::MAILS[0].code[..] == "cellar" && outbox::MAILS[0].state != outbox::DEAD,"39 a message for an encrypted channel follows a code that changed while the app was closed"); check(keeper(c,"cellar"),"39 its keys come under the new code"); outbox::MAILS[0].due = 0.0; step(c); check(posts(c,"\"code\":\"cellar\"") == 1 && posts(c,"written before") == 0,"39 and it leaves sealed")
+		else: check(outbox::MAILS.len == 1 && outbox::MAILS[0].code[..] == "vault" && posts(c) == 0,"39 a sealed message never follows into an open channel")
+		clean(c)
+	sec_vault::HAS_KEY = false
+	s = make(); vault(s); s.cur = str("vault"); core::say_to(s,"nobody has them",0,false,0); outbox::MAILS[0].gated = clock()-91.0; outbox::MAILS[0].due = 0.0; step(s); check(outbox::MAILS[0].state == outbox::DEAD && outbox::MAILS[0].err[..] == lang::t("This group's keys are not ready on this device yet") && told(s,"get-group-keys","\"code\":\"vault\"") == 1,"39 without keys it ends as not sent"); if s.gr.len > 0 { s.gr[0].asked -= 91.0 }
+	s.cur = str("test"); core::mail_retry(s,0); check(told(s,"get-group-keys","\"code\":\"vault\"") == 2 && keeper(s,"vault"),"39 a retry asks for them again"); outbox::MAILS[0].due = 0.0; step(s); check(posts(s,"\"code\":\"vault\"") == 1,"39 and sends it"); clean(s)
+	s = make(); vault(s); s.cur = str("crew"); core::say_to(s,"to all of you",0,false,0); s.cur = str("test"); check(posts(s) == 0 && told(s,"get-group-keys","\"code\":\"crew\"") == 1,"39 the same for a group conversation"); clean(s)
+hourglass():
+	s ~= make()
+	for late [false,true]:
+		core::say_to(s,"/shrug timed",0,false,30); back(s); if late { ended() }; check(answer(s,"") && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && unsure(outbox::MAILS[0].err[..]) && posts(s) == 1,"40 a timed command that is not found may have been there, and the app says so"); spin(s,2.4); check(posts(s) == 1,"40 it is not sent again by itself"); core::mail_retry(s,0); check(answer(s,"") && posts(s) == 2,"40 only when the person decides"); clean(s)
+	core::say_to(s,"/shrug forever",0,false,0); back(s); check(answer(s,"") && outbox::MAILS[0].state == outbox::DEAD && !unsure(outbox::MAILS[0].err[..]),"40 without a timer it would have been found"); clean(s)
+topic(s core::Srv&, text const byte[:], name const byte[:]): core::stage_att(s,file(name)[..]); core::say_to(s,text,0,false,0,",\"title\":\"My topic\"",0); fine(flying(s),name); step(s)
+captioned():
+	s ~= make(); s.chans[0].forum = true; topic(s,"/shrug a topic","cat.png"); check(posts(s) == 1 && posts(s,"\"title\":\"My topic\"") == 1 && posts(s,"cat.png") == 0,"41 a topic that starts with a command leaves alone"); echo(s,300,"a topic ¯\\_(ツ)_/¯"); pong(s); check(outbox::MAILS.len == 1 && outbox::MAILS[0].root == 300 && outbox::MAILS[0].files.len == 1 && posts(s) == 1,"41 its picture belongs to the topic that was just made"); opened(s,300)
+	check(posts(s,"\"send-message\"") == 1 && posts(s,"\"send-thread-message\"") == 1 && posts(s,"\"parentId\":300") == 1 && posts(s,"\"/uploads/cat.png\"") == 1 && posts(s,"bundled") == 0,"41 and goes out as a reply there, never as a second topic"); refuse(s,"Slow mode: wait 30s before sending another message"); check(outbox::MAILS.len == 1 && outbox::MAILS[0].state != outbox::DEAD && outbox::held(0,clock()),"41 slow mode only delays it"); outbox::MAILS[0].slow = 0.0; echo(s,301,"/uploads/cat.png",300); check(outbox::MAILS.len == 0,"41 then it is done"); clean(s)
+	s.chans[0].forum = true; topic(s,"/shrug a topic","dog.png"); back(s); check(answer(s,row(302,7,"a topic ¯\\_(ツ)_/¯")[..]) && outbox::MAILS[0].state == outbox::DEAD && unsure(outbox::MAILS[0].err[..]) && outbox::MAILS[0].files.len == 1 && posts(s) == 1,"41 with its answer lost the person is asked"); core::mail_retry(s,0); check(answer(s,row(302,7,"a topic ¯\\_(ツ)_/¯")[..]) && posts(s) == 2,"41 and can post it again"); echo(s,303,"a topic ¯\\_(ツ)_/¯"); pong(s); check(outbox::MAILS.len == 1 && outbox::MAILS[0].root == 303,"41 the picture goes to the later one"); clean(s)
+	topic(s,"/shrug a topic","fox.png"); pong(s); check(outbox::MAILS[0].state == outbox::DOUBT && posts(s) == 1,"41 a topic that is not announced is looked for"); outbox::MAILS[0].due = 0.0; check(answer(s,"") && outbox::MAILS[0].state == outbox::DEAD && unsure(outbox::MAILS[0].err[..]) && outbox::MAILS[0].text[..] == "/shrug a topic" && posts(s) == 1,"41 and its words and picture stay together"); clean(s)
+	topic(s,"/shrug a topic","owl.png"); echo(s,304,"a topic ¯\\_(ツ)_/¯"); pong(s); drop_line(s); forgotten(); b ~= make(); b.chans[0].forum = true; step(b); opened(b,304); check(posts(b) == 1 && posts(b,"\"parentId\":304") == 1,"41 the picture still finds its topic after a restart"); clean(b); clean(s)
+	topic(s,"/me","elk.png"); echo(s,305,"/me"); check(outbox::MAILS.len == 1 && outbox::MAILS[0].root == 305,"41 the same when the server posts the words as they are"); clean(s); topic(s,"/play a song","ant.png"); check(posts(s) == 1 && posts(s,"ant.png") == 1,"41 words that are no command keep their picture"); pong(s); outbox::MAILS[0].due = 0.0; check(answer(s,"") && outbox::MAILS.len == 1,"41 a bot took them"); step(s); check(posts(s,"/play") == 1 && posts(s) == 2 && posts(s,"\"title\":\"My topic\"") == 2,"41 so the picture becomes the topic and keeps its title"); clean(s)
+	for k 71: core::stage_att(s,file(str("many",k,".png")[..])[..])
+	core::say_to(s,"all of them",0,false,0,",\"title\":\"Many\"",0); for k 71: t := flying(s); if t > 0 { fine(t,str("many",k,".png")[..]) }; step(s)
+	check(posts(s) == 1 && outbox::MAILS.len == 2 && outbox::MAILS[1].files.len == 21,"41 a topic takes fifty pictures"); echo(s,306,body(0)[..]); check(outbox::MAILS.len == 1 && outbox::MAILS[0].root == 306,"41 the others belong under it"); opened(s,306); check(posts(s,"\"send-message\"") == 1 && posts(s,"\"parentId\":306") == 1 && outbox::MAILS.len == 2 && outbox::MAILS[0].files.len == 10 && outbox::MAILS[1].root == 306 && !outbox::rest(1),"41 ten to a reply"); clean(s); s.chans[0].forum = false
+body(i int) byte[>..]: if i < outbox::MAILS.len && outbox::MAILS[i].wires.len > 0 { copy(outbox::MAILS[i].wires[0]) } else { str("") }
 main():
 	env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true
-	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); flood(); timed(); unlocked(); spaces(); meanwhile(); edited(); expired(); rehomed(); repeated(); ordered(); canceled(); proven(); hungup(); tardy(); topics(); burned(); recoded(); impossible(); slashed(); slowed(); crammed(); reasons(); saved(); keyless()
+	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); flood(); timed(); unlocked(); spaces(); meanwhile(); edited(); expired(); rehomed(); repeated(); ordered(); canceled(); proven(); hungup(); tardy(); topics(); burned(); recoded(); impossible(); slashed(); slowed(); crammed(); renamed(); restarted(); hourglass(); captioned(); reasons(); saved(); keyless()
 	print("failures ",FAIL); if FAIL > 0: exit(1)

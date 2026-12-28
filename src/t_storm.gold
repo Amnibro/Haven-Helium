@@ -24,6 +24,7 @@ ROOM byte[>..] ~= []
 TURN ~= 0
 PACE ~= 0
 POSTED ~= 0.0
+TAKEN ~= 0
 dice(n int) int: SEED = (SEED*1103515245+12345)%2147483648; (SEED/65536)%n
 tell(what const byte[:]): TALE.append(what); TALE.push('\n')
 make() core::Srv:
@@ -42,6 +43,7 @@ push(s core::Srv&, name const byte[:], body const byte[:]):
 	if HELD.len > 0: late := copy(HELD); HELD.clear(); for i late.len/2 { push(s,late[2*i][..],late[2*i+1][..]) }
 	s.ss[0].evn.push(str(name)); s.ss[0].evid.push(-1); s.ss[0].evd.push(str(body)); s.ss[0].last = clock()
 line(r const Row&) byte[>..]: str("{\"id\":",r.id,",\"user_id\":",r.uid,",\"username\":\"me\",\"persona_username\":",if r.mask.len > 0 { core::jq(r.mask) } else { str("null") },",\"content\":",core::jq(r.text),"}")
+place(root int) byte[>..]: for i ROWS.len { if ROWS[i].id == root { return copy(ROWS[i].code) } } copy(ROOM)
 page(code const byte[:], root int, after int) byte[>..]:
 	o ~= str("[{",if root > 0 { str("\"parentId\":",root) } else { str("\"channelCode\":",core::jq(code)) },",\"messages\":["); n ~= 0
 	for i ROWS.len: if ROWS[i].root == root && ROWS[i].code[..] == code && ROWS[i].id > after && !ROWS[i].gone && n < 100: o.append(str(if n > 0 { "," } else { "" },line(ROWS[i]))[..]); n += 1
@@ -61,7 +63,7 @@ take(s core::Srv&, code const byte[:], root int, raw const byte[:]):
 	left := POSTED+PACE as real-clock(); if code == "other" && left > 0.0: tell("  the server asks for a wait"); push(s,"error-msg",str("[\"Slow mode: wait ",(left as int)+1,"s before sending another message\"]")[..]); return
 	if code == "other": POSTED = clock()
 	text ~= str(outbox::tidy(raw)); mask ~= str("")
-	if root == 0 && starts_with(text[..],"/play"): NEXT += 1; ROWS.push(Row{id:NEXT,code:str(code),src:copy(text),gone:true}); tell("  a bot takes it"); return
+	if root == 0 && starts_with(text[..],"/play"): NEXT += 1; TAKEN += if code == "forum" && find(text[..],"/uploads/") >= 0 { 1 } else { 0 }; ROWS.push(Row{id:NEXT,code:str(code),src:copy(text),gone:true}); tell("  a bot takes it"); return
 	if root == 0 && text[..] == "/roll": store(s,7,code,0,str("rolled ",dice(7)+1)[..],"/roll"); return
 	if root == 0 && starts_with(text[..],"::Bob "): mask = str("Bob"); text = str(text[6..])
 	if starts_with(text[..],"@here"): text = str("@\xe2\x80\x8b",text[1..])
@@ -78,7 +80,7 @@ serve(s core::Srv&, late bool = false):
 		else if starts_with(pkt[at..],"[\"send-thread-message\""): take(s,core::gs(d,n,"code")[..],core::gi(d,n,"parentId"),core::gs(d,n,"content")[..])
 		else if starts_with(pkt[at..],"[\"ping-check\""): push(s,"pong-check","[]")
 		else if starts_with(pkt[at..],"[\"get-channels\""): push(s,"channels-list",list()[..])
-		else if starts_with(pkt[at..],"[\"get-thread-messages\""): push(s,"thread-messages",page(ROOM[..],core::gi(d,n,"parentId"),0)[..])
+		else if starts_with(pkt[at..],"[\"get-thread-messages\""): push(s,"thread-messages",page(place(core::gi(d,n,"parentId"))[..],core::gi(d,n,"parentId"),0)[..])
 	for i outbox::MAILS.len:
 		for f outbox::MAILS[i].files.len:
 			t := outbox::MAILS[i].files[f].ticket; if t <= 0: continue
@@ -93,7 +95,7 @@ tick(s core::Srv&):
 		root := s.spy[0].root; code := copy(s.spy[0].code); from := s.spy[0].line; at := s.spy[0].at; s.spy.clear(); s.spy.push(core::Spy{root:root,io:net::sio_local(),code:code,line:from,at:at})
 	if s.spy.len > 0 && s.spy[0].up && dice(3) > 0 && (s.spy[0].root > 0 || known(s.spy[0].code[..])):
 		if dice(if MODE == 1 { 2 } else { 5 }) == 0: s.spy[0].io.st = 4
-		else: s.spy[0].io.evn.push(str(if s.spy[0].root > 0 { "thread-messages" } else { "message-history" })); s.spy[0].io.evid.push(-1); s.spy[0].io.evd.push(if s.spy[0].root == 0 && s.spy[0].code[..] == "forum" { topics(s.spy[0].io.outq[..]) } else { page(if s.spy[0].root > 0 { ROOM[..] } else { s.spy[0].code[..] },s.spy[0].root,if s.spy[0].root > 0 { 0 } else { s.spy[0].line }) })
+		else: s.spy[0].io.evn.push(str(if s.spy[0].root > 0 { "thread-messages" } else { "message-history" })); s.spy[0].io.evid.push(-1); s.spy[0].io.evd.push(if s.spy[0].root == 0 && s.spy[0].code[..] == "forum" { topics(s.spy[0].io.outq[..]) } else { page(if s.spy[0].root > 0 { place(s.spy[0].root)[..] } else { s.spy[0].code[..] },s.spy[0].root,if s.spy[0].root > 0 { 0 } else { s.spy[0].line }) })
 	core::pump(s); if s.ss.len == 0 || !s.ss[0].local || s.st != core::S_LIVE: tell("the line drops"); relink(s)
 	serve(s)
 later(s core::Srv&, secs real):
@@ -129,7 +131,7 @@ say(s core::Srv&):
 	ok := if root > 0 { core::thread_say(s,text,0,if pic { 1 } else { -1 }) } else { core::say_to(s,text,0,false,if where == 2 && dice(3) == 0 { 3 } else { 0 },"",if pic { 0 } else { -1 }) }; if !ok { tell("REFUSED BY THE APP") }
 dead() int: n ~= 0; for i outbox::MAILS.len { if outbox::MAILS[i].state == outbox::DEAD { n += 1 } } n
 session(seed int) bool:
-	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; OLD.clear(); HELD.clear(); ROWS.clear(); SAID.clear(); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
+	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; TAKEN = 0; OLD.clear(); HELD.clear(); ROWS.clear(); SAID.clear(); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
 	for turn 37:
 		act := dice(20)
 		if act < 7: say(s)
@@ -149,6 +151,8 @@ session(seed int) bool:
 	good ~= outbox::MAILS.len == 0
 	if !good: tell(str("STUCK ",outbox::MAILS.len," state ",outbox::MAILS[0].state," ",outbox::MAILS[0].err)[..])
 	for i SAID.len: n := stored(SAID[i].code[..],SAID[i].root,SAID[i].text[..]); if n != SAID[i].n { good = false; tell(str("WRONG ",SAID[i].code,"/",SAID[i].root," ",SAID[i].text,": said ",SAID[i].n,", stored ",n)[..]) }
+	lone ~= 0; for i ROWS.len: if ROWS[i].root == 0 && ROWS[i].code[..] == "forum" && starts_with(ROWS[i].src[..],"/uploads/"): lone += 1
+	if lone > TAKEN: good = false; tell("WRONG a picture became a topic of its own")
 	for i s.ss.len: s.ss[i].outq.clear()
 	good
 main():

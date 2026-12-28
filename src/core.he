@@ -1053,8 +1053,8 @@ mail_top(s Srv&, key const byte[:]) int:
 	for i s.side.len: v = max(v,s.side[i].id)
 	for i s.pipm.len: v = max(v,s.pipm[i].id)
 	v
-mail_most(s Srv&, k int) int:
-	if s.chans[k].forum: return 50
+mail_most(s Srv&, k int, root int) int:
+	if s.chans[k].forum && root == 0: return 50
 	d json::Doc ~= json::Doc{}; root,e := json::parse(s.settings[..],d); n,ok := parse_int(gs(d,root,"max_attachments")[..])
 	if ok { clamp(n as int,1,10) } else { 10 }
 mail_note(s Srv&, i int):
@@ -1066,6 +1066,7 @@ mail_gate(s Srv&, i int, now real) bool:
 	gate := send_gate(s,code[..]); g := if is_grp(s,k) { gfind(s,code[..]) } else { -1 }; blind := is_grp(s,k) && (!s.sg.on || g < 0 || grp::key_at(s.gr[g],s.gr[g].epoch) < 0)
 	if gate == 0 && !blind: outbox::MAILS[i].gated = 0.0; return false
 	if gate == 4: key_fetch(s,s.chans[k].peer)
+	if blind && s.st == S_LIVE && s.ss.len > 0 && (g < 0 || now-s.gr[g].asked > 14.0): gask(s,code[..])
 	if outbox::MAILS[i].gated <= 0.0: outbox::MAILS[i].gated = now
 	young := now-outbox::MAILS[i].gated < 90.0
 	why := if gate == 1 || (gate > 0 && !young) { lang::t(refusal(gate)) } else if blind && group_why(s).len > 0 { group_why(s) } else if blind && !young { lang::t("This group's keys are not ready on this device yet") } else { "" }
@@ -1073,7 +1074,7 @@ mail_gate(s Srv&, i int, now real) bool:
 	true
 mail_emit(s Srv&, i int, key const byte[:], now real):
 	if mail_gate(s,i,now): return
-	code := copy(outbox::MAILS[i].code); k := find_chan(s,code[..]); order := outbox::MAILS[i].root == 0 && outbox::slash(outbox::MAILS[i].text[..]) && unsealed(s,k); outbox::split(i,mail_most(s,k)); n := if order && outbox::verb(outbox::MAILS[i].text[..]) { 0 } else { outbox::MAILS[i].files.len }; text ~= copy(outbox::MAILS[i].text); tags ~= str(""); urls ~= str("")
+	code := copy(outbox::MAILS[i].code); k := find_chan(s,code[..]); order := outbox::MAILS[i].root == 0 && outbox::slash(outbox::MAILS[i].text[..]) && unsealed(s,k); outbox::split(i,mail_most(s,k,outbox::MAILS[i].root)); n := if order && outbox::verb(outbox::MAILS[i].text[..]) { 0 } else { outbox::MAILS[i].files.len }; text ~= copy(outbox::MAILS[i].text); tags ~= str(""); urls ~= str("")
 	for f n:
 		let v .= outbox::MAILS[i].files[f]
 		text.append(str(if text.len > 0 { "\n" } else { "" },v.line)[..]); urls.append(str(if urls.len > 0 { "," } else { "" },jq(v.url[..]))[..])
@@ -1099,13 +1100,14 @@ mail_gone(s Srv&, i int, id int = 0):
 	for f outbox::MAILS[i].files.len: lift::nudge(outbox::MAILS[i].files[f].ticket,true); discardpaste(s,outbox::MAILS[i].files[f].path[..])
 	outbox::drop(i,id); s.rev += 1
 mail_landed(s Srv&, i int, id int = 0):
-	outbox::paced(i,clock(),mail_pace(s,i))
-	if outbox::apart(i): outbox::follow(i,id); s.rev += 1 else: mail_gone(s,i,id)
+	topic := if mail_board(s,i) { id } else { 0 }; outbox::paced(i,clock(),mail_pace(s,i)); if topic > 0: outbox::nest(i,topic)
+	if outbox::apart(i): outbox::follow(i,id,topic); s.rev += 1 else: mail_gone(s,i,id)
+mail_board(s Srv&, i int) bool: k := find_chan(s,outbox::MAILS[i].code[..]); k >= 0 && s.chans[k].forum && outbox::MAILS[i].root == 0
 mail_pace(s Srv&, i int) int: k := find_chan(s,outbox::MAILS[i].code[..]); if k < 0 { -1 } else { s.chans[k].slow }
 mail_pong(s Srv&):
 	key := mail_key(s); s.owing = max(s.owing-1,0); i ~= outbox::MAILS.len-1
 	while i >= 0:
-		if outbox::MAILS[i].key[..] == key[..] && outbox::answered(i): if outbox::MAILS[i].files.len == 0 || outbox::apart(i) { mail_landed(s,i) } else { outbox::MAILS[i].state = outbox::DOUBT; outbox::MAILS[i].mark = -1; outbox::MAILS[i].due = 0.0 }
+		if outbox::MAILS[i].key[..] == key[..] && outbox::answered(i): if outbox::MAILS[i].files.len == 0 || outbox::apart(i) && (outbox::MAILS[i].kin > 0 || !mail_board(s,i)) { mail_landed(s,i,outbox::MAILS[i].kin) } else { outbox::MAILS[i].state = outbox::DOUBT; outbox::MAILS[i].mark = -1; outbox::MAILS[i].due = 0.0 }
 		i -= 1
 recode(s Srv&, old const byte[:], next const byte[:]):
 	if old.len == 0 || next.len == 0 || old == next: return
@@ -1116,15 +1118,24 @@ recode(s Srv&, old const byte[:], next const byte[:]):
 	for i s.att.len: if s.att[i].channel[..] == old: s.att[i].channel = str(next)
 	for i outbox::MAILS.len: if outbox::MAILS[i].code[..] == old && outbox::MAILS[i].key[..] == key[..]: outbox::MAILS[i].code = str(next); outbox::touch(i)
 	if s.spy.len > 0 && s.spy[0].code[..] == old: spy_shut(s)
-chan_at(s Srv&, id int, talk bool) int:
-	for i s.chans.len: if id > 0 && s.chans[i].id == id && (s.chans[i].dm || s.chans[i].group) == talk: return i
+	g := gfind(s,old); twin := gfind(s,next); if g >= 0 && twin >= 0: remove_at(s.gr,if s.gr[twin].eps.len > 0 { g } else { twin })
+	for i s.waits.len: if s.waits[i].code[..] == old: s.waits[i].code = str(next)
+	for i s.gr.len: if s.gr[i].code[..] == old: s.gr[i].code = str(next); s.gr[i].tried = 0; s.gr[i].rask = false
+	if g >= 0 && s.st == S_LIVE && s.ss.len > 0: gask(s,next)
+chan_at(s Srv&, id int, talk bool, sealed bool = false) int:
+	for i s.chans.len: if id > 0 && s.chans[i].id == id && (if sealed { is_grp(s,i) } else { (s.chans[i].dm || s.chans[i].group) == talk }): return i
 	-1
 mail_follow(s Srv&, k int):
 	key := mail_key(s); now := clock(); here := copy(s.cur); mail_load(s,key[..])
 	if k >= 0 && find_chan(s,here[..]) < 0: next := copy(s.chans[k].code); recode(s,here[..],next[..])
+	i ~= s.gr.len-1
+	while i >= 0:
+		old := copy(s.gr[i].code); to := if find_chan(s,old[..]) < 0 { max(chan_at(s,s.gr[i].id,false),chan_at(s,s.gr[i].id,true)) } else { -1 }
+		if to >= 0: next := copy(s.chans[to].code); recode(s,old[..],next[..])
+		i -= 1
 	for i outbox::MAILS.len:
 		if outbox::MAILS[i].key[..] != key[..]: continue
-		old := copy(outbox::MAILS[i].code); at := find_chan(s,old[..]); to := if at < 0 { chan_at(s,outbox::MAILS[i].cid,outbox::MAILS[i].mode > 0) } else { -1 }
+		old := copy(outbox::MAILS[i].code); at := find_chan(s,old[..]); to := if at < 0 { chan_at(s,outbox::MAILS[i].cid,outbox::MAILS[i].mode == 1,outbox::MAILS[i].mode == 2) } else { -1 }
 		if to >= 0: next := copy(s.chans[to].code); recode(s,old[..],next[..])
 		if at >= 0 && s.chans[at].id > 0 && outbox::MAILS[i].cid != s.chans[at].id: outbox::MAILS[i].cid = s.chans[at].id; outbox::touch(i)
 		if at >= 0 && s.chans[at].slow >= 0: outbox::MAILS[i].slow = min(outbox::MAILS[i].slow,now+(s.chans[at].slow as real))
@@ -1324,13 +1335,14 @@ mail_echo(s Srv&, code const byte[:], body const byte[:], nw Msg&, root int = 0,
 	if nw.uid != s.uid || s.uid <= 0 || nw.hook: return
 	key := mail_key(s); i := outbox::echo(key[..],code,body,nw.id,root,mask,via); outbox::top(key[..],nw.id)
 	if i >= 0: mail_landed(s,i,nw.id)
+	else if root == 0: outbox::heard(key[..],code,nw.id)
 rebuff(s Srv&, why const byte[:], back bool) bool:
 	key := mail_key(s); now := clock(); i ~= outbox::fresh(key[..],now); wait := outbox::named(why); lost := starts_with(why,"Channel not found. Try")
 	if i < 0: for j outbox::MAILS.len: if outbox::MAILS[j].mark > 0 && outbox::MAILS[j].key[..] == key[..] { i = j }
 	if i < 0: return false
 	s.rev += 1; if lost: net::sio_emit(s.ss[0],"get-channels","")
 	if outbox::shared(key[..],i,now+(if starts_with(why,"Slow down") { 7.0 } else if lost { 2.0 } else { 0.0 })): return lost
-	outbox::MAILS[i].mark = 0; open := outbox::MAILS[i].state != outbox::DEAD
+	outbox::MAILS[i].mark = 0; outbox::MAILS[i].kin = 0; open := outbox::MAILS[i].state != outbox::DEAD
 	if wait > 0 && open: again := outbox::MAILS[i].pace > 0; outbox::hold(i,now,wait,mail_pace(s,i)); return again
 	if starts_with(why,"Slow down") && open && outbox::MAILS[i].tries < 4: outbox::MAILS[i].state = outbox::WAIT; outbox::MAILS[i].due = now+7.0; outbox::touch(i); return false
 	if lost && open && outbox::MAILS[i].tries < 4: outbox::MAILS[i].state = outbox::DOUBT; outbox::MAILS[i].due = now+2.0; outbox::touch(i); return true

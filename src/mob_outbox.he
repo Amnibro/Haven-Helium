@@ -86,9 +86,10 @@ share(i int) int:
 	n ~= ready(i)*100
 	for f MAILS[i].files.len: n += if MAILS[i].files[f].line.len > 0 { 0 } else { MAILS[i].files[f].pct }
 	n/max(MAILS[i].files.len,1)
+tail(root int) const byte[:]: if root > 0 { "" } else { REST }
 split(i int, most int):
 	if MAILS[i].files.len <= most: return
-	more ~= copy(MAILS[i]); LAST += 1; more.id = LAST; more.text.clear(); more.reply = 0; more.more = str(REST); more.files.clear()
+	more ~= copy(MAILS[i]); LAST += 1; more.id = LAST; more.text.clear(); more.reply = 0; more.more = str(tail(more.root)); more.files.clear()
 	for f most..MAILS[i].files.len: more.files.push(copy(MAILS[i].files[f]))
 	while MAILS[i].files.len > most: remove_at(MAILS[i].files,MAILS[i].files.len-1)
 	MAILS.push(more); k ~= MAILS.len-1
@@ -154,8 +155,12 @@ learn(key const byte[:], root int, last int):
 strange(key const byte[:], now real) int:
 	for i MAILS.len: if MAILS[i].state == WAIT && MAILS[i].key[..] == key && MAILS[i].wires.len == 0 && MAILS[i].due <= now && missing(i) < 0 && !knows(key,MAILS[i].root) && head(i) && !held(i,now): MAILS[i].state = DOUBT; MAILS[i].due = now+7.0; return MAILS[i].root
 	0
+heard(key const byte[:], code const byte[:], id int):
+	for i MAILS.len: if MAILS[i].mark > 0 && lane(i,key,code,0) && !known(i,id): MAILS[i].kin = id
+nest(i int, root int):
+	for j i+1..MAILS.len: if beside(j,i): if !rest(j) { return }; MAILS[j].root = root; MAILS[j].more.clear(); touch(j)
 claim(i int, id int):
-	if id > 0: k := top(MAILS[i].key[..],id); for j MAILS.len { if j != i && MAILS[j].wires.len > 0 && beside(j,i) { MAILS[j].skip.push(id) } }
+	if id > 0: k := top(MAILS[i].key[..],id); for j MAILS.len { if j != i && MAILS[j].wires.len > 0 && beside(j,i) { MAILS[j].skip.push(id); if MAILS[j].kin == id { MAILS[j].kin = 0 } } }
 drop(i int, id int = 0): claim(i,id); touch(i); remove_at(MAILS,i)
 echo(key const byte[:], code const byte[:], body const byte[:], id int, root int = 0, mask const byte[:] = "", via const byte[:] = "") int:
 	best ~= -1; suits ~= false
@@ -184,21 +189,21 @@ over(key const byte[:], wall int) int:
 	for i MAILS.len: if MAILS[i].state == WAIT && MAILS[i].key[..] == key && MAILS[i].until > 0 && MAILS[i].until <= wall: return i
 	-1
 settle(i int, now real):
-	pause := [0.0,2.0,5.0,15.0,30.0]; MAILS[i].checks = 0; order := command(i); once := MAILS[i].burn > 0 || order && !verb(MAILS[i].text[..])
-	if MAILS[i].mark < 0 && MAILS[i].kin == 0: follow(i,0); return
+	pause := [0.0,2.0,5.0,15.0,30.0]; MAILS[i].checks = 0; order := command(i); loose := order && !verb(MAILS[i].text[..]); once := loose || MAILS[i].burn > 0 || order && (MAILS[i].until > 0 || MAILS[i].mark < 0)
+	if MAILS[i].mark < 0 && MAILS[i].kin == 0 && loose: follow(i,0); return
 	if MAILS[i].kin > 0 || MAILS[i].tries >= (if order || once { 1 } else { 4 }): fail(i,if MAILS[i].kin > 0 || once { lang::t("This message may already be there. Check before you try again.") } else if order { lang::t("The server didn't answer. Try again.") } else { lang::t("Haven couldn't deliver this message.") }); return
 	MAILS[i].state = WAIT; MAILS[i].due = now+pause[clamp(MAILS[i].tries,0,4)]; touch(i)
 answered(i int) bool:
 	if MAILS[i].mark > 0: MAILS[i].mark -= 1; return MAILS[i].mark == 0
 	false
-follow(i int, id int): claim(i,id); MAILS[i].text.clear(); MAILS[i].reply = 0; MAILS[i].more = str(REST); MAILS[i].wires.clear(); MAILS[i].skip.clear(); MAILS[i].err.clear(); MAILS[i].state = WAIT; MAILS[i].tries = 0; MAILS[i].kin = 0; MAILS[i].mark = 0; MAILS[i].due = 0.0; touch(i)
+follow(i int, id int, root int = 0): claim(i,id); MAILS[i].text.clear(); MAILS[i].reply = 0; MAILS[i].root = max(root,MAILS[i].root); MAILS[i].more = if root == 0 && MAILS[i].more.len > 0 { copy(MAILS[i].more) } else { str(tail(root)) }; MAILS[i].wires.clear(); MAILS[i].skip.clear(); MAILS[i].err.clear(); MAILS[i].state = WAIT; MAILS[i].tries = 0; MAILS[i].kin = 0; MAILS[i].mark = 0; MAILS[i].due = 0.0; touch(i)
 unheard(i int, now real, reached bool):
 	pause := [2.0,2.0,7.0]; MAILS[i].checks += if reached { 1 } else { 0 }; MAILS[i].due = now+pause[clamp(MAILS[i].checks,0,2)]
 	if MAILS[i].checks >= 3: fail(i,lang::t(if MAILS[i].wires.len > 0 && (MAILS[i].burn > 0 || MAILS[i].until > 0 || command(i)) { "This message may already be there. Check before you try again." } else { "The server didn't answer. Try again." }))
 retry(i int):
 	if MAILS[i].state != DEAD: return
 	MAILS[i].bold = MAILS[i].err[..] == lang::t("This message may already be there. Check before you try again.")
-	MAILS[i].state = if MAILS[i].wires.len > 0 { DOUBT } else { WAIT }; MAILS[i].tries = 0; MAILS[i].checks = 0; MAILS[i].kin = 0; MAILS[i].due = 0.0; MAILS[i].gated = 0.0; MAILS[i].err.clear()
+	MAILS[i].state = if MAILS[i].wires.len > 0 { DOUBT } else { WAIT }; MAILS[i].tries = 0; MAILS[i].checks = 0; MAILS[i].kin = 0; MAILS[i].mark = 0; MAILS[i].due = 0.0; MAILS[i].gated = 0.0; MAILS[i].err.clear()
 	for f MAILS[i].files.len: MAILS[i].files[f].tries = 0; MAILS[i].files[f].due = 0.0
 	wall := time() as int; if MAILS[i].until > 0 && MAILS[i].until <= wall: MAILS[i].until += wall-MAILS[i].made; MAILS[i].made = wall
 	touch(i)
