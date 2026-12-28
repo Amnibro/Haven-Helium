@@ -1,4 +1,5 @@
 namespace e2e
+use mob_wake
 use json
 use crypto.ecc
 use crypto.hash
@@ -7,6 +8,16 @@ use crypto.rand
 use crypto.pqc
 struct Keys { priv byte[>..] = [], pub byte[>..] = [], seed byte[>..] = [], ek byte[>..] = [], dk byte[>..] = [], own byte[>..] = [], on bool = false, pq bool = false, dseed byte[>..] = [] }
 struct Peer { id int = 0, pub byte[>..] = [], ek byte[>..] = [], sign byte[>..] = [], again bool = false }
+struct Warm { no int = 0, thread int = -1, done bool = false, key byte[>..] = [], who byte[>..] = [], out byte[>..] = [] }
+struct Spare { who byte[>..] = [], salt byte[>..] = [] }
+struct Dig { no int = 0, bell int = -1, rounds int = 0, sec byte[>..] = [], salt byte[>..] = [] }
+struct Dug { no int = 0, out byte[>..] = [] }
+TYPED := "haven-e2e-wrapping-v3"
+SEALING := 600000
+WARM Warm[>..] ~= []
+SPARES Spare[>..] ~= []
+SEQ ~= 0
+TURN ~= 0
 bval(c byte) int: if c >= 'A' && c <= 'Z' { (c as int) - 65 } else if c >= 'a' && c <= 'z' { (c as int) - 71 } else if c >= '0' && c <= '9' { (c as int) + 4 } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 } else { -1 }
 unb(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []; acc ~= 0; n ~= 0
@@ -31,11 +42,59 @@ field(j const byte[:], key const byte[:]) byte[>..]:
 	if !ok && ok2: o.append(str(v)[..])
 	o
 is_enc(c const byte[:]) bool: c.len > 20 && c[0] == '{' && find(c, "\"v\":") >= 0 && find(c, "\"ct\":") > 0
-secret(pass const byte[:]) byte[>..]: k, ok := crypto::pbkdf2(crypto::SHA256, pass, "haven-e2e-wrapping-v3", 210000, 32); hex(k[..])
+scrub(b byte[>..]&):
+	for i b.len: b[i] = 0
+	b.clear()
+place(sec const byte[:], salt const byte[:], rounds int) byte[>..]: raw ~= str(rounds,"\n",sec.len,"\n",sec,salt); o := crypto::sha256(raw[..]); scrub(raw); o
+thread_fn dig():
+	job ~= qget<Dig>(); wake::BELL = job.bell; k, ok := crypto::pbkdf2(crypto::SHA256, job.sec[..], job.salt[..], job.rounds, 32); scrub(job.sec)
+	qput(Dug{no:job.no,out:if ok { k } else { str("") }}); wake::knock()
+settle():
+	while true:
+		got, ok := qpoll<Dug>()
+		if !ok: return
+		for i WARM.len:
+			if WARM[i].no != got.no: continue
+			thread_wait(WARM[i].thread); TURN += 1; WARM[i].done = true
+			if WARM[i].key.len == 0 { scrub(got.out); remove_at(WARM,i) } else { WARM[i].out = got.out }
+			break
+warm(sec const byte[:], salt const byte[:], rounds int) bool:
+	settle(); key := place(sec,salt,rounds)
+	if sec.len == 0 || salt.len == 0: return true
+	for i WARM.len: if WARM[i].key[..] == key[..] { return WARM[i].done }
+	SEQ += 1
+	if !qput(Dig{no:SEQ,bell:wake::BELL,rounds:rounds,sec:str(sec),salt:str(salt)}): return true
+	t := thread_spawn(dig)
+	if t < 0: qpoll<Dig>(); return true
+	WARM.push(Warm{no:SEQ,thread:t,key:key,who:crypto::sha256(sec)}); false
+derive(sec const byte[:], salt const byte[:], rounds int) byte[>..], bool:
+	key := if WARM.len > 0 { place(sec,salt,rounds) } else { str("") }
+	for i WARM.len: if WARM[i].done && WARM[i].out.len == 32 && WARM[i].key[..] == key[..] { return copy(WARM[i].out), true }
+	return crypto::pbkdf2(crypto::SHA256, sec, salt, rounds, 32)
+forget(sec const byte[:]):
+	settle(); who := crypto::sha256(sec); i ~= WARM.len; k ~= SPARES.len
+	while k > 0: k -= 1; if SPARES[k].who[..] == who[..] { remove_at(SPARES,k) }
+	while i > 0:
+		i -= 1
+		if WARM[i].who[..] != who[..]: continue
+		scrub(WARM[i].out); WARM[i].key.clear(); if WARM[i].done { remove_at(WARM,i) }
+known(pass const byte[:]) bool: warm(pass,TYPED,210000)
+opens(sec const byte[:], enc const byte[:], salt const byte[:]) bool: if enc.len == 0 { true } else { warm(sec,unb(salt)[..],SEALING) }
+spare(sec const byte[:], n int) bool:
+	who := crypto::sha256(sec); have ~= 0; good ~= true
+	if sec.len == 0: return true
+	for i SPARES.len: if have < n && SPARES[i].who[..] == who[..] { have += 1; good = warm(sec,SPARES[i].salt[..],SEALING) && good }
+	while have < n: salt := crypto::random_bytes(32); have += 1; good = warm(sec,salt[..],SEALING) && good; SPARES.push(Spare{who:copy(who),salt:salt})
+	good
+fresh_salt(sec const byte[:]) byte[>..]:
+	who := if SPARES.len > 0 { crypto::sha256(sec) } else { str("") }
+	for i SPARES.len: if SPARES[i].who[..] == who[..] { salt := copy(SPARES[i].salt); remove_at(SPARES,i); return salt }
+	crypto::random_bytes(32)
+secret(pass const byte[:]) byte[>..]: k, ok := derive(pass, TYPED, 210000); hex(k[..])
 unwrap(sec const byte[:], enc const byte[:], salt const byte[:], aad const byte[:]) byte[>..], bool:
 	blob := unb(enc); e byte[>..] ~= []; sl := unb(salt)
 	if blob.len < 29 || sl.len == 0: return e, false
-	wk, ok := crypto::pbkdf2(crypto::SHA256, sec, sl[..], 600000, 32)
+	wk, ok := derive(sec, sl[..], SEALING)
 	if !ok: return e, false
 	p, ok2 := crypto::aead_open(crypto::AES_GCM, wk[..], blob[0..12], aad, blob[12..blob.len]); return p, ok2
 b64u(d const byte[:]) byte[>..]:
@@ -44,9 +103,9 @@ b64u(d const byte[:]) byte[>..]:
 	while o.len > 0 && o[o.len - 1] == '=': o.resize(o.len - 1, 0)
 	o
 wrap(sec const byte[:], plain const byte[:], aad const byte[:]) byte[>..], byte[>..], bool:
-	salt := crypto::random_bytes(32); iv := crypto::random_bytes(12); e byte[>..] ~= []; e2 byte[>..] ~= []; blob byte[>..] ~= []; wk, ok := crypto::pbkdf2(crypto::SHA256, sec, salt[..], 600000, 32)
+	salt := fresh_salt(sec); iv := crypto::random_bytes(12); e byte[>..] ~= []; e2 byte[>..] ~= []; blob byte[>..] ~= []; wk, ok := derive(sec, salt[..], SEALING)
 	if !ok: return e, e2, false
-	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], aad, plain); blob.append(iv[..]); blob.append(ct[..]); back, ok3 := unwrap(sec, b64(blob[..])[..], b64(salt[..])[..], aad)
+	ct, ok2 := crypto::aead_seal(crypto::AES_GCM, wk[..], iv[..], aad, plain); blob.append(iv[..]); blob.append(ct[..]); back, ok3 := crypto::aead_open(crypto::AES_GCM, wk[..], blob[0..12], aad, blob[12..blob.len])
 	return b64(blob[..]), b64(salt[..]), ok2 && ok3 && back[..] == plain
 set_priv(k Keys&, d const byte[:]) bool:
 	p, ok := crypto::ec_public(crypto::P256, d); k.priv.clear(); k.priv.append(d); k.pub = p; k.on = ok && d.len == 32; k.on

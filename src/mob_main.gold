@@ -118,8 +118,9 @@ extern "libSDL3.so.0" {
 	s_kbshown(w uint) bool = "SDL_ScreenKeyboardShown";
 	s_hint(k uint, v uint) bool = "SDL_SetHint";
 }
-CLIPS gif::Clip[>..] ~= []
-struct Pic { round int = 0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, movie byte[>..] = [], url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
+struct Reel { on bool = false, busy bool = false, due real = 0.0 }
+REELS Reel[>..] ~= []
+struct Pic { round int = 0, big bool = false, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
 TAP_OK ~= true
 DID_DRAG ~= false
 CLIP_ON ~= false
@@ -728,13 +729,16 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
 stage_files(m Mob&, raw const byte[:], panel int, spoiler bool):
-	added ~= 0
+	added ~= 0; heavy ~= 0
 	for file split(raw,'\n'):
 		if file.len == 0: continue
+		most := core::stage_most(SERVERS[m.at],file)
+		if lift::oversize(file,most): core::release_copy(file); heavy = most; continue
 		if !core::stage_att(SERVERS[m.at],file,panel,spoiler): continue
 		added += 1; ready_photo(m,file)
 	if added > 0: m.at_chat = true
-	else: toast(m,"Choose a chat before attaching a file")
+	if heavy > 0: toast(m,lift::too_big(heavy)[..])
+	else if added == 0: toast(m,"Choose a chat before attaching a file")
 LOOKING ~= true
 input_target(m Mob&):
 	if !IS_MOB: return
@@ -776,6 +780,7 @@ poll_pick(m Mob&):
 		toast(m,"Selection canceled after switching chats"); return
 	pt := trim(b[..])
 	if pt.len == 0: return
+	if m.pickfor >= 1 && m.pickfor <= 3 && lift::oversize(pt,lift::SHARE_MB*1048576): core::release_copy(pt); toast(m,lift::too_big(lift::SHARE_MB*1048576)[..]); return
 	if m.pickfor >= 1 && m.pickfor <= 3 && crop_open(m,pt,m.pickfor): return
 	if m.pickfor == 1 || m.pickfor == 2: ready_photo(m,pt)
 	if m.pickfor == 1: core::upload_as(SERVERS[m.at], pt, "/api/upload-avatar"); toast(m,lang::t("Uploading…"))
@@ -812,7 +817,7 @@ poll_links(m Mob&):
 				else if at.len > 0: login_reset(m, at[..]); m.mode = 1
 	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
 	if read_file(shp[..], sh):
-		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; lost := mob_inbox::HELD.skipped
+		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; mob_inbox::lighten(); lost := mob_inbox::HELD.skipped
 		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 100 MB).",str(lost)[..])[..])
 		signed := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0
 		if mob_inbox::waiting() && !signed: toast(m,lang::t("Sign in to Haven, then share again"))
@@ -1038,13 +1043,14 @@ tidy(m Mob&, now real, away bool):
 	if !IS_MOB: return
 	if !away: GONE = -1.0; if TIDY > 0.0 && now >= TIDY { TIDY = -1.0; c_trim(); c_mallopt(-101 as i32,0 as i32) } return
 	if GONE < 0.0: GONE = now
-	if GONE == 0.0 || now-GONE < 7.0: return
+	pressed := delete_file(str(dir(),"/trim")[..])
+	if !pressed && (GONE == 0.0 || now-GONE < 7.0): return
 	GONE = 0.0; TIDY = -1.0; i ~= m.pics.len
-	while i > 0: i -= 1; if m.pics[i].used < m.fno-1 && !m.pics[i].full { forget_pic(m,i) }
+	while i > 0: i -= 1; if pressed || m.pics[i].used < m.fno-1 { forget_pic(m,i) }
 	c_trim(); c_mallopt(-101 as i32,0 as i32)
 forget_pic(m Mob&, i int):
 	if m.pics[i].tex.id != 0: gfx::release(m.pics[i].tex)
-	images::cancel(m.pics[i].ticket); remove_at(m.pics,i); remove_at(CLIPS,i)
+	images::cancel(m.pics[i].ticket); remove_at(m.pics,i); remove_at(REELS,i)
 prune_photo(m Mob&):
 	if !viewer::active(ALBUM): return
 	if m.at < 0 || m.at >= SERVERS.len || ALBUM.channel[..] != SERVERS[m.at].cur[..]:
@@ -1063,7 +1069,7 @@ pic_of(m Mob&, url const byte[:], small bool, full bool = false, shape int = 0) 
 	for i m.pics.len: heavy += m.pics[i].w*m.pics[i].h; if m.pics[i].used < m.pics[old].used { old = i }
 	if (m.pics.len >= 72 || heavy > 25000000) && m.pics[old].used < m.fno-1:
 		forget_pic(m,old)
-	CLIPS.push(gif::Clip{})
+	REELS.push(Reel{})
 	m.pics.push(Pic{full:full,url:str(url),used:m.fno,small:small,shape:shape}); m.pics.len - 1
 scope_media(m Mob&):
 	owner := if m.at >= 0 && m.at < SERVERS.len { str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid) } else { str("") }
@@ -1082,21 +1088,13 @@ scope_media(m Mob&):
 	sec_vault::drop(m.ex.g_req); sec_vault::drop(m.ex.s_req); m.ex.g_ld = false; m.ex.s_ld = false; m.ex.g_ql = 0
 	m.ex.g_urls.clear(); m.ex.g_prev.clear(); m.ex.g_lbl.clear(); m.ex.s_nm.clear(); m.ex.s_url.clear()
 MOVING ~= false
-play_pics(m Mob&, frame int, now real) bool:
-	if mob_look::LOOK.lite || mob_look::LOOK.reduce_motion || !gfx::focused(): return false
-	changed ~= false
+STEPPED ~= false
+play_pics(m Mob&, frame int, now real):
+	if mob_look::LOOK.lite || mob_look::LOOK.reduce_motion || !gfx::focused(): return
 	for i m.pics.len:
-		if m.pics[i].st != 2 || m.pics[i].visible != frame || !CLIPS[i].frame.ok: continue
+		if m.pics[i].st != 2 || m.pics[i].visible != frame || !REELS[i].on: continue
 		MOVING = true
-		if !gif::advance(CLIPS[i], if m.pics[i].full { m.pics[i].source[..] } else { m.pics[i].movie[..] }, now): continue
-		small byte[>..] ~= []; same := CLIPS[i].w == m.pics[i].w && CLIPS[i].h == m.pics[i].h
-		if m.pics[i].shape >= 100: whole ~= copy(CLIPS[i].pixels); images::frame(whole,CLIPS[i].w,CLIPS[i].h,m.pics[i].w,m.pics[i].shape,small)
-		else if same: small = copy(CLIPS[i].pixels)
-		else: emo::shrink(CLIPS[i].pixels[..], CLIPS[i].w, CLIPS[i].h, m.pics[i].w, m.pics[i].h, small)
-		if m.pics[i].shape < 100: images::soften(small,m.pics[i].w,m.pics[i].h,m.pics[i].round)
-		gfx::update_texture(m.pics[i].tex, small[..])
-		changed = true
-	changed
+		if !REELS[i].busy && now >= REELS[i].due: REELS[i].busy = images::next(m.pics[i].ticket)
 CARD_W ~= 0.0
 EXPORTING ~= 0.0
 struct Keep { line byte[>..] = [], ticket int = 0, busy bool = false }
@@ -1160,17 +1158,20 @@ ask_tick(m Mob&):
 		else: for i SERVERS.len: if ask::owned(SERVERS[i]) { depart(m,i) }
 		save_srv(m)
 	if m.at >= 0 && m.at < SERVERS.len && m.mode == 2 && m.restored:
-		for b core::LIVE: cal::news(SERVERS[m.at],b.name[..],b.body[..]); guild::news(SERVERS[m.at],b.name[..],b.body[..]); patrol::news(SERVERS[m.at],b.name[..],b.body[..]); redflag::news(SERVERS[m.at],b.name[..],b.body[..])
+		clear := m.shkind == 0 && !games::OPEN && !settings::OPEN && !m.ex.locked && !WARP.on && !front_up(m) && !news::OPEN && !trust_up() && !call_busy()
+		for b core::LIVE:
+			if b.base[..] != SERVERS[m.at].base[..]: continue
+			cal::news(SERVERS[m.at],b.name[..],b.body[..]); guild::news(SERVERS[m.at],b.name[..],b.body[..]); patrol::news(SERVERS[m.at],b.name[..],b.body[..]); redflag::news(SERVERS[m.at],b.name[..],b.body[..])
 		core::LIVE.clear(); cal::pump(SERVERS[m.at]); guild::pump(SERVERS[m.at]); patrol::pump(SERVERS[m.at]); redflag::pump(SERVERS[m.at]); word := guild::said(); told := cal::said(); watch := patrol::said(); due := redflag::waiting(); flagged := redflag::said()
 		if due.len > 0: toast(m,str(due," · ",lang::t("Review"))[..])
 		if flagged.len > 0: toast(m,flagged[..])
 		if word.len > 0: toast(m,word[..])
 		if told.len > 0: toast(m,told[..])
 		if watch.len > 0: toast(m,watch[..])
-		chan::pump(SERVERS[m.at],m.shkind == 0 && !games::OPEN && !settings::OPEN && !m.ex.locked && !WARP.on && !front_up(m) && ask::KIND == 0 && !news::OPEN && !trust_up() && !call_busy())
+		ask::warn(SERVERS[m.at],clear && chan::KIND == 0); chan::pump(SERVERS[m.at],clear && ask::KIND == 0)
 		if SERVERS[m.at].kres != 0: key_news(m,SERVERS[m.at])
 		seen := core::key_view(SERVERS[m.at])
-		if !SERVERS[m.at].kseen && (seen == 2 || seen == 3 || (seen == 1 && (SERVERS[m.at].e2ep || SERVERS[m.at].klag))) && m.shkind == 0 && !games::OPEN && !settings::OPEN && !m.ex.locked && !WARP.on && !front_up(m) && ask::KIND == 0 && chan::KIND == 0 && !news::OPEN && !trust_up() && !call_busy(): SERVERS[m.at].kseen = true; open_sheet(m,76)
+		if !SERVERS[m.at].kseen && (seen == 2 || seen == 3 || (seen == 1 && (SERVERS[m.at].e2ep || SERVERS[m.at].klag))) && clear && ask::KIND == 0 && chan::KIND == 0: SERVERS[m.at].kseen = true; open_sheet(m,76)
 		to := chan::arrive(SERVERS[m.at]); if to.len > 0: m.pending_chan = to
 	if m.at >= 0 && m.at < SERVERS.len: clash_back(m,SERVERS[m.at])
 	word := chan::said(); if word.len > 0: toast(m,word[..])
@@ -1190,7 +1191,7 @@ hand_out(m Mob&, mime const byte[:], name const byte[:], data const byte[:]):
 	if !write_file_atomic(str(dir(),"/image-out")[..],data) || !write_file_atomic(str(dir(),"/save-img-req")[..],str(mime,"\n",name)[..]): toast(m,lang::t("Save failed")); return
 	EXPORTING = clock()+37.0
 deliver_pic(m Mob&) bool:
-	if images::ACTIVE == 0: return false
+	if images::ACTIVE == 0 && images::STEPS == 0: return false
 	v := images::ready()
 	if v.ticket <= 0: return false
 	if PAPER > 0 && PAPER == v.ticket:
@@ -1214,14 +1215,13 @@ deliver_pic(m Mob&) bool:
 	if tint::TICKET == v.ticket: tint::read(v.source[..]); return true
 	for i m.pics.len:
 		if m.pics[i].ticket != v.ticket: continue
-		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].movie.clear(); img_dirty(m,hash(m.pics[i].url[..])); return true
+		if v.step:
+			REELS[i].busy = false; REELS[i].on = v.ms > 0; REELS[i].due = max(REELS[i].due+v.ms as real/1000.0,clock()+0.017)
+			if v.ms > 0 && v.w == m.pics[i].w && v.h == m.pics[i].h && v.data.len == v.w*v.h*4: STEPPED = true; gfx::update_texture(m.pics[i].tex,v.data[..])
+			return deliver_pic(m)
+		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].big = v.big; img_dirty(m,hash(m.pics[i].url[..])); return true
 		if m.pics[i].full: m.pics[i].source = v.source
-		if v.clip.frame.ok:
-			budget ~= 33554432-v.clip.pixels.len*2-v.movie.len
-			for j CLIPS.len: budget -= CLIPS[j].pixels.len*2+m.pics[j].movie.len
-			if budget >= 0: m.pics[i].movie = v.movie; CLIPS[i] = v.clip; CLIPS[i].due = clock()+v.clip.frame.ms as real/1000.0
-			else: m.pics[i].movie.clear()
-		else: m.pics[i].movie.clear()
+		REELS[i] = Reel{on:v.reel,due:clock()+v.ms as real/1000.0}
 		if m.pics[i].small && m.pics[i].shape == images::fitted(0.5,1.0,false):
 			for k min(SERVERS.len,m.s_icon.len): if m.s_icon[k][..] == m.pics[i].url[..] { widget::icon(SERVERS[k].base[..],m.s_icon[k][..],v.w,v.h,v.data[..]) }
 		t := gfx::texture2d(v.w,v.h); gfx::update_texture(t,v.data[..])
@@ -1978,6 +1978,7 @@ submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	if gate > 0 && (!away || gate == 1): hold(m,s,body,kind,secs,0,gate); return false
 	ok := if thread { core::thread_say(s,body,secs,if media { -1 } else { 1 }) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs,"",if media { -1 } else { 0 }) } else { core::say(s,body,m.reply,0) }
 	if !ok: return false
+	if !thread && !away && s.mid: core::present(s)
 	if thread:
 		THREADBURN = false; THREADSCROLL = THREADMAX
 		if !media: m.tdl = 0; THREADCARET = -1
@@ -3251,7 +3252,7 @@ ROWS flow::Rows ~= flow::Rows{}
 clear_layout(m Mob&, reset bool = false):
 	if reset: ROWS = flow::Rows{}
 	else: ROWS.rev = -1; ROWS.next = 0
-	m.lid.clear(); m.pg.clear(); m.limg.clear(); m.lhash.clear(); m.lw.clear(); m.lh.clear(); news::WIDTH = -1.0
+	AGE += 1; m.lid.clear(); m.pg.clear(); m.limg.clear(); m.lhash.clear(); m.lw.clear(); m.lh.clear(); news::WIDTH = -1.0
 img_dims(m Mob&, url const byte[:], tw f32, pk int) f32, f32, bool:
 	mode := mob_look::LOOK.embed_size[..]; full := tw-48.0; CARD_W = max(CARD_W,full)
 	width := max(50.0,if mode == "small" { min(140.0,full) } else if mode == "medium" { min(200.0,full) } else { full })
@@ -3274,6 +3275,12 @@ img_dirty(m Mob&, h uint):
 	for k m.limg.len:
 		for id m.limg[k]:
 			if id == h: m.lw[k] = -1.0; ROWS.rev = -1; break
+AGE ~= 0
+md_high(m Mob&, ms core::Msg&, disp const byte[:], tw f32) f32:
+	mul := lsp_mul()*INK.mul; key := ((hash(disp) as! int)^AGE)|1
+	if ms.hk == key && ms.hw == tw && ms.th == mul: return ms.h
+	k := md_ensure(m,ms,disp,tw); if m.limg[k].len == 0 { ms.hk = key; ms.hw = tw; ms.th = mul; ms.h = m.lh[k] }
+	m.lh[k]
 md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	k ~= ms.fk; h := hash(disp) as! int
 	if k < 0 || k >= m.lid.len || m.lid[k] != ms.id: k = -1
@@ -3733,9 +3740,9 @@ name_ink(s core::Srv&, uid int, name const byte[:], plain bool) u32, u32:
 	return if plain { t.accent_hover } else if uid == s.uid { t.accent } else if APPLE { solid|(card::name_color(name) as u32) } else { t.accent_hover },0 as u32
 say_fade(c ui::Context, f ui::Font, r ui::Rect, s const byte[:], bg u32, a u32, b u32):
 	if b == 0 || s.len == 0: label_at(c,f,r,s,bg,mob_look::readable(a,bg)); return
-	i ~= 0; full := max(1.0 as f32,wide(f,s))
+	i ~= 0; at ~= 0.0 as f32; full := max(1.0 as f32,wide(f,s))
 	while i < s.len:
-		n := max(1,md::clen(s[i])); e := min(s.len,i+n); x := wide(f,s[..i]); cw := wide(f,s[..e])-x
+		n := max(1,md::clen(s[i])); e := min(s.len,i+n); x := at; at = wide(f,s[..e]); cw := at-x
 		label_at(c,f,ui::rect(r.x+x,r.y,cw+3.0,r.h),s[i..e],bg,mob_look::readable(mob_look::mix(a,b,(x+cw*0.5)/full),bg)); i = e
 band_ink(ms core::Msg&, ground u32) u32, u32, u32:
 	t := mob_look::theme(); role u32 := if ms.band != 0 { (0xFF000000 as u32)|(ms.band as u32) } else { t.accent }; k ~= if t.light { 0.08 as f32 } else { 0.10 as f32 }
@@ -3794,7 +3801,7 @@ msg_height(m Mob&, ms core::Msg&, room f32, head bool, fl int) f32:
 	roles := if ms.rm.len > 2 { core::role_text(ms,mob_xlat::shown(ms.id,ms.text[..])) } else { str("") }; hid := veil(m,ms); open := !ms.burned && hid == 0; none ~= false; nopick ~= -1
 	disp := if ms.burned { lang::t("🔥 Message burned") } else { if ms.rm.len > 2 { roles[..] } else { mob_xlat::shown(ms.id,ms.text[..]) } }
 	jb := if ms.burned { 0 } else { is_jumbo(disp) }
-	h ~= (if head { tbox(14.0)+(if APPLE { mob_look::space(4.0) } else { 0.0 }) } else { 0.0 })+(if hid > 0 { ui::font_height(m.f_r)+14.0 } else if disp.len == 0 && (ms.parts.len >= 12 || ms.mail > 0) { 0.0 } else if jb > 0 { 42.0 } else { k := md_ensure(m, ms, disp, tw); m.lh[k]+body_slack() })
+	h ~= (if head { tbox(14.0)+(if APPLE { mob_look::space(4.0) } else { 0.0 }) } else { 0.0 })+(if hid > 0 { ui::font_height(m.f_r)+14.0 } else if disp.len == 0 && (ms.parts.len >= 12 || ms.mail > 0) { 0.0 } else if jb > 0 { 42.0 } else { md_high(m,ms,disp,tw)+body_slack() })
 	if ms.reply > 0 && fl & 128 == 0: h += reply_bar(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,0,false)
 	opts := poll_count(ms)
 	if opts > 0 && open: h += 45.0 + min(opts, 5) as f32 * 30.0
@@ -3815,33 +3822,35 @@ mine_in(d json::Doc&, vn int, uid int) bool:
 		if core::gi(d, c, "user_id") == uid: return true
 		c = d.nodes[c].next
 	false
-draw_poll(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32, hit bool&) f32:
-	t := mob_look::theme(); d json::Doc ~= json::Doc{}; r, e := json::parse(ms.poll[..], d)
-	if r < 0: return 0.0
+struct Ballot { key int = 0, q byte[>..] = [], names byte[>..][>..] = [], votes int[>..] = [], mine bool[>..] = [], all int = 0 }
+BALLOTS Ballot[>..] ~= []
+ballot(ms core::Msg&, uid int) int:
+	key := (hash(ms.poll[..]) as! int)^((hash(ms.pv[..]) as! int)>>7)^uid; b ~= Ballot{key:key}
+	for i BALLOTS.len: if BALLOTS[i].key == key { return i }
+	d json::Doc ~= json::Doc{}; r, e := json::parse(ms.poll[..], d); if BALLOTS.len >= 14 { remove_at(BALLOTS,0) }
+	if r < 0: BALLOTS.push(b); return BALLOTS.len-1
 	vd json::Doc ~= json::Doc{}; vr, e2 := json::parse(ms.pv[..], vd); uv := vr >= 0; vs := json::member(d, r, "votes")
-	q := core::gs(d, r, "question"); opts := json::member(d, r, "options"); n := min(json::count(d, opts), 5)
-	if n <= 0: return 0.0
-	tot ~= 0
-	for i n:
-		key := str(i); vn := if uv { json::member(vd, vr, key[..]) } else { json::member(d, vs, key[..]) }
-		o := json::element(d, opts, i); cv := if uv { json::count(vd, vn) } else if vn >= 0 { json::count(d, vn) } else { max(0, core::gi(d, o, "votes")) }
-		tot += cv
+	b.q = core::gs(d, r, "question"); opts := json::member(d, r, "options")
+	for i min(json::count(d, opts), 5):
+		no := str(i); vn := if uv { json::member(vd, vr, no[..]) } else { json::member(d, vs, no[..]) }; o := json::element(d, opts, i); word, bare := json::as_string(d, o)
+		b.votes.push(if uv { json::count(vd, vn) } else if vn >= 0 { json::count(d, vn) } else { max(0, core::gi(d, o, "votes")) }); b.all += b.votes[i]
+		b.mine.push(if uv { mine_in(vd, vn, uid) } else { mine_in(d, vn, uid) }); b.names.push(if bare { str(word) } else { core::gs(d, o, "text") })
+	BALLOTS.push(b); BALLOTS.len-1
+draw_poll(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, w f32, hit bool&) f32:
+	t := mob_look::theme(); let p .= BALLOTS[ballot(ms,s.uid)]; n := p.votes.len
+	if n == 0: return 0.0
 	ph := 36.0 + n as f32 * 30.0
 	ui::fill_rect(c, ui::rect(x, y, w, ph), mob_look::rad(10.0), mob_look::col_opaque(t.bg_card))
 	ui::stroke_rect(c, ui::rect(x, y, w, ph), mob_look::rad(10.0), 1.0, mob_look::col_opaque(t.border))
-	say(c, ui::rect(x + 12.0, y + 8.0, w - 24.0, 20.0), fit_text(m.f_sb, if q.len > 0 { q[..] } else { lang::t("Poll") }, w - 24.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
+	say(c, ui::rect(x + 12.0, y + 8.0, w - 24.0, 20.0), fit_text(m.f_sb, if p.q.len > 0 { p.q[..] } else { lang::t("Poll") }, w - 24.0)[..], m.f_sb, mob_look::col_opaque(t.bg_card), mob_look::col_opaque(t.text_primary))
 	cy ~= y + 32.0
 	for i n:
-		o := json::element(d, opts, i); key := str(i); vn := if uv { json::member(vd, vr, key[..]) } else { json::member(d, vs, key[..]) }
-		cnt := if uv { json::count(vd, vn) } else if vn >= 0 { json::count(d, vn) } else { max(0, core::gi(d, o, "votes")) }
-		mine := if uv { mine_in(vd, vn, s.uid) } else { mine_in(d, vn, s.uid) }
-		word, bare := json::as_string(d, o); lbl := if bare { str(word) } else { core::gs(d, o, "text") }
-		frac := if tot > 0 { (cnt as f32) / (tot as f32) } else { 0.0 }
+		cnt := p.votes[i]; mine := p.mine[i]; frac := if p.all > 0 { (cnt as f32) / (p.all as f32) } else { 0.0 }
 		br := ui::rect(x + 10.0, cy, w - 20.0, 24.0)
 		ui::fill_rect(c, br, mob_look::rad(7.0), mob_look::col_opaque(t.bg_tertiary))
 		if frac > 0.01: ui::fill_rect(c, ui::rect(br.x, br.y, br.w * frac, br.h), mob_look::rad(7.0), mob_look::cola(if mine { t.accent } else { t.border_light }, if mine { if t.light { 74 } else { 130 } } else { if t.light { 90 } else { 145 } }))
 		if mine: ui::stroke_rect(c, br, mob_look::rad(7.0), 1.4, mob_look::col_opaque(t.accent))
-		say(c, ui::rect(br.x + 8.0, br.y + (br.h-ui::font_height(if mine { m.f_sb } else { m.f_sm }))*0.5, br.w - 48.0, 17.0), fit_text(if mine { m.f_sb } else { m.f_sm }, lbl[..], br.w - 50.0)[..], if mine { m.f_sb } else { m.f_sm }, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
+		say(c, ui::rect(br.x + 8.0, br.y + (br.h-ui::font_height(if mine { m.f_sb } else { m.f_sm }))*0.5, br.w - 48.0, 17.0), fit_text(if mine { m.f_sb } else { m.f_sm }, p.names[i][..], br.w - 50.0)[..], if mine { m.f_sb } else { m.f_sm }, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
 		vt := str(cnt); vtw := wide(m.f_sm, vt[..])
 		say(c, ui::rect(br.x + br.w - vtw - 8.0, br.y + (br.h-ui::font_height(m.f_sm))*0.5, vtw + 4.0, 17.0), vt[..], m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_secondary))
 		if tapped(br): core::vote(s, ms.id, i, !mine); hit = true
@@ -4025,7 +4034,7 @@ photo_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 		ui::push_scissor(c,r)
 		ui::draw_image(c,ui::rect(r.x+(r.w-dw)*0.5+ALBUM.x,r.y+(r.h-dh)*0.5+ALBUM.y,dw,dh),picture(m,pk),ui::rgb(255,255,255))
 		ui::push_scissor(c,f)
-	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") },0,0xffffff,1)
+	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") },0,0xffffff,1)
 	if ALBUM.toolbar: photo_bar(c,m,f)
 	if m.shkind == 19: export_photo(m,full)
 draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x f32, y f32, tw f32) bool:
@@ -4045,7 +4054,7 @@ draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x 
 		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), lang::t("👁 SPOILER"), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	else:
 		ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(t.bg_tertiary))
-		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") }, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
+		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") }, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	if tapped(r):
 		if sp || hm: m.pics[pk].show = true; img_dirty(m,hash(u))
 		else: view_photo(m,s,id,u)
@@ -4975,16 +4984,26 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	top_p := if mob_fx::has(mob_look::active_fx(),"christmas") { 20.0 as f32 } else { 17.0 as f32 }
 	room := max(w-text_in()-left_in()-(if actions::selecting(s) { 24.0 } else { 0.0 }), 120.0)
 	gap := mob_look::space(8.0)+(if mob_look::LOOK.braid_form { 0.5 } else { 0.0 })+(if mob_look::LOOK.layout[..] == "amniview" { 0.25 } else { 0.0 })+(if neon() { 0.125 } else { 0.0 }); spacing := lsp_mul()
-	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0
-	changed := !same || ROWS.rev != s.rev || ROWS.width != room || ROWS.spacing != spacing || ROWS.gap != gap || ROWS.hidden != mob_look::LOOK.hide_nsfw || ROWS.ids.len != s.msgs.len || ROWS.ids[0] != s.msgs[0].id || ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id
+	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0; tip ~= s.rev-s.idle
+	held := m.quote > 0 || m.reply > 0 || m.edit > 0 || actions::selecting(s)
+	if !held && same && ROWS.rev == tip && ROWS.ids.len == s.msgs.len && m.mdrag != 1 && !m.mvel.on && s.jump == 0:
+		low := m.msc >= ROWS.lastmax as f32-20.0 && !s.mid
+		if core::shed(s,flow::first(ROWS,m.msc as f32-top_p),low): tip = s.rev-s.idle; m.stick = m.stick || low
+	steady := same && ROWS.width == room && ROWS.spacing == spacing && ROWS.gap == gap && ROWS.hidden == mob_look::LOOK.hide_nsfw; grew := steady && s.grown == tip && ROWS.rev == tip-1 && ROWS.ids.len+1 == s.msgs.len && ROWS.ids[0] == s.msgs[0].id && ROWS.ids[ROWS.ids.len-1] == s.msgs[s.msgs.len-2].id
+	changed := !same || ROWS.rev != tip || ROWS.width != room || ROWS.spacing != spacing || ROWS.gap != gap || ROWS.hidden != mob_look::LOOK.hide_nsfw || ROWS.ids.len != s.msgs.len || ROWS.ids[0] != s.msgs[0].id || ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id
 	appended := same && ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id && !s.mid
 	pinned := m.msc >= ROWS.lastmax as f32 - 0.5
 	at_bottom := flow::follow(mob_look::LOOK.auto_scroll[..], ROWS.lastmax, m.msc as int)
-	if changed:
+	if grew:
+		ROWS.rev = tip; ROWS.ids.pop(); ROWS.ends.pop()
+		for i s.msgs.len-2..s.msgs.len:
+			hd := if i == 0 { s.msgs[0].tell == 0 } else { row_head(s.msgs[i-1],s.msgs[i]) }; past := flow::top(ROWS,ROWS.ends.len)
+			ROWS.ids.push(s.msgs[i].id); ROWS.ends.push(past+(if core::collapsed(s,s.msgs[i]) { 41.0 } else { msg_height(m,s.msgs[i],room,hd,row_flags(s,i,hd)) }))
+	else if changed:
 		k := flow::first(ROWS, m.msc as f32 - top_p)
 		anchor := if same && k < ROWS.ids.len { ROWS.ids[k] } else { 0 }
 		off := flow::top(ROWS, k)
-		ROWS.channel = str(s.cur[..]); ROWS.rev = s.rev; ROWS.width = room; ROWS.spacing = spacing; ROWS.gap = gap; ROWS.hidden = mob_look::LOOK.hide_nsfw
+		ROWS.channel = str(s.cur[..]); ROWS.rev = tip; ROWS.width = room; ROWS.spacing = spacing; ROWS.gap = gap; ROWS.hidden = mob_look::LOOK.hide_nsfw
 		ROWS.ids.clear(); ROWS.ends.clear()
 		sum f32 ~= 0.0
 		for i s.msgs.len:
@@ -5005,6 +5024,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if !same && !calm(): ENTER = flow::NOW; AGAIN = true
 	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
+	s.low = !held && !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
 		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
@@ -6537,6 +6557,15 @@ widget_look(m Mob&):
 		k := pic_of(m,url[..],true,false,images::fitted(0.5,1.0,false))
 		if m.pics[k].st == 2: forget_pic(m,k)
 	widget::dress(widget::Look{base:p.bg_primary,tint:p.bg_secondary,deep:p.bg_tertiary,edge:p.border,ink:p.text_primary,soft:p.text_secondary,dim:p.text_muted,accent:p.accent,on:mob_look::on_accent(p),round:(14.0*p.radius+0.5) as int},owns,str(lang::CODE[..],"|",mob_look::LOOK.theme[..],"|",if rgb { 0 } else { p.accent as int },"|",if rgb { 0 } else { p.bg_secondary as int },"|",if rgb { 0 } else { p.text_primary as int })[..])
+struct Told { line byte[>..] = [], rows widget::Row[>..] = [] }
+POSTED Told[>..] ~= []
+push_room(s core::Srv&, seen Told&, line const byte[:], dnd bool, level int, wide int):
+	r ~= push::Room{me:copy(s.me),uid:s.uid,quiet:dnd,level:level,scope:wide,roles:core::my_roles(s),..}; rows widget::Row[>..] ~= []
+	for k s.chans.len:
+		code := copy(s.chans[k].code); mode := core::notification(s,code[..],s.chans[k].dm,s.chans[k].deflevel,true); till, ok := parse_int(prefs::get(s,core::deadline(code[..])[..],"0")[..])
+		r.codes.push(code); r.sorts.push(if s.chans[k].group { push::CROWD } else if s.chans[k].dm { push::DIRECT } else if s.chans[k].enc { push::SEALED } else { push::PLAIN }); r.modes.push(min(2,mode)); r.untils.push(if ok && mode == 3 { till } else { 0 }); unread,at := core::loud(s,k,r.level)
+		if unread > 0: rows.push(widget::Row{copy(code),copy(s.chans[k].name),s.chans[k].dm || s.chans[k].group,unread,max(at,0)})
+	seen.rows = rows; seen.line = str(if push::snapshot(s.base[..],r) { line } else { "" })
 push_step(m Mob&):
 	now := clock()
 	if now < push::LOOK || demo_run(): return
@@ -6544,15 +6573,13 @@ push_step(m Mob&):
 	mum := push::silenced(notice::now_ms())
 	if mum > 0: toast(m,if APPLE { "Notifications are off for Haven. Turn them on in Settings › Notifications." } else if mum == 1 { "Haven notifications are disabled in Android settings." } else if mum == 2 { "Haven message notifications are disabled for the Android channel." } else { "Android notification permission was denied, so Haven cannot show message alerts." })
 	for i SERVERS.len:
+		if i != m.at: SERVERS[i].low = true
 		if SERVERS[i].uid <= 0 || SERVERS[i].token.len == 0 || !live_io(SERVERS[i]) || SERVERS[i].chans.len == 0 || demo::mine(SERVERS[i].base[..]): continue
-		scope := min(1,core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]))
-		r ~= push::Room{me:copy(SERVERS[i].me),uid:SERVERS[i].uid,quiet:(if i == m.at { m.mystat[..] } else { SERVERS[i].presence[..] }) == "dnd",level:core::server_level(SERVERS[i]),scope:core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]),roles:core::my_roles(SERVERS[i]),..}; rows widget::Row[>..] ~= []
-		core::tally(SERVERS[i])
-		for k SERVERS[i].chans.len:
-			code := copy(SERVERS[i].chans[k].code); mode := core::notification(SERVERS[i],code[..],SERVERS[i].chans[k].dm,SERVERS[i].chans[k].deflevel,true); till, ok := parse_int(prefs::get(SERVERS[i],core::deadline(code[..])[..],"0")[..])
-			r.codes.push(code); r.sorts.push(if SERVERS[i].chans[k].group { push::CROWD } else if SERVERS[i].chans[k].dm { push::DIRECT } else if SERVERS[i].chans[k].enc { push::SEALED } else { push::PLAIN }); r.modes.push(min(2,mode)); r.untils.push(if ok && mode == 3 { till } else { 0 }); unread,at := core::loud(SERVERS[i],k,r.level)
-			if unread > 0: rows.push(widget::Row{copy(code),copy(SERVERS[i].chans[k].name),SERVERS[i].chans[k].dm || SERVERS[i].chans[k].group,unread,max(at,0)})
-		widget::publish(SERVERS[i].base[..],SERVERS[i].alias[..],rows); push::snapshot(SERVERS[i].base[..],r); push::settle(SERVERS[i].base[..],SERVERS[i].ss[0].sid[..],scope)
+		wide := core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]); dnd := (if i == m.at { m.mystat[..] } else { SERVERS[i].presence[..] }) == "dnd"; level := core::server_level(SERVERS[i])
+		line := str(SERVERS[i].base[..],"|",SERVERS[i].uid,"|",SERVERS[i].me[..],"|",core::tally(SERVERS[i]),"|",dnd as int,"|",level,"|",wide,"|",SERVERS[i].info.len)
+		while POSTED.len <= i: POSTED.push(Told{})
+		if POSTED[i].line[..] != line[..]: push_room(SERVERS[i],POSTED[i],line[..],dnd,level,wide)
+		widget::publish(SERVERS[i].base[..],SERVERS[i].alias[..],POSTED[i].rows); push::settle(SERVERS[i].base[..],SERVERS[i].ss[0].sid[..],min(1,wide))
 		if i == m.at && ASKED[..] != SERVERS[i].base[..]: ASKED = copy(SERVERS[i].base); push::learn(SERVERS[i].base[..],SERVERS[i].token[..])
 	push::DIRTY = false; push_send(); push::flush(); widget::settle()
 	worn()
@@ -10169,7 +10196,7 @@ main():
 		asleep := (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"); if attention { TIDY = now+2.0 }; tidy(m,now,asleep && !media)
 		if asleep: if WARP.on { warp_tick(m,0.0,true) }; rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else if ease(m,now,foc,foc) { span(m,now,280,foc) } else { 280 },35,280); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
-		MOVING = false; movie := !m.ex.locked && !(over && play::LIVE) && play_pics(m, last_frame, now)
+		MOVING = false; reels := !m.ex.locked && !(over && play::LIVE); if reels { play_pics(m,last_frame,now) }; movie := reels && STEPPED
 		shows := SECONDS || CLOCKS || mob_fx::VISIBLE || toast_now(m).len > 0 || typing; still := (TAP_OK || over && play::LIVE) && live && !shows; quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
 		easy := maxf == 0 && foc && quiet && !shows && now > awake+2.1 && ease(m,now,true,false); if easy { REDRAW = if drawn < EASED { drawn+3.7 } else if still { min(drawn+28.0,max(drawn+3.7,now+tstamp::TURN-time())) } else { drawn+7.0 } }
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || flow::alive(GLIDE) || now <= awake,media,!foc,still,if easy { REDRAW-drawn } else { 0.0 }):
@@ -10180,7 +10207,7 @@ main():
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
 		if veil_turn(if maxf > 0 || m.ex.locked { -1 } else { m.mode+(if splash_up() { 10 } else { 0 }) },now): awake = max(awake,now+0.1)
-		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m
+		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; STEPPED = false; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m
 		sc := scale(m); CUR_SC = sc; sa := entry::steady(gfx::safe_area(),gfx::mouse_down(1) || gfx::mouse_released(1)); mirror(c, m)
 		kb_s := envs("HN_KB"); kb_v, kb_ok := parse_flt(kb_s[..])
 		kb := if kb_ok && kb_v > 0.0 { kb_v as f32 } else { 0.0 }
