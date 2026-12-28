@@ -158,6 +158,11 @@ expire(list Msg[>..]&, now int) bool:
 		i += 1
 	any
 timers(s Srv&):
+	k ~= 0
+	while k < s.typers.len:
+		if s.typers[k].until >= clock(): k += 1; continue
+		remove_at(s.typers,k); s.rev += 1
+	if s.note.len > 0 && clock() > s.noted: s.note.clear(); s.rev += 1
 	now := time() as int
 	if now == s.beat: return
 	s.beat = now
@@ -2856,7 +2861,7 @@ resume(s Srv&):
 	if s.pw == 3 || s.knew == 2: pw_store(s)
 	if s.knew == 1: key_send(s)
 pump(s Srv&) int:
-	r := tend(s); mail_step(s); mail_rows(s); r
+	r := tend(s); timers(s); mail_step(s); mail_rows(s); r
 tend(s Srv&) int:
 	if s.pager.waiting || s.pager.tagq >= 0: search_pump(s)
 	if s.feed.queue.len > 0: feed_pump(s)
@@ -2879,14 +2884,14 @@ tend(s Srv&) int:
 	if r == net::SIO_OPEN && s.st == S_LINK:
 		s.streak = 0; s.list_due = clock()+10.0; s.list_tries = 0
 		s.st = S_LIVE; s.kproof = false; s.looked = -1; focus(s,!s.away); s.err.clear(); s.rev += 1; net::sio_emit(s.ss[0], "get-channels", ""); net::sio_emit(s.ss[0], "get-high-scores", "{\"game\":\"flappy\"}"); net::sio_emit(s.ss[0], "get-server-settings", ""); net::sio_emit(s.ss[0], "get-preferences", ""); net::sio_emit(s.ss[0], "get-encrypted-key", "{}"); net::sio_emit(s.ss[0], "get-voice-counts", ""); net::sio_emit(s.ss[0],"get-group-invites",""); s.tyq = net::sio_call(s.ss[0],"get-channel-types","{}"); s.rps = -1; s.pgs = 0.0; s.rla = net::sio_call(s.ss[0], "get-roles", "{}"); s.emh.clear(); s.emh.push(sec_vault::http_open("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); s.cpboot.clear(); s.cpboot.push(sec_vault::http_open("GET", str(s.base, "/api/user/channel-prefs")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); s.ptok.clear(); s.ptok_at = 0.0; resume(s)
-	nm byte[>..] ~= []; a byte[>..] ~= []; k ~= 0
+	nm byte[>..] ~= []; a byte[>..] ~= []
 	while net::sio_event(s.ss[0], nm, a) > -2:
 		if nm[..] != "pong-check" { HEARD += 1 }; on_event(s, nm[..], a[..])
 		if s.kick != 0: connection_end(s,false); return s.st
 	check_delivery(s,clock())
 	if s.st != S_LIVE: return s.st
 	pb byte[>..] ~= []; pd json::Doc ~= json::Doc{}
-	bot_step(s); role_step(s); timers(s)
+	bot_step(s); role_step(s)
 	if s.pa >= 0 && net::sio_ack(s.ss[0], s.pa, pb): proot, pe := json::parse(pb[..], pd); s.pr = node(pd, json::element(pd, proot, 0)); s.pa = -1; s.rev += 1
 	lb byte[>..] ~= []; ld json::Doc ~= json::Doc{}
 	if s.tyq >= 0 && net::sio_ack(s.ss[0],s.tyq,lb): troot,tpe := json::parse(lb[..],ld); s.types = node(ld,json::element(ld,troot,0)); s.tyq = -1; s.rev += 1; lb.clear(); ld = json::Doc{}
@@ -2952,10 +2957,6 @@ tend(s Srv&) int:
 		for i s.call[0].peers.len { up += (if s.call[0].peers[i].tx.len > 0 { 1 } else { 0 }) + s.call[0].peers[i].vn * 1000 }
 		up += if video_peer(s) >= 0 { 7 } else { 0 }
 		if up != s.cup: s.cup = up; s.rev += 1
-	while k < s.typers.len:
-		if s.typers[k].until >= clock(): k += 1; continue
-		remove_at(s.typers, k); s.rev += 1
-	if s.note.len > 0 && clock() > s.noted: s.note.clear(); s.rev += 1
 	if s.rings.len > 0: rings_step(s, clock())
 	up_step(s); s.st
 fd(s Srv&) int: if s.st == S_LINK || s.st == S_LIVE { net::sio_fd(s.ss[0]) } else { -1 }
