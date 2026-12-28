@@ -26,17 +26,24 @@ deadlines():
 	s.msgs.push(core::Msg{id:41,boom:(wall+7.0) as int}); s.side.push(core::Msg{id:42,boom:(wall+5.0) as int}); s.pipm.push(core::Msg{id:43,boom:(wall+9.0) as int})
 	check(core::soonest(s.pipm,core::soonest(s.side,core::soonest(s.msgs,0))) == (wall+5.0) as int,"the first expiring message of all lists"); check(has(due(s,now)[..],1004.7),"an expiring message leaves on time")
 	b ~= core::Msg{id:44}; b.burn = 3; b.bat = wall as int; list core::Msg[>..] ~= []; list.push(b); check(core::soonest(list,0) == wall as int+3,"a message that burns after reading counts too"); list[0].burned = true; check(core::soonest(list,0) == 0,"a burned one does not")
+	s.pgs = clock()+70.0; s.typers.clear(); s.typers.push(core::Typer{until:clock()-1.0}); s.typers.push(core::Typer{until:clock()+70.0}); s.noted = clock()-1.0; s.msgs.push(core::Msg{id:45,boom:(time()-3.0) as int}); s.st = core::S_OFF; s.retry = clock()+70.0; core::pump(s)
+	check(s.typers.len == 1 && s.note.len == 0,"a typing mark and a note leave on time without a connection"); gone ~= true; for i s.msgs.len: if s.msgs[i].id == 45 { gone = false }
+	check(gone,"so does an expiring message"); late ~= 0; for t due(s,clock())[..]: if t < clock() { late += 1 }
+	check(late == 0,"nothing overdue stays behind to keep the app awake")
+	j ~= core::Srv{token:str("t"),uid:5}; j.st = core::S_LINK; j.ss.push(net::Sio{last:990.0,pi:25.0,pt:20.0}); check(due(j,now).len == 1 && has(due(j,now)[..],997.0),"a server that does not answer is asked by long polling in time")
+	j.ss[0].st = 2; check(has(due(j,now)[..],1035.0) && !has(due(j,now)[..],997.0),"a server that answered has its full time"); j.ss[0].st = 0; j.ss[0].poll = true; check(due(j,now).len == 1 && has(due(j,now)[..],1035.0),"so has a long poll")
+	j.inbox_data.dirty = true; j.inbox_data.saved = 1000.9; check(has(due(j,now)[..],1000.9),"the activity list is saved on time")
 sockets():
 	s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LIVE; check(watched(s).len == 0,"no socket to watch before a connection")
 	s.ss.push(net::sio_local()); check(watched(s).len == 0,"a closed socket is not watched")
-	s.ss[0].w.c.fd = 21; w := watched(s); check(w.len == 1 && w[0] == wake::slot(21,wake::IN),"the open socket is watched for reading")
+	s.ss[0].w.c.fd = 21; s.ss[0].w.c.st = 0; check(watched(s)[0] == wake::slot(21,wake::IN|wake::OUT),"a connecting socket is watched until it stands"); s.ss[0].w.c.st = 6; w := watched(s); check(w.len == 1 && w[0] == wake::slot(21,wake::IN),"the open socket is watched for reading")
 	s.ss[0].w.c.fd = 22; check(watched(s)[0] == wake::slot(22,wake::IN),"a replaced socket is watched at once")
 	s.st = core::S_OFF; check(watched(s).len == 0,"a server that is off is not watched")
 	s.st = core::S_LIVE; s.ss[0].poll = true; s.ss[0].hq.clear(); s.ss[0].hq.push(net::Http{}); s.ss[0].hq.push(net::Http{}); s.ss[0].hq[0].c.fd = 31; s.ss[0].hq[1].c.fd = 32; check(watched(s).len == 2,"long polling watches both of its sockets")
 reasons():
 	s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LIVE; s.ss.push(net::sio_local()); check(core::astir(s).len == 0,"a quiet server lets the app sleep")
-	s.ss[0].poll = true; check(core::astir(s).len > 0,"long polling keeps the old pace"); s.ss[0].poll = false
-	s.st = core::S_LINK; check(core::astir(s)[..] == "joining","joining keeps the old pace"); s.st = core::S_LIVE
+	s.ss[0].poll = true; check(core::astir(s).len == 0,"long polling lets the app sleep"); s.ss[0].poll = false
+	s.st = core::S_LINK; check(core::astir(s).len == 0,"so does a server that is still connecting"); s.st = core::S_LOGIN; check(core::astir(s)[..] == "joining","signing in keeps the old pace"); s.st = core::S_LIVE
 	was := core::stirs(s); net::sio_call(s.ss[0],"probe",""); check(core::stirs(s) != was,"a question to the server shows")
 	heard := core::HEARD; core::on_event(s,"no-such-event","[]"); check(core::HEARD == heard,"only events from the line count as news")
 labels():
@@ -61,7 +68,8 @@ moved():
 	home := net::Addr{ip:0x7F000001,port:0}; door := net::listen(home); port := net::local_port(door); shut := net::listen(home); dead := net::local_port(shut); net::close(shut); check(!wake::tracked(clock()),"no request is open")
 	h ~= sec_vault::http_open("GET",str("http://127.0.0.1:",dead,"/")[..],"",""); first := h.c.ai; h.c.addrs.push(copy(net::tcp_resolve("127.0.0.1",port)[0])); rc ~= net::HTTP_PENDING; for i 700: if h.c.ai == first { rc = sec_vault::pump(h); sleep_ms(1) }
 	check(rc == net::HTTP_PENDING && h.c.ai == first+1,"a request goes on at the next address when the first refuses"); check(wake::tracked(clock()),"and still keeps the app at its pace")
-	w int[>..] ~= []; wake::asked(w); check(w.len == 1 && w[0] == wake::slot(h.c.fd,wake::IN),"its new socket ends the sleep"); far := line(door); for i 14: rc = sec_vault::pump(h); sleep_ms(1)
+	w int[>..] ~= []; wake::asked(w); check(w.len == 1 && w[0] == wake::slot(h.c.fd,wake::IN|wake::OUT),"its new socket ends the sleep"); far := line(door); for i 14: rc = sec_vault::pump(h); sleep_ms(1)
+	w.clear(); wake::asked(w); check(w.len == 1 && w[0] == wake::slot(h.c.fd,wake::IN),"a request that went out waits only for its answer")
 	check(rc == net::HTTP_PENDING && wake::wait(35,true,w[..]) == wake::TIME && wake::tracked(clock()),"it waits for its answer"); net::send_all(far,"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); check(wake::wait(700,true,w[..]) == wake::WIRE,"the answer ends the sleep")
 	for i 700: if rc == net::HTTP_PENDING { rc = sec_vault::pump(h); sleep_ms(1) }
 	check(rc == net::HTTP_DONE && h.body[..] == "ok" && !wake::tracked(clock()),"an answered request is forgotten"); net::close(far)
@@ -87,6 +95,31 @@ wander():
 	check(far > 14 && far < 70,str("a night in the background asks ",far," times")[..]); hosting::SEEKING = false; hosting::leave(); hosting::SEEKAT = t+1300.0; hosting::seek(at,"a.b","x",t); hosting::seek(at,"a.b","x",t+0.1); check(hosting::SEEKING,"opening the app searches at once"); t0b := t
 	while t-t0b < 3600.0: if hosting::ASK.len > 0 { near += 1; sec_vault::drop(hosting::ASK) }; hosting::seek(at,"a.b","x",t); t += 0.5
 	check(near > 40 && near < 77,str("an hour on screen asks ",near," times")[..]); sec_vault::drop(hosting::ASK); hosting::seek("http://127.0.0.1:9","a.b","x",t); check(!hosting::SEEKING && hosting::SEEKAT == t+2.0,"another server starts its own search"); hosting::settle(); delete_file(hosting::perch(at)[..]); run_command(str("rmdir ",dir)[..])
+spin(s core::Srv&, secs real, goal int) int:
+	t := clock(); turns ~= 0
+	while clock()-t < secs:
+		now := clock(); net::sio_pump(s.ss[0]); turns += 1; if goal == 1 && s.ss[0].poll || goal == 2 && s.ss[0].st < 0 || goal == 3 && s.ss[0].st == 3 { return turns }
+		wake::wait(wake::next(now,clock(),280,14000,due(s,now)[..]),true,watched(s)[..])
+	turns
+silent():
+	home := net::Addr{ip:0x7F000001,port:0}; door := net::listen(home,0); port := net::local_port(door); keep int[>..] ~= []; for i 3: keep.push(net::tcp_open("127.0.0.1",port))
+	s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LINK; s.ss.push(net::sio_open(str("http://127.0.0.1:",port)[..],"{}")); s.ss[0].last = clock()-6.3; t := clock(); n := spin(s,2.8,1)
+	check(s.ss[0].poll && abs(clock()-t-0.7) < 0.14,"a server that swallows the connection is asked by long polling on time"); check(n <= 4,str("with few passes: ",n)[..])
+	s.ss[0].last = clock()-44.3; t2 := clock(); n2 := spin(s,2.8,2); check(s.ss[0].st < 0 && abs(clock()-t2-0.7) < 0.14,"and given up on time"); check(n2 <= 4,str("with few passes: ",n2)[..]); for one keep: net::close(one)
+	net::close(door)
+reply(fd int, body const byte[:]): net::send_all(fd,str("HTTP/1.1 200 OK\r\nContent-Length: ",body.len,"\r\nConnection: close\r\n\r\n",body)[..]); net::close(fd)
+heard(fd int) byte[>..]:
+	b byte[>..] ~= []; for i 700: if find(b[..],"\r\n\r\n") < 0 { net::tcp_recv(fd,b,1) }
+	b
+polled():
+	home := net::Addr{ip:0x7F000001,port:0}; door := net::listen(home); port := net::local_port(door); s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LINK; s.ss.push(net::sio_open_mode(str("http://127.0.0.1:",port)[..],"{}","",true))
+	first := line(door); check(wake::wait(700,true,watched(s)[..]) == wake::WIRE,"a long poll goes out as soon as its line stands"); net::sio_pump(s.ss[0]); check(starts_with(heard(first)[..],"GET "),"the server hears it")
+	check(core::astir(s).len == 0 && wake::wait(70,true,watched(s)[..]) == wake::TIME,"and the app sleeps until the answer"); reply(first,"0{\"sid\":\"a\",\"pingInterval\":25000,\"pingTimeout\":20000}")
+	check(wake::wait(700,true,watched(s)[..]) == wake::WIRE,"the answer ends the sleep"); net::sio_pump(s.ss[0]); check(watched(s).len == 2,"the next question and the reply go out together"); a := line(door); b := line(door)
+	for i 7: if wake::wait(14,true,watched(s)[..]) == wake::WIRE { net::sio_pump(s.ss[0]) }
+	get := if starts_with(heard(a)[..],"GET ") { a } else { b }; post := if get == a { b } else { a }; if get == a { heard(b) }; reply(post,"ok"); reply(get,"40{\"sid\":\"b\"}"); n := spin(s,2.8,3)
+	check(s.ss[0].st == 3 && n <= 4,str("the connection stands after few passes: ",n)[..]); s.st = core::S_LIVE; net::sio_emit(s.ss[0],"probe","{}"); now := clock(); check(s.ss[0].outq.len > 0 && wake::next(now,now,280,14000,due(s,now)[..]) == 1,"words for the server leave at once"); net::sio_pump(s.ss[0]); check(s.ss[0].posting && s.ss[0].outq.len == 0,"in the next pass")
+	net::sio_close(s.ss[0]); net::close(door)
 main() int:
-	deadlines(); sockets(); reasons(); labels(); searches(); names(); moved(); silence(); queue(); wander(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
+	deadlines(); sockets(); reasons(); labels(); searches(); names(); moved(); silence(); queue(); wander(); silent(); polled(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
 ```
