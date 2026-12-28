@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Games and tools no longer close Haven when the window is short, for example with the keyboard up, in split screen or with the phone on its side.
+- If Android ends a web game or a video page, Haven stays open and tells you to tap it again.
+- Haven no longer closes when you reopen it right after leaving it, or when the phone runs out of storage during a web game.
+- Still game screens rest. Chess, Sudoku, cards and the tools redraw only when something changes, which saves battery.
+- The phone thinks at chess and Connect Four without stopping the screen, and a new hard Sudoku no longer freezes the app.
+- Long Scribblepad drawings stay smooth, and Save and Share work in the background.
+- A stuck bot script no longer blocks or closes an open web game.
+- A checkers game saved in the old app carries over with its turn.
+- Shippy pauses behind a dialog or a call. An open game closes when your sign-in ends or when you tap a notification for a channel.
+
 ## 9.5.0
 
 First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.6.
