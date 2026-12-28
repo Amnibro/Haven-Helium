@@ -3250,7 +3250,7 @@ ROWS flow::Rows ~= flow::Rows{}
 clear_layout(m Mob&, reset bool = false):
 	if reset: ROWS = flow::Rows{}
 	else: ROWS.rev = -1; ROWS.next = 0
-	m.lid.clear(); m.pg.clear(); m.limg.clear(); m.lhash.clear(); m.lw.clear(); m.lh.clear(); news::WIDTH = -1.0
+	AGE += 1; m.lid.clear(); m.pg.clear(); m.limg.clear(); m.lhash.clear(); m.lw.clear(); m.lh.clear(); news::WIDTH = -1.0
 img_dims(m Mob&, url const byte[:], tw f32, pk int) f32, f32, bool:
 	mode := mob_look::LOOK.embed_size[..]; full := tw-48.0; CARD_W = max(CARD_W,full)
 	width := max(50.0,if mode == "small" { min(140.0,full) } else if mode == "medium" { min(200.0,full) } else { full })
@@ -3273,6 +3273,12 @@ img_dirty(m Mob&, h uint):
 	for k m.limg.len:
 		for id m.limg[k]:
 			if id == h: m.lw[k] = -1.0; ROWS.rev = -1; break
+AGE ~= 0
+md_high(m Mob&, ms core::Msg&, disp const byte[:], tw f32) f32:
+	mul := lsp_mul()*INK.mul; key := ((hash(disp) as! int)^AGE)|1
+	if ms.hk == key && ms.hw == tw && ms.th == mul: return ms.h
+	k := md_ensure(m,ms,disp,tw); if m.limg[k].len == 0 { ms.hk = key; ms.hw = tw; ms.th = mul; ms.h = m.lh[k] }
+	m.lh[k]
 md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	k ~= ms.fk; h := hash(disp) as! int
 	if k < 0 || k >= m.lid.len || m.lid[k] != ms.id: k = -1
@@ -3793,7 +3799,7 @@ msg_height(m Mob&, ms core::Msg&, room f32, head bool, fl int) f32:
 	roles := if ms.rm.len > 2 { core::role_text(ms,mob_xlat::shown(ms.id,ms.text[..])) } else { str("") }; hid := veil(m,ms); open := !ms.burned && hid == 0; none ~= false; nopick ~= -1
 	disp := if ms.burned { lang::t("🔥 Message burned") } else { if ms.rm.len > 2 { roles[..] } else { mob_xlat::shown(ms.id,ms.text[..]) } }
 	jb := if ms.burned { 0 } else { is_jumbo(disp) }
-	h ~= (if head { tbox(14.0)+(if APPLE { mob_look::space(4.0) } else { 0.0 }) } else { 0.0 })+(if hid > 0 { ui::font_height(m.f_r)+14.0 } else if disp.len == 0 && (ms.parts.len >= 12 || ms.mail > 0) { 0.0 } else if jb > 0 { 42.0 } else { k := md_ensure(m, ms, disp, tw); m.lh[k]+body_slack() })
+	h ~= (if head { tbox(14.0)+(if APPLE { mob_look::space(4.0) } else { 0.0 }) } else { 0.0 })+(if hid > 0 { ui::font_height(m.f_r)+14.0 } else if disp.len == 0 && (ms.parts.len >= 12 || ms.mail > 0) { 0.0 } else if jb > 0 { 42.0 } else { md_high(m,ms,disp,tw)+body_slack() })
 	if ms.reply > 0 && fl & 128 == 0: h += reply_bar(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,0,false)
 	opts := poll_count(ms)
 	if opts > 0 && open: h += 45.0 + min(opts, 5) as f32 * 30.0
@@ -4974,16 +4980,25 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	top_p := if mob_fx::has(mob_look::active_fx(),"christmas") { 20.0 as f32 } else { 17.0 as f32 }
 	room := max(w-text_in()-left_in()-(if actions::selecting(s) { 24.0 } else { 0.0 }), 120.0)
 	gap := mob_look::space(8.0)+(if mob_look::LOOK.braid_form { 0.5 } else { 0.0 })+(if mob_look::LOOK.layout[..] == "amniview" { 0.25 } else { 0.0 })+(if neon() { 0.125 } else { 0.0 }); spacing := lsp_mul()
-	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0
-	changed := !same || ROWS.rev != s.rev || ROWS.width != room || ROWS.spacing != spacing || ROWS.gap != gap || ROWS.hidden != mob_look::LOOK.hide_nsfw || ROWS.ids.len != s.msgs.len || ROWS.ids[0] != s.msgs[0].id || ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id
+	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0; tip ~= s.rev-s.idle
+	if same && ROWS.rev == tip && ROWS.ids.len == s.msgs.len && m.mdrag != 1 && !m.mvel.on && s.jump == 0:
+		low := m.msc >= ROWS.lastmax as f32-20.0 && !s.mid
+		if core::shed(s,flow::first(ROWS,m.msc as f32-top_p),low): tip = s.rev-s.idle; m.stick = m.stick || low
+	steady := same && ROWS.width == room && ROWS.spacing == spacing && ROWS.gap == gap && ROWS.hidden == mob_look::LOOK.hide_nsfw; grew := steady && s.grown == tip && ROWS.rev == tip-1 && ROWS.ids.len+1 == s.msgs.len && ROWS.ids[0] == s.msgs[0].id && ROWS.ids[ROWS.ids.len-1] == s.msgs[s.msgs.len-2].id
+	changed := !same || ROWS.rev != tip || ROWS.width != room || ROWS.spacing != spacing || ROWS.gap != gap || ROWS.hidden != mob_look::LOOK.hide_nsfw || ROWS.ids.len != s.msgs.len || ROWS.ids[0] != s.msgs[0].id || ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id
 	appended := same && ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id && !s.mid
 	pinned := m.msc >= ROWS.lastmax as f32 - 0.5
 	at_bottom := flow::follow(mob_look::LOOK.auto_scroll[..], ROWS.lastmax, m.msc as int)
-	if changed:
+	if grew:
+		ROWS.rev = tip; ROWS.ids.pop(); ROWS.ends.pop()
+		for i s.msgs.len-2..s.msgs.len:
+			hd := if i == 0 { s.msgs[0].tell == 0 } else { row_head(s.msgs[i-1],s.msgs[i]) }; past := flow::top(ROWS,ROWS.ends.len)
+			ROWS.ids.push(s.msgs[i].id); ROWS.ends.push(past+(if core::collapsed(s,s.msgs[i]) { 41.0 } else { msg_height(m,s.msgs[i],room,hd,row_flags(s,i,hd)) }))
+	else if changed:
 		k := flow::first(ROWS, m.msc as f32 - top_p)
 		anchor := if same && k < ROWS.ids.len { ROWS.ids[k] } else { 0 }
 		off := flow::top(ROWS, k)
-		ROWS.channel = str(s.cur[..]); ROWS.rev = s.rev; ROWS.width = room; ROWS.spacing = spacing; ROWS.gap = gap; ROWS.hidden = mob_look::LOOK.hide_nsfw
+		ROWS.channel = str(s.cur[..]); ROWS.rev = tip; ROWS.width = room; ROWS.spacing = spacing; ROWS.gap = gap; ROWS.hidden = mob_look::LOOK.hide_nsfw
 		ROWS.ids.clear(); ROWS.ends.clear()
 		sum f32 ~= 0.0
 		for i s.msgs.len:
@@ -5004,6 +5019,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if !same && !calm(): ENTER = flow::NOW; AGAIN = true
 	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
+	s.low = !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
 		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
