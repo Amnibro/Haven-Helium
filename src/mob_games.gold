@@ -24,6 +24,8 @@ use mob_checkers
 use mob_sudoku
 use mob_utils
 use mob_webgame
+use mob_sparks
+use mob_flow
 use lang
 struct Row { id byte[>..] = [], emoji byte[>..] = [], label byte[>..] = [], blurb byte[>..] = [] }
 struct Top { name byte[>..] = [], score int = 0 }
@@ -45,6 +47,7 @@ GO real ~= 0.0
 SAID byte[>..] ~= []
 SOON ~= false
 STAR ~= false
+NEVER := 1.0e18
 listing() const byte[:]: "idle_td|🎯|Idle Tower Defense|Place towers, idle for gold, defend!\ngeo_td|🔺|Geometric TD|Tap to shoot the spiraling shapes\nchess|♟️|Chess|Play a friend or the phone, three strengths\ncheckers|🔴|Checkers|Jumps, kings, CPU or two players\nconnect_four|🟡|Connect Four|Drop discs, get four in a row\nminesweeper|💣|Minesweeper|Clear the board, flag the mines\nhexsweeper|🐝|Hexsweeper|Minesweeper on a honeycomb, four sizes\nsnake|🐍|Snake|Swipe, eat, don't hit the wall\nsudoku|🔢|Sudoku|Classic 9×9, three difficulty tiers\nsolitaire|🃏|Solitaire|Klondike, tap-to-place\ngame_2048|🧩|2048|Slide tiles, hit 2048!\nbejeweled|💎|Gem Burst|Swap gems, chain matches, bombs\ncolor_blast|🧱|Color Blast|Tap a color cluster to break nearby blocks\ntetris|🟦|Tetris|Stack, clear lines, speed up"
 tools() const byte[:]: "scribblepad|✏️|Scribblepad|Finger-paint canvas, save & share\ncalculator|🧮|Calculator|Basic + scientific\nstopwatch|⏱️|Stopwatch / Timer|Time things, set countdowns\nquicknote|📝|Quick Note|Persistent scratchpad, share anywhere"
 gather(text const byte[:]):
@@ -108,6 +111,17 @@ back(quiet bool = false):
 	if play::SHEET != 0: play::raise(0); return
 	if !quiet && !mob_look::APPLE && clock() - LAST >= 2.0: LAST = clock(); if PAGE.len == 0 { play::tell(lang::t(if GAME.len > 0 { "Press back again to exit game" } else { "Press back again to exit" })) }; return
 	LAST = -9.0; if GAME.len > 0 { stop() } else { close() }
+ticking(spent real) real: play::NOW + 1.01 - (spent - floor(spent))
+moving(id const byte[:]) bool:
+	if id == "geo_td": return play::SHEET == 0 && (!geo::OVER && (!geo::PAUSE || geo::AUTO) || sparks::BITS.len + sparks::WORDS.len > 0 || sparks::SHAKE > 0.0)
+	if id == "stopwatch": return if utils::TAB == 0 { utils::SW_ON } else { utils::TM_ON }
+	id == "chess" && chess::CPU && chess::OUT <= 1 && chess::SIDE != chess::MINE || id == "checkers" && checkers::CPU && !checkers::ENDED && checkers::TURN != checkers::MINE || id == "connect_four" && four::CPU && four::WINNER == 0 && four::TURN == 2 || id == "color_blast" && blast::POP >= 0.0 || id == "bejeweled" && gems::STEP != 0 || id == "game_2048" && twenty::RUN.len > 0 || id == "idle_td" && play::SHEET == 0 || id == "snake" && !snake::OVER || id == "tetris" && !tetris::OVER || id == "shippy" && shippy::G.mode == 1 || id == "sudoku" && sudoku::AT >= 0 || id == "hexsweeper" && hexes::stirring() || id == "reaction_race" && STATE == 2 && play::NOW - GO < 4.0
+due() real:
+	if !OPEN: return NEVER
+	far := if webgame::LEG < 2 { play::NOW + 0.14 } else { NEVER }; id := GAME[..]
+	if PAGE.len > 0: return if LAST + 2.0 > play::NOW { min(far, LAST + 2.0) } else { far }
+	if flow::alive(play::GLIDE) || play::LIVE && moving(id): return play::NOW
+	min(far, if id == "cookie_clicker" { cookie::next() } else if !play::LIVE { NEVER } else if id == "shippy" { play::NOW + 0.07 } else if id == "sudoku" && !sudoku::DONE { ticking(sudoku::SPENT) } else if id == "solitaire" && !sol::WON { ticking(sol::SPENT) } else if id == "hexsweeper" && hexes::PHASE == 1 { hexes::T0 + hexes::SECS as real + 1.0 } else if id == "reaction_race" && STATE == 1 { GO } else { NEVER })
 label() byte[>..]:
 	if PAGE.len > 0: return str("")
 	if GAME[..] == "cookie_clicker": return cookie::label()

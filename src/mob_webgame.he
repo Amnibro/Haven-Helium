@@ -18,6 +18,7 @@ REQ net::Http[>..] ~= []
 SHOWN byte[>..] ~= []
 SPOT byte[>..] ~= []
 CHECKED real ~= 0.0
+LATE ~= false
 offered(base const byte[:]) bool:
 	host := sec_vault::url_host(base)
 	base.len > 0 && sec_vault::url_allowed(base) && (!STRICT || starts_with(base, "https://") || host[..] == "127.0.0.1" || host[..] == "localhost") && trust::slot(trust::origin_of(base)[..]) < 0
@@ -45,19 +46,21 @@ tint(id const byte[:]) const byte[:]: if starts_with(id,"tube:") { "#000000" } e
 part(v f32, all f32) int: clamp((v / max(1.0, all) * 10000.0 + 0.5) as int, 0, 10000)
 place(dir const byte[:], id const byte[:], token const byte[:], q ui::Rect, w f32, h f32, live bool):
 	if id.len == 0:
-		if SHOWN.len > 0: SHOWN.clear(); SPOT.clear(); write_file_atomic(str(dir, "/page-req")[..], "close")
+		LATE = false; if SHOWN.len > 0: SHOWN.clear(); SPOT.clear(); write_file_atomic(str(dir, "/page-req")[..], "close")
 		return
 	at := if live { str(part(q.x, w), "\n", part(q.y, h), "\n", part(q.x + q.w, w), "\n", part(q.y + q.h, h), "\n", w as int, " ", h as int) } else { str("0\n0\n0\n0\n0") }
+	LATE = SHOWN[..] == id && SPOT[..] != at[..] && file_exists(str(dir, "/page-req")[..])
 	if SHOWN[..] != id:
 		SHOWN = str(id); SPOT = copy(at); delete_file(str(dir, "/page-gone")[..]); delete_file(str(dir, "/page-res")[..])
 		write_file_atomic(str(dir, "/page-req")[..], str("open\n", address(id, token)[..], "\n", at[..], "\n", tint(id), if starts_with(id,"tube:") { str("\n",BASE[..],"/") } else { str("") })[..])
-	else if SPOT[..] != at[..] && !file_exists(str(dir, "/page-req")[..]):
+	else if SPOT[..] != at[..] && !LATE:
 		SPOT = copy(at); write_file_atomic(str(dir, "/page-req")[..], str("move\n\n", at[..], "\n", tint(id))[..])
 gone(dir const byte[:]) int:
 	at := str(dir, "/page-gone"); b byte[>..] ~= []
 	if SHOWN.len == 0 || !file_exists(at[..]): return 0
 	read_file(at[..], b); delete_file(at[..]); again := trim(b[..]) == "again"; if again { SHOWN.clear(); SPOT.clear() }
 	if again { 2 } else { 1 }
+fresh(dir const byte[:]) bool: SHOWN.len > 0 && clock() - CHECKED >= 0.25 && (LATE || file_exists(str(dir, "/page-res")[..]) || file_exists(str(dir, "/page-gone")[..]))
 known(game const byte[:]) bool: game == "flappy" || game == "arcade-pool" || game == "arcade-minigolf"
 scores(dir const byte[:]) Score[>..]:
 	o Score[>..] ~= []; now := clock()
