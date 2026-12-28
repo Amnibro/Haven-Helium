@@ -1524,7 +1524,7 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	for icon entry::ICONS:
 		if icon.x < fx+13.0 || icon.x+icon.w > fx+fw-7.0 || icon.y < fy-3.0 || icon.y+icon.w > fy+fh+3.0: continue
 		draw_emoji_sprite(c,m,buf[icon.a..icon.b],icon.x+1.0,icon.y+1.0,icon.w-2.0,bg,t.text_primary)
-	if bl == 0 && tall && fh > ui::font_height(ft)*2.7: draw_wrap(c,ft,hint,fx+14.0,fy+11.0,max(fw-28.0,20.0),ui::font_height(ft)+1.0,bg,t.text_muted)
+	if bl == 0 && (tall && fh > ui::font_height(ft)*2.7 || !tall && fh > ui::font_height(ft)*2.0+21.0 && wide(ft,hint) > fw-28.0): draw_wrap(c,ft,hint,fx+14.0,fy+11.0,max(fw-28.0,20.0),ui::font_height(ft)+1.0,bg,t.text_muted)
 	else if bl == 0: say(c, ui::rect(fx + 14.0, fy + (fh - ui::font_height(ft)) * 0.5, max(fw - 28.0, 20.0), ui::font_height(ft)+3.0), fit_text(ft, hint, max(fw - 28.0, 20.0))[..], ft, mob_look::col_opaque(bg), mob_look::col_opaque(t.text_muted))
 	ev
 user_avatar(s core::Srv&, uid int, av const byte[:]) const byte[:]:
@@ -2345,22 +2345,22 @@ voice_only(m Mob&, code const byte[:]):
 	if !core::in_call(SERVERS[m.at]) || SERVERS[m.at].call[0].code[..] != code: join_soon(SERVERS[m.at], code, 0.3)
 back_action(m Mob&) bool:
 	if m.ex.locked: return false
-	if ring_server() >= 0: return true
-	if splash_up(): return true
-	if m.mode == 2:
+	top := flow::upper(cards(m.mode == 2))
+	if top == flow::RING || top == flow::SPLASH: return true
+	if top == flow::CALL:
 		if embeds::SIZING > 0: embeds::SIZING = 0; return true
 		if STAGE.snag > 0: STAGE.snag = 0; return true
 		if STAGE.pick > 0: STAGE.pick = 0; return true
 		if STAGE.more: STAGE.more = false; return true
 		if STAGE.full: end_full(m); return true
 		if STAGE.open: STAGE.open = false; return true
-	if ask::KIND != 0: ask::close(); return true
-	if chan_up() && m.at >= 0 && m.at < SERVERS.len: chan::cancel(SERVERS[m.at]); return true
-	if trust_up(): trust_refuse(m); return true
-	if news_up(): news_shut(clock()); return true
-	if FRONT.ask == TWO || FRONT.ask == HOLDPW: sign_drop(m); return true
-	if FRONT.ask != 0 && !front_held(): if FRONT.ask == UPDATE { notice::answered(NEWER.code,notice::now_ms()) }; if FRONT.ask != EXPOSED || sec_vault::warn_shut(clock()) { FRONT.ask = 0 }; return true
-	if FRONT.tour != 0 && !front_held(): if FRONT.step > 0 { FRONT.step -= 1 } else if FRONT.tour == 3 { FRONT.tour = 0; door::FOCUS = true; door::save() }; return true
+	if top == flow::ASK: ask::close(); return true
+	if top == flow::CHAN: if m.at >= 0 && m.at < SERVERS.len { chan::cancel(SERVERS[m.at]) } else { chan::KIND = 0 }; return true
+	if top == flow::TRUST: trust_refuse(m); return true
+	if top == flow::NEWS: news_shut(clock()); return true
+	if top == flow::SIGN: sign_drop(m); return true
+	if top == flow::CARD: if FRONT.ask == UPDATE { notice::answered(NEWER.code,notice::now_ms()) }; if FRONT.ask != EXPOSED || sec_vault::warn_shut(clock()) { FRONT.ask = 0 }; return true
+	if top == flow::TOUR: if FRONT.step > 0 { FRONT.step -= 1 } else if FRONT.tour == 3 { FRONT.tour = 0; door::FOCUS = true; door::save() }; return true
 	if gate_up(m): return false
 	if m.shkind >= REPORT && m.shkind <= CHECKUP: pages_back(m); return true
 	if games::OPEN && cookie::B.ask == 1: cookie::B.ask = 0; return true
@@ -2588,7 +2588,7 @@ join_page(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if obtn(c, m, ui::rect(fx, yy, fw, 46.0), lang::t("I already have an account"), t.text_secondary, t.border, 12.0): b := copy(hosting::JOIN); hosting::leave(); login_reset(m, b[..])
 	ui::layout_space_end(c)
 	ui::end(c)
-trust_up() bool: trust::PHASE == trust::SHOWN && trust::LINE.len > 0 && !on_line()
+trust_up() bool: flow::shown(cards(),flow::TRUST)
 trust_retry(m Mob&, base const byte[:], login bool):
 	for i SERVERS.len: if SERVERS[i].base[..] == base && SERVERS[i].st == core::S_OFF { SERVERS[i].retry = 0.0; SERVERS[i].streak = 0; SERVERS[i].err.clear() }
 	if login && m.mode == 1: login_submit(m)
@@ -2646,7 +2646,7 @@ F_PLAY ui::Font[7] ~= [ui::Font{0}; 7]
 F_PLAYB ui::Font[7] ~= [ui::Font{0}; 7]
 SPOTS ui::Rect[2] ~= [ui::Rect{0.0,0.0,0.0,0.0}; 2]
 DROP ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
-struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, moved bool = false, link real = 0.0, back real = 0.0, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
+struct Front { spare bool = false, eager bool = false, ask int = 0, who int = -1, nb byte[>..] = [], nl int = 0, ib byte[>..] = [], il int = 0, adult bool = false, agree bool = false, terms byte[>..] = [], tsc f32 = 0.0, sc f32 = 0.0, lsc f32 = 0.0, csc f32 = 0.0, psc f32 = 0.0, tour int = 0, step int = 0, skip bool = false, moved bool = false, signed bool = true, link real = 0.0, back real = 0.0, tall f32 = 0.0, ltall f32 = 0.0, born real = 0.0, code bool = false, stuck bool = false, say byte[>..] = [], title byte[>..] = [], site byte[>..] = [], from byte[>..] = [], leg int = 0, req net::Http[>..] = [], proof byte[>..] = [], fresh bool = false, plain bool = false, was int = 0 }
 FRONT Front ~= Front{}
 THANKS ~= false
 splash_up() bool: door::veiled(FRONT.born,clock())
@@ -2883,7 +2883,8 @@ tour_draw(c ui::Context, m Mob&, f ui::Rect):
 	t := mob_look::theme(); n := tour_len(); last := FRONT.step >= n-1; act := FRONT.tour == 3; w := min(320.0,f.w-48.0); iw := w-40.0; lh := ui::font_height(m.f_r)*1.27; head, body := tour_text(FRONT.step); coded := FRONT.tour == 1 && FRONT.step == 3
 	target := tour_spot(f); hole := if target.w > 0.0 { ui::rect(target.x-20.0,target.y-20.0,target.w+40.0,target.h+40.0) } else { target }; tour_shade(c,f,hole)
 	one := line_width(m.f_tb,head[..],18.0*FS) <= iw; hf := if one || line_width(m.f_sb,head[..],17.0*FS) > iw { m.f_tb } else { m.f_sb }; flat := one || hf.id == m.f_sb.id; cut ~= head.len; if !flat { for i head.len { if md::emoji(head[..],i,head.len) > 0 { cut = i; break } } }; hh := draw_wrap(c,hf,head[..cut],0.0,0.0,if flat { 7000.0 } else { iw },24.0*FS,0,0,false)+8.0; bh := draw_wrap(c,m.f_r,body[..],0.0,0.0,iw,lh,0,0,false)+10.0; ch := if coded { 91.0*FS } else { 0.0 as f32 }; nh := if last && !act { 40.0 as f32 } else { 0.0 as f32 }
-	tall := 18.0+hh+bh+ch+20.0+nh+40.0+18.0; high := hole.w > 0.0 && hole.y+hole.h > f.y+f.h-24.0-tall; r := ui::rect(f.x+(f.w-w)*0.5,if high { f.y+24.0 } else { f.y+f.h-24.0-tall },w,tall)
+	no := lang::t(if act { "Not now" } else { "Skip" }); yes := lang::t(if act { "Try Focus view" } else if last { "Let's go!" } else { "Next →" }); yw := min(iw,wide(m.f_sb,yes)+28.0); nw := min(iw+14.0,wide(m.f_sb,no)+28.0); pile := nw+yw > iw+14.0; yh := if pile { btn_tall(c,m,yes,yw) } else { 40.0 as f32 }; ph := if pile { yh+7.0 } else { 0.0 as f32 }
+	tall := 18.0+hh+bh+ch+20.0+nh+40.0+ph+18.0; high := hole.w > 0.0 && hole.y+hole.h > f.y+f.h-24.0-tall; r := ui::rect(f.x+(f.w-w)*0.5,if high { f.y+24.0 } else { f.y+f.h-24.0-tall },w,tall)
 	ui::fill_rect(c,r,mob_look::rad(16.0),mob_look::col_opaque(t.bg_secondary)); ui::stroke_rect(c,r,mob_look::rad(16.0),1.0,mob_look::col_opaque(t.border)); x := r.x+20.0; y ~= r.y+18.0
 	if flat: draw_line_emoji(c,m,hf,head[..],x,y,iw+11.0,24.0*FS,t.bg_secondary,t.text_primary,17.0*FS)
 	else: draw_wrap(c,hf,head[..cut],x,y,iw,24.0*FS,t.bg_secondary,t.text_primary)
@@ -2898,9 +2899,9 @@ tour_draw(c ui::Context, m Mob&, f ui::Rect):
 	if n > 1: for i n: ui::fill_circle(c,ui::rect(dx+i as f32*15.0,y,8.0,8.0),mob_look::col_opaque(if i == FRONT.step { t.accent } else { t.border }))
 	y += 20.0
 	if nh > 0.0: if tick(c,m,ui::rect(x,y-7.0,iw,40.0),lang::t("Don't show this again"),FRONT.skip,t.bg_secondary) { FRONT.skip = !FRONT.skip }
-	y += nh; no := lang::t(if act { "Not now" } else { "Skip" }); yes := lang::t(if act { "Try Focus view" } else if last { "Let's go!" } else { "Next →" }); yw := wide(m.f_sb,yes)+28.0
-	if hbtn(c,m,ui::rect(x-14.0,y,wide(m.f_sb,no)+28.0,40.0),no,t.bg_secondary,t.text_muted,10.0,true): tour_end(c,m,FRONT.skip,false); return
-	if !hbtn(c,m,ui::rect(x+iw-yw,y,yw,40.0),yes,t.accent,mob_look::on_accent(t),10.0,true): return
+	y += nh
+	if hbtn(c,m,ui::rect(if pile { x+iw+14.0-nw } else { x-14.0 },y,nw,40.0),no,t.bg_secondary,t.text_muted,10.0,true): tour_end(c,m,FRONT.skip,false); return
+	if !hbtn(c,m,ui::rect(x+iw-yw,if pile { y+47.0 } else { y },yw,yh),yes,t.accent,mob_look::on_accent(t),10.0,true): return
 	if last: tour_end(c,m,FRONT.skip,act)
 	else: FRONT.step += 1
 front_layers(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
@@ -2929,7 +2930,7 @@ front_info(m Mob&):
 			if root >= 0 && FRONT.leg == 2 && core::gb(d,root,"captchaEnabled"): FRONT.site = door::clean(core::gs(d,root,"turnstileSiteKey")[..],"_-",128)
 		FRONT.req.clear()
 	if FRONT.leg < 2: FRONT.req.push(sec_vault::http_open("GET",str(base,if FRONT.leg == 0 { "/api/public-config" } else { "/api/auth/registration-info" })[..],"","")); FRONT.leg += 1
-front_busy(m Mob&) bool: aside() || mob_inbox::waiting() || games::OPEN || front_up(m) || news::OPEN || ask::KIND != 0 || chan::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright
+front_busy(m Mob&) bool: !flow::opens(cards(true)) || mob_inbox::waiting() || games::OPEN || front_up(m) || m.shkind != 0 || settings::OPEN || m.ex.locked || m.dleft || m.dright
 news_shut(at real):
 	k := if news::QUIET { news::ripe(at) } else { 1 }; if k == 0: return
 	if news::NOTE && k == 1: door::NOTE = str(core::VERSION); door::save()
@@ -2941,9 +2942,9 @@ note_tick(m Mob&):
 	turn := news::turn(FRONT.moved,door::NOTE[..],core::VERSION,mob_look::LOOK.whats_new[..])
 	if turn == 2: door::NOTE = str(core::VERSION); door::save()
 	if turn != 1 || away || news::NOTED || news::WEB.len > 0 || front_busy(m) || FRONT.link > 0.0 && FRONT.back < FRONT.link+70.0: return
-	news::show(true,!APPLE,true); news::NOTED = true
+	news::show(true,!APPLE,true,FRONT.signed); news::NOTED = true
 front_tick(m Mob&):
-	ASIDE = on_line() || ASIDE && (m.shkind != 0 || settings::OPEN || games::OPEN || ask::KIND != 0 || keys_up() || call_busy() || m.dleft || m.dright || m.ex.locked)
+	ASIDE = flow::aside(ASIDE,on_line(),m.shkind != 0 || settings::OPEN || games::OPEN || ask::KIND != 0 || keys_up() || call_busy() || m.dleft || m.dright || m.ex.locked)
 	if FRONT.ask == 0 || front_held(): FRONT.was = 0
 	if !bare(m): news::sight(false); sec_vault::dwell(sec_vault::WARNED,false)
 	if envs("HN_DEMO")[..] == "1": return
@@ -5672,9 +5673,10 @@ on_line() bool:
 	for i SERVERS.len: if core::in_call(SERVERS[i]): return true
 	false
 aside() bool: ASIDE || on_line()
-news_up() bool: news::OPEN && !(news::QUIET && aside())
-chan_up() bool: chan::KIND != 0 && !(chan::KIND == chan::INVITE && aside())
-front_held() bool: aside() && (if FRONT.ask != 0 { FRONT.ask == PICTURE || FRONT.ask >= OFFER } else { FRONT.tour != 0 })
+cards(busy bool = false) flow::Cards: flow::Cards{ring:ring_server() >= 0,splash:splash_up(),call:busy && call_busy(),ask:ask::KIND != 0,chan:chan::KIND != 0,invite:chan::KIND == chan::INVITE,trust:trust::PHASE == trust::SHOWN && trust::LINE.len > 0,news:news::OPEN,quiet:news::QUIET,sign:FRONT.ask == TWO || FRONT.ask == HOLDPW,card:FRONT.ask != 0,lone:FRONT.ask == PICTURE || FRONT.ask >= OFFER,tour:FRONT.tour != 0,live:on_line(),aside:aside()}
+news_up() bool: flow::shown(cards(),flow::NEWS)
+chan_up() bool: flow::shown(cards(),flow::CHAN)
+front_held() bool: flow::held(cards())
 bare(m Mob&) bool: ring_server() < 0 && !trust_up() && !call_busy() && m.last_foc && !m.ex.locked && ask::KIND == 0
 call_busy() bool: embeds::SIZING > 0 || STAGE.snag > 0 || STAGE.pick > 0 || STAGE.full || STAGE.open || STAGE.more || ring_server() >= 0
 call_layers(c ui::Context, m Mob&, f ui::Rect):
@@ -7260,7 +7262,7 @@ settings_do(c ui::Context, m Mob&, i int):
 	if i == 70 || i == 89: report_open(m,""); return
 	if i == 71: record_open(m); return
 	if settings::ROWS[i].tag[..] == "network": check_open(m); return
-	if i == 37: if news::recent(core::VERSION) { news::show(FRONT.moved,!APPLE) }; news::fetch(SERVERS[m.at],""); return
+	if i == 37: if news::recent(core::VERSION) { news::show(FRONT.moved,!APPLE,false,FRONT.signed) }; news::fetch(SERVERS[m.at],""); return
 	route := settings::ROWS[i].route
 	if route == 59: PICKNEW = true
 	if route > 0: open_sheet(m,route)
@@ -9193,7 +9195,7 @@ warden_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	if warden::writing(k):
 		if wait: return
 		choices := if k == warden::MUTE { warden::CHOICES } else if k == warden::WARN { warden::LEVELS.len } else { 0 }; scrub := k == warden::KICK || k == warden::BAN; one := k == warden::MUTE; base := ui::font_height(m.f_r); yes := warden::accept(); rise := dialog_rise(c,m,w+40.0,"",yes[..]); sweep := if scrub { tick_tall(c,m,lang::t("Also delete their messages"),w) } else { 0.0 as f32 }
-		fh := if one { base+27.0 } else { max(clamp(base+24.0+entry::spread(m.f_r,warden::INPUT[..warden::LEN],w-8.0,4),base*2.0+24.0,base*4.0+24.0),draw_wrap(c,m.f_r,warden::hint(),0.0,0.0,w-28.0,base+1.0,0,0,false)+24.0) }; name := warden::title(); fixed := 54.0+fh+(if scrub { sweep+4.0 } else { 0.0 })+84.0+rise; all := choices as f32*48.0; room := min(all,max(48.0 as f32,f.h-24.0-fixed-lid(c,m,f,name[..])))
+		fh := if one { max(base+27.0,draw_wrap(c,m.f_r,warden::hint(),0.0,0.0,w-28.0,base+1.0,0,0,false)+24.0) } else { max(clamp(base+24.0+entry::spread(m.f_r,warden::INPUT[..warden::LEN],w-8.0,4),base*2.0+24.0,base*4.0+24.0),draw_wrap(c,m.f_r,warden::hint(),0.0,0.0,w-28.0,base+1.0,0,0,false)+24.0) }; name := warden::title(); fixed := 54.0+fh+(if scrub { sweep+4.0 } else { 0.0 })+84.0+rise; all := choices as f32*48.0; room := min(all,max(48.0 as f32,f.h-24.0-fixed-lid(c,m,f,name[..])))
 		r := dialog_box(c,m,f,name[..],fixed+(if choices > 0 { room } else { 0.0 })); y ~= r.y+54.0
 		if choices > 0:
 			area := ui::rect(r.x,y,r.w,room); drag_scroll(m,131,area,warden::SCROLL,max(0,ceil(all-room) as int)); push_clip(c,area)
@@ -10102,7 +10104,7 @@ main():
 	m.draft.resize(2048, 0); m.tdraft.resize(2048, 0); m.search.resize(1025, 0); m.msearch.resize(64, 0); m.cname.resize(129,0); m.invite.resize(129,0)
 	m.pname.resize(64, 0); m.pstat.resize(128, 0); m.pcur.resize(128, 0); m.pcur_m.resize(128, 0); m.pnew.resize(128, 0); m.pnew_m.resize(128, 0); m.act_buf.resize(96, 0);
 	easybot::load(dir()[..]); mob_extra::init(m.ex, dir()[..]); play::begin(dir()[..]); utils::begin(dir()[..])
-	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
+	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); FRONT.signed = legacy::signed(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m); drafts_load(m)
 	if IS_MOB: for h ["SDL_JOYSTICK_HIDAPI","SDL_AUTO_UPDATE_JOYSTICKS","SDL_AUTO_UPDATE_SENSORS"]: gfx::hint(h,"0")
