@@ -914,6 +914,7 @@ clear_account(s Srv&):
 leave(s Srv&):
 	if in_call(s): call_leave(s)
 	mail_wipe(s)
+	while s.att.len > 0: path := copy(s.att[0].path); remove_at(s.att,0); discardpaste(s,path[..])
 	if (s.st == S_LINK || s.st == S_LIVE) && s.ss.len > 0: net::sio_close(s.ss[0])
 	if s.kdir.len > 0: kadopt(s); delete_file(kpath(s)[..])
 	clear_account(s)
@@ -1145,6 +1146,7 @@ mail_load(s Srv&, key const byte[:]):
 				path ~= gs(d,f,"path"); near := str(s.kdir,"/",label(path[..])); if !file_exists(path[..]) && file_exists(near[..]) { path = near }
 				if gb(d,f,"own") && pasted(s,path[..]) < 0 { s.pastefiles.push(copy(path)) }
 				if path.len > 0 && gb(d,f,"raw") && !held(path[..]): HOLD.push(Held{path:copy(path)})
+				for j s.att.len: if s.att[j].path[..] == path { remove_at(s.att,j); break }
 				if path.len > 0: m.files.push(outbox::Piece{path:path,tags:gs(d,f,"tags"),line:gs(d,f,"line"),url:gs(d,f,"url"),spoiler:gb(d,f,"spoiler")})
 				f = d.nodes[f].next
 		c = d.nodes[c].next
@@ -1823,6 +1825,15 @@ stage_att(s Srv&, path const byte[:], panel int = 0, spoiler bool = false) bool:
 	code := if panel == 2 { copy(s.pip) } else { copy(s.cur) }
 	if code.len == 0 || path.len == 0 || find(path, "\n") >= 0 || (panel == 1 && s.sparent <= 0): return false
 	s.att.push(Attachment{spoiler:spoiler, panel: panel, parent: s.sparent, channel: code, path: str(path)}); s.rev += 1; true
+art_line(s Srv&, i int) byte[>..]:
+	cut byte[>..] ~= []; cut.push(29); a := copy(s.att[i]); if a.panel == 2: return str("")
+	str(a.channel,cut,a.panel,cut,a.parent,cut,if a.spoiler { 1 } else { 0 },cut,if pasted(s,a.path[..]) < 0 { 0 } else { 1 },cut,a.path,cut,a.tags)
+art_back(s Srv&, line const byte[:]) bool:
+	bit := split(line,29 as byte); if bit.len < 7 || !file_exists(bit[5]): return false
+	for i s.att.len: if s.att[i].path[..] == bit[5]: return false
+	panel, a := parse_int(bit[1]); parent, b := parse_int(bit[2]); if !a || !b || bit[0].len == 0: return false
+	if bit[4] == "1" && pasted(s,bit[5]) < 0: s.pastefiles.push(str(bit[5]))
+	s.att.push(Attachment{spoiler:bit[3] == "1",panel:panel,parent:parent,channel:str(bit[0]),path:str(bit[5]),tags:str(bit[6])}); s.rev += 1; true
 staged(s Srv&, panel int = 0) int, int:
 	n ~= 0; k ~= -1
 	for i s.att.len: if attachment_here(s, i, panel): n += 1; k = i
