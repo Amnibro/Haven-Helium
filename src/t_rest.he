@@ -70,5 +70,21 @@ moved():
 	odd ~= sec_vault::http_open("GET",str("http://127.0.0.1:",port,"/")[..],"",""); far2 := line(door); net::send_all(far2,"nonsense\r\n\r\n"); rc = net::HTTP_PENDING; for i 700: if rc == net::HTTP_PENDING { rc = sec_vault::pump(odd); sleep_ms(1) }
 	check(rc == net::HTTP_ERR && odd.c.fd < 0 && !wake::tracked(clock()),"an answer that is no web page closes its line"); net::close(far2)
 	hop::ask(str("http://127.0.0.1:",port)[..]); check(wake::tracked(clock()),"a link check is a request"); hop::cancel(); check(!wake::tracked(clock()),"a link check that is called off closes its line"); net::close(door)
+silence():
+	s ~= core::Srv{token:str("t"),uid:5}; past ~= 0.0; grew ~= true
+	for i 9: s.ss.clear(); s.ss.push(net::Sio{st:4}); s.st = core::S_LINK; core::connection_end(s,false); left := s.retry-clock(); grew = grew && left > past-2.1 && left > 5.0*(i+1) as real-0.1; past = left
+	check(grew && s.st == core::S_OFF && s.streak == 9,"a server that never answers is asked less and less often"); core::hurry(s,false); check(s.retry == 0.0,"coming back to the app asks at once")
+	for i 20: s.ss.clear(); s.ss.push(net::sio_local()); s.st = core::S_LIVE; s.list_due = clock(); s.list_tries = 3; core::check_delivery(s,clock()+0.1)
+	check(s.st == core::S_OFF && s.streak == 9 && s.retry-clock() > 59.0 && s.retry-clock() < 63.0,"a server without a channel list waits a minute at most"); core::resume(s); check(s.retry == 0.0,"tapping retry asks at once")
+	s.ss.clear(); s.ss.push(net::sio_local()); s.st = core::S_LIVE; core::on_event(s,"channels-list","[[]]"); s.list_due = 0.0; core::connection_end(s,false); check(s.barren == 0 && s.retry-clock() < 3.1,"a working server is joined again soon")
+	s.retry = clock()+700000.0; core::hurry(s,false); check(s.retry-clock() > 97.0,"a refused certificate is not asked again by itself")
+wander():
+	sec_vault::drop(hosting::ASK); dir := str("/tmp/hv-rest-",(time()*1000.0) as int); run_command(str("mkdir -p ",dir)[..]); hosting::HOME = copy(dir); at := "http://127.0.0.1:8"; t ~= 100.0; hosting::settle()
+	for i 700: hosting::seek(at,"a.b","x",t); t += 0.5
+	check(!hosting::SEEKING && hosting::SEEKAT > 1400.0,"a server with one address starts no search"); write_file_atomic(hosting::perch(at)[..],"http://127.0.0.1:1 http://127.0.0.1:2 http://127.0.0.1:8"); hosting::settle(); far ~= 0; near ~= 0; t0 := t
+	while t-t0 < 28000.0: if hosting::ASK.len > 0 { far += 1; sec_vault::drop(hosting::ASK) }; hosting::seek(at,"a.b","x",t,true); t += 0.5
+	check(far > 14 && far < 70,str("a night in the background asks ",far," times")[..]); hosting::SEEKING = false; hosting::leave(); hosting::SEEKAT = t+1300.0; hosting::seek(at,"a.b","x",t); hosting::seek(at,"a.b","x",t+0.1); check(hosting::SEEKING,"opening the app searches at once"); t0b := t
+	while t-t0b < 3600.0: if hosting::ASK.len > 0 { near += 1; sec_vault::drop(hosting::ASK) }; hosting::seek(at,"a.b","x",t); t += 0.5
+	check(near > 40 && near < 77,str("an hour on screen asks ",near," times")[..]); sec_vault::drop(hosting::ASK); hosting::seek("http://127.0.0.1:9","a.b","x",t); check(!hosting::SEEKING && hosting::SEEKAT == t+2.0,"another server starts its own search"); hosting::settle(); delete_file(hosting::perch(at)[..]); run_command(str("rmdir ",dir)[..])
 main() int:
-	deadlines(); sockets(); reasons(); labels(); searches(); names(); moved(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
+	deadlines(); sockets(); reasons(); labels(); searches(); names(); moved(); silence(); wander(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
