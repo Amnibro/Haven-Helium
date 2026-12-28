@@ -67,6 +67,26 @@ lists():
 	core::tally(s); seq := s.heat.seq; for i 7 { core::tally(s); actions::directory(s); actions::dm_order(s) }; check(s.heat.seq == seq,"nothing is counted again while nothing changes"); say(s,"cc",304,"hi"); core::tally(s); check(s.heat.seq != seq && s.heat.talk == 2,"a new message counts again")
 	s.inbox_data.items.clear(); s.inbox_data.items.push(activity::Item{kind:activity::MENTION,code:str("cc")}); s.inbox_data.items.push(activity::Item{kind:activity::DM,code:str("dd")}); s.inbox_data.items.push(activity::Item{kind:activity::MENTION,code:str("bb")}); s.inbox_data.rev += 1; core::tally(s); check(s.heat.bell == 2 && s.heat.ring == 1,"the alerts tab leaves out muted channels")
 	core::sighted(s,"cc"); check(s.chans[2].unread == 0 && same(s,1,-1),"marking one channel read clears it")
+early():
+	a ~= make("http://127.0.0.1:99",47); core::server_mute(a,"all"); s ~= make("http://127.0.0.1:99",0); s.away = true; core::tally(s); core::on_event(s,"session-info","[{\"id\":47,\"username\":\"milo\"}]"); say(s,"bb",400,"@milo")
+	check(core::server_level(s) == 2 && same(s,0,0) && s.alerts.len == 0,"a badge drawn before sign-in does not forget that the server is muted"); core::on_event(s,"session-info","[{\"id\":48,\"username\":\"milo\"}]"); check(core::server_level(s) == 0 && same(s,1,1),"another account on the same server follows its own setting")
+	c ~= make("http://127.0.0.1:109",0); core::server_mute(c,"all"); core::on_event(c,"session-info","[{\"id\":49,\"username\":\"milo\"}]"); check(core::server_level(c) == 2,"a mute that arrives before the account does is kept")
+shunned():
+	s ~= make("http://127.0.0.1:119",57); s.away = true; core::on_event(s,"blocked-users-updated","[{\"blockedIds\":[9]}]"); say(s,"aa",500,"hi"); say(s,"bb",501,"@milo"); say(s,"dd",502,"hey"); core::on_event(s,"welcome-message","[{\"channelCode\":\"cc\",\"message\":{\"id\":503,\"user_id\":9,\"content\":\"hello\"}}]")
+	check(same(s,0,0) && s.heat.dms == 0 && s.alerts.len == 0,"a blocked person raises no badge in the open channel, another channel or a direct message"); core::on_event(s,"blocked-users-updated","[{\"blockedIds\":[]}]"); say(s,"bb",504,"@milo"); check(same(s,1,1) && s.unseen.entries.len == 1,"the same person counts again once the block is gone")
+	core::on_event(s,"blocked-users-updated","[{\"blockedIds\":[9]}]"); a,b := sums(s); check(b == 0 && s.unseen.entries.len == 0 && find(s.ss[0].outq[..],"get-channels") >= 0,"blocking someone drops the mentions they left and asks for new counts")
+listed(s core::Srv&, unread int, more const byte[:] = ""): core::on_event(s,"channels-list",str("[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":0,\"latestMessageId\":50},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":",unread,",\"latestMessageId\":799",more,"}]]")[..])
+place(s core::Srv&, read int, code const byte[:] = "bb"): core::on_event(s,"message-history",str("[{\"channelCode\":\"",code,"\",\"messages\":[{\"id\":690,\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\"}],\"lastReadMessageId\":",read,"}]")[..])
+asked(s core::Srv&) bool: o := find(s.ss[0].outq[..],"\\\"limit\\\":1}") >= 0 || find(s.ss[0].outq[..],"\"limit\":1}") >= 0; s.ss[0].outq.clear(); o
+elsewhere():
+	s ~= make("http://127.0.0.1:129",67); s.away = true; say(s,"bb",600,"@milo"); s.ss[0].outq.clear(); s.fresh = true; listed(s,2); check(asked(s),"a mention from before the line dropped makes the app ask how far the channel was read")
+	place(s,680); check(same(s,2,0) && s.heat.ring == 0 && s.unseen.entries.len == 0,"a mention read on another device is gone although newer messages wait")
+	say(s,"bb",700,"@milo"); s.ss[0].outq.clear(); listed(s,3); check(same(s,3,1) && !asked(s),"a list that agrees with the phone asks nothing"); s.fresh = true; listed(s,4); place(s,690); check(same(s,4,1) && s.unseen.entries.len == 1,"a mention nobody read yet stays")
+	late ~= make("http://127.0.0.1:129",67); late.away = true; late.chans.clear(); late.fresh = true; late.cur.clear(); listed(late,2); place(late,710); check(same(late,2,0) && late.unseen.entries.len == 0,"the same holds after the app was closed")
+	fresh(s); say(s,"bb",720,"@everyone"); say(s,"bb",721,"@crew"); check(same(s,2,2),"everyone and a role count"); s.fresh = true; listed(s,3); place(s,720); check(same(s,3,1),"only the part that was read is dropped"); s.fresh = true; listed(s,3); place(s,721); check(same(s,3,0),"a role read on another device is dropped too")
+	fresh(s); s.unseen.entries.clear(); say(s,"bb",730,"@milo"); s.ss[0].outq.clear(); s.fresh = true; listed(s,2,",\"unreadMentionIds\":[730]"); check(same(s,2,1) && !asked(s),"a mention the server lists as unread is not asked about")
+	fresh(s); s.unseen.entries.clear(); say(s,"bb",740,"@milo"); say(s,"bb",741,"hi"); core::on_event(s,"channel-read","[{\"channelCode\":\"bb\",\"messageId\":740}]"); check(same(s,2,0) && s.unseen.entries.len == 0,"reading only as far as the mention on another device leaves an ordinary badge")
+	fresh(s); say(s,"bb",750,"@milo"); s.fresh = true; listed(s,2); core::settle(s,true,true); core::enter(s,"bb"); s.msgs.clear(); place(s,745); check(s.msgs.len == 0,"the short answer never replaces the messages of a channel opened meanwhile"); place(s,745); check(s.msgs.len == 1,"the full answer after it does")
 switch():
 	s ~= make("http://127.0.0.1:89",7); s.asked = -10.0; s.list_due = 0.0; check(!core::loading(s),"a server with its channels in place is ready"); s.chans.clear(); check(!core::loading(s),"a server without channels is ready"); s.list_due = clock()+10.0; check(core::loading(s),"a server whose channel list is on its way is loading"); s.list_due = 0.0; s.asked = clock(); check(core::loading(s),"a channel being fetched is loading"); s.st = core::S_LINK; check(core::loading(s),"a server being reached is loading")
 	check(flow::holding(0.5,false,false) && !flow::holding(1.1,false,false) && flow::holding(4.0,false,true) && !flow::holding(5.1,false,true) && !flow::holding(0.1,true,true),"the cover waits for a loading server and never past five seconds")
@@ -82,6 +102,4 @@ colors():
 	check(finder::label(12,2)[..] == "@2" && finder::label(12,-1)[..] == "12" && finder::label(12)[..] == "12" && finder::label(200,150)[..] == "@99+","a mention badge carries the sign and the number of mentions")
 main() int:
 	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
-	settings(); counts(); calls(); quiet(); lists(); switch(); colors(); print("TOTAL FAIL ",FAIL)
-	if FAIL > 0: exit(1)
-	0
+	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }

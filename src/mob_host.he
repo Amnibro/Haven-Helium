@@ -29,6 +29,9 @@ FRESH ~= false
 SEEKING ~= false
 SEEKAT ~= 0.0
 HOP ~= 0
+SEEKFAR ~= false
+SEEKFOR byte[>..] ~= []
+HOMES ~= 0
 MEMBERS ~= 0
 ONLINE ~= 0
 SINCE ~= 0.0
@@ -241,16 +244,22 @@ settle():
 	HOP = 0
 	if SEEKING: leave()
 	;
-seek(at const byte[:], token const byte[:], name const byte[:], now real) bool:
-	if SEEKAT == 0.0: SEEKAT = now + 2.0
+pace(turn int, away bool) real:
+	v ~= 2.0; n := clamp(turn, 0, 7)
+	for i n: v *= 3.5
+	min(v, if away { 1400.0 } else { 77.0 })
+seek(at const byte[:], token const byte[:], name const byte[:], now real, away bool = false) bool:
+	if SEEKFOR[..] != at: settle(); SEEKFOR = str(at)
+	if SEEKAT == 0.0 || SEEKFAR && !away: SEEKAT = now + (if SEEKAT == 0.0 { 2.0 } else { 0.0 }); HOP = 0
+	SEEKFAR = away
 	if SEEKING && PROVED: SEEKING = false; return true
 	if now < SEEKAT && (!SEEKING || ASK.len > 0) || JOIN.len > 0 && !SEEKING: return false
-	if SEEKING: leave(); SEEKAT = now + 2.0; return false
+	if SEEKING: leave(); SEEKAT = now + pace(HOP / max(HOMES, 1), away); return false
 	b byte[>..] ~= []
-	if !read_file(perch(at)[..], b): return false
 	all byte[>..][>..] ~= []
-	for h split(b[..], " "): if h.len > 0 && h != at && sec_vault::url_allowed(h) { all.push(copy(h)) }
-	if all.len == 0: return false
+	if read_file(perch(at)[..], b): for h split(b[..], " "): if h.len > 0 && h != at && sec_vault::url_allowed(h) { all.push(copy(h)) }
+	HOMES = all.len
+	if all.len == 0: SEEKAT = now + 1400.0; return false
 	JOIN = copy(all[HOP % all.len])
 	PARTY = copy(name)
 	PROVED = false
