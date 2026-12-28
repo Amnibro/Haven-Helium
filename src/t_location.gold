@@ -1,11 +1,12 @@
 into t_location.he
 lang he
-use std, os, gfx.codec_png, crypto.aead
+use std, os, net.sio, gfx.codec_png, crypto.aead
 ```he
 use mob_location
 use mob_blocklist
 use core
 use mob_lift
+use mob_outbox
 FAIL ~= 0
 check(ok bool, name const byte[:]):
 	if !ok: FAIL += 1; print("FAIL ",name)
@@ -27,16 +28,16 @@ multipart(data const byte[:], clean const byte[:]):
 	if file_exists(f) || !write_file(f,data): check(false,"test fixture unavailable"); return
 	lift::DRY = true; made byte[>..] ~= [];
 	s ~= core::Srv{base:str("http://127.0.0.1:1"),st:core::S_LIVE,cur:str("synthetic"),sparent:27}
-	s.chans.push(core::Chan{code:str("synthetic")})
+	s.chans.push(core::Chan{code:str("synthetic")}); s.ss.push(net::sio_local()); turn ~= 0
 	s.settings = str("{\"blocked_upload_extensions\":\"png\"}")
-	core::stage_att(s,f,1); core::flush_att(s,1); core::up_step(s)
-	check(s.up.len == 0 && find(s.note[..],"can't be uploaded") >= 0,"extension rule applied before upload")
-	s.settings.clear(); s.chans[0].dm = true; s.chans[0].peer = 11
-	core::stage_att(s,f); core::flush_att(s); core::up_step(s)
-	check(s.up.len == 0 && find(s.note[..],"Encryption") >= 0,"no plain DM upload without key")
-	s.chans[0].dm = false; s.chans[0].peer = 0
-	core::stage_att(s,f,1,true); core::flush_att(s,1); s.cur = str("other"); core::up_step(s)
-	check(s.up.len == 1 && s.upt == 27 && s.upspoiler && s.cur[..] == "other" && s.upc[..] == "synthetic" && lift::HELD.len == 1,"thread upload handed over")
+	core::stage_att(s,f,1); core::thread_say(s,"",0,1); turn = core::pump(s)
+	check(lift::HELD.len == 0 && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::DEAD && find(s.note[..],"can't be uploaded") >= 0,"extension rule applied before upload")
+	s.settings.clear(); s.chans[0].dm = true; s.chans[0].peer = 11; outbox::MAILS.clear()
+	core::stage_att(s,f); core::say_to(s,"",0,false,0,"",0); turn = core::pump(s); check(lift::HELD.len == 0 && outbox::MAILS[0].state == outbox::WAIT,"a DM upload waits for its key")
+	outbox::MAILS[0].gated -= 91.0; outbox::MAILS[0].due = 0.0; turn = core::pump(s); check(lift::HELD.len == 0 && outbox::MAILS[0].state == outbox::DEAD && find(s.note[..],"encryption") >= 0 && find(s.ss[0].outq[..],"send-message") < 0,"no plain DM upload without key")
+	s.chans[0].dm = false; s.chans[0].peer = 0; outbox::MAILS.clear()
+	core::stage_att(s,f,1,true); core::thread_say(s,"",0,1); s.cur = str("other"); turn = core::pump(s)
+	check(lift::HELD.len == 1 && outbox::MAILS[0].root == 27 && outbox::MAILS[0].code[..] == "synthetic" && outbox::MAILS[0].files[0].spoiler && s.cur[..] == "other","thread upload handed over")
 	size,why := lift::pack(lift::HELD[0],made); check(why.len == 0 && size == clean.len && find(made[..],clean) > 0 && find(made[..],"GPS") < 0 && find(made[..],"\r\n\r\n") > 0 && made[made.len-13..] == "\r\n--hvn7b--\r\n","thread multipart cleaned before transport")
 	for i 32: lift::HELD[0].key.push((i*7) as byte)
 	for i 12: lift::HELD[0].lead.push((i*3) as byte)

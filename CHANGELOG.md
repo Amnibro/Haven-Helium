@@ -46,7 +46,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Moderators who are not admins can open the moderation tools their role allows. Tools that need server-wide permission stay hidden from channel moderators.
 - Encryption keys belong to the account they were made for. Signing in as someone else on the same server never uses them.
 - Two-step sign-in keeps its window open, explains a wrong or expired code and takes backup codes.
-- An upload that fails goes back to the message box so you can try again.
+- A message and its pictures are sent together or not at all. If the server refuses a picture, the whole message stays where you wrote it with the reason, and you can retry or delete it from any conversation.
 - High scores load from servers that send them under the older name.
 - Home-screen widgets show unread and mention counts for one server or all of them, plus a strip of your servers. They list channel names only, never message text or people's names. Placed widgets carry over from earlier versions. iPhone adds lock-screen widgets.
 - On iPhone, swipe in from the left edge to go back. The emoji page has a Close button and closes with a pull down.
@@ -73,6 +73,8 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Replies from bots that only you can see are marked, and silent messages carry a bell.
 - Swiping a message can open its thread.
 - Messages written without a connection wait in the conversation and send themselves in order once you are back. A message that fails says why, and a tap retries, deletes or copies it. A reply lost on the way never causes a double post.
+- Messages that are still waiting are kept with their pictures when you close the app and go out once after the next start. They are stored sealed like your sign-in and removed when you sign out.
+- A message that gets no answer no longer holds up your other channels, direct messages and threads.
 - The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.
 - A server that cannot be reached says why, with a Retry button and a note when a VPN is on.
