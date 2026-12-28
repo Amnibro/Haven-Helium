@@ -310,20 +310,18 @@ drawer_pull(m Mob&, x f32, w f32):
 struct Warp { on bool = false, sent bool = false, to int = -1, t f32 = 0.0, x f32 = -1.0, y f32 = -1.0, since real = 0.0 }
 WARP Warp ~= Warp{}
 warp_begin(m Mob&, i int): WARP = Warp{on:!calm(),to:i}
-warp_wait() bool:
-	if !WARP.sent || WARP.t > 0.41 || WARP.to < 0 || WARP.to >= SERVERS.len || SERVERS[WARP.to].err.len > 0 || SERVERS[WARP.to].streak > 0: return false
-	held := flow::NOW-WARP.since; st := SERVERS[WARP.to].st
-	held < 1.0 || held < 5.0 && (st == core::S_LINK || st == core::S_OFF && SERVERS[WARP.to].token.len > 0 || st == core::S_LIVE && (SERVERS[WARP.to].chans.len == 0 || clock()-SERVERS[WARP.to].asked < 10.0))
-warp_tick(m Mob&, dt f32):
+covered() bool: WARP.on && WARP.t < 0.65
+warp_wait() bool: WARP.to >= 0 && WARP.to < SERVERS.len && flow::holding(flow::NOW-WARP.since,SERVERS[WARP.to].err.len > 0 || SERVERS[WARP.to].streak > 0 || core::in_call(SERVERS[WARP.to]),core::loading(SERVERS[WARP.to]))
+warp_tick(m Mob&, dt f32, gone bool = false):
 	if m.goto_server >= 0 && m.goto_server < SERVERS.len && m.goto_server != m.at && (!WARP.on || WARP.sent):
 		warp_begin(m,m.goto_server)
 		if WARP.on && m.mode == 2: WARP.x = mpos().x; WARP.y = mpos().y
 		else: switch_srv(m,m.goto_server)
 	m.goto_server = -1
 	if !WARP.on: return
-	if !warp_wait(): WARP.t += min(dt,34.0)*(if WARP.sent { 0.6 } else { 0.4 })/700.0
-	if WARP.t >= 0.4 && !WARP.sent: WARP.t = 0.4; switch_srv(m,WARP.to)
-	if WARP.t >= 1.0 || m.mode != 2: WARP.on = false
+	send,over := flow::switching(WARP.t,WARP.sent,dt,warp_wait(),gone || ring_server() >= 0)
+	if send && m.mode == 2: switch_srv(m,WARP.to)
+	if over || m.mode != 2: WARP.on = false
 hexagon(cx f32, cy f32, r f32, turn f32) float2[>..]:
 	o float2[>..] ~= []
 	for i 7: a := turn+i as f32*1.0471976; o.push(float2{cx+cos(a)*r,cy+sin(a)*r})
@@ -1318,12 +1316,12 @@ mpos() float2: p := gfx::mouse_pos(); flow::at(p.x, p.y, CUR_SC)
 inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
 haptic(ms int = 1): if IS_MOB { write_file_atomic(str(dir(), "/haptic-req")[..], str(ms)[..]) }
 edge(c ui::Context, r ui::Rect, ev int): t := mob_look::theme(); ui::stroke_rect(c,r,mob_look::rad(12.0),2.0,mob_look::col_opaque(if ev & ui::EDIT_ACTIVE != 0 { t.accent } else { t.border }))
-tapped(r ui::Rect) bool: reader::tap(r,TAP_OK); TAP_OK && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
+tapped(r ui::Rect) bool: able := TAP_OK && !covered(); reader::tap(r,able); able && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
 PRESSED float2 ~= float2{0.0, 0.0}
 BEYOND ~= false
 shut(f ui::Rect, r ui::Rect) bool: BEYOND = if gfx::mouse_pressed(1) { !inside(PRESSED,r) } else { BEYOND }; tapped(f) && BEYOND && !inside(mpos(),r)
 held(m Mob&, r ui::Rect) bool:
-	if TAP_OK && m.p_down && !m.p_held && !m.tdrag && !DID_DRAG && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H))) && clock() - m.p_at >= 0.42:
+	if TAP_OK && !covered() && m.p_down && !m.p_held && !m.tdrag && !DID_DRAG && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H))) && clock() - m.p_at >= 0.42:
 		m.p_held = true; DID_DRAG = true; haptic(); return true
 	false
 push_clip(c ui::Context, r ui::Rect): ui::push_scissor(c, r); CLIP_ON = true; CLIP_X = r.x; CLIP_Y = r.y; CLIP_W = r.w; CLIP_H = r.h
@@ -5467,7 +5465,7 @@ live_row(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, wide bool, cl
 call_busy() bool: embeds::SIZING > 0 || STAGE.snag > 0 || STAGE.pick > 0 || STAGE.full || STAGE.open || STAGE.more || ring_server() >= 0
 call_layers(c ui::Context, m Mob&, f ui::Rect):
 	ring := ring_server(); STAGE.pop = f.h < 273.0 && core::in_call(SERVERS[m.at]) && seen_video(SERVERS[m.at]) != 0
-	free := m.shkind == 0 && !(WARP.on && WARP.t < 0.65); was := TAP_OK; top := if ring >= 0 { 4 } else if STAGE.pick > 0 { 3 } else if STAGE.more { 2 } else if STAGE.full { 1 } else { 0 }
+	free := m.shkind == 0 && !covered(); was := TAP_OK; top := if ring >= 0 { 4 } else if STAGE.pick > 0 { 3 } else if STAGE.more { 2 } else if STAGE.full { 1 } else { 0 }
 	if STAGE.open && !STAGE.full && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 0; call_screen(c, m, SERVERS[m.at], f)
 	if (STAGE.full || STAGE.pop) && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 1; call_full(c, m, SERVERS[m.at], f)
 	if STAGE.more && core::in_call(SERVERS[m.at]): TAP_OK = free && top == 2; call_more(c, m, SERVERS[m.at], f)
@@ -10018,7 +10016,7 @@ main():
 		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || games::GAME.len > 0 && games::PAGE.len == 0 || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || tape::alive() && now-drawn >= 0.05 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= (if CALM { 4.0 } else { 0.031 }) || CLOCKS && now-drawn >= 0.25 || mob_look::LOOK.theme[..] == "rgb" || (live && !settings::OPEN && m.shkind == 0 && SERVERS[m.at].typers.len > 0))))
 		if live && SERVERS[m.at].token.len > 0 && (now >= NEXTSAVE || SERVERS[m.at].tv != KEPT): NEXTSAVE = now+2.0; KEPT = SERVERS[m.at].tv; save_srv(m)
 		asleep := (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"); if attention { TIDY = now+2.0 }; tidy(m,now,asleep && !media)
-		if asleep: rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else if ease(m,now,foc,foc) { span(m,now,280,foc) } else { 280 },35); continue
+		if asleep: if WARP.on { warp_tick(m,0.0,true) }; rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else if ease(m,now,foc,foc) { span(m,now,280,foc) } else { 280 },35); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
 		MOVING = false; movie := !m.ex.locked && play_pics(m, last_frame, now)
 		shows := SECONDS || CLOCKS || mob_fx::VISIBLE || toast_now(m).len > 0 || live && SERVERS[m.at].typers.len > 0; still := TAP_OK && live && !shows; quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
@@ -10037,7 +10035,7 @@ main():
 		sx := (if flow::FLIP > 0.0 { gfx::SW as f32-sa.x as f32-sa.z as f32 } else { sa.x as f32 }) / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := max(120.0, sa.w as f32 / sc - kb)
 		ui::edges(ui::rect(sx,sy,sw,sh),ui::rect(0.0,0.0,gfx::SW as f32/sc,if kb > 0.0 { sy+sh } else { gfx::SH as f32/sc })); bg := mob_look::theme().bg_primary
 		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
-		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),games::OPEN || ask::KIND != 0 || chan::KIND != 0 || news::OPEN || trust_up() || front_up(m) || call_busy() || (WARP.on && WARP.t < 0.65)) && !over_pop() && POP.grab < 0.0
+		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),games::OPEN || ask::KIND != 0 || chan::KIND != 0 || news::OPEN || trust_up() || front_up(m) || call_busy() || covered()) && !over_pop() && POP.grab < 0.0
 		reader::PEN = c; if gfx::mouse_pressed(1): m.ime_hit = false
 		hop_step()
 		if m.mode != 1: af_emit(m, "none", 0.0, 0.0, 1.0, 1.0)
