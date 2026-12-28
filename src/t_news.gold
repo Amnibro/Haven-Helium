@@ -6,6 +6,7 @@ use mob_flow
 use mob_news
 FAILED ~= 0
 face(a ui::FontAtlas, raw const byte[:], px f32) ui::Font: ui::add_font_from_memory(a,raw,px,ui::FontConfig{},[0x20 as u32,0x24F as u32,0x2000 as u32,0x25FF as u32][..])
+bare(v const byte[:]) byte[>..]: f := news::figure(v); str(f[2..f.len-2])
 check(ok bool, name const byte[:]):
 	if !ok: FAILED += 1; print("FAIL ",name)
 main() int:
@@ -36,7 +37,7 @@ main() int:
 	check(news::SAVINGS.len%3 == 0 && news::SAVINGS.len >= 9,"every saving has a name and two figures")
 	news::show(true,true); told := news::all()
 	check(news::OPEN && news::NOTE && news::RELEASES.len == 1,"the note opens without a server")
-	for i news::SAVINGS.len/3: check(find(told[..],str("• ",news::SAVINGS[i*3],": ",news::SAVINGS[i*3+1]," before, ",news::SAVINGS[i*3+2]," now")[..]) > 0,news::SAVINGS[i*3])
+	for i news::SAVINGS.len/3: check(find(told[..],str("• ",news::SAVINGS[i*3],": ",bare(news::SAVINGS[i*3+1])," before, ",bare(news::SAVINGS[i*3+2])," now")[..]) > 0,news::SAVINGS[i*3])
 	check(find(told[..],news::MEASURED) > 0 && find(told[..],"Your servers, sign-ins and settings came with you.") > 0 && find(told[..],"battery") < 0,"how it was measured and what was kept")
 	check(news::decode("{\"current\":\"4.33.0\",\"sections\":[{\"version\":\"4.33.0\",\"date\":\"2026-12-01\",\"body\":\"- one\"}]}") && news::RELEASES.len == 2 && news::RELEASES[1].version[..] == "4.33.0","server notes follow the note")
 	check(!news::decode("oops") && news::RELEASES.len == 1 && news::OPEN,"a server without notes leaves it readable")
@@ -53,14 +54,24 @@ main() int:
 	kept := "/tmp/hvn-home/newstest"; make_dir("/tmp/hvn-home"); make_dir(kept); lang::begin(fonts[..],kept,""); full ~= 0; own ~= 0
 	for tag lang::TAGS:
 		lang::CODE = str(tag); lang::apply(); page := news::note(true,true); whole ~= true
-		for i news::SAVINGS.len: if i%3 > 0 && find(page[..],str("**",news::SAVINGS[i],"**")[..]) < 0 { whole = false }
+		for i news::SAVINGS.len: if i%3 > 0 && find(page[..],news::figure(news::SAVINGS[i])[..]) < 0 { whole = false }
 		full += whole as int; own += (find(page[..],"Why it changed") < 0) as int
 	check(full == lang::TAGS.len,"the figures show in every language"); check(own > 24,"the note is translated"); lang::CODE = str("de"); lang::apply()
 	for one [news::MEASURED,"Haven has been rebuilt","Report a problem","Report a Bug"]: check(lang::t(one) != one,one)
 	for i news::SAVINGS.len/3: check(lang::t(news::SAVINGS[i*3]) != news::SAVINGS[i*3],news::SAVINGS[i*3])
 	for side 2:
 		flow::FLIP = side as f32*320.0; for one ["en","ar"]: lang::CODE = str(one); lang::apply(); news::show(true,true); news::layout(292.0,1.0,set[..],""); a := news::PIECES[0]; b := news::PIECES[1]; inside ~= a.y == b.y; for p news::PIECES { if p.x < -0.5 || p.x+p.w > 293.0 { inside = false } }; check(inside && (a.x < b.x) == ((side == 1) == (one == "ar")),"words follow the direction of their own language on a mirrored screen"); news::close()
-	flow::FLIP = 0.0
+	flow::FLIP = 0.0; check(bare("1.6 s")[..] == "1.6\xC2\xA0s" && bare("34")[..] == "34","a figure and its unit are joined"); joined ~= true
+	for one ["ar","iw","fa","ur","ps","yi","de","ja"]:
+		lang::CODE = str(one); lang::apply()
+		for room [77.0 as f32,140.0,292.0,457.0]:
+			news::show(true,true); news::layout(room,2.0,set[..],"")
+			for i news::SAVINGS.len:
+				if i%3 == 0: continue
+				seen ~= false; for p news::PIECES: if p.text[..] == bare(news::SAVINGS[i])[..] { seen = true }
+				if !seen: joined = false
+			news::close()
+	check(joined,"no line break and no turned order between a figure and its unit"); lang::CODE.clear(); lang::apply()
 	for one ["de","es","fr","pt","it","nl"]:
 		lang::CODE = str(one); lang::apply(); news::show(true,true); news::layout(292.0,1.0,set[..],""); print(one," height ",news::TALL,"\n"); check(news::TALL+128.0 <= 640.0-24.0-54.0,"the translated note fits a small phone"); news::close()
 	lang::CODE.clear(); lang::apply()
