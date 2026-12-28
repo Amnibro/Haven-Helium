@@ -53,7 +53,7 @@ Release builds of Kotlin Haven `9.4.4` and Helium `9.5.0` ran on the same x86_64
 | **Processor use in the background** | **0.03 to 0.07%** | **0.17 to 0.2%** of one core | The loop checks about every 0.28 s |
 | **Stored app data** | **0.9 to 1.7 MB** | **11.2 MB** | Fonts and certificates stay unpacked for a faster launch |
 
-The Kotlin app is lighter in the five bold rows. The Helium app has no 32-bit build. Phones with a 32-bit system stay on Kotlin `9.4.5`.
+The Kotlin app is lighter in the five bold rows. The Helium app has no 32-bit build. Phones with a 32-bit system stay on Kotlin `9.4.6`.
 
 ## Host from a phone
 
