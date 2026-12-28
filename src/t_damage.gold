@@ -51,10 +51,19 @@ reel():
 	b := bytes(MOVING[..]); want := images::given(b[..],false,0); v := take(); c ~= images::process(images::Task{data:copy(b)}).clip; good ~= v.reel && v.ms > 0 && v.ticket == want && v.movie.len == 0 && v.clip.pixels.len == 0 && c.frame.ok
 	for i 14:
 		images::next(want); f := take(); gif::advance(c,b[..],c.due); good = good && f.step && f.ms == c.frame.ms && f.w == v.w && f.data.len == f.w*f.h*4 && (f.w != c.w || f.h != c.h || f.data[..] == c.pixels[..])
-	images::cancel(want); images::next(want); gone := take(); good = good && gone.step && gone.ms == 0 && images::STEPS == 0 && images::ACTIVE == 0; images::stop()
+	images::cancel(want); images::next(want); gone := take(); good = good && gone.step && gone.ms == 0 && images::STEPS == 0 && images::ACTIVE == 0
+	path := "/tmp/hv-damage-reel.gif"; write_file(path,b[..]); images::local(path,"",0,images::Box{w:1440,h:1440}); still := take(); delete_file(path); good = good && still.w > 0 && !still.reel && still.data.len == still.w*still.h*4; images::stop()
 	print(if good { "PASS " } else { "FAIL " },"moving pictures advance on the worker\n"); if !good: FAIL += 1
+vast():
+	b ~= bytes(SHARP[..]); k := find(b[..],"VP8L")+9; seal := 6000|5000<<14|((b[k+3] as int)&240)<<24; for i 4: b[k+i] = (seal>>(i*8)&255) as byte
+	flat byte[>..] ~= []; flat.resize(24*16*4,255); pic byte[>..] ~= []; codec_png::encode(24,16,4,flat[..],pic); fits := !images::process(images::Task{data:copy(pic)}).big; pic[18] = 31; pic[22] = 31; sum ~= 4294967295; for x pic[12..29]:
+		sum = sum^(x as int)
+		for i 8: sum = sum>>1^(sum&1)*3988292384
+	sum = sum^4294967295; for i 4: pic[29+i] = (sum>>((3-i)*8)&255) as byte
+	good := fits && !images::process(images::Task{data:bytes(SHARP[..])}).big && images::process(images::Task{data:b}).big && images::process(images::Task{data:pic}).big
+	print(if good { "PASS " } else { "FAIL " },"pictures past the limit say that they are too large\n"); if !good: FAIL += 1
 main():
-	reel()
+	reel(); vast()
 	n := 40; MORE = arg_count() * 104729; flat byte[>..] ~= []
 	for i 24*16: flat.append([(i*7 & 255) as byte,(i*3 & 255) as byte,(i & 255) as byte,255])
 	pic byte[>..] ~= []; codec_png::encode(24,16,4,flat[..],pic); plain byte[>..] ~= []; codec_jpeg_enc::encode(flat[..],24,16,80,plain)
@@ -62,8 +71,8 @@ main():
 	spoil("PNG",pic[..],n,1); spoil("JPEG",turned[..],n,2); spoil("layered JPEG",bytes(LAYERED[..])[..],n,2)
 	spoil("soft WebP",bytes(SOFT[..])[..],n,1); spoil("sharp WebP",bytes(SHARP[..])[..],n,1); spoil("see-through WebP",bytes(CLEAR[..])[..],n,1)
 	spoil("moving GIF",bytes(MOVING[..])[..],n,1); spoil("SVG",DRAWN,n,5)
-	vast ~= bytes(LAYERED[..]); at ~= 2
-	while (vast[at + 1] as int) != 194: at += 2 + ((vast[at + 2] as int) << 8 | vast[at + 3] as int)
-	vast[at + 5] = 31; vast[at + 6] = 64; vast[at + 7] = 31; vast[at + 8] = 64; small := !show(vast[..],true); if !small: FAIL += 1
+	huge ~= bytes(LAYERED[..]); at ~= 2
+	while (huge[at + 1] as int) != 194: at += 2 + ((huge[at + 2] as int) << 8 | huge[at + 3] as int)
+	huge[at + 5] = 31; huge[at + 6] = 64; huge[at + 7] = 31; huge[at + 8] = 64; small := !show(huge[..],true); if !small: FAIL += 1
 	print(if small { "PASS " } else { "FAIL " },"tiny file claiming 8000 by 8000 is refused"); print("fails ",FAIL); if FAIL > 0: exit(1)
 ```

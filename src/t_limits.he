@@ -23,6 +23,12 @@ server():
 	s.settings = str("{\"max_upload_mb_effective\":37}"); check(core::file_most(s) == 37*mb,"limit written as a number")
 	s.settings = str("{\"max_upload_mb_effective\":102400}"); check(core::file_most(s) == lift::FILE_MB*mb,"the phone keeps its own ceiling")
 	s.settings = str("{\"max_upload_mb_effective\":\"\"}"); check(core::file_most(s) == lift::FILE_MB*mb,"an empty limit is no limit")
+photos():
+	s ~= core::Srv{settings:str("{\"max_upload_mb_effective\":10}"),..}; mb := 1048576; still := "/tmp/hv-limit-photo.WEBP"; body byte[>..] ~= []; body.resize(10*mb+1,7); write_file(still,body[..])
+	check(core::stage_most(s,still) == lift::FILE_MB*mb && !lift::oversize(still,core::stage_most(s,still)),"a photo over the server limit is still taken because it is made smaller first")
+	v ~= lift::Load{path:str(still),ext:str("webp"),most:core::file_most(s),..}; made byte[>..] ~= []; none,why := lift::pack(v,made); check(none == 0 && find(why[..],"too large") >= 0,"a photo that stays over the server limit is refused before it is sent")
+	body[30] = 'A'; body[31] = 'N'; body[32] = 'I'; body[33] = 'M'; write_file(still,body[..]); check(core::stage_most(s,still) == 10*mb,"a moving WebP keeps the server limit"); delete_file(still)
+	check(core::stage_most(s,"/tmp/a.gif") == 10*mb && core::stage_most(s,"/tmp/a.zip") == 10*mb,"every other file keeps the server limit")
 shared():
 	big := "/tmp/hv-limit-share.bin"; one byte[>..] ~= [1 as byte]; chunk byte[>..] ~= []; delete_file(big)
 	for i 1048576: chunk.push(0)
@@ -31,4 +37,4 @@ shared():
 	check(mob_inbox::HELD.files.len == 1 && mob_inbox::HELD.files[0][..] == "/tmp/hv-limit-fine.bin" && mob_inbox::HELD.skipped == 2 && mob_inbox::HELD.text[..] == "hello","a shared file over 100 MB is left out and counted")
 	check(file_exists(big),"a file outside the picked folder is never deleted"); delete_file(big); delete_file("/tmp/hv-limit-fine.bin")
 main() int:
-	files(); server(); shared(); if BAD > 0 { 1 } else { 0 }
+	files(); server(); photos(); shared(); if BAD > 0 { 1 } else { 0 }

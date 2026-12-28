@@ -118,7 +118,7 @@ extern "libSDL3.so.0" {
 }
 struct Reel { on bool = false, busy bool = false, due real = 0.0 }
 REELS Reel[>..] ~= []
-struct Pic { round int = 0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
+struct Pic { round int = 0, big bool = false, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
 TAP_OK ~= true
 DID_DRAG ~= false
 CLIP_ON ~= false
@@ -727,14 +727,15 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
 stage_files(m Mob&, raw const byte[:], panel int, spoiler bool):
-	added ~= 0; heavy ~= false; most := core::file_most(SERVERS[m.at])
+	added ~= 0; heavy ~= 0
 	for file split(raw,'\n'):
 		if file.len == 0: continue
-		if lift::oversize(file,most): core::release_copy(file); heavy = true; continue
+		most := core::stage_most(SERVERS[m.at],file)
+		if lift::oversize(file,most): core::release_copy(file); heavy = most; continue
 		if !core::stage_att(SERVERS[m.at],file,panel,spoiler): continue
 		added += 1; ready_photo(m,file)
 	if added > 0: m.at_chat = true
-	if heavy: toast(m,lift::too_big(most)[..])
+	if heavy > 0: toast(m,lift::too_big(heavy)[..])
 	else if added == 0: toast(m,"Choose a chat before attaching a file")
 LOOKING ~= true
 input_target(m Mob&):
@@ -1085,12 +1086,13 @@ scope_media(m Mob&):
 	sec_vault::drop(m.ex.g_req); sec_vault::drop(m.ex.s_req); m.ex.g_ld = false; m.ex.s_ld = false; m.ex.g_ql = 0
 	m.ex.g_urls.clear(); m.ex.g_prev.clear(); m.ex.g_lbl.clear(); m.ex.s_nm.clear(); m.ex.s_url.clear()
 MOVING ~= false
-play_pics(m Mob&, frame int, now real) bool:
-	if mob_look::LOOK.lite || mob_look::LOOK.reduce_motion || !gfx::focused(): return false
+STEPPED ~= false
+play_pics(m Mob&, frame int, now real):
+	if mob_look::LOOK.lite || mob_look::LOOK.reduce_motion || !gfx::focused(): return
 	for i m.pics.len:
 		if m.pics[i].st != 2 || m.pics[i].visible != frame || !REELS[i].on: continue
 		MOVING = true
-		if !REELS[i].busy && now >= REELS[i].due: REELS[i].busy = true; images::next(m.pics[i].ticket)
+		if !REELS[i].busy && now >= REELS[i].due: REELS[i].busy = images::next(m.pics[i].ticket)
 	false
 CARD_W ~= 0.0
 EXPORTING ~= 0.0
@@ -1214,9 +1216,9 @@ deliver_pic(m Mob&) bool:
 		if m.pics[i].ticket != v.ticket: continue
 		if v.step:
 			REELS[i].busy = false; REELS[i].on = v.ms > 0; REELS[i].due = max(REELS[i].due+v.ms as real/1000.0,clock()+0.017)
-			if v.ms > 0 && v.w == m.pics[i].w && v.h == m.pics[i].h && v.data.len == v.w*v.h*4: gfx::update_texture(m.pics[i].tex,v.data[..])
-			return true
-		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; img_dirty(m,hash(m.pics[i].url[..])); return true
+			if v.ms > 0 && v.w == m.pics[i].w && v.h == m.pics[i].h && v.data.len == v.w*v.h*4: STEPPED = true; gfx::update_texture(m.pics[i].tex,v.data[..])
+			return deliver_pic(m)
+		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].big = v.big; img_dirty(m,hash(m.pics[i].url[..])); return true
 		if m.pics[i].full: m.pics[i].source = v.source
 		REELS[i] = Reel{on:v.reel,due:clock()+v.ms as real/1000.0}
 		if m.pics[i].small && m.pics[i].shape == images::fitted(0.5,1.0,false):
@@ -1975,6 +1977,7 @@ submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	if gate > 0 && (!away || gate == 1): hold(m,s,body,kind,secs,0,gate); return false
 	ok := if thread { core::thread_say(s,body,secs,if media { -1 } else { 1 }) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs,"",if media { -1 } else { 0 }) } else { core::say(s,body,m.reply,0) }
 	if !ok: return false
+	if !thread && !away && s.mid: core::present(s)
 	if thread:
 		THREADBURN = false; THREADSCROLL = THREADMAX
 		if !media: m.tdl = 0; THREADCARET = -1
@@ -4026,7 +4029,7 @@ photo_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 		ui::push_scissor(c,r)
 		ui::draw_image(c,ui::rect(r.x+(r.w-dw)*0.5+ALBUM.x,r.y+(r.h-dh)*0.5+ALBUM.y,dw,dh),picture(m,pk),ui::rgb(255,255,255))
 		ui::push_scissor(c,f)
-	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") },0,0xffffff,1)
+	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") },0,0xffffff,1)
 	if ALBUM.toolbar: photo_bar(c,m,f)
 	if m.shkind == 19: export_photo(m,full)
 draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x f32, y f32, tw f32) bool:
@@ -4046,7 +4049,7 @@ draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x 
 		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), lang::t("👁 SPOILER"), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	else:
 		ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(t.bg_tertiary))
-		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") }, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
+		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") }, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	if tapped(r):
 		if sp || hm: m.pics[pk].show = true; img_dirty(m,hash(u))
 		else: view_photo(m,s,id,u)
@@ -4977,7 +4980,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	room := max(w-text_in()-left_in()-(if actions::selecting(s) { 24.0 } else { 0.0 }), 120.0)
 	gap := mob_look::space(8.0)+(if mob_look::LOOK.braid_form { 0.5 } else { 0.0 })+(if mob_look::LOOK.layout[..] == "amniview" { 0.25 } else { 0.0 })+(if neon() { 0.125 } else { 0.0 }); spacing := lsp_mul()
 	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0; tip ~= s.rev-s.idle
-	if same && ROWS.rev == tip && ROWS.ids.len == s.msgs.len && m.mdrag != 1 && !m.mvel.on && s.jump == 0:
+	held := m.quote > 0 || m.reply > 0 || m.edit > 0 || actions::selecting(s)
+	if !held && same && ROWS.rev == tip && ROWS.ids.len == s.msgs.len && m.mdrag != 1 && !m.mvel.on && s.jump == 0:
 		low := m.msc >= ROWS.lastmax as f32-20.0 && !s.mid
 		if core::shed(s,flow::first(ROWS,m.msc as f32-top_p),low): tip = s.rev-s.idle; m.stick = m.stick || low
 	steady := same && ROWS.width == room && ROWS.spacing == spacing && ROWS.gap == gap && ROWS.hidden == mob_look::LOOK.hide_nsfw; grew := steady && s.grown == tip && ROWS.rev == tip-1 && ROWS.ids.len+1 == s.msgs.len && ROWS.ids[0] == s.msgs[0].id && ROWS.ids[ROWS.ids.len-1] == s.msgs[s.msgs.len-2].id
@@ -5015,7 +5019,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if !same && !calm(): ENTER = flow::NOW; AGAIN = true
 	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
-	s.low = !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
+	s.low = !held && !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
 		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
@@ -10185,7 +10189,7 @@ main():
 		asleep := (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"); if attention { TIDY = now+2.0 }; tidy(m,now,asleep && !media)
 		if asleep: if WARP.on { warp_tick(m,0.0,true) }; rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else if ease(m,now,foc,foc) { span(m,now,280,foc) } else { 280 },35,280); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
-		MOVING = false; movie := !m.ex.locked && play_pics(m, last_frame, now)
+		MOVING = false; if !m.ex.locked { play_pics(m,last_frame,now) }; movie := !m.ex.locked && STEPPED
 		shows := SECONDS || CLOCKS || mob_fx::VISIBLE || toast_now(m).len > 0 || live && SERVERS[m.at].typers.len > 0; still := TAP_OK && live && !shows; quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
 		easy := maxf == 0 && foc && quiet && !shows && now > awake+2.1 && ease(m,now,true,false); if easy { REDRAW = if drawn < EASED { drawn+3.7 } else if still { min(drawn+28.0,max(drawn+3.7,now+tstamp::TURN-time())) } else { drawn+7.0 } }
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || flow::alive(GLIDE) || now <= awake,media,!foc,still,if easy { REDRAW-drawn } else { 0.0 }):
@@ -10195,7 +10199,7 @@ main():
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
 		if FRONT.born < 0.0: FRONT.born = now
 		if veil_turn(if maxf > 0 || m.ex.locked { -1 } else { m.mode+(if splash_up() { 10 } else { 0 }) },now): awake = max(awake,now+0.1)
-		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m
+		if IS_MOB && mob_fx::VISIBLE && FACTFOR == 0 && now >= CALMAT { CALMAT = now+7.0; facts_ask(9) }; drawn = now; STEPPED = false; last_frame = m.fno; mob_fx::VISIBLE = false; CLOCKS = false; SECONDS = false; mob_fx::FACE = m.f_m
 		sc := scale(m); CUR_SC = sc; sa := entry::steady(gfx::safe_area(),gfx::mouse_down(1) || gfx::mouse_released(1)); mirror(c, m)
 		kb_s := envs("HN_KB"); kb_v, kb_ok := parse_flt(kb_s[..])
 		kb := if kb_ok && kb_v > 0.0 { kb_v as f32 } else { 0.0 }
