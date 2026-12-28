@@ -12,6 +12,7 @@ extern "libc.so.6?" {
 VKEY byte[32] ~= [0; 32]
 HAS_KEY ~= false
 STRICT_HTTPS ~= false
+HTTPS_ONLY := "This server needs an https:// address. An http:// address works on your home network."
 hx_val(c byte) int: if c >= '0' && c <= '9' { (c - '0') as int } else if c >= 'a' && c <= 'f' { (c - 'a') as int + 10 } else if c >= 'A' && c <= 'F' { (c - 'A') as int + 10 } else { -1 }
 to_hex(b const byte[:]) byte[>..]:
 	o byte[>..] ~= []; d := "0123456789abcdef"
@@ -107,6 +108,12 @@ ipv4_octets(h const byte[:]) int, int, int, int, bool:
 	a, o1 := parse_int(p[0]); b, o2 := parse_int(p[1]); c, o3 := parse_int(p[2]); d, o4 := parse_int(p[3])
 	ok := o1 && o2 && o3 && o4 && a >= 0 && a <= 255 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 0 && d <= 255
 	return a, b, c, d, ok
+numeric_name(h const byte[:]) bool:
+	t ~= h; while t.len > 0 && t[t.len - 1] == '.': t = t[..t.len - 1]
+	if t.len == 0: return true
+	p := split(t, '.'); e := p[p.len - 1]; digits ~= true
+	for c e: digits = digits && c >= '0' && c <= '9'
+	digits || starts_with(e, "0x")
 is_local_host(host const byte[:]) bool:
 	t ~= trim(host)
 	if t.len >= 2 && t[0] == '[' && t[t.len - 1] == ']': t = t[1..t.len - 1]
@@ -115,7 +122,7 @@ is_local_host(host const byte[:]) bool:
 	if l[..] == "localhost" || l[..] == "::1" || ends_with(l[..], ".local"): return true
 	if starts_with(l[..], "fe80:") || starts_with(l[..], "fc") || starts_with(l[..], "fd"): return find(l[..], ":") >= 0
 	a, b, c, d, ok := ipv4_octets(l[..])
-	if !ok: return false
+	if !ok: return find(l[..], ":") < 0 && !numeric_name(l[..]) && !trust::public_name(l[..])
 	a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127)
 url_host(url const byte[:]) byte[>..]:
 	u, ok := net::url_parse(url)
@@ -131,12 +138,12 @@ apply_keys(t net::Tls&, url const byte[:]):
 	if !t.plain: t.trust = trust::keys_for(url)
 http_open(method const byte[:], url const byte[:], headers const byte[:], body const byte[:]) net::Http:
 	if STRICT_HTTPS && !url_allowed(url):
-		h ~= net::Http{}; h.st = -1; h.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return h
+		h ~= net::Http{}; h.st = -1; h.err = str(HTTPS_ONLY); return h
 	h ~= net::http_start(method, url, headers, body)
 	apply_keys(h.c,url); h
 sio_open(base const byte[:], auth_json const byte[:], headers const byte[:], polling bool) net::Sio:
 	if STRICT_HTTPS && !url_allowed(base):
-		s ~= net::Sio{}; s.st = -1; s.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return s
+		s ~= net::Sio{}; s.st = -1; s.err = str(HTTPS_ONLY); return s
 	s ~= net::sio_open_mode(base, auth_json, headers, polling)
 	apply_keys(s.w.c,base)
 	for i s.hq.len: apply_keys(s.hq[i].c,base)
