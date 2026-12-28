@@ -148,7 +148,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - The first channel of a server keeps its unread badge when Haven starts.
 - Update reminders you put off before upgrading stay put off.
 - Your name, handle and status stay readable at the largest text sizes.
-- Dialogs grow or scroll at large text sizes and in landscape, so their buttons never cover the text.
+- Dialogs grow or scroll at large text sizes and in landscape, so their buttons never cover the text. The field you type in stays in view above the keyboard.
 - Pictures from friends appear in the conversation as they arrive. A fast swipe across one scrolls instead of opening it.
 - Leftover files from the earlier app are cleared after the upgrade.
 - Role pickers no longer repeat their buttons as reactions.
