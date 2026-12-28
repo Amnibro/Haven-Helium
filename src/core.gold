@@ -480,11 +480,15 @@ enter(s Srv&, code const byte[:], reconnect bool = false):
 		net::sio_emit(s.ss[0],"get-pinned-messages",a[..])
 		if feed_valid(s,k): feed_add(s,k)
 	if k >= 0 && (s.chans[k].voice || in_call(s)): net::sio_emit(s.ss[0], "request-voice-users", a[..])
-	if k >= 0 && s.chans[k].forum: net::sio_emit(s.ss[0], "mark-forum-read", a[..])
+	look(s)
 	if k >= 0 && s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
-	if resume: net::sio_emit(s.ss[0],"get-thread-messages",str("{\"parentId\":",s.sparent,"}")[..])
 	cc byte[>..] ~= []; cc.append(s.cur[..])
 	if is_grp(s, k): gask(s, cc[..])
+look(s Srv&):
+	k := find_chan(s,s.cur[..]); if s.away: s.owed = true; return
+	if k < 0 || s.ss.len == 0 || s.st != S_LIVE: return
+	if s.chans[k].forum: net::sio_emit(s.ss[0],"mark-forum-read",arg(s.cur[..],"")[..])
+	if s.smode == 3 && s.sparent > 0 && !s.chans[k].dm: net::sio_emit(s.ss[0],"get-thread-messages",str("{\"parentId\":",s.sparent,"}")[..])
 present(s Srv&):
 	s.msgs.clear(); s.more = true; s.older = false; s.newer = false; s.jump = 0; s.rev += 1
 	if s.ss.len > 0: net::sio_emit(s.ss[0], "get-messages", arg(s.cur[..], forum_args(s)[..])[..])
@@ -1845,8 +1849,8 @@ read_to(s Srv&, code const byte[:], id int):
 seen(s Srv&): read_to(s,s.cur[..],last_id(s))
 settle(s Srv&, on bool, viewed bool):
 	back := viewed && s.away && !s.mid && s.cur.len > 0; s.away = !viewed; focus(s,on)
-	if back: activity::mark(s.inbox_data,s.cur[..]); sighted(s,s.cur[..])
-	if viewed && s.owed: s.owed = false; seen(s); if s.pip.len > 0 && s.pipm.len > 0 { read_to(s,s.pip[..],s.pipm[s.pipm.len-1].id) }
+	if back: k := find_chan(s,s.cur[..]); s.owed = s.owed || k >= 0 && s.chans[k].forum && s.chans[k].unread > 0; activity::mark(s.inbox_data,s.cur[..]); sighted(s,s.cur[..])
+	if viewed && s.owed: s.owed = false; seen(s); look(s); if s.pip.len > 0 && s.pipm.len > 0 { read_to(s,s.pip[..],s.pipm[s.pipm.len-1].id) }
 swap_pip(s Srv&):
 	a byte[>..] ~= []; a.append(s.cur[..]); s.cur.clear(); s.cur.append(s.pip[..]); s.pip.clear(); s.pip.append(a[..])
 	t Msg[>..] ~= []
