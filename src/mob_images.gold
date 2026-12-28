@@ -10,13 +10,14 @@ use sec_vault
 use mob_trust
 use core
 use mob_location
+use mob_wake
 extern "libpng16.so.16?" {
 	png_start(im uint, data uint, size uint) i32 = "png_image_begin_read_from_memory";
 	png_end(im uint, bg uint, out uint, stride i32, map uint) i32 = "png_image_finish_read";
 	png_free(im uint) = "png_image_free";
 }
 struct Box { w int = 420, h int = 320, r f32 = 0.0 }
-struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{} }
+struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}, bell int = -1 }
 struct Picture { path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
 TILE := 7
 RAW := 8
@@ -163,8 +164,8 @@ close_request(list Request[>..]&, i int):
 	if list[i].http.c.fd >= 0: net::tls_close(list[i].http.c)
 	remove_at(list,i)
 request(wait int) Task, bool:
-	if wait < 0: return qget<Task>(),true
-	return qget<Task>(wait)
+	if wait < 0: job := qget<Task>(); wake::BELL = max(wake::BELL,job.bell); return job,true
+	job,ok := qget<Task>(wait); if ok { wake::BELL = max(wake::BELL,job.bell) }; return job,ok
 struct Source { ticket int, bytes byte[>..] }
 keep(list Source[>..]&, work Task&):
 	if work.full || work.small || work.ticket <= 0 || work.data.len > 7340032 || work.data.len < 12: return
@@ -177,7 +178,7 @@ reuse(list Source[>..]&, job Task&) bool:
 	for i list.len:
 		if list[i].ticket != job.prior: continue
 		hit ~= Task{ticket:job.ticket,data:list[i].bytes,full:true,key:job.key}
-		qput(process(hit)); return true
+		qput(process(hit)); wake::knock(); return true
 	false
 thread_fn run():
 	cache Source[>..] ~= []
@@ -192,8 +193,8 @@ thread_fn run():
 				for i cache.len: if cache[i].ticket == 0-job.ticket: remove_at(cache,i); break
 				for i list.len:
 					if list[i].ticket != 0-job.ticket: continue
-					qput(Picture{ticket:list[i].ticket}); close_request(list,i); break
-			else if job.url.len == 0: qput(process(job))
+					qput(Picture{ticket:list[i].ticket}); wake::knock(); close_request(list,i); break
+			else if job.url.len == 0: qput(process(job)); wake::knock()
 			else if !reuse(cache,job):
 				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
 				if !h.c.plain: h.c.trust = copy(job.keys)
@@ -210,8 +211,8 @@ thread_fn run():
 			if rc == net::HTTP_DONE && list[i].http.status == 200 && bytes >= 12 && bytes <= MAX_BYTES:
 				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small,full:list[i].full,key:list[i].key,shape:list[i].shape,box:list[i].box}
 				close_request(list,i); keep(cache,work)
-				qput(process(work))
-			else: qput(Picture{ticket:list[i].ticket}); close_request(list,i)
+				qput(process(work)); wake::knock()
+			else: qput(Picture{ticket:list[i].ticket}); wake::knock(); close_request(list,i)
 			wait = 0
 		if list.len == 0: wait = -1
 	while list.len > 0: close_request(list,list.len-1)
@@ -220,7 +221,7 @@ start():
 	WORKER = thread_spawn(run); qput(Task{path:copy(svg::HOME),shape:FACES})
 submit(v Task&) int:
 	if ACTIVE >= CAP: return 0
-	start(); COUNTER += 1; v.ticket = COUNTER
+	start(); COUNTER += 1; v.ticket = COUNTER; v.bell = wake::BELL
 	if !qput(v): return 0
 	ACTIVE += 1; COUNTER
 given(b const byte[:], small bool, shape int) int:

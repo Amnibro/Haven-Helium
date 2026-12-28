@@ -2,6 +2,7 @@ namespace embeds
 use core
 use mob_extra
 use mob_trust
+use mob_wake
 use json
 use net.http
 use net.tls
@@ -13,7 +14,7 @@ SHOT := 5
 PAGE := 6
 AGENT := "User-Agent: Mozilla/5.0 (Linux; Android 14) HavenMobile\r\n"
 struct Embed { kind int = 0, url byte[>..] = [], site byte[>..] = [], tint u32 = 0, who byte[>..] = [], handle byte[>..] = [], face byte[>..] = [], text byte[>..] = [], pic byte[>..] = [], clip byte[>..] = [], replies int = -1, reposts int = -1, likes int = -1, views int = -1, used int = 0, pw int = 0, ph int = 0 }
-struct Ask { url byte[>..] = [], base byte[>..] = [], token byte[>..] = [], keys byte[>..] = [], server bool = false, shared bool = false, quit bool = false }
+struct Ask { url byte[>..] = [], base byte[>..] = [], token byte[>..] = [], keys byte[>..] = [], server bool = false, shared bool = false, quit bool = false, bell int = -1 }
 CACHE Embed[>..] ~= []
 CREW int[>..] ~= []
 CLOCK ~= 0
@@ -179,7 +180,7 @@ thread_fn toil():
 	loop:
 		j := qget<Ask>()
 		if j.quit: break
-		out ~= answer(j); out.url = copy(j.url); qput(out)
+		out ~= answer(j); out.url = copy(j.url); qput(out); wake::BELL = max(wake::BELL,j.bell); wake::knock()
 seek(url const byte[:]) int:
 	for i CACHE.len: if CACHE[i].url[..] == url { return i }
 	-1
@@ -192,7 +193,7 @@ want(url const byte[:], base const byte[:], token const byte[:], server bool, sh
 		if old >= 0: remove_at(CACHE,old)
 	CACHE.push(Embed{url:str(url),used:CLOCK})
 	while CREW.len < 3: CREW.push(thread_spawn(toil))
-	qput(Ask{url:str(url),base:str(base),token:str(token),keys:trust::keys_for(base),server:server,shared:shared}); CACHE.len-1
+	qput(Ask{url:str(url),base:str(base),token:str(token),keys:trust::keys_for(base),server:server,shared:shared,bell:wake::BELL}); CACHE.len-1
 pump() bool:
 	got ~= false
 	loop:
@@ -202,6 +203,9 @@ pump() bool:
 		if k >= 0: used := CACHE[k].used; CACHE[k] = copy(v); CACHE[k].used = used; got = true; REV += 1
 	got
 forget(): CACHE.clear(); FOLDED.clear(); OPENED.clear(); FILM = Film{}; SIZING = 0; REV += 1
+waiting() bool:
+	for i CACHE.len: if CACHE[i].kind == 0: return true
+	false
 stop():
 	for i CREW.len: qput(Ask{quit:true})
 	for id CREW: thread_wait(id)
