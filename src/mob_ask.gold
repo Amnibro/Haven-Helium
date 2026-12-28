@@ -19,6 +19,10 @@ GONE := 10
 EXPORT := 11
 CODES := 12
 SHOW := 13
+WARNED := 14
+SLIP ~= 0
+SLIPS byte[>..] ~= []
+SLIPT byte[>..] ~= []
 STATUS := 21
 COUNT := 22
 SETUP := 23
@@ -102,7 +106,7 @@ notice(s core::Srv&) byte[>..]:
 	str("\n\nYour account is deleted right away. Messages you deleted or edited are kept for moderators for up to ",n," days, unless a moderator marks one to preserve, then deleted automatically.",if PRESERVED > 0 { str(" You have ",PRESERVED," preserved messages.") } else { str("") })
 title() byte[>..]:
 	if KIND == EDIT || KIND == NUMBER: return copy(TITLE)
-	str(if KIND == CODE { lang::t("Server Invite Code") } else if KIND == SWEEP { lang::t("Run Cleanup") } else if KIND == HAND { lang::t("Transfer Admin") } else if KIND == TWO_ON { lang::t("Setup TOTP") } else if KIND == TWO_OFF { lang::t("Disable TOTP") } else if KIND == LEAVE || KIND == GONE { lang::t("Delete my account") } else if KIND == EXPORT { lang::t("Export my data") } else if KIND == CODES { lang::t("Recovery codes") } else { TITLE[..] })
+	str(if KIND == CODE { lang::t("Server Invite Code") } else if KIND == SWEEP { lang::t("Run Cleanup") } else if KIND == HAND { lang::t("Transfer Admin") } else if KIND == TWO_ON { lang::t("Setup TOTP") } else if KIND == TWO_OFF { lang::t("Disable TOTP") } else if KIND == LEAVE || KIND == GONE { lang::t("Delete my account") } else if KIND == EXPORT { lang::t("Export my data") } else if KIND == CODES { lang::t("Recovery codes") } else if KIND == WARNED { lang::t("Warning") } else { TITLE[..] })
 message(s core::Srv&) byte[>..]:
 	if KIND == EDIT && KEY[..] == "blocked_upload_extensions": return str(lang::t("Files of these types can't be uploaded, by anyone. Separate them with commas. Common risky ones: exe, msi, bat, cmd, com, scr, ps1, vbs, dll, jar. Leave empty to allow every type."))
 	if KIND == SWEEP: return str(lang::t("This will delete old messages based on your cleanup settings. Continue?"))
@@ -113,9 +117,10 @@ message(s core::Srv&) byte[>..]:
 	if KIND == GONE: return str(lang::t("Are you ABSOLUTELY sure? Your account will be gone forever."))
 	if KIND == EXPORT: return str(lang::t("Your profile, settings, channels, blocked users and every message you posted, as a JSON file. Encrypted DMs are included as they are stored on the server (still encrypted)."))
 	if KIND == CODES: return str("A recovery code signs you in if you forget your password. Making a new set turns off the old one.",if LEFT > 0 { str("\n\nUnused codes: ",LEFT) } else if LEFT == 0 { str("\n\nYou have no codes yet.") } else { str("") })
+	if KIND == WARNED: return copy(SLIPT)
 	if KIND == SHOW: return str("Save these somewhere safe. Each one works once and they won't be shown again.")
 	str("")
-accept() byte[>..]: str(if KIND == EDIT || KIND == NUMBER { lang::t("Save") } else if KIND == SWEEP { lang::t("Run") } else if KIND == HAND { lang::t("Transfer") } else if KIND == TWO_ON { lang::t("Verify") } else if KIND == TWO_OFF { lang::t("Disable") } else if KIND == LEAVE || KIND == GONE { lang::t("Delete") } else if KIND == EXPORT { lang::t("Download my data") } else if KIND == CODES { "Make new codes" } else if KIND == SHOW { lang::t("Copy") } else { "" })
+accept() byte[>..]: str(if KIND == EDIT || KIND == NUMBER { lang::t("Save") } else if KIND == SWEEP { lang::t("Run") } else if KIND == HAND { lang::t("Transfer") } else if KIND == TWO_ON { lang::t("Verify") } else if KIND == TWO_OFF { lang::t("Disable") } else if KIND == LEAVE || KIND == GONE { lang::t("Delete") } else if KIND == EXPORT { lang::t("Download my data") } else if KIND == CODES { "Make new codes" } else if KIND == SHOW { lang::t("Copy") } else if KIND == WARNED { lang::t("OK") } else { "" })
 alarm() bool: KIND == HAND || KIND == LEAVE || KIND == GONE || KIND == TWO_OFF
 fields() int: if KIND == HAND || (KIND == TWO_ON && SECRET.len > 0) { 2 } else if KIND == EDIT || KIND == NUMBER || KIND == TWO_OFF || KIND == LEAVE || KIND == CODES { 1 } else { 0 }
 secret(k int) bool: if k == 1 { true } else { KIND == TWO_OFF || KIND == LEAVE || KIND == CODES }
@@ -143,7 +148,14 @@ setting(s core::Srv&, key const byte[:], v const byte[:]) bool:
 	if !live(s): SAY = str(lang::t("No response from the server. Check your connection and try again.")); return false
 	net::sio_emit(s.ss[0],"update-server-setting",str("{\"key\":",core::jq(key),",\"value\":",v,"}")[..])
 pass(k const byte[:], v const byte[:]) byte[>..]: str("{\"",k,"\":",core::jq(v),"}")
+warn(s core::Srv&, free bool):
+	if KIND == WARNED && SLIPS[..] != s.base[..]: close()
+	if SLIP > 0 && KIND != WARNED && SLIPS[..] == s.base[..] && live(s): net::sio_emit(s.ss[0],"ack-mod-warning",str("{\"id\":",SLIP,"}")[..]); SLIP = 0
+	if !free || KIND != 0 || s.mwarn.len == 0 || SLIP > 0 && SLIPS[..] == s.base[..]: return
+	raw := copy(s.mwarn[0]); remove_at(s.mwarn,0); d json::Doc ~= json::Doc{}; r,e := json::parse(raw[..],d); id := if r < 0 { 0 } else { core::gi(d,r,"id") }
+	if id > 0: begin(WARNED); SLIP = id; SLIPS = copy(s.base); SLIPT = core::gs(d,r,"reason")
 submit(s core::Srv&):
+	if KIND == WARNED: close(); return
 	if OP != 0 || KIND == 0: return
 	text := str(trim(A[..AL]))
 	if KIND == EDIT && KEY[..] == "blocked_upload_extensions":
