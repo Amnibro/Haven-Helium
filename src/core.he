@@ -1076,7 +1076,7 @@ mail_emit(s Srv&, i int, key const byte[:], now real):
 		text.append(str(if text.len > 0 { "\n" } else { "" },v.line)[..]); urls.append(str(if urls.len > 0 { "," } else { "" },jq(v.url[..]))[..])
 		if v.tags.len > 0: tags.append(str(if tags.len > 0 { "," } else { "" },"{\"url\":",jq(v.url[..]),",\"tags\":",tag_json(v.tags[..]),"}")[..])
 	body, ok := seal_for(s,code[..],text[..])
-	if !ok: outbox::fail(i,lang::t("Could not encrypt this message; nothing was sent")); mail_note(s,i); return
+	if !ok: outbox::fail(i,lang::t("Encryption is not ready here yet, so nothing was sent")); mail_note(s,i); return
 	b byte[>..] ~= []; b.append(",\"content\":"); json::format_string(b,body[..]); life := outbox::lifetime(i,time() as int)
 	if outbox::MAILS[i].reply > 0: b.append(str(",\"replyTo\":",outbox::MAILS[i].reply)[..])
 	if outbox::MAILS[i].silent: b.append(",\"silent\":true")
@@ -1201,18 +1201,22 @@ spy_step(s Srv&, key const byte[:], now real):
 spy_ask(s Srv&):
 	if s.spy[0].root > 0: net::sio_emit(s.spy[0].io,"get-thread-messages",str("{\"parentId\":",s.spy[0].root,"}")[..])
 	else: net::sio_emit(s.spy[0].io,"get-messages",arg(s.spy[0].code[..],str(",\"after\":",s.spy[0].line,",\"limit\":100")[..])[..])
+newest(d json::Doc&, list int) int:
+	v ~= 0; c ~= kids(d,list)
+	while c >= 0: v = max(v,gi(d,c,"id")); c = d.nodes[c].next
+	v
+cutoff(d json::Doc&, n int, k const byte[:], root int) byte[>..]: if root == 0 && json::member(d,n,k) < 0 { str("*") } else { gs(d,n,k) }
 spy_read(s Srv&, key const byte[:], raw const byte[:], now real) bool:
 	d json::Doc ~= json::Doc{}; root, e := json::parse(raw,d)
 	if root < 0: return false
-	n := json::element(d,root,0); code := copy(s.spy[0].code); top := s.spy[0].root; list := json::member(d,n,"messages"); last ~= 0; more ~= false; c ~= kids(d,list)
+	n := json::element(d,root,0); code := copy(s.spy[0].code); top := s.spy[0].root; list := json::member(d,n,"messages"); last := newest(d,list); more ~= false; c ~= -1
 	if (if top > 0 { gi(d,n,"parentId") != top } else { gs(d,n,"channelCode")[..] != code[..] }): return false
-	while c >= 0: last = max(last,gi(d,c,"id")); c = d.nodes[c].next
-	i ~= outbox::MAILS.len-1; s.rev += 1; full := top == 0 && json::count(d,list) >= 100 && last > s.spy[0].line
+	outbox::learn(key,top,last); i ~= outbox::MAILS.len-1; s.rev += 1; full := top == 0 && json::count(d,list) >= 100 && last > s.spy[0].line
 	while i >= 0:
 		if outbox::MAILS[i].state == outbox::DOUBT && outbox::lane(i,key,code[..],top):
 			found ~= 0; c = kids(d,list)
 			while c >= 0 && found == 0:
-				id := gi(d,c,"id"); if gi(d,c,"user_id") == s.uid && !outbox::known(i,id) && outbox::wrote(i,gs(d,c,"content")[..]) { found = id }
+				id := gi(d,c,"id"); if gi(d,c,"user_id") == s.uid && !outbox::known(i,id) && outbox::wrote(i,gs(d,c,"content")[..],cutoff(d,c,"persona_username",top)[..],cutoff(d,c,"ferry_target",top)[..]) { found = id }
 				c = d.nodes[c].next
 			if found > 0: mail_gone(s,i,found)
 			else:
@@ -1221,24 +1225,30 @@ spy_read(s Srv&, key const byte[:], raw const byte[:], now real) bool:
 		i -= 1
 	if more: s.spy[0].line = last; s.spy[0].at = now; spy_ask(s)
 	!more
+mail_over(s Srv&, key const byte[:]):
+	i ~= outbox::over(key,time() as int)
+	while i >= 0: outbox::fail(i,lang::t("This message's time ran out before Haven could confirm it was sent.")); mail_note(s,i); i = outbox::over(key,time() as int)
 mail_step(s Srv&):
 	key := mail_key(s); now := clock(); live := s.st == S_LIVE && s.ss.len > 0 && !s.fresh; mail_load(s,key[..])
 	if !live: spy_shut(s)
 	if outbox::MAILS.len > 0 || s.spy.len > 0:
-		mail_lift(s,key[..],now,live)
+		mail_over(s,key[..]); mail_lift(s,key[..],now,live)
 		if live:
-			outbox::late(key[..],now); spy_step(s,key[..],now); i ~= if s.st == S_LIVE { outbox::next(key[..],now) } else { -1 }
+			outbox::late(key[..],now); ask ~= if s.demo.len > 0 { 0 } else { outbox::strange(key[..],now) }
+			while ask > 0: net::sio_emit(s.ss[0],"get-thread-messages",str("{\"parentId\":",ask,"}")[..]); ask = outbox::strange(key[..],now)
+			spy_step(s,key[..],now); mail_over(s,key[..]); i ~= if s.st == S_LIVE { outbox::next(key[..],now) } else { -1 }
 			while i >= 0: mail_emit(s,i,key[..],now); i = outbox::next(key[..],now)
 	mail_keep(s,key[..])
-mail_echo(s Srv&, code const byte[:], body const byte[:], nw Msg&, root int = 0):
+mail_echo(s Srv&, code const byte[:], body const byte[:], nw Msg&, root int = 0, mask const byte[:] = "", via const byte[:] = ""):
 	if nw.uid != s.uid || s.uid <= 0 || nw.hook: return
-	key := mail_key(s); i := outbox::echo(key[..],code,body,nw.id,root); outbox::top(key[..],nw.id)
+	key := mail_key(s); i := outbox::echo(key[..],code,body,nw.id,root,mask,via); outbox::top(key[..],nw.id)
 	if i >= 0: mail_gone(s,i,nw.id)
 rebuff(s Srv&, why const byte[:], back bool):
-	i := outbox::fresh(mail_key(s)[..],clock())
+	key := mail_key(s); now := clock(); i := outbox::fresh(key[..],now)
 	if i < 0: return
 	s.rev += 1
-	if starts_with(why,"Slow down") && outbox::MAILS[i].tries < 4: outbox::MAILS[i].state = outbox::WAIT; outbox::MAILS[i].due = clock()+7.0; outbox::touch(i); return
+	if outbox::shared(key[..],i,now+(if starts_with(why,"Slow down") { 7.0 } else { 0.0 })): return
+	if starts_with(why,"Slow down") && outbox::MAILS[i].tries < 4: outbox::MAILS[i].state = outbox::WAIT; outbox::MAILS[i].due = now+7.0; outbox::touch(i); return
 	if back && outbox::MAILS[i].root == 0 && outbox::MAILS[i].code[..] == s.cur[..] && outbox::MAILS[i].files.len == 0: s.bounce = outbox::MAILS[i].id
 	outbox::fail(i,why)
 returned(why const byte[:]) bool: starts_with(why,"Slow mode: wait") || why == "Text messages are disabled in this channel" || why == "Media uploads are disabled in this channel" || why == "This channel is read-only"
@@ -1895,7 +1905,7 @@ pip_ask(s Srv&):
 	net::sio_emit(s.ss[0], "get-messages", arg(s.pip[..], "")[..])
 	if s.chans[k].dm && s.chans[k].peer > 0 && find_peer(s, s.chans[k].peer) < 0: net::sio_emit(s.ss[0], "get-public-key", str("{\"userId\":", s.chans[k].peer, "}")[..])
 aside(s Srv&, d json::Doc&, n int, nm const byte[:]):
-	id := gi(d,n,"messageId"); code := gs(d,n,"channelCode"); if nm == "message-deleted": mail_orphan(s,id)
+	id := gi(d,n,"messageId"); code := gs(d,n,"channelCode")
 	if id <= 0 || (code.len > 0 && code[..] != s.cur[..]): return
 	if nm == "message-edited" && s.rootmsg.len > 0 && s.rootmsg[0].id == id: retext(s.rootmsg[0],gs(d,n,"content")[..],gs(d,n,"editedBy")[..],gs(d,n,"editedAt")[..]); s.rev += 1
 	j ~= s.side.len-1
@@ -2272,7 +2282,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "new-message":
 		code := gs(d, n, "channelCode"); m := json::member(d, n, "message"); k := find_chan(s, code[..]); s.rev += 1
 		if m < 0 || code.len == 0: return
-		nw ~= msg_of(d,m,s.uid); mail_echo(s,code[..],gs(d,m,"content")[..],nw)
+		nw ~= msg_of(d,m,s.uid); mail_echo(s,code[..],gs(d,m,"content")[..],nw,0,gs(d,m,"persona_username")[..],gs(d,m,"ferry_target")[..])
 		if s.uid > 0 && nw.uid == s.uid: s.sweep = clock()+1.4
 		if code[..] == s.cur[..] && nw.id > 0 && find_msg(s,nw.id) >= 0: return
 		if s.pip.len > 0 && code[..] == s.pip[..] && nw.id > 0: for i s.pipm.len { if s.pipm[i].id == nw.id { return } }
@@ -2304,7 +2314,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		cc := gs(d, n, "channelCode")
 		mid := gi(d,n,"messageId")
 		if mid > 0: activity::change(s.inbox_data,cc[..],mid,nm == "message-edited",gs(d,n,"content")[..])
-		if nm == "message-deleted" && mid > 0: unalert(s,cc[..],0,mid)
+		if nm == "message-deleted" && mid > 0: mail_orphan(s,mid); unalert(s,cc[..],0,mid)
 		flip := s.pip.len > 0 && cc[..] == s.pip[..]
 		if flip: swap_pip(s)
 		amend(s, d, n, nm)
@@ -2471,6 +2481,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "channel-threads": feed_fill(s,d,n); return
 	if nm == "thread-messages":
+		outbox::learn(mail_key(s)[..],gi(d,n,"parentId"),newest(d,json::member(d,n,"messages")))
 		if s.smode == 3 && gi(d, n, "parentId") == s.sparent:
 			s.closed = gb(d,n,"closed")
 			s.rootmsg.clear()
@@ -3088,7 +3099,7 @@ soonest(list const Msg[>..]&, best int) int:
 dues(s Srv&, now real, out real[>..]&):
 	if s.st == S_OFF && s.token.len > 0: out.push(s.retry)
 	if s.st == S_LIVE && s.ss.len > 0: out.append([s.ss[0].last+s.ss[0].pi+7.0,s.ss[0].last+s.ss[0].pi+s.ss[0].pt,s.pgs+15.0,s.list_due,s.watch.due,s.sweep])
-	if s.st == S_LIVE && !s.fresh: outbox::dues(mail_key(s)[..],now,out)
+	if outbox::MAILS.len > 0: outbox::dues(mail_key(s)[..],now,out,s.st == S_LIVE && !s.fresh)
 	if s.note.len > 0: out.push(s.noted)
 	for i s.typers.len: out.push(s.typers[i].until)
 	ends := soonest(s.pipm,soonest(s.side,soonest(s.msgs,0))); if ends > 0: out.push(now+(ends as real-time()))
