@@ -1,0 +1,54 @@
+into t_rest.he
+lang he
+use std, os, net.sio, net.tls, net.http
+```he
+use core
+use mob_host
+use mob_wake
+use tstamp
+FAIL ~= 0
+check(ok bool, label const byte[:]): print(if ok { "PASS " } else { "FAIL " },label); if !ok: FAIL += 1
+has(list const real[:], want real) bool:
+	for one list: if abs(one-want) < 0.7: return true
+	false
+due(s core::Srv&, now real) real[>..]: out real[>..] ~= []; core::dues(s,now,out); out
+watched(s core::Srv&) int[>..]: out int[>..] ~= []; core::wires(s,out); out
+deadlines():
+	now := 1000.0; wall := time(); s ~= core::Srv{uid:5}; s.st = core::S_OFF; s.retry = 1003.0
+	check(due(s,now).len == 0,"a signed out server has no deadline")
+	s.token = str("t"); check(has(due(s,now)[..],1003.0),"a lost connection wakes for its next try")
+	s.st = core::S_LIVE; s.ss.push(net::sio_local()); s.ss[0].last = 990.0; s.ss[0].pi = 25.0; s.ss[0].pt = 20.0; s.pgs = 995.0; d := due(s,now)
+	check(has(d[..],1022.0),"push takes over a silent line in time"); check(has(d[..],1035.0),"a dead line is noticed in time"); check(has(d[..],1010.0),"the next line check"); check(!has(d[..],1003.0),"a live server does not wait for a retry")
+	check(wake::next(now,now,280,14000,d[..]) == 10000,"the nearest of them ends the sleep")
+	s.note = str("Saved"); s.noted = 1004.0; check(has(due(s,now)[..],1004.0),"a note leaves on time")
+	s.typers.push(core::Typer{until:1002.0}); check(has(due(s,now)[..],1002.0),"a typing mark leaves on time")
+	s.msgs.push(core::Msg{id:41,boom:(wall+7.0) as int}); s.side.push(core::Msg{id:42,boom:(wall+5.0) as int}); s.pipm.push(core::Msg{id:43,boom:(wall+9.0) as int})
+	check(core::soonest(s.pipm,core::soonest(s.side,core::soonest(s.msgs,0))) == (wall+5.0) as int,"the first expiring message of all lists"); check(has(due(s,now)[..],1004.7),"an expiring message leaves on time")
+	b ~= core::Msg{id:44}; b.burn = 3; b.bat = wall as int; list core::Msg[>..] ~= []; list.push(b); check(core::soonest(list,0) == wall as int+3,"a message that burns after reading counts too"); list[0].burned = true; check(core::soonest(list,0) == 0,"a burned one does not")
+sockets():
+	s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LIVE; check(watched(s).len == 0,"no socket to watch before a connection")
+	s.ss.push(net::sio_local()); check(watched(s).len == 0,"a closed socket is not watched")
+	s.ss[0].w.c.fd = 21; w := watched(s); check(w.len == 1 && w[0] == wake::slot(21,wake::IN),"the open socket is watched for reading")
+	s.ss[0].w.c.fd = 22; check(watched(s)[0] == wake::slot(22,wake::IN),"a replaced socket is watched at once")
+	s.st = core::S_OFF; check(watched(s).len == 0,"a server that is off is not watched")
+	s.st = core::S_LIVE; s.ss[0].poll = true; s.ss[0].hq.clear(); s.ss[0].hq.push(net::Http{}); s.ss[0].hq.push(net::Http{}); s.ss[0].hq[0].c.fd = 31; s.ss[0].hq[1].c.fd = 32; check(watched(s).len == 2,"long polling watches both of its sockets")
+reasons():
+	s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LIVE; s.ss.push(net::sio_local()); check(core::astir(s).len == 0,"a quiet server lets the app sleep")
+	s.ss[0].poll = true; check(core::astir(s).len > 0,"long polling keeps the old pace"); s.ss[0].poll = false
+	s.st = core::S_LINK; check(core::astir(s)[..] == "joining","joining keeps the old pace"); s.st = core::S_LIVE
+	was := core::stirs(s); net::sio_call(s.ss[0],"probe",""); check(core::stirs(s) != was,"a question to the server shows")
+	heard := core::HEARD; core::on_event(s,"no-such-event","[]"); check(core::HEARD == heard,"only events from the line count as news")
+labels():
+	now := time() as int
+	for one [[5,55],[59,1],[60,60],[119,1],[3599,1],[3600,3600],[7000,200]]: tstamp::TURN = 0.0; tstamp::ticks(one[0]); check(abs(tstamp::TURN-time()-one[1] as real) < 1.5,str("a label ",one[0]," seconds old turns in ",one[1])[..])
+	tstamp::TURN = 0.0; tstamp::ticks(5); first := tstamp::TURN; tstamp::ticks(4000); check(tstamp::TURN == first,"the nearest turn counts")
+	tstamp::TURN = 0.0; tstamp::dawn(); ahead := tstamp::TURN-now as real; check(ahead > 0.0 && ahead <= 86401.0 && (tstamp::localsecs(tstamp::TURN as int)+1)%86400 <= 2,"with no labels the next turn is midnight")
+	kept := tstamp::TURN; tstamp::dawn(); check(tstamp::TURN == kept,"a turn ahead is kept")
+searches():
+	for silent [true,false]:
+		hosting::SEEKING = silent; hosting::PROVED = false; hosting::ASK.push(sec_vault::http_open("GET","http://127.0.0.1:1/","","")); told ~= false; for i 700: if hosting::ASK.len > 0 { told = hosting::step(clock()) || told; sleep_ms(1) }
+		check(hosting::ASK.len == 0,"the question about a moved server ends"); check(told != silent,if silent { "a search that found nothing wakes nobody" } else { "an answer somebody waits for is reported" })
+	hosting::SEEKING = false
+main() int:
+	deadlines(); sockets(); reasons(); labels(); searches(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
+```

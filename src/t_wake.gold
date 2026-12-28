@@ -1,0 +1,110 @@
+into t_wake.he
+lang he
+use std, os, ffi
+```he
+use mob_wake
+extern "libc.so.6" {
+	c_pair(a i32, b i32, c i32, out uint) i32 = "socketpair";
+	c_send(fd i32, b uint, n uint) int = "write";
+	c_take(fd i32, b uint, n uint) int = "read";
+	c_shut(fd i32) i32 = "close";
+	c_dup(fd i32) i32 = "dup";
+	c_rmdir(at uint) i32 = "rmdir";
+}
+struct Knock { fd int = -1, ms int = 0, how int = 0 }
+struct Told { done bool = false }
+FD int[>..] ~= []
+check(ok bool, label const byte[:]):
+	print(if ok { "PASS " } else { "FAIL " }, label)
+	if !ok: exit(1)
+pair() int, int: v ~= [0]; check(c_pair(1 as i32,1 as i32,0 as i32,ffi::ptr(bytes_of(v[..]))) == 0,"a socket pair opens"); return v[0] & 0xFFFFFFFF, v[0] >> 32
+send(fd int): b ~= [120]; c_send(fd as i32,ffi::ptr(bytes_of(b[..])),1 as uint)
+take(fd int): b ~= [0]; c_take(fd as i32,ffi::ptr(bytes_of(b[..])),1 as uint)
+doze(ms int, cap int, wires const int[:]) wake::Nap:
+	n ~= wake::nap(ms,cap)
+	while wake::more(n,false,wires): continue
+	n
+thread_fn later():
+	k := qget<Knock>(); sleep_ms(k.ms); wake::ring(k.fd as uint,k.how); qput(Told{done:true})
+within(a real, b real, span real) bool: abs(a-b) <= span
+deadlines():
+	none real[>..] ~= []
+	check(wake::next(10.0,10.0,280,28000,none[..]) == 28000,"with nothing planned only the safety check remains")
+	check(wake::next(10.0,10.0,280,28000,[0.0,0.0]) == 28000,"a deadline of zero means none")
+	check(wake::next(10.0,10.0,280,28000,[0.0,25.0,12.5,99.0]) == 2500,"the nearest deadline wins")
+	check(wake::next(10.0,10.0,280,28000,[90.0]) == 28000,"a far deadline never outlasts the safety check")
+	check(wake::next(10.0,10.0,280,28000,[9.0]) == 280,"a deadline the pass could not settle keeps the old pace and never spins")
+	check(wake::next(10.0,10.0,280,28000,[9.0,10.125]) == 125,"a stuck deadline does not hide a nearer one")
+	check(wake::next(10.0,10.02,280,28000,[10.01]) == 1,"a deadline that came due during the pass is served at once")
+	check(wake::next(10.0,10.0,280,28000,[10.0004]) == 1,"a fraction of a millisecond is rounded up")
+	check(wake::next(10.0,10.0,280,28000,[10.0101]) == 11,"the sleep ends after the deadline and never before it")
+	check(wake::left(5.0,4.0) == 0,"time already gone counts as zero")
+pace():
+	wake::CROWD = 0; wake::WOKE = 0.0; t ~= 100.0; total ~= 0
+	check(wake::gap(280) == 0,"the first wake-ups are immediate")
+	for i 3: wake::heed(t,280); t += 0.01
+	check(wake::gap(280) == 0,"three quick wake-ups in a row stay immediate")
+	for i 40: wake::heed(t,280); g := wake::gap(280); t += g as real*0.001+0.001; if i >= 10 { total += g }
+	check(total == 30*280,"a source that never goes quiet falls back to the old pace")
+	wake::heed(t+1.0,280); check(wake::gap(280) == 0,"after a quiet moment wake-ups are immediate again")
+	l ~= 2; sum ~= 0
+	while l > 0: sum += l; l = wake::lull(l)
+	check(sum == 357,"the second looks for a late screen event end after 0.36 seconds")
+	wake::CROWD = 0; wake::WOKE = 0.0
+bell(home const byte[:]):
+	check(wake::open(home),"the bell opens"); check(wake::NOTES >= 0,"the app folder is watched")
+	none int[>..] ~= []
+	wake::ring(wake::BELL as uint,wake::SCREEN); t := clock()
+	check(wake::wait(700,true,none[..]) == wake::SCREEN && clock()-t < 0.1,"a ring before the sleep is not lost")
+	t2 := clock(); check(wake::wait(70,true,none[..]) == wake::TIME && clock()-t2 >= 0.069,"one ring wakes once")
+	wake::ring(wake::BELL as uint,wake::SCREEN); wake::ring(wake::BELL as uint,wake::KNOCK)
+	check(wake::wait(700,false,none[..]) == wake::KNOCK,"finished work is told apart from a screen event")
+	id := thread_spawn(later); qput(Knock{fd:wake::BELL,ms:70,how:wake::KNOCK}); t3 := clock(); n := doze(2800,280,none[..]); said := qget<Told>(); thread_wait(id)
+	check(said.done && n.why == wake::KNOCK && within(clock()-t3,0.07,0.06),"another thread ends the sleep")
+late():
+	none int[>..] ~= []; t := clock(); n ~= wake::nap(2800,280); looks ~= 0
+	wake::ring(wake::BELL as uint,wake::SCREEN)
+	while wake::more(n,looks >= 3,none[..]): looks += 1
+	check(n.why == wake::SCREEN && looks == 3 && clock()-t < 0.1,"an event that reaches the queue after its ring is seen within milliseconds")
+	wake::ring(wake::BELL as uint,wake::SCREEN); t2 := clock(); m := doze(700,280,none[..])
+	check(m.why == wake::TIME && within(clock()-t2,0.7,0.07),"a ring without an event does not cut the sleep short")
+folder(home const byte[:]):
+	none int[>..] ~= []
+	while wake::papers(): continue
+	write_file_atomic(str(home,"/incoming-link.txt")[..],"a"); t := clock()
+	check(wake::wait(700,true,none[..]) == wake::PAPER && clock()-t < 0.1 && wake::SEEN == "incoming-link.txt","a file from the Android side wakes the app")
+	write_file_atomic(str(home,"/push-req")[..],"a"); write_file(str(home,"/pick.tmp")[..],"a")
+	check(doze(140,280,none[..]).why == wake::TIME,"the app's own requests and half-written files do not")
+	write_file(str(home,"/page-res")[..],"a"); check(wake::wait(700,true,none[..]) == wake::PAPER,"a file written in place wakes it too")
+	write_file_atomic(str(home,"/back-press")[..],"a"); check(wake::wait(14,false,none[..]) == wake::TIME,"a short nap leaves files for later"); check(wake::wait(14,true,none[..]) == wake::PAPER,"and they are still there")
+	check(wake::counts("scale.txt") && !wake::counts("notify-req") && !wake::counts("servers.json.tmp") && !wake::counts("servers.json.tmp~") && !wake::counts(""),"names are sorted")
+wires():
+	a, b := pair(); c, d := pair(); list ~= [wake::slot(a,wake::IN),wake::slot(c,wake::IN)][..]
+	check(doze(70,280,list).why == wake::TIME,"quiet sockets let it sleep")
+	send(d); t := clock(); check(doze(700,280,list).why == wake::WIRE && clock()-t < 0.1,"any one socket wakes it")
+	check(wake::wait(70,true,list) == wake::WIRE,"bytes left behind wake it again"); take(c); check(wake::wait(35,true,list) == wake::TIME,"read bytes do not")
+	full := [wake::slot(a,wake::IN|wake::OUT)]; check(wake::wait(70,true,full[..]) == wake::WIRE,"unsent bytes go out as soon as the socket takes them")
+	c_shut(b as i32); check(wake::wait(70,true,list) == wake::WIRE,"a connection closed by the other end wakes it")
+	c_shut(a as i32); check(wake::wait(70,true,list) == wake::WIRE,"a closed descriptor is reported"); check(wake::wait(35,true,[wake::slot(-1 & 0xFFFFFFFF,wake::IN)]) == wake::TIME,"no descriptor is skipped")
+	e, f := pair(); check(e == a || e == b || f == a || f == b,"the system hands out an old number again"); send(f); check(wake::wait(70,true,[wake::slot(e,wake::IN)]) == wake::WIRE,"the replacement socket wakes it")
+	take(e); send(d); wake::CROWD = 0; wake::WOKE = 0.0; start := clock(); turns ~= 0
+	while clock()-start < 2.8: n := doze(2800,140,list[1..]); turns += 1
+	check(turns >= 18 && turns <= 32,str("a socket that stays readable costs no more than the old pace: ",turns," turns"))
+	c_shut(c as i32); c_shut(d as i32); c_shut(e as i32); c_shut(f as i32)
+requests():
+	a, b := pair(); wake::track(a,100.0); wake::track(-1,100.0)
+	check(wake::TASKS.len == 1 && wake::tracked(101.0),"an open request keeps the old pace"); check(!wake::tracked(178.0),"but not for ever")
+	wake::track(a,200.0); c_shut(a as i32); check(!wake::tracked(200.0),"a finished request is forgotten")
+	wake::track(b,300.0); c_shut(b as i32); hole := c_dup(wake::BELL as i32) as int; d := c_dup(wake::BELL as i32) as int; check(d == b,"the number of a closed socket is used again"); check(!wake::tracked(300.0),"a request is known by its socket and not by its number"); c_shut(d as i32); c_shut(hole as i32)
+	e, f := pair(); wake::track(e,400.0); check(wake::tracked(401.0),"an answer on its way keeps the old pace"); send(f); check(wake::tracked(402.0) && wake::tracked(415.0),"so does one being read"); check(!wake::tracked(417.0),"an answer that nobody reads does not"); c_shut(e as i32); c_shut(f as i32)
+gone(home const byte[:]):
+	none int[>..] ~= []; at := str(home,"/sub"); make_dir(at[..]); wake::close(); check(wake::open(at[..]) && wake::NOTES >= 0,"it can watch another folder")
+	low := str(at,"\0"); c_rmdir(ffi::ptr(low[..])); check(wake::wait(700,true,none[..]) == wake::PAPER && wake::NOTES < 0,"a folder that disappears is noticed")
+	check(wake::open(home) && wake::NOTES >= 0,"and the watch is set up again"); write_file_atomic(str(home,"/scale.txt")[..],"1"); check(wake::wait(700,true,none[..]) == wake::PAPER,"and works"); wake::close()
+main():
+	home := str("/tmp/t-wake-",(clock()*1000.0) as int); make_dir(home[..])
+	deadlines(); pace(); bell(home[..]); late(); folder(home[..]); wires(); requests(); gone(home[..])
+	for f ["incoming-link.txt","push-req","pick.tmp","page-res","back-press","scale.txt"]: delete_file(str(home,"/",f)[..])
+	root := str(home,"\0"); c_rmdir(ffi::ptr(root[..]))
+	print("PASS wake")
+```

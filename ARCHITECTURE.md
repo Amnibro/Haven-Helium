@@ -156,6 +156,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 |---|---|---|---|
 | Shell | `mob_main` | all app modules | Frame loop, gestures, `Original`, `Amniview` and `3-Pane` layouts, server switch gate, drawer, chat list, composer, sheets, dialogs, picture cache |
 | Shell | `mob_flow` | — | Wrapping and scrolling math |
+| Shell | `mob_wake` | — | The one place where the Android app waits: screen events, sockets, bridge files, finished work and the next deadline |
 | Shell | `mob_entry` | `mob_flow` | Text fields: selection handles, copy and paste bar, Return behavior, emoji inside text |
 | Shell | `mob_look` | `core`, `prefs`, `sec_vault` | Themes, fonts, density, corner radii, layout and appearance settings |
 | Shell | `mob_fx`, `mob_icons` | `mob_look` | Theme effects, icon glyphs |
@@ -243,7 +244,10 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 
 - `flow::render` decides whether a frame is due. Input, animation, new events and moving pictures ask for one, otherwise the loop rests.
 - While something moves the loop waits at most 7 ms and the screen's own refresh sets the pace, so 60 and 120 Hz screens both get one frame per refresh. A fixed 17 ms wait misses every other refresh at 60 Hz.
-- `rest` sleeps in short slices and returns as soon as `gfx::stirred` sees input. It rests 70 ms when the screen is still, 140 ms once nothing has moved for a while and 280 ms in the background. A chat with nothing moving is redrawn every 3.7 seconds. `SECONDS` marks a frame that shows a running countdown or clock and keeps the one-second redraw. Calls, voice messages and running requests keep the shorter step.
+- `rest` waits for the next thing to do. On Android `wake` holds one waiting place for screen events, every open server socket, files that the bridge writes and pictures or link previews finished on other threads. Any of them ends the wait at once. iOS and desktop builds sleep in short slices and return as soon as `gfx::stirred` sees input.
+- The loop keeps a short step (217 ms on screen, 70 ms on other quiet pages, 280 ms in the background) for 21 seconds after input or a new connection, for 2.8 seconds after news and while `astir` names a reason such as an open request, a call or a voice message. Otherwise `span` sleeps until the nearest deadline from `core::dues`, the open tools and the next change of a time label (`tstamp::TURN`), 14 seconds at most.
+- A sleep that lasts the full 14 seconds is a safety check. If it finds events that no wake-up announced, the connection log says so. Every 7 minutes the same log counts the wake-ups by cause and names what keeps the app awake. New code that waits for an answer adds its reason to `astir`, and new code with a timer adds its time to `span` or `core::dues`.
+- A still chat is redrawn when something changes, when a time label turns and at least every 28 seconds. `SECONDS` marks a frame that shows a running countdown or clock and keeps the one-second redraw.
 - `ui::fill_on_demand` looks up, measures and draws a letter the first time it appears on screen. The sheet starts at 1024 × 1024 and doubles when full. Fonts of different sizes share one parsed copy of the font file.
 - The app turns off the motion sensor and controller polling that SDL starts by default. Both kept waking the processor.
 - A press is judged by where the finger landed and where it lifted, read from the event list. A lift more than 10 units away is a swipe even when both arrive in one frame. A touch on a coasting list only stops it.

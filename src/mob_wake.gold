@@ -1,0 +1,90 @@
+into mob_wake.he
+lang he
+namespace wake
+use std, os, ffi
+```he
+extern "libc.so.6?" {
+	c_eventfd(v u32, f i32) i32 = "eventfd";
+	c_ring(fd i32, v uint) i32 = "eventfd_write";
+	c_notes(f i32) i32 = "inotify_init1";
+	c_watch(fd i32, path uint, mask u32) i32 = "inotify_add_watch";
+	c_read(fd i32, b uint, n uint) int = "read";
+	c_poll(fds uint, n uint, ms i32) i32 = "poll";
+	c_close(fd i32) i32 = "close";
+	c_link(path uint, b uint, n uint) int = "readlink";
+}
+TIME := 0
+SCREEN := 1
+KNOCK := 2
+WIRE := 3
+PAPER := 4
+IN := 1
+OUT := 4
+struct Task { fd int = -1, at real = 0.0, full real = 0.0, id byte[>..] = [] }
+struct Nap { from real = 0.0, till real = 0.0, open real = 0.0, cap int = 0, lull int = 0, why int = 0 }
+BELL ~= -1
+NOTES ~= -1
+SEEN byte[>..] ~= []
+TASKS Task[>..] ~= []
+CROWD ~= 0
+WOKE real ~= 0.0
+TALLY int[5] ~= [0;5]
+slot(fd int, ev int) int: fd | ev << 32
+open(home const byte[:]) bool:
+	if BELL < 0: BELL = c_eventfd(0 as u32,0x80800 as i32) as int
+	if BELL >= 0 && NOTES < 0 && home.len > 0:
+		at := str(home,"\0"); NOTES = c_notes(0x80800 as i32) as int
+		if NOTES >= 0 && c_watch(NOTES as i32,ffi::ptr(at[..]),0x88 as u32) < 0: c_close(NOTES as i32); NOTES = -1
+	BELL >= 0
+close(): for fd [BELL,NOTES]: if fd >= 0 { c_close(fd as i32) }; BELL = -1; NOTES = -1
+ring(fd uint, how int): c_ring(fd as i32,(if how == KNOCK { 0x10000 } else { 1 }) as uint)
+knock(): if BELL >= 0: ring(BELL as uint,KNOCK)
+counts(name const byte[:]) bool: name.len > 0 && find(name,".tmp") < 0 && !ends_with(name,"-req")
+number(b const byte[:], at int) int: b[at] as int | (b[at+1] as int) << 8 | (b[at+2] as int) << 16 | (b[at+3] as int) << 24
+papers() bool:
+	page byte[>..] ~= []; page.resize(7168,0 as byte); hit ~= false
+	while NOTES >= 0:
+		n := c_read(NOTES as i32,ffi::ptr(page[..]),page.len as uint); at ~= 0
+		if n < 16: break
+		while at+16 <= n:
+			mask := number(page[..],at+4); size := number(page[..],at+12); name := page[at+16..min(n,at+16+size)]; z := find(name,"\0"); word := if z >= 0 { name[..z] } else { name }
+			if mask & 0x4000 != 0: hit = true
+			else if mask & 0x8000 != 0: c_close(NOTES as i32); NOTES = -1; return true
+			else if counts(word): SEEN = str(word); hit = true
+			at += 16+size
+	hit
+wait(ms int, wide bool, wires const int[:]) int:
+	line int[>..] ~= []; line.push(slot(BELL,IN))
+	if wide: line.push(if NOTES >= 0 { slot(NOTES,IN) } else { slot(BELL,IN) }); line.append(wires)
+	if c_poll(ffi::ptr(bytes_of(line[..])),line.len as uint,ms as i32) <= 0: return TIME
+	if line[0] >> 48 != 0:
+		sum ~= [0]; c_read(BELL as i32,ffi::ptr(bytes_of(sum[..])),8 as uint); return if sum[0] >= 0x10000 { KNOCK } else { SCREEN }
+	for i 2..line.len: if line[i] >> 48 != 0: return WIRE
+	if papers() { PAPER } else { TIME }
+left(now real, till real) int: max(0,((till-now)*1000.0+0.999) as int)
+next(began real, now real, floor int, limit int, times const real[:]) int:
+	best ~= limit
+	for t times: if t > 0.0: best = min(best,if t <= began { floor } else { max(1,left(now,t)) })
+	best
+lull(last int) int: if last <= 0 || last >= 217 { 0 } else if last == 2 { 5 } else if last == 5 { 14 } else if last == 14 { 35 } else if last == 35 { 84 } else { 217 }
+gap(cap int) int: if CROWD < 4 { 0 } else { min(cap,7 << min(7,CROWD-4)) }
+heed(now real, cap int): CROWD = if now-WOKE < cap as real*0.002 { CROWD+1 } else { 1 }; WOKE = now
+nap(ms int, cap int) Nap: t := clock(); Nap{from:t,till:t+ms as real*0.001,open:t+(if ms <= 31 { ms } else { gap(cap) }) as real*0.001,cap:cap}
+more(n Nap&, stirred bool, wires const int[:]) bool:
+	now := clock()
+	if stirred || now >= n.till: n.why = if stirred { SCREEN } else { TIME }; TALLY[n.why] += 1; return false
+	wide := now >= n.open && n.till-n.from > 0.031; ms := left(now,if wide { n.till } else { min(n.open,n.till) }); why := wait(max(1,if n.lull > 0 { min(n.lull,ms) } else { ms }),wide,if wide { wires } else { wires[..0] })
+	n.lull = if why == SCREEN { 2 } else { lull(n.lull) }
+	if why <= SCREEN: return true
+	n.why = why; TALLY[why] += 1; heed(clock(),n.cap); false
+link(fd int) byte[>..]:
+	at := str("/proc/self/fd/",fd,"\0"); page byte[>..] ~= []; page.resize(70,0 as byte); n := c_link(ffi::ptr(at[..]),ffi::ptr(page[..]),page.len as uint)
+	if n > 0 { str(page[..min(n,page.len)]) } else { str("") }
+track(fd int, now real): tracked(now); if fd >= 0 { TASKS.push(Task{fd:fd,at:now,id:link(fd)}) }
+tracked(now real) bool:
+	i ~= 0
+	while i < TASKS.len:
+		line ~= [slot(TASKS[i].fd,IN)]; c_poll(ffi::ptr(bytes_of(line[..])),1 as uint,0 as i32); got := line[0] >> 48; TASKS[i].full = if got & IN == 0 { 0.0 } else if TASKS[i].full > 0.0 { TASKS[i].full } else { now }
+		if now-TASKS[i].at > 77.0 || TASKS[i].full > 0.0 && now-TASKS[i].full > 14.0 || got & 32 != 0 || link(TASKS[i].fd)[..] != TASKS[i].id[..]: remove_at(TASKS,i) else: i += 1
+	TASKS.len > 0
+```

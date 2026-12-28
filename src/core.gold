@@ -10,6 +10,7 @@ use sec_vault
 use mob_trust
 use mob_outbox
 use mob_lift
+use mob_wake
 use mob_links
 use vfmt
 use e2e
@@ -2902,7 +2903,7 @@ tend(s Srv&) int:
 		s.st = S_LIVE; s.kproof = false; s.looked = -1; focus(s,!s.away); s.err.clear(); s.rev += 1; net::sio_emit(s.ss[0], "get-channels", ""); net::sio_emit(s.ss[0], "get-high-scores", "{\"game\":\"flappy\"}"); net::sio_emit(s.ss[0], "get-server-settings", ""); net::sio_emit(s.ss[0], "get-preferences", ""); net::sio_emit(s.ss[0], "get-encrypted-key", "{}"); net::sio_emit(s.ss[0], "get-voice-counts", ""); net::sio_emit(s.ss[0],"get-group-invites",""); s.tyq = net::sio_call(s.ss[0],"get-channel-types","{}"); s.rps = -1; s.pgs = 0.0; s.rla = net::sio_call(s.ss[0], "get-roles", "{}"); s.emh.clear(); s.emh.push(sec_vault::http_open("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); s.cpboot.clear(); s.cpboot.push(sec_vault::http_open("GET", str(s.base, "/api/user/channel-prefs")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); s.ptok.clear(); s.ptok_at = 0.0; resume(s)
 	nm byte[>..] ~= []; a byte[>..] ~= []; k ~= 0
 	while net::sio_event(s.ss[0], nm, a) > -2:
-		on_event(s, nm[..], a[..])
+		if nm[..] != "pong-check" { HEARD += 1 }; on_event(s, nm[..], a[..])
 		if s.kick != 0: connection_end(s,false); return s.st
 	check_delivery(s,clock())
 	if s.st != S_LIVE: return s.st
@@ -2980,6 +2981,30 @@ tend(s Srv&) int:
 	if s.rings.len > 0: rings_step(s, clock())
 	up_step(s); s.st
 fd(s Srv&) int: if s.st == S_LINK || s.st == S_LIVE { net::sio_fd(s.ss[0]) } else { -1 }
+HEARD ~= 0
+wires(s Srv&, out int[>..]&):
+	if s.ss.len > 0 && (s.st == S_LINK || s.st == S_LIVE): wires(s.ss[0],out)
+	for i s.spy.len: wires(s.spy[i].io,out)
+wires(io net::Sio&, out int[>..]&):
+	if io.poll: for i io.hq.len { wire(io.hq[i].c,out) } else: wire(io.w.c,out)
+wire(c net::Tls&, out int[>..]&): if c.fd >= 0: out.push(wake::slot(c.fd,if net::tls_has_write(c) { wake::IN|wake::OUT } else { wake::IN }))
+stirs(s Srv&) int: if s.ss.len == 0 { 0 } else { s.ss[0].next*1000+s.ss[0].ackid.len }
+astir(s Srv&) byte[>..]:
+	live := s.st == S_LIVE && s.ss.len > 0; key := mail_key(s)
+	str(if s.st == S_LINK || s.st == S_LOGIN { "joining" } else if live && s.ss[0].poll { "long polling" } else if in_call(s) || s.rings.len > 0 { "a call" } else if s.pw > 0 && s.pw < 4 || s.kact > 0 || live && s.pw > 2 && s.link_tv != s.tv { "account keys" } else if s.pager.waiting || s.pager.tagq >= 0 || s.feed.queue.len > 0 || s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.tokens.len > 0 || s.inbox_data.waiting.len > 0 { "a search" } else if live && (s.up.len > 0 || s.upq.len > 0) { "an upload" } else if live && outbox::MAILS.len > 0 && (s.spy.len > 0 || outbox::first(key[..],outbox::WAIT) >= 0 || outbox::first(key[..],outbox::FLY) >= 0 || outbox::first(key[..],outbox::DOUBT) >= 0) { "unsent messages" } else { "" })
+soonest(list const Msg[>..]&, best int) int:
+	v ~= best
+	for i list.len:
+		ends := if list[i].burn > 0 && list[i].bat > 0 && !list[i].burned { list[i].bat+list[i].burn } else { 0 }
+		if list[i].boom > 0 && list[i].id > 0: v = if v == 0 { list[i].boom } else { min(v,list[i].boom) }
+		if ends > 0: v = if v == 0 { ends } else { min(v,ends) }
+	v
+dues(s Srv&, now real, out real[>..]&):
+	if s.st == S_OFF && s.token.len > 0: out.push(s.retry)
+	if s.st == S_LIVE && s.ss.len > 0: out.append([s.ss[0].last+s.ss[0].pi+7.0,s.ss[0].last+s.ss[0].pi+s.ss[0].pt,s.pgs+15.0,s.list_due,s.watch.due,s.sweep])
+	if s.note.len > 0: out.push(s.noted)
+	for i s.typers.len: out.push(s.typers[i].until)
+	ends := soonest(s.pipm,soonest(s.side,soonest(s.msgs,0))); if ends > 0: out.push(now+(ends as real-time()))
 gr(d json::Doc&, n int, k const byte[:]) real:
 	if !obj(d, n): return 0.0
 	v, ok := json::as_f64(d, json::member(d, n, k)); if ok { v } else { 0.0 }
