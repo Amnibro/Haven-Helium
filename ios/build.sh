@@ -11,7 +11,8 @@ LIBS="${IOS_LIBS:?point IOS_LIBS at the folder holding libs-iphoneos and libs-ip
 CLOUD="${IOS_CLOUD:-}"
 PKGS="${IOS_PACKAGES:-packages}"
 mkdir -p "$C" "$STAGE/src"
-(cd "$ROOT/src" && "$HCN" build mob_main.he --c --static -o "$C/haven-ios.c")
+(cd "$ROOT/android" && "$HCN" build input_runtime.he -o "$C/input-runtime" && "$C/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$C/input-lib")
+(cd "$ROOT/src" && HC_LIB="$C/input-lib" "$HCN" build mob_main.he --c --static -o "$C/haven-ios.c")
 cp -f "$C/haven-ios.c" "$STAGE/src/haven.c"
 cp -f "$HRT" "$STAGE/src/hrt.h"
 cp -f "$D"/ios_*.c "$D"/ios_*.m "$D"/ios_*.h "$D"/ios_*.swift "$STAGE/src/"
