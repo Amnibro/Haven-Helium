@@ -1,0 +1,85 @@
+use core
+use prefs
+use mob_flow
+use mob_look
+use mob_search
+use mob_actions
+use mob_activity
+use os
+use net.sio
+FAIL ~= 0
+DIR byte[>..] ~= []
+check(ok bool, label const byte[:]):
+	print(if ok { "PASS " } else { "FAIL " },label); if !ok: FAIL += 1
+make(base const byte[:], uid int) core::Srv:
+	s ~= core::Srv{uid:uid,st:core::S_LIVE}; s.me = str("milo"); s.kdir = copy(DIR); s.retry = clock()+1000000.0; s.base = str(base); s.cur = str("aa")
+	for c ["aa","bb","cc"]: s.chans.push(core::Chan{name:str(c),code:str(c),cat:str("Den"),latest:50,text_ok:true})
+	s.chans.push(core::Chan{name:str("nova"),code:str("dd"),dm:true,latest:50}); for i s.chans.len: s.chans[i].id = i+1
+	s.info = str("{\"roles\":[{\"id\":7,\"name\":\"crew\"}]}"); s.roles = str("[{\"id\":7,\"name\":\"crew\"}]"); s.ss.push(net::sio_local()); s
+say(s core::Srv&, code const byte[:], id int, text const byte[:], more const byte[:] = ""): core::on_event(s,"new-message",str("[{\"channelCode\":\"",code,"\",\"message\":{\"id\":",id,",\"user_id\":9,\"username\":\"nova\",\"content\":\"",text,"\"",more,"}}]")[..])
+sums(s core::Srv&) int, int: core::tally(s); return s.heat.n,s.heat.at
+same(s core::Srv&, n int, at int) bool: a,b := sums(s); if a != n || b != at { print("got ",a," ",b," want ",n," ",at) }; a == n && b == at
+fresh(s core::Srv&): for i s.chans.len: s.chans[i].unread = 0; s.chans[i].ment = 0
+settings():
+	a ~= make("http://127.0.0.1:19",7); b ~= make("http://127.0.0.1:29",7); prefs::set(a,"tone","one"); prefs::set(b,"tone","two"); at := prefs::REVISION; am := prefs::mark(a); bm := prefs::mark(b)
+	write_file_atomic(prefs::path(a)[..],"tone=file\n"); write_file_atomic(prefs::path(b)[..],"tone=file\n"); calm ~= true
+	for i 7: calm = calm && prefs::get(a,"tone","")[..] == "one" && prefs::get(b,"tone","")[..] == "two"
+	check(calm && prefs::REVISION == at && prefs::mark(a) == am && prefs::mark(b) == bm,"going back and forth between servers reads no file and reports no change")
+	prefs::set(b,"tone","three"); check(prefs::mark(a) == am && prefs::mark(b) != bm && prefs::get(a,"tone","")[..] == "one" && prefs::get(b,"tone","")[..] == "three","a setting changed on one server leaves the other alone")
+	prefs::get(a,"tone",""); prefs::set(b,"tone","four"); check(prefs::get(b,"tone","")[..] == "four" && prefs::get(a,"tone","")[..] == "one","each server keeps its own settings while another one is read")
+	bm = prefs::mark(b); prefs::set(a,"mob.t_badges","on"); check(prefs::mark(a) != am && prefs::mark(b) != bm && prefs::get(b,"mob.t_badges","")[..] == "on","a setting shared by every server is reported on all of them")
+	write_file_atomic(prefs::path(a)[..],"tone=moved\n"); prefs::forget(a.base[..]); check(prefs::get(a,"tone","")[..] == "moved" && prefs::get(b,"tone","")[..] == "four","a server whose address moved reads its file again")
+counts():
+	s ~= make("http://127.0.0.1:39",7); core::settle(s,true,true); say(s,"aa",60,"hi"); check(same(s,0,0) && s.msgs.len == 1,"a message in the channel on screen is read right away")
+	core::settle(s,false,false); say(s,"aa",61,"hi"); say(s,"bb",62,"hi"); check(s.chans[0].unread == 1 && s.msgs.len == 2 && same(s,2,0),"a server off screen counts its last open channel too")
+	say(s,"aa",63,"@milo look"); check(s.chans[0].ment == 1 && same(s,3,1),"a mention in the last open channel shows on a server off screen")
+	core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":3,\"latestMessageId\":63,\"unreadMentionIds\":[63]},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":1,\"latestMessageId\":62}]]"); check(s.chans[0].unread == 3 && s.chans[0].ment == 1 && same(s,4,1) && s.unseen.entries.len == 1,"a channel list keeps the count of the last open channel off screen")
+	core::on_event(s,"channel-read","[{\"channelCode\":\"aa\",\"messageId\":63}]"); check(same(s,1,0) && s.unseen.entries.len == 0,"reading it on another device clears it")
+	say(s,"aa",64,"hi"); say(s,"aa",65,"@milo"); core::settle(s,true,true); check(s.chans[0].unread == 0 && s.chans[0].ment == 0 && s.unseen.entries.len == 0 && same(s,1,0),"opening the server again clears the open channel")
+	core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":7,\"latestMessageId\":65},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":1,\"latestMessageId\":62}]]"); check(s.chans[0].unread == 0 && same(s,1,0),"a channel list never marks the channel on screen as unread")
+	core::settle(s,false,false); core::on_event(s,"welcome-message","[{\"channelCode\":\"aa\",\"message\":{\"id\":70,\"user_id\":9,\"content\":\"hello\"}}]"); core::on_event(s,"welcome-message","[{\"channelCode\":\"aa\",\"message\":{\"id\":70,\"user_id\":9,\"content\":\"hello\"}}]"); check(s.chans[0].unread == 1,"a welcome message off screen counts once")
+	core::enter(s,"aa",true); check(s.chans[0].unread == 1,"a line that comes back off screen keeps the count"); core::settle(s,true,true); check(s.chans[0].unread == 0,"looking at it clears it")
+	s.pip = str("bb"); fresh(s); say(s,"bb",80,"hi"); a := s.chans[1].unread; core::settle(s,false,false); say(s,"bb",81,"hi"); check(a == 0 && s.chans[1].unread == 1 && s.pipm.len == 2,"the second open channel follows the same rule")
+	s.pip.clear(); core::settle(s,true,true); s.mid = true; fresh(s); say(s,"aa",82,"hi"); check(s.chans[0].unread == 1,"a message below an older place in the channel still counts")
+	s.mid = false; core::settle(s,false,false); fresh(s); say(s,"bb",90,"@milo"); was := s.chans[1].ment; core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":0,\"latestMessageId\":82},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":0,\"latestMessageId\":90}]]"); check(was == 1 && same(s,0,0) && s.unseen.entries.len == 0,"a mention read elsewhere while the line was down is gone from the next channel list")
+	core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":0,\"latestMessageId\":82},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":1,\"latestMessageId\":91}]]"); check(same(s,1,0),"and an ordinary message after it stays ordinary")
+calls():
+	s ~= make("http://127.0.0.1:49",7); s.away = true; got int[>..] ~= []; id ~= 100
+	for t ["hello","@milo look","@everyone look","@crew look","mail milo@home"]: fresh(s); say(s,"bb",id,t); id += 1; got.push(s.chans[1].ment); print("mentions in '",t,"' ",s.chans[1].ment)
+	check(got[0] == 0 && got[1] == 1 && got[2] == 1 && got[3] == 1 && got[4] == 0,"a name, everyone and a role you have count as mentions")
+	fresh(s); say(s,"bb",id,"sure",",\"replyContext\":{\"id\":5,\"user_id\":7,\"username\":\"milo\"}"); check(s.chans[1].ment == 1 && same(s,1,1),"a plain reply to you counts as a mention")
+	fresh(s); say(s,"bb",id+1,"sure",",\"replyContext\":{\"id\":5,\"user_id\":8,\"username\":\"kit\"}"); check(s.chans[1].ment == 0 && same(s,1,0),"a reply to someone else stays ordinary")
+	fresh(s); say(s,"dd",id+2,"hey"); check(same(s,1,-1),"a direct message is personal"); say(s,"bb",id+3,"hi"); check(same(s,2,-1),"it stays personal beside ordinary messages"); say(s,"bb",id+4,"@milo"); check(same(s,3,1),"mentions are counted on their own")
+quiet():
+	s ~= make("http://127.0.0.1:59",17); s.away = true; say(s,"bb",200,"@milo"); say(s,"cc",201,"hi"); say(s,"dd",202,"hey"); check(same(s,3,1),"everything counts at first")
+	core::server_mute(s,"all"); check(same(s,1,-1) && s.heat.talk == 2 && s.heat.ping == 1,"a muted server shows only direct messages and keeps its own channel counts")
+	core::server_mute(s,"mentions"); check(same(s,2,1),"mentions only leaves the mention and the direct message"); core::server_mute(s,"off"); check(same(s,3,1),"turning the server back on brings the counts back")
+	core::codeflip(s,0,"bb"); check(same(s,2,-1) && s.heat.talk == 1 && s.heat.ping == 0,"a muted channel is quiet even when it holds a mention"); core::codeflip(s,0,"dd"); check(same(s,1,0) && s.heat.dms == 0,"a muted direct message is quiet")
+	core::codeflip(s,0,"bb"); core::codeflip(s,0,"dd"); check(same(s,3,1),"turning both back on brings them back at once")
+	prefs::set(s,"global_notify_mode","mentions"); check(same(s,2,1),"mentions only for every channel hides ordinary messages from the server badge"); prefs::set(s,"global_notify_mode","all"); check(same(s,3,1),"and all messages shows them again")
+	actions::account(s); actions::set_level(s,"cc",1); check(same(s,2,1),"mentions only for one channel does the same"); actions::set_level(s,"cc",0)
+	core::codeflip(s,0,"cc"); b ~= prefs::Batch{}; prefs::put(b,core::deadline("cc")[..],str(time() as int+1)[..]); prefs::commit(s,b); check(same(s,2,1) && s.heat.till > 0,"a snoozed channel is quiet"); sleep(2.1); check(same(s,3,1) && s.heat.till == 0,"a snooze that runs out brings the count back")
+	other ~= make("http://127.0.0.1:69",27); core::server_mute(other,"all"); check(core::server_level(other) == 2 && core::server_level(s) == 0 && same(s,3,1),"muting one server leaves the others alone")
+lists():
+	s ~= make("http://127.0.0.1:79",37); s.away = true; actions::account(s); say(s,"bb",300,"@milo"); say(s,"bb",301,"hi"); say(s,"cc",302,"hi"); say(s,"dd",303,"hey"); actions::directory(s); u,at := actions::rollup(0,actions::TREE.len); check(u == 3 && at == 1,"a closed category adds up its channels")
+	n ~= 0; for i actions::TREE.len { if actions::TREE[i].k >= 0 { a,b := actions::rollup(i,i+1); n += a } }; none,gone := actions::rollup(0,0); check(n == 3 && none == 0 && gone == 0,"its parts add up to the same")
+	core::codeflip(s,0,"bb"); actions::directory(s); v,av := actions::rollup(0,actions::TREE.len); check(v == 1 && av == 0,"a muted channel leaves the sum of its category")
+	core::tally(s); seq := s.heat.seq; for i 7 { core::tally(s); actions::directory(s); actions::dm_order(s) }; check(s.heat.seq == seq,"nothing is counted again while nothing changes"); say(s,"cc",304,"hi"); core::tally(s); check(s.heat.seq != seq && s.heat.talk == 2,"a new message counts again")
+	s.inbox_data.items.clear(); s.inbox_data.items.push(activity::Item{kind:activity::MENTION,code:str("cc")}); s.inbox_data.items.push(activity::Item{kind:activity::DM,code:str("dd")}); s.inbox_data.items.push(activity::Item{kind:activity::MENTION,code:str("bb")}); s.inbox_data.rev += 1; core::tally(s); check(s.heat.bell == 2 && s.heat.ring == 1,"the alerts tab leaves out muted channels")
+	core::sighted(s,"cc"); check(s.chans[2].unread == 0 && same(s,1,-1),"marking one channel read clears it")
+switch():
+	s ~= make("http://127.0.0.1:89",7); s.asked = -10.0; s.list_due = 0.0; check(!core::loading(s),"a server with its channels in place is ready"); s.chans.clear(); check(!core::loading(s),"a server without channels is ready"); s.list_due = clock()+10.0; check(core::loading(s),"a server whose channel list is on its way is loading"); s.list_due = 0.0; s.asked = clock(); check(core::loading(s),"a channel being fetched is loading"); s.st = core::S_LINK; check(core::loading(s),"a server being reached is loading")
+	check(flow::holding(0.5,false,false) && !flow::holding(1.1,false,false) && flow::holding(4.0,false,true) && !flow::holding(5.1,false,true) && !flow::holding(0.1,true,true),"the cover waits for a loading server and never past five seconds")
+	t f32 ~= 0.0; sent ~= false; over ~= false; n ~= 0; while !over && n < 700: go,end := flow::switching(t,sent,17.0,false,false); sent = sent || go; over = end; n += 1
+	check(sent && over && n > 70 && n < 217,"a switch covers, changes the server and opens again"); t = 0.4; a,b := flow::switching(t,true,17.0,true,false); check(!a && !b && t < 0.41,"it waits while the server loads")
+	c,d := flow::switching(t,true,17.0,true,true); check(!c && d,"leaving the app or a call ends a waiting switch"); t = 0.1; e,f := flow::switching(t,false,0.0,false,true); check(e && f,"ending a switch that has not changed servers yet still changes them")
+colors():
+	bad ~= 0; tight ~= 0; plain ~= 0
+	for i mob_look::preset_count():
+		mob_look::set_theme(mob_look::preset_key(i)); p ~= mob_look::theme(); a,ai := mob_look::badge(0); b,bi := mob_look::badge(2); c,ci := mob_look::badge(-1); near := mob_look::apart(a,b)
+		print(mob_look::preset_key(i)," ",near as int," accent to danger ",mob_look::apart(p.accent,p.danger) as int," contrast ",(mob_look::contrast(ai,a)*10.0) as int," ",(mob_look::contrast(bi,b)*10.0) as int); bad += if near < 77.0 { 1 } else { 0 }; tight += if mob_look::contrast(ai,a) < 4.2 || mob_look::contrast(bi,b) < 4.2 { 1 } else { 0 }; plain += if b != c || b != p.danger { 1 } else { 0 }
+	check(bad == 0,"an ordinary badge never looks like a mention in any theme"); check(tight == 0,"every badge can be read"); check(plain == 0,"mentions and direct messages share the alert color")
+	check(finder::label(12,2)[..] == "@2" && finder::label(12,-1)[..] == "12" && finder::label(12)[..] == "12" && finder::label(200,150)[..] == "@99+","a mention badge carries the sign and the number of mentions")
+main() int:
+	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
+	settings(); counts(); calls(); quiet(); lists(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
