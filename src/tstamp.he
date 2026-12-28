@@ -10,6 +10,7 @@ extern "libc.so.6?" {
 ZONE byte[>..] ~= []
 H24 ~= false
 PICKED ~= false
+TURN real ~= 0.0
 WORDS byte[>..][>..] ~= []
 PLAIN := ["MMMM yyyy","EEE, MMM d","EEEE, MMMM d","MMM d","EEEE, MMMM d, yyyy","EEE, MMM d, yyyy","MMMM d, yyyy","MMM d, yyyy"]
 SHAPES := "ywaslWDm"
@@ -47,6 +48,9 @@ offset(t int) int:
 	for i 8: v |= (tm[40 + i] as int) << (i * 8)
 	v
 localsecs(t int) int: t + offset(t)
+turns(span int): at := time()+max(1,span) as real; TURN = if TURN <= 0.0 { at } else { min(TURN,at) }
+ticks(age int): turns(if age < 60 { 60-age } else if age < 3600 { 60-age%60 } else { 3600-age%3600 })
+dawn(): now := time(); if TURN <= now: TURN = now+(86400-(localsecs(now as int)%86400+86400)%86400) as real
 civil(ls int) Ymd:
 	z := floordiv(ls, 86400) + 719468
 	era := floordiv(z, 146097)
@@ -100,6 +104,7 @@ plural(n int, unit const byte[:]) byte[>..]:
 relative(secs int) byte[>..]:
 	diff := secs - (time() as int)
 	a := if diff < 0 { 0 - diff } else { diff }
+	turns(if a < 60 { 1 } else if a < 3600 { 30-a%30 } else { 1800-a%1800 })
 	n ~= 0
 	unit ~= "second"
 	if a < 60: n = diff
@@ -159,5 +164,5 @@ fmtdt(secs int) byte[>..]:
 	c := civil(ls)
 	str(c.m, "/", c.d, "/", c.y, ", ", clock(ls, true)[..])
 relative(at int, now int) byte[>..]:
-	delta := max(0, now - at)
+	delta := max(0, now - at); ticks(delta)
 	if delta < 60 { str("just now") } else if delta < 3600 { str(delta / 60, "m ago") } else if delta < 86400 { str(delta / 3600, "h ago") } else { str(delta / 86400, "d ago") }
