@@ -20,8 +20,9 @@ extern "libpng16.so.16?" {
 	png_free(im uint) = "png_image_free";
 }
 struct Box { w int = 420, h int = 320, r f32 = 0.0 }
-struct Task { path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}, bell int = -1, cut f32[4] = [0.0;4], top int = 1920, spin int = 0 }
-struct Picture { path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
+struct Reel { ticket int = 0, clip gif::Clip = gif::Clip{}, movie byte[>..] = [], w int = 0, h int = 0, round int = 0, shape int = 0 }
+struct Task { step bool = false, path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}, bell int = -1, cut f32[4] = [0.0;4], top int = 1920, spin int = 0 }
+struct Picture { step bool = false, reel bool = false, ms int = 0, path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
 TILE := 7
 RAW := 8
 FLAT := 9
@@ -30,6 +31,7 @@ FACES := 10
 SPUN int[4] := [1,6,3,8]
 WORKER ~= -1
 ACTIVE ~= 0
+STEPS ~= 0
 COUNTER ~= 0
 MUCH := 50331648
 SOME := 25165824
@@ -192,8 +194,8 @@ process(job Task&) Picture:
 	else if f < 1.0: emo::shrink(src[..],sz[0],sz[1],img.w,img.h,img.data)
 	else: swap(img.data,src)
 	src = []
+	if img.clip.frame.ok: img.movie = copy(job.data)
 	if job.full: swap(img.source,job.data)
-	else if img.clip.frame.ok: swap(img.movie,job.data)
 	if !photo: turn(img.data,img.w,img.h,ori)
 	turn(img.data,img.w,img.h,SPUN[job.spin])
 	if job.small: mask_avatar(img.data,img.w,img.h,job.shape)
@@ -215,29 +217,51 @@ keep(list Source[>..]&, work Task&):
 	for i list.len: n += list[i].bytes.len
 	while list.len >= 37 || n > 7340032: n -= list[0].bytes.len; remove_at(list,0)
 	list.push(Source{work.ticket,work.data})
-reuse(list Source[>..]&, job Task&) bool:
+post(reels Reel[>..]&, img Picture&, shape int = 0):
+	if img.clip.frame.ok:
+		room ~= 33554432-img.clip.pixels.len*2-img.movie.len; img.ms = img.clip.frame.ms
+		for i reels.len: room -= reels[i].clip.pixels.len*2+reels[i].movie.len
+		if room >= 0: img.reel = true; reels.push(Reel{ticket:img.ticket,w:img.w,h:img.h,round:img.round,shape:shape}); swap(reels[reels.len-1].clip,img.clip); swap(reels[reels.len-1].movie,img.movie)
+		img.clip.frame.ok = false; img.clip.pixels = []; img.clip.keep = []; img.movie = []
+	qput(img); wake::knock()
+step(reels Reel[>..]&, ticket int):
+	img ~= Picture{step:true,ticket:ticket}
+	for i reels.len:
+		if reels[i].ticket != ticket: continue
+		let r .= reels[i]
+		if !gif::advance(r.clip,r.movie[..],r.clip.due): break
+		img.w = r.w; img.h = r.h; img.ms = r.clip.frame.ms
+		if r.shape >= 100: whole ~= copy(r.clip.pixels); frame(whole,r.clip.w,r.clip.h,r.w,r.shape,img.data)
+		else if r.clip.w == r.w && r.clip.h == r.h: img.data = copy(r.clip.pixels)
+		else: emo::shrink(r.clip.pixels[..],r.clip.w,r.clip.h,r.w,r.h,img.data)
+		if r.shape < 100: soften(img.data,r.w,r.h,r.round)
+		break
+	qput(img); wake::knock()
+reuse(list Source[>..]&, job Task&, reels Reel[>..]&) bool:
 	if !job.full || job.prior <= 0: return false
 	for i list.len:
 		if list[i].ticket != job.prior: continue
 		hit ~= Task{ticket:job.ticket,data:list[i].bytes,full:true,key:job.key}
-		qput(process(hit)); wake::knock(); return true
+		img := process(hit); post(reels,img); return true
 	false
 thread_fn run():
 	cache Source[>..] ~= []
-	list Request[>..] ~= []
+	list Request[>..] ~= []; reels Reel[>..] ~= []
 	wait ~= -1
 	loop:
 		job,got := request(wait)
 		if got:
 			if job.shape == FACES: svg::HOME = copy(job.path); continue
 			if job.ticket == 0: break
-			if job.ticket < 0:
+			if job.step: step(reels,job.ticket)
+			else if job.ticket < 0:
+				for i reels.len: if reels[i].ticket == 0-job.ticket: remove_at(reels,i); break
 				for i cache.len: if cache[i].ticket == 0-job.ticket: remove_at(cache,i); break
 				for i list.len:
 					if list[i].ticket != 0-job.ticket: continue
 					qput(Picture{ticket:list[i].ticket}); wake::knock(); close_request(list,i); break
-			else if job.url.len == 0: qput(process(job)); wake::knock()
-			else if !reuse(cache,job):
+			else if job.url.len == 0: img := process(job); post(reels,img,job.shape)
+			else if !reuse(cache,job,reels):
 				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
 				if !h.c.plain: h.c.trust = copy(job.keys)
 				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key,job.shape,job.box})
@@ -253,7 +277,7 @@ thread_fn run():
 			if rc == net::HTTP_DONE && list[i].http.status == 200 && bytes >= 12 && bytes <= MAX_BYTES:
 				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small,full:list[i].full,key:list[i].key,shape:list[i].shape,box:list[i].box}
 				close_request(list,i); keep(cache,work)
-				qput(process(work)); wake::knock()
+				img := process(work); post(reels,img,work.shape)
 			else: qput(Picture{ticket:list[i].ticket}); wake::knock(); close_request(list,i)
 			wait = 0
 		if list.len == 0: wait = -1
@@ -278,18 +302,19 @@ fetch(url const byte[:], headers const byte[:], small bool, full bool = false, k
 	v ~= Task{small:small,url:str(url),headers:str(headers),keys:trust::keys_for(url),full:full,key:key,prior:prior,shape:shape,box:box}; submit(v)
 local(path const byte[:], dest const byte[:] = "", shape int = TILE, box Box = Box{}, cut f32[4] = [0.0;4], top int = 1920, spin int = 0) int:
 	v ~= Task{path:str(path),dest:str(dest),small:shape == TILE,shape:shape,box:box,cut:cut,top:top,spin:spin}; submit(v)
+next(ticket int): if ticket > 0: STEPS += if qput(Task{ticket:ticket,step:true}) { 1 } else { 0 }
 cancel(ticket int):
 	if ticket > 0: qput(Task{ticket:0-ticket})
 ready() Picture:
-	if ACTIVE <= 0: return Picture{}
+	if ACTIVE <= 0 && STEPS <= 0: return Picture{}
 	img,ok := qpoll<Picture>()
 	if !ok: return Picture{}
-	ACTIVE -= 1; img
+	if img.step { STEPS -= 1 } else { ACTIVE -= 1 }; img
 stop():
 	if WORKER < 0: return
 	qput(Task{}); thread_wait(WORKER)
-	while ACTIVE > 0:
+	while ACTIVE+STEPS > 0:
 		img := ready()
 		if img.ticket == 0: break
-	ACTIVE = 0; WORKER = -1
+	ACTIVE = 0; STEPS = 0; WORKER = -1
 ```

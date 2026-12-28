@@ -116,8 +116,9 @@ extern "libSDL3.so.0" {
 	s_kbshown(w uint) bool = "SDL_ScreenKeyboardShown";
 	s_hint(k uint, v uint) bool = "SDL_SetHint";
 }
-CLIPS gif::Clip[>..] ~= []
-struct Pic { round int = 0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, movie byte[>..] = [], url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
+struct Reel { on bool = false, busy bool = false, due real = 0.0 }
+REELS Reel[>..] ~= []
+struct Pic { round int = 0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
 TAP_OK ~= true
 DID_DRAG ~= false
 CLIP_ON ~= false
@@ -1039,13 +1040,14 @@ tidy(m Mob&, now real, away bool):
 	if !IS_MOB: return
 	if !away: GONE = -1.0; if TIDY > 0.0 && now >= TIDY { TIDY = -1.0; c_trim(); c_mallopt(-101 as i32,0 as i32) } return
 	if GONE < 0.0: GONE = now
-	if GONE == 0.0 || now-GONE < 7.0: return
+	pressed := delete_file(str(dir(),"/trim")[..])
+	if !pressed && (GONE == 0.0 || now-GONE < 7.0): return
 	GONE = 0.0; TIDY = -1.0; i ~= m.pics.len
-	while i > 0: i -= 1; if m.pics[i].used < m.fno-1 && !m.pics[i].full { forget_pic(m,i) }
+	while i > 0: i -= 1; if pressed || m.pics[i].used < m.fno-1 { forget_pic(m,i) }
 	c_trim(); c_mallopt(-101 as i32,0 as i32)
 forget_pic(m Mob&, i int):
 	if m.pics[i].tex.id != 0: gfx::release(m.pics[i].tex)
-	images::cancel(m.pics[i].ticket); remove_at(m.pics,i); remove_at(CLIPS,i)
+	images::cancel(m.pics[i].ticket); remove_at(m.pics,i); remove_at(REELS,i)
 prune_photo(m Mob&):
 	if !viewer::active(ALBUM): return
 	if m.at < 0 || m.at >= SERVERS.len || ALBUM.channel[..] != SERVERS[m.at].cur[..]:
@@ -1064,7 +1066,7 @@ pic_of(m Mob&, url const byte[:], small bool, full bool = false, shape int = 0) 
 	for i m.pics.len: heavy += m.pics[i].w*m.pics[i].h; if m.pics[i].used < m.pics[old].used { old = i }
 	if (m.pics.len >= 72 || heavy > 25000000) && m.pics[old].used < m.fno-1:
 		forget_pic(m,old)
-	CLIPS.push(gif::Clip{})
+	REELS.push(Reel{})
 	m.pics.push(Pic{full:full,url:str(url),used:m.fno,small:small,shape:shape}); m.pics.len - 1
 scope_media(m Mob&):
 	owner := if m.at >= 0 && m.at < SERVERS.len { str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid) } else { str("") }
@@ -1085,19 +1087,11 @@ scope_media(m Mob&):
 MOVING ~= false
 play_pics(m Mob&, frame int, now real) bool:
 	if mob_look::LOOK.lite || mob_look::LOOK.reduce_motion || !gfx::focused(): return false
-	changed ~= false
 	for i m.pics.len:
-		if m.pics[i].st != 2 || m.pics[i].visible != frame || !CLIPS[i].frame.ok: continue
+		if m.pics[i].st != 2 || m.pics[i].visible != frame || !REELS[i].on: continue
 		MOVING = true
-		if !gif::advance(CLIPS[i], if m.pics[i].full { m.pics[i].source[..] } else { m.pics[i].movie[..] }, now): continue
-		small byte[>..] ~= []; same := CLIPS[i].w == m.pics[i].w && CLIPS[i].h == m.pics[i].h
-		if m.pics[i].shape >= 100: whole ~= copy(CLIPS[i].pixels); images::frame(whole,CLIPS[i].w,CLIPS[i].h,m.pics[i].w,m.pics[i].shape,small)
-		else if same: small = copy(CLIPS[i].pixels)
-		else: emo::shrink(CLIPS[i].pixels[..], CLIPS[i].w, CLIPS[i].h, m.pics[i].w, m.pics[i].h, small)
-		if m.pics[i].shape < 100: images::soften(small,m.pics[i].w,m.pics[i].h,m.pics[i].round)
-		gfx::update_texture(m.pics[i].tex, small[..])
-		changed = true
-	changed
+		if !REELS[i].busy && now >= REELS[i].due: REELS[i].busy = true; images::next(m.pics[i].ticket)
+	false
 CARD_W ~= 0.0
 EXPORTING ~= 0.0
 struct Keep { line byte[>..] = [], ticket int = 0, busy bool = false }
@@ -1191,7 +1185,7 @@ hand_out(m Mob&, mime const byte[:], name const byte[:], data const byte[:]):
 	if !write_file_atomic(str(dir(),"/image-out")[..],data) || !write_file_atomic(str(dir(),"/save-img-req")[..],str(mime,"\n",name)[..]): toast(m,lang::t("Save failed")); return
 	EXPORTING = clock()+37.0
 deliver_pic(m Mob&) bool:
-	if images::ACTIVE == 0: return false
+	if images::ACTIVE == 0 && images::STEPS == 0: return false
 	v := images::ready()
 	if v.ticket <= 0: return false
 	if PAPER > 0 && PAPER == v.ticket:
@@ -1215,14 +1209,13 @@ deliver_pic(m Mob&) bool:
 	if tint::TICKET == v.ticket: tint::read(v.source[..]); return true
 	for i m.pics.len:
 		if m.pics[i].ticket != v.ticket: continue
-		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].movie.clear(); img_dirty(m,hash(m.pics[i].url[..])); return true
+		if v.step:
+			REELS[i].busy = false; REELS[i].on = v.ms > 0; REELS[i].due = max(REELS[i].due+v.ms as real/1000.0,clock()+0.017)
+			if v.ms > 0 && v.w == m.pics[i].w && v.h == m.pics[i].h && v.data.len == v.w*v.h*4: gfx::update_texture(m.pics[i].tex,v.data[..])
+			return true
+		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; img_dirty(m,hash(m.pics[i].url[..])); return true
 		if m.pics[i].full: m.pics[i].source = v.source
-		if v.clip.frame.ok:
-			budget ~= 33554432-v.clip.pixels.len*2-v.movie.len
-			for j CLIPS.len: budget -= CLIPS[j].pixels.len*2+m.pics[j].movie.len
-			if budget >= 0: m.pics[i].movie = v.movie; CLIPS[i] = v.clip; CLIPS[i].due = clock()+v.clip.frame.ms as real/1000.0
-			else: m.pics[i].movie.clear()
-		else: m.pics[i].movie.clear()
+		REELS[i] = Reel{on:v.reel,due:clock()+v.ms as real/1000.0}
 		if m.pics[i].small && m.pics[i].shape == images::fitted(0.5,1.0,false):
 			for k min(SERVERS.len,m.s_icon.len): if m.s_icon[k][..] == m.pics[i].url[..] { widget::icon(SERVERS[k].base[..],m.s_icon[k][..],v.w,v.h,v.data[..]) }
 		t := gfx::texture2d(v.w,v.h); gfx::update_texture(t,v.data[..])
