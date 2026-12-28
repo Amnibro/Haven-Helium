@@ -33,6 +33,14 @@ lookups():
 	s ~= core::Srv{uid:7}; s.base = str("http://bad..name"); s.token = str("t"); core::link(s); check(s.st == core::S_LINK && s.knock.len > 0,"a reconnect waits for the lookup without holding up the app")
 	for i 2000: if s.st == core::S_LINK { core::tend(s); sleep_ms(3) }
 	check(s.st == core::S_OFF && s.retry > clock() && s.knock.len == 0,"a failed lookup counts as a failed connection")
+people():
+	s ~= core::Srv{uid:7}; wrong ~= 0; for i 3000: s.users.push(core::User{id:i*7+1})
+	for i 3000: if core::find_user(s,i*7+1) != i { wrong += 1 }
+	check(wrong == 0 && core::find_user(s,3) == -1 && core::find_user(s,-5) == -1,"every member is found by id")
+	remove_at(s.users,0); for i s.users.len: if core::find_user(s,s.users[i].id) != i { wrong += 1 }
+	check(wrong == 0 && core::find_user(s,1) == -1,"members are still found after the list changes")
+	t := clock(); for i 200000: core::find_user(s,s.users[2999-1].id)
+	check(clock()-t < 0.2,"a repeated lookup does not search the list")
 main():
 	s ~= room(1000,1080); check(s.msgs.len == 80 && s.more && !s.mid,"first page"); tip ~= s.rev-s.idle
 	said(s,"other",5); check(s.rev-s.idle == tip && s.chans[1].unread == 1 && s.msgs.len == 80,"a message in another channel leaves the open list alone")
@@ -58,6 +66,6 @@ main():
 	q ~= room(1,1,true); q.keys = mine; q.keys.on = true; q.peers.push(e2e::Peer{id:7,pub:copy(theirs.pub),ek:copy(theirs.ek)}); said(q,"room",1,lost[..]); said(q,"room",2,good[..]); check(q.msgs.len == 2 && q.msgs[1].text[..] == "good morning" && q.msgs[0].raw.len > 0 && q.msgs[0].tried != 0,"sealed messages")
 	t := clock(); for i 700: core::unlock(q)
 	check(clock()-t < 0.07,"a message that cannot be opened is tried once"); mark := q.msgs[0].tried; q.keys = wrong; q.keys.on = true; core::unlock(q); check(q.msgs[0].tried != mark && q.msgs[0].text[..] == "lost" && q.msgs[0].raw.len == 0,"new keys open it")
-	lookups()
+	lookups(); people()
 	if FAIL > 0: exit(1)
 ```
