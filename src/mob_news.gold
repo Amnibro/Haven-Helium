@@ -4,6 +4,8 @@ namespace news
 use std, json, net.http, ui, text
 ```he
 use core
+use md
+use mob_flow
 use prefs
 use sec_vault
 HEADING := 0
@@ -157,6 +159,8 @@ flow(x0 f32, y f32, w f32, lh f32, face int, faint bool, list const Span[:], fon
 			if x+tw > x0+w && !fresh: x = x0; cy += lh
 			PIECES.push(Piece{text: str(sp.text[b..p]), x: x, y: cy, w: tw, face: k, faint: faint}); x += tw; fresh = false
 	cy+lh
+settle(from int, w f32, words const byte[:]):
+	if md::rtl(words) != (flow::FLIP > 0.0): for i from..PIECES.len: PIECES[i].x = w-PIECES[i].x-PIECES[i].w
 layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
 	if w == WIDTH: return
 	WIDTH = w; PIECES.clear(); y f32 ~= 0.0; lh := 20.0*fs; indent := ui::text_width(fonts[0],"• ")
@@ -167,6 +171,7 @@ layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
 		if dated(RELEASES[i].date[..]): PIECES.push(Piece{text: copy(RELEASES[i].date), x: tw+9.0, y: y+3.0*fs, w: ui::text_width(fonts[3],RELEASES[i].date[..]), face: 5, faint: true})
 		y += if RELEASES[i].version.len > 0 { 24.0*fs } else { 0.0 }
 		for b RELEASES[i].blocks:
+			from := PIECES.len; words byte[>..] ~= []; for x b.spans: words.append(x.text[..])
 			if b.kind == HEADING:
 				up Span[>..] ~= []
 				for x b.spans: up.push(Span{text: lang::caps(x.text[..])})
@@ -174,6 +179,7 @@ layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
 			else if b.kind == BULLET:
 				PIECES.push(Piece{text: str("•"), x: 0.0, y: y, w: indent, face: 0}); y = flow(indent,y,w-indent,lh,0,false,b.spans[..],fonts)
 			else: y = flow(0.0,y,w,lh,0,false,b.spans[..],fonts)
+			settle(from,w,words[..])
 	TALL = y; if hint.len == 0: return
-	tail Span[>..] ~= []; tail.push(Span{text: str(hint)}); y = flow(0.0,y+14.0,w,17.0*fs,5,true,tail[..],fonts); TALL = y
+	tail Span[>..] ~= []; tail.push(Span{text: str(hint)}); from := PIECES.len; y = flow(0.0,y+14.0,w,17.0*fs,5,true,tail[..],fonts); settle(from,w,hint); TALL = y
 ```
