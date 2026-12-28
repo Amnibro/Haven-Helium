@@ -8,7 +8,7 @@ GitHub’s Languages panel omits both source extensions in this repository. Gold
 
 | Source | Files | Purpose |
 | --- | ---: | --- |
-| [Gold and Helium](src/) | 204 pairs | 142 application modules (113 client/shared, 29 `host_*` phone-server) and 62 tests |
+| [Gold and Helium](src/) | 208 pairs | 143 application modules (114 client/shared, 29 `host_*` phone-server) and 65 tests |
 | [Android bridge and tooling in Gold and Helium](android/) | 4 pairs | [JVM component class writer](android/bridge/android.gold), [JNI UTF-16 input adapter](android/input_runtime.gold) (`jni_utf.gold`) and [packaged VP8 verifier](android/verify_vp8.gold) |
 | [Objective-C, C and Swift](ios/) | 17 | iOS integration, app entry point, widgets, share, screen-share broadcast and push extensions |
 | [Gradle Kotlin DSL](android/app/build.gradle.kts) | 3 | Android Gradle build and Helium bridge tasks |

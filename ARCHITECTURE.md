@@ -6,7 +6,7 @@ This document maps the complete source structure, compilation pipeline, runtime 
 
 ```mermaid
 flowchart TD
-    subgraph Core["Self-Contained Helium Core (src/ · 204 pairs: 142 modules, 62 tests)"]
+    subgraph Core["Self-Contained Helium Core (src/ · 208 pairs: 143 modules, 65 tests)"]
         MM["mob_main.he\nUI, Gestures, Forum, Navigation, Sheets"]
         ML["mob_look.he + lang.he\n51 Themes, Scale, 47 mob.* Prefs\n112 UI Languages (115 tables in words.txt)"]
         MI["mob_icons.he + mob_fx.he + mob_svg.he\n68 Vector TTF Glyphs, Theme FX, SVG Rasterizer"]
@@ -148,7 +148,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 
 ## 4. Module Map (`src/`)
 
-`src/` contains `204` `.gold`/`.he` pairs: `142` application modules (`113` client and shared modules plus `29` `host_*` phone-server modules) and `62` standalone `t_*` tests.
+`src/` contains `208` `.gold`/`.he` pairs: `143` application modules (`114` client and shared modules plus `29` `host_*` phone-server modules) and `65` standalone `t_*` tests.
 
 `mob_main` owns the frame loop and draws every screen. The `mob_*` modules hold the rules and state it draws. `core` owns servers and events and never draws.
 
