@@ -2292,13 +2292,16 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		cc := gs(d, n, "channelCode")
 		mid := gi(d,n,"messageId")
 		if mid > 0: activity::change(s.inbox_data,cc[..],mid,nm == "message-edited",gs(d,n,"content")[..])
+		k := find_chan(s,cc[..]); lost := nm == "message-deleted" && mid > 0 && k >= 0 && within(s.chans[k].pings[..],mid)
 		if nm == "message-deleted" && mid > 0: unalert(s,cc[..],0,mid)
+		if lost: unping(s,k,mid,mid); s.chans[k].unread = max(0,s.chans[k].unread-1); s.rev += 1
 		flip := s.pip.len > 0 && cc[..] == s.pip[..]
 		if flip: swap_pip(s)
 		amend(s, d, n, nm)
 		if flip: swap_pip(s); s.pipgen += 1
 		return
 	if nm == "channel-messages-cleared":
+		k := find_chan(s,gs(d,n,"code")[..]); if k >= 0: unping(s,k,0)
 		unalert(s,gs(d,n,"code")[..])
 		activity::change(s.inbox_data,gs(d,n,"code")[..],0)
 		if gs(d, n, "code")[..] == s.cur[..]: enter(s, s.cur[..]); note(s, lang::t("🧹 Channel messages were auto-cleared"))
