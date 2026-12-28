@@ -728,13 +728,15 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
 stage_files(m Mob&, raw const byte[:], panel int, spoiler bool):
-	added ~= 0
+	added ~= 0; heavy ~= false; most := core::file_most(SERVERS[m.at])
 	for file split(raw,'\n'):
 		if file.len == 0: continue
+		if lift::oversize(file,most): core::release_copy(file); heavy = true; continue
 		if !core::stage_att(SERVERS[m.at],file,panel,spoiler): continue
 		added += 1; ready_photo(m,file)
 	if added > 0: m.at_chat = true
-	else: toast(m,"Choose a chat before attaching a file")
+	if heavy: toast(m,lift::too_big(most)[..])
+	else if added == 0: toast(m,"Choose a chat before attaching a file")
 LOOKING ~= true
 input_target(m Mob&):
 	if !IS_MOB: return
@@ -776,6 +778,7 @@ poll_pick(m Mob&):
 		toast(m,"Selection canceled after switching chats"); return
 	pt := trim(b[..])
 	if pt.len == 0: return
+	if m.pickfor >= 1 && m.pickfor <= 3 && lift::oversize(pt,lift::SHARE_MB*1048576): core::release_copy(pt); toast(m,lift::too_big(lift::SHARE_MB*1048576)[..]); return
 	if m.pickfor >= 1 && m.pickfor <= 3 && crop_open(m,pt,m.pickfor): return
 	if m.pickfor == 1 || m.pickfor == 2: ready_photo(m,pt)
 	if m.pickfor == 1: core::upload_as(SERVERS[m.at], pt, "/api/upload-avatar"); toast(m,lang::t("Uploading…"))
@@ -812,7 +815,7 @@ poll_links(m Mob&):
 				else if at.len > 0: login_reset(m, at[..]); m.mode = 1
 	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
 	if read_file(shp[..], sh):
-		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; lost := mob_inbox::HELD.skipped
+		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; mob_inbox::lighten(); lost := mob_inbox::HELD.skipped
 		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 100 MB).",str(lost)[..])[..])
 		signed := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0
 		if mob_inbox::waiting() && !signed: toast(m,lang::t("Sign in to Haven, then share again"))

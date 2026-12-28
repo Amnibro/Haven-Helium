@@ -1,0 +1,38 @@
+into t_limits.he
+lang he
+use std, os
+```he
+use core
+use mob_lift
+use mob_inbox
+use mob_outbox
+BAD ~= 0
+check(ok bool, name const byte[:]): print(if ok { "ok " } else { "FAIL " },name,"\n"); if !ok { BAD += 1 }
+files():
+	small := "/tmp/hv-limit-small.bin"; long := "/tmp/hv-limit-long.bin"; body byte[>..] ~= []; for i 1048577: body.push((i*7) as byte)
+	write_file(long,body[..]); write_file(small,body[..1048576]); made byte[>..] ~= []; mb := 1048576
+	check(lift::oversize(long,mb) && !lift::oversize(small,mb) && !lift::oversize("/tmp/hv-limit-none.bin",mb),"only a file over the limit is refused")
+	v ~= lift::Load{path:str(long),ext:str("bin"),front:str("<<<front>>>"),tail:str("<<tail>>"),most:mb}; none,why := lift::pack(v,made)
+	check(none == 0 && made.len == 0 && find(why[..],"too large") >= 0,"refused before it is read")
+	v.most = mb+1; size,good := lift::pack(v,made)
+	check(good.len == 0 && size == body.len && made[..11] == "<<<front>>>" && made[11..11+body.len] == body[..] && made[11+body.len..] == "<<tail>>","the sent form is byte for byte the file between its two ends")
+	v.path = str(small); v.front = str("a longer beginning than before, still in front"); again,fine := lift::pack(v,made)
+	check(fine.len == 0 && again == mb && made.len == v.front.len+mb+8 && made[..v.front.len] == v.front[..] && made[v.front.len..v.front.len+mb] == body[..mb],"a second file reuses nothing of the first")
+	delete_file(small); delete_file(long)
+server():
+	s ~= core::Srv{}; mb := 1048576
+	check(core::file_most(s) == lift::FILE_MB*mb,"no server limit known yet")
+	s.settings = str("{\"max_upload_mb_effective\":\"25\"}"); check(core::file_most(s) == 25*mb,"limit written as text")
+	s.settings = str("{\"max_upload_mb_effective\":37}"); check(core::file_most(s) == 37*mb,"limit written as a number")
+	s.settings = str("{\"max_upload_mb_effective\":102400}"); check(core::file_most(s) == lift::FILE_MB*mb,"the phone keeps its own ceiling")
+	s.settings = str("{\"max_upload_mb_effective\":\"\"}"); check(core::file_most(s) == lift::FILE_MB*mb,"an empty limit is no limit")
+shared():
+	big := "/tmp/hv-limit-share.bin"; one byte[>..] ~= [1 as byte]; chunk byte[>..] ~= []; delete_file(big)
+	for i 1048576: chunk.push(0)
+	for i 101: append_file(big,chunk[..])
+	mob_inbox::HELD = mob_inbox::parse(str("share\n1\n2\n",big,"\n/tmp/hv-limit-fine.bin\nhello")[..],7.0); write_file("/tmp/hv-limit-fine.bin",one[..]); mob_inbox::lighten()
+	check(mob_inbox::HELD.files.len == 1 && mob_inbox::HELD.files[0][..] == "/tmp/hv-limit-fine.bin" && mob_inbox::HELD.skipped == 2 && mob_inbox::HELD.text[..] == "hello","a shared file over 100 MB is left out and counted")
+	check(file_exists(big),"a file outside the picked folder is never deleted"); delete_file(big); delete_file("/tmp/hv-limit-fine.bin")
+main() int:
+	files(); server(); shared(); if BAD > 0 { 1 } else { 0 }
+```

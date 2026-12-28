@@ -14,22 +14,32 @@ struct Trip { ticket int = 0, url byte[>..] = [], head byte[>..] = [], keys byte
 WAITS := [1.0,3.0,7.0,15.0]
 GONE := -1
 BITE := 65536
+FILE_MB := 177
+SHARE_MB := 100
+SEALED_MB := 25
 WORKER ~= -1
 COUNTER ~= 0
 DRY ~= false
 HELD Load[>..] ~= []
 MAIL Word[>..] ~= []
+oversize(path const byte[:], most int) bool:
+	probe byte[>..] ~= []
+	read_file_range(path,most,1,probe) && probe.len > 0
+too_big(most int) byte[>..]: str(lang::t("This file is too large for this server.")," (",most/1048576," MB)")
 pack(v Load&, out byte[>..]&) int, byte[>..]:
-	f byte[>..] ~= []; out.clear()
+	f byte[>..] ~= []; out.clear(); most := if v.most > 0 { min(v.most,FILE_MB*1048576) } else { FILE_MB*1048576 }
+	if oversize(v.path[..],most): return 0,if v.key.len > 0 && most == SEALED_MB*1048576 { str(lang::t("Encrypted images must be under 25 MB.")) } else { too_big(most) }
 	if !read_file(v.path[..],f): return 0,str(lang::t("Could not read that file"))
 	if location::clean(f,v.ext[..]) < 0: return 0,str(lang::t("Haven couldn't process this file. Please try again or upload a different file."))
-	if v.most > 0 && f.len > v.most: return 0,str(lang::t("Encrypted images must be under 25 MB."))
-	size := f.len; out.append(v.front[..])
+	size := f.len; shift := v.front.len
 	if v.key.len > 0:
 		ct,ok := crypto::aead_seal(crypto::AES_GCM,v.key[..],v.lead[max(0,v.lead.len-12)..],"",f[..])
 		if !ok: return 0,str(lang::t("Encryption is not ready here yet, so nothing was sent"))
-		out.append(v.lead[..]); out.append(ct[..])
-	else: out.append(f[..])
+		out.append(v.front[..]); out.append(v.lead[..]); out.append(ct[..])
+	else:
+		swap(f,out); out.append(v.front[..]); i ~= size
+		while i > 0: i -= 1; out[i+shift] = out[i]
+		copy_into(out[..shift],v.front[..])
 	out.append(v.tail[..]); return size,str("")
 open(t Trip&) net::Http:
 	h ~= net::http_start("POST",t.url[..],t.head[..],""); none := "Content-Length: 0\r\n"; k := find(h.req[..],none)

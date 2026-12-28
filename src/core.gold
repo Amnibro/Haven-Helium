@@ -1808,6 +1808,9 @@ tape_dir(path const byte[:]) int:
 	i ~= k+7
 	while i < path.len && (path[i] == '-' || path[i] >= '0' && path[i] <= '9'): i += 1
 	if i > k+7 && i < path.len && path[i] == '/' && starts_with(path[i+1..],"voice-message-") && find(path[i+1..],"/") < 0 { i } else { -1 }
+file_most(s Srv&) int:
+	d json::Doc ~= json::Doc{}; root,err := json::parse(s.settings[..],d); worded,ok := parse_int(gs(d,root,"max_upload_mb_effective")[..]); mb := if ok { worded } else { gi(d,root,"max_upload_mb_effective") }
+	(if mb > 0 { min(mb,lift::FILE_MB) } else { lift::FILE_MB })*1048576
 release_copy(path const byte[:]):
 	k := max(picked_dir(path),tape_dir(path))
 	if k > 0 && delete_file(path): delete_dir(path[..k])
@@ -1899,7 +1902,7 @@ blob(s Srv&, code const byte[:], p const byte[:], route const byte[:], x const b
 		if filetypes::blocked(ext[..],gs(config,root,"blocked_upload_extensions")[..]): return lang::f(".%1$s files can't be uploaded on this server",ext[..])
 	enc := own && (is_grp(s,kf) || (s.chans[kf].dm && s.keys.on && peer >= 0 && s.peers[max(peer,0)].pub.len == 65))
 	kind = str(if ends(p, ".png") { "image/png" } else if ends(p, ".gif") { "image/gif" } else if ends(p, ".webp") { "image/webp" } else if pic { "image/jpeg" } else if ends(p, ".mp3") { "audio/mpeg" } else if ends(p, ".ogg") { "audio/ogg" } else if ends(p, ".wav") { "audio/wav" } else if ends(p, ".m4a") { "audio/mp4" } else if ext[..] == "mov" { "video/quicktime" } else if ext[..] == "3gp" { "video/3gpp" } else if ext[..] == "3g2" { "video/3gpp2" } else if ext[..] == "mp4" || ext[..] == "m4v" { "video/mp4" } else if ends(p, ".webm") && route == "/api/upload-sound" { "audio/webm" } else if ends(p, ".webm") { "video/webm" } else { "application/octet-stream" })
-	load = lift::Load{path:str(p),ext:copy(ext),most:if enc { 25*1024*1024 } else { 0 }}
+	most := if own { file_most(s) } else { 0 }; load = lift::Load{path:str(p),ext:copy(ext),most:if enc { min(most,lift::SEALED_MB*1048576) } else { most }}
 	if enc && !blob_key(s,code,load.key,load.lead,fk): return str(if is_grp(s,kf) && group_why(s).len > 0 { group_why(s) } else if !is_grp(s,kf) { lang::t("Encryption key unavailable for this DM.") } else { lang::t("Encryption is not ready here yet, so nothing was sent") })
 	load.front = str("--hvn7b\r\nContent-Disposition: form-data; name=\"scope\"\r\n\r\n",if own && (enc || s.chans[kf].dm) { "dm" } else { "channel" },x,"\r\n--hvn7b\r\nContent-Disposition: form-data; name=\"",if route == "/api/upload-role-icon" || route == "/api/upload-badge-icon" { "icon" } else if route == "/api/upload-persona-avatar" || route == "/api/upload-webhook-avatar" { "avatar" } else if route.len > 12 { route[12..] } else if pic && !enc { "image" } else { "file" },"\"; filename=\"",if !enc { name[..] } else if pic { "e2e-image.enc" } else { "e2e-file.enc" },"\"\r\nContent-Type: ",if enc { "application/octet-stream" } else { kind[..] },"\r\n\r\n")
 	load.tail = str("\r\n--hvn7b--\r\n"); load.head = up_head(s); load.url = str(s.base,if !own { route } else if pic && !enc { "/api/upload" } else { "/api/upload-file" }); str("")
