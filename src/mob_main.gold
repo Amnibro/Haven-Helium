@@ -2876,7 +2876,7 @@ tour_shade(c ui::Context, f ui::Rect, hole ui::Rect):
 		sx := if k%2 == 0 { -1.0 as f32 } else { 1.0 as f32 }; sy := if k < 2 { -1.0 as f32 } else { 1.0 as f32 }; ex := if k%2 == 0 { l } else { r }; ey := if k < 2 { u } else { d }; mx := ex-sx*q; my := ey-sy*q
 		for i 7: a := i as f32*0.22439948; b := a+0.22439948; ui::fill_triangle(c,ex,ey,mx+sx*q*cos(a),my+sy*q*sin(a),mx+sx*q*cos(b),my+sy*q*sin(b),ink)
 tour_end(c ui::Context, m Mob&, skip bool, act bool):
-	k := FRONT.tour; FRONT.tour = 0; FRONT.step = 0
+	k := FRONT.tour; FRONT.tour = 0; FRONT.step = 0; FRONT.tsc = 0.0
 	if skip: door::SKIP = true
 	if k == 1: door::PENDING = true; door::save(); connect_go(m)
 	if k == 2: door::PENDING = false; door::save()
@@ -2886,12 +2886,14 @@ tour_draw(c ui::Context, m Mob&, f ui::Rect):
 	t := mob_look::theme(); n := tour_len(); last := FRONT.step >= n-1; act := FRONT.tour == 3; w := min(320.0,f.w-48.0); iw := w-40.0; lh := ui::font_height(m.f_r)*1.27; head, body := tour_text(FRONT.step); coded := FRONT.tour == 1 && FRONT.step == 3
 	target := tour_spot(f); hole := if target.w > 0.0 { ui::rect(target.x-20.0,target.y-20.0,target.w+40.0,target.h+40.0) } else { target }; tour_shade(c,f,hole)
 	one := line_width(m.f_tb,head[..],18.0*FS) <= iw; hf := if one || line_width(m.f_sb,head[..],17.0*FS) > iw { m.f_tb } else { m.f_sb }; flat := one || hf.id == m.f_sb.id; cut ~= head.len; if !flat { for i head.len { if md::emoji(head[..],i,head.len) > 0 { cut = i; break } } }; hh := draw_wrap(c,hf,head[..cut],0.0,0.0,if flat { 7000.0 } else { iw },24.0*FS,0,0,false)+8.0; bh := draw_wrap(c,m.f_r,body[..],0.0,0.0,iw,lh,0,0,false)+10.0; ch := if coded { 91.0*FS } else { 0.0 as f32 }; nh := if last && !act { 40.0 as f32 } else { 0.0 as f32 }
-	no := lang::t(if act { "Not now" } else { "Skip" }); yes := lang::t(if act { "Try Focus view" } else if last { "Let's go!" } else { "Next →" }); yw := min(iw,wide(m.f_sb,yes)+28.0); nw := min(iw+14.0,wide(m.f_sb,no)+28.0); pile := nw+yw > iw+14.0; yh := if pile { btn_tall(c,m,yes,yw) } else { 40.0 as f32 }; ph := if pile { yh+7.0 } else { 0.0 as f32 }
-	tall := 18.0+hh+bh+ch+20.0+nh+40.0+ph+18.0; high := hole.w > 0.0 && hole.y+hole.h > f.y+f.h-24.0-tall; r := ui::rect(f.x+(f.w-w)*0.5,if high { f.y+24.0 } else { f.y+f.h-24.0-tall },w,tall)
+	no := lang::t(if act { "Not now" } else { "Skip" }); yes := lang::t(if act { "Try Focus view" } else if last { "Let's go!" } else { "Next →" }); yw := min(iw,wide(m.f_sb,yes)+28.0); nw := min(iw+14.0,wide(m.f_sb,no)+28.0); pile := nw+yw > iw+14.0; yh := if pile { btn_tall(c,m,yes,yw) } else { 40.0 as f32 }; ph := if pile { yh+7.0 } else { 0.0 as f32 }; oh := if pile && nw-14.0 < wide(m.f_sb,no) { btn_tall(c,m,no,nw) } else { 40.0 as f32 }
+	base := 18.0+ch+20.0+nh+oh+ph+18.0; full := hh+bh; seen := mob_look::pinned(f.h-48.0,base,full); more := full-seen; tall := base+seen; high := hole.w > 0.0 && hole.y+hole.h > f.y+f.h-24.0-tall; r := ui::rect(f.x+(f.w-w)*0.5,if high { f.y+24.0 } else { f.y+f.h-24.0-tall },w,tall)
 	ui::fill_rect(c,r,mob_look::rad(16.0),mob_look::col_opaque(t.bg_secondary)); ui::stroke_rect(c,r,mob_look::rad(16.0),1.0,mob_look::col_opaque(t.border)); x := r.x+20.0; y ~= r.y+18.0
+	area := ui::rect(r.x,y,w,seen); drag_scroll(m,722,area,FRONT.tsc,ceil(more) as int); top := y; y -= FRONT.tsc; if more > 0.5: push_clip(c,area)
 	if flat: draw_line_emoji(c,m,hf,head[..],x,y,iw+11.0,24.0*FS,t.bg_secondary,t.text_primary,17.0*FS)
 	else: draw_wrap(c,hf,head[..cut],x,y,iw,24.0*FS,t.bg_secondary,t.text_primary)
-	y += hh; draw_wrap(c,m.f_r,body[..],x,y,iw,lh,t.bg_secondary,t.text_secondary); y += bh
+	draw_wrap(c,m.f_r,body[..],x,y+hh,iw,lh,t.bg_secondary,t.text_secondary); y = top+seen
+	if more > 0.5: pop_clip(c,f); more_sign(c,area,more-FRONT.tsc,t.bg_secondary)
 	if coded:
 		box := ui::rect(x,y,iw,52.0*FS); ui::fill_rect(c,box,mob_look::rad(10.0),mob_look::cola(t.accent,34)); ui::stroke_rect(c,box,mob_look::rad(10.0),1.0,mob_look::col_opaque(t.accent)); tw := wide(m.f_m,door::CODE)
 		say(c,ui::rect(x+(iw-tw)*0.5,y+(box.h-ui::font_height(m.f_m))*0.5,tw+5.0,ui::font_height(m.f_m)+3.0),door::CODE,m.f_m,ui::Color{0,0,0,0},mob_look::col_opaque(t.accent))
@@ -2903,10 +2905,10 @@ tour_draw(c ui::Context, m Mob&, f ui::Rect):
 	y += 20.0
 	if nh > 0.0: if tick(c,m,ui::rect(x,y-7.0,iw,40.0),lang::t("Don't show this again"),FRONT.skip,t.bg_secondary) { FRONT.skip = !FRONT.skip }
 	y += nh
-	if hbtn(c,m,ui::rect(if pile { x+iw+14.0-nw } else { x-14.0 },y,nw,40.0),no,t.bg_secondary,t.text_muted,10.0,true): tour_end(c,m,FRONT.skip,false); return
-	if !hbtn(c,m,ui::rect(x+iw-yw,if pile { y+47.0 } else { y },yw,yh),yes,t.accent,mob_look::on_accent(t),10.0,true): return
+	if hbtn(c,m,ui::rect(if pile { x+iw+14.0-nw } else { x-14.0 },y,nw,oh),no,t.bg_secondary,t.text_muted,10.0,true): tour_end(c,m,FRONT.skip,false); return
+	if !hbtn(c,m,ui::rect(x+iw-yw,if pile { y+oh+7.0 } else { y },yw,yh),yes,t.accent,mob_look::on_accent(t),10.0,true): return
 	if last: tour_end(c,m,FRONT.skip,act)
-	else: FRONT.step += 1
+	else: FRONT.step += 1; FRONT.tsc = 0.0
 front_layers(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	f := ui::rect(x,y,w,h); free := ring_server() < 0; live := !call_busy(); if !news_up() || !bare(m): news::sight(false)
 	if FRONT.ask != EXPOSED || front_held() || news_up() || !bare(m): sec_vault::dwell(sec_vault::WARNED,false)
