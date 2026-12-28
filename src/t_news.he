@@ -1,3 +1,4 @@
+use md
 use mob_flow
 use mob_news
 use sec_vault
@@ -57,13 +58,27 @@ main() int:
 	for word ["processor","memory","storage","faster","smoother","lighter","less","saves"]: check(find(short[..],word) < 0 && find(str(told[..find(told[..],"How it compares")])[..],word) < 0,word)
 	news::close(); news::RELEASES.push(news::Release{blocks: news::blocks("### 新しい\n設定やサーバーはそのまま引き継がれますので安心してください")}); news::layout(120.0,1.0,set[..],""); check(news::PIECES.len > 9 && news::TALL > 57.0,"text without spaces wraps")
 	kept := "/tmp/hvn-home/newstest"; make_dir("/tmp/hvn-home"); make_dir(kept); lang::begin(fonts[..],kept,""); full ~= 0; own ~= 0
+	pack byte[>..] ~= []; check(read_file(str(fonts,"/words.txt")[..],pack),"words"); tongues const byte[:][>..] ~= []; for one split(pack[..],'\n') { if one.len > 1 && one[0] == '=' && one != "=en" { tongues.push(one[1..]) } }
+	base := news::note(true,false); asks const byte[:][>..] ~= [sec_vault::UNSAFE,sec_vault::OPENLY,"How it compares",news::MEASURED,"%1$s: %2$s before, %3$s now","Haven has been rebuilt","Report a problem","Report a Bug","Close","What's new in Haven %1$s","Settings > What's New picks which updates show this."]
+	for one split(base[..],'\n'): asks.push(if starts_with(one,"### ") { one[4..] } else { one })
+	for i news::SAVINGS.len/3: asks.push(news::SAVINGS[i*3])
+	check(tongues.len > 111 && asks.len > 18,"every language and every text of the note is looked at")
+	for tag tongues: lang::CODE = str(tag); lang::apply(); for one asks: check(lang::t(one) != one,str("in ",tag," there are no words for: ",one)[..])
 	for tag lang::TAGS:
 		lang::CODE = str(tag); lang::apply(); page := news::note(true,true); whole ~= true
 		for i news::SAVINGS.len: if i%3 > 0 && find(page[..],news::figure(news::SAVINGS[i])[..]) < 0 { whole = false }
 		full += whole as int; own += (find(page[..],"Why it changed") < 0) as int
-	check(full == lang::TAGS.len,"the figures show in every language"); check(own > 24,"the note is translated"); lang::CODE = str("de"); lang::apply()
-	for one [news::MEASURED,"Haven has been rebuilt","Report a problem","Report a Bug"]: check(lang::t(one) != one,one)
-	for i news::SAVINGS.len/3: check(lang::t(news::SAVINGS[i*3]) != news::SAVINGS[i*3],news::SAVINGS[i*3])
+	for tag tongues:
+		lang::CODE = str(tag); lang::apply(); flow::FLIP = if lang::rtl() { 320.0 as f32 } else { 0.0 as f32 }; news::show(true,true); news::layout(292.0,1.0,set[..],""); ordered ~= true; kept_on ~= true
+		for i news::PIECES.len-1:
+			cp, n := text::utf8_next(news::PIECES[i+1].text[..],0)
+			if news::PIECES[i].y == news::PIECES[i+1].y { ordered = ordered && news::PIECES[i].x < news::PIECES[i+1].x } else { kept_on = kept_on && cp != ',' && !lang::clinging(cp as int) }
+		check(ordered,str("the words of the note stand in reading order: ",tag)[..]); check(kept_on,str("no line of the note starts with a comma or a trailing sign: ",tag)[..]); news::close()
+	flow::FLIP = 0.0; led := md::ahead("\xF0\x9F\x86\x95 Haven \xD8\xA7\xD8\xB2"); shut := md::ahead("iPhone."); unit := md::ahead("1.6\xC2\xA0s"); own_first := md::ahead("\xD8\xA7\xD8\xB2 Haven")
+	check(led[0] == 5 && led[1] == 10 && shut[0] == 0 && shut[1] == 6 && unit[0] == 0 && unit[1] == 6 && own_first[1] == 0,"the part that reads from the left is found in a line that reads from the right")
+	check(!lang::parts("\xE0\xB8\xB0",0,0xE25) && !lang::parts("\xE1\x80\x8A\xE1\x80\xBA",0,0x101E) && !lang::parts("\xE3\x80\x82",0,0x5728) && !lang::parts("\xE0\xB8\xA7",0,0xE40) && lang::parts("\xE5\x9C\xA8",0,0x73FE) && lang::parts("\xE1\x80\x8A",0,0x101E) && !lang::parts("b",0,97),"a line never tears a syllable or a closing sign off its word")
+	line := "\xE6\xB6\x88\xE6\x81\xAF\xE3\x80\x82"; check(lang::unbroken(line,6) == 3 && lang::unbroken(line,3) == 3 && lang::unbroken("abcd",2) == 2,"a cut moves back to a place where a line may end")
+	check(full == lang::TAGS.len,"the figures show in every language"); check(own == lang::TAGS.len-2,"the note is translated in every language"); lang::CODE = str("de"); lang::apply()
 	for side 2:
 		flow::FLIP = side as f32*320.0; for one ["en","ar"]: lang::CODE = str(one); lang::apply(); news::show(true,true); news::layout(292.0,1.0,set[..],""); a := news::PIECES[0]; b := news::PIECES[1]; inside ~= a.y == b.y; for p news::PIECES { if p.x < -0.5 || p.x+p.w > 293.0 { inside = false } }; check(inside && (a.x < b.x) == ((side == 1) == (one == "ar")),"words follow the direction of their own language on a mirrored screen"); news::close()
 	flow::FLIP = 0.0; check(bare("1.6 s")[..] == "1.6\xC2\xA0s" && bare("34")[..] == "34","a figure and its unit are joined"); joined ~= true
@@ -76,10 +91,9 @@ main() int:
 				seen ~= false; for p news::PIECES: if p.text[..] == bare(news::SAVINGS[i])[..] { seen = true }
 				if !seen: joined = false
 			news::close()
-	check(joined,"no line break and no turned order between a figure and its unit"); lang::CODE.clear(); lang::apply(); notes := [sec_vault::UNSAFE,sec_vault::OPENLY]
-	for tag lang::TAGS:
-		if tag == "en" || tag.len == 0: continue
-		lang::CODE = str(tag); lang::apply(); for one notes: check(lang::t(one) != one,str("the warning is translated: ",tag)[..])
+	check(joined,"no line break and no turned order between a figure and its unit"); lang::CODE.clear(); lang::apply()
+	for tag tongues:
+		lang::CODE = str(tag); lang::apply()
 		check(find(lang::t(sec_vault::OPENLY),if lang::rtl() { "\xC2\xA0http" } else { "http://" }) >= 0 && find(lang::t(sec_vault::OPENLY),if lang::rtl() { "\xC2\xA0https" } else { "https://" }) >= 0,str("the warning names both kinds of address: ",tag)[..])
 	for one ["de","es","fr","pt","it","nl"]:
 		lang::CODE = str(one); lang::apply(); news::show(true,true); news::layout(292.0,1.0,set[..],""); print(one," height ",news::TALL,"\n"); check(news::TALL+128.0 <= 640.0-24.0-54.0,"the translated note fits a small phone"); news::close()
