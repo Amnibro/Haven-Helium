@@ -29,14 +29,14 @@ SUB f32 ~= 0.0
 WIDTH f32 ~= 0.0
 HEIGHT f32 ~= 0.0
 HEAD f32 ~= 25.0
-NAV f32[10] ~= [0.0; 10]
-ENDS f32[10] ~= [0.0; 10]
+NAV f32[11] ~= [0.0; 11]
+ENDS f32[11] ~= [0.0; 11]
 SLIDE ~= false
 PREVIEW ~= -1
 GROUP ~= 0
 ACCS u32[9] := [0, 0xff7c5cfc as u32, 0xff408afc as u32, 0xff38cab0 as u32, 0xff40be75 as u32, 0xffff2d6f as u32, 0xffd42a3c as u32, 0xffffac34 as u32, 0xff42d7e1 as u32]
 heading(i int) const byte[:]:
-	names := [lang::t("Appearance"), lang::t("Chat"), lang::t("What's New"), lang::t("Notifications"), lang::t("Profile"), lang::t("Privacy & security"), lang::t("Data & privacy"), lang::t("Support & about"), lang::t("Admin"), ""]
+	names := [lang::t("Appearance"), lang::t("Chat"), lang::t("What's New"), lang::t("Notifications"), lang::t("Profile"), lang::t("Privacy & security"), lang::t("Data & privacy"), lang::t("Support & about"), lang::t("Admin"), "", ""]
 	names[i]
 add(sec int, tag const byte[:], title const byte[:], hint const byte[:], route int):
 	ROWS.push(Row{section: sec, tag: str(tag), title: str(lang::t(title)), hint: str(lang::t(hint)), route: route})
@@ -126,6 +126,7 @@ init():
 	add(9, "btn_logout", lang::t("Log Out"), "", 0)
 	add(3, "inapp_header", lang::t("In-app alerts by type"), if os_kind() == 1 { "Banners while Haven is open." } else { lang::t("Banners while Haven is open. Sound, vibration and importance for each type live in Android settings.") }, 0)
 	for k notice::TYPES.len-1: add(3, str("inapp_",notice::name_of(notice::TYPES[k+1]))[..], notice::label(notice::TYPES[k+1]), "", 0)
+	add(10, "btn_report_quick", lang::t("Report a Bug"), "", 16)
 alert_kind(i int) int: if i > 82 && i < 89 { notice::TYPES[i-82] } else { 0 }
 choose(i int):
 	if PICK == 63 || PICK == 64 || PICK == 58 || PICK == 66: privacy::clear(); privacy::close_list()
@@ -352,8 +353,6 @@ apply(i int, k int):
 ADMIN ~= false
 MODE ~= false
 FOCUS ~= false
-spaceless(cp int) bool: (cp >= 0x0E00 && cp <= 0x0EFF) || (cp >= 0x1000 && cp <= 0x109F) || (cp >= 0x1780 && cp <= 0x17FF) || (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF9F)
-clinging(cp int) bool: cp == 0x3001 || cp == 0x3002 || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0x30FB || cp == 0x30FC || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF1A || cp == 0xFF1F
 wrap(f ui::Font, body const byte[:], w f32) byte[>..][>..]:
 	out byte[>..][>..] ~= []; at ~= 0
 	while at < body.len:
@@ -362,7 +361,7 @@ wrap(f ui::Font, body const byte[:], w f32) byte[>..][>..]:
 			cp, n := text::utf8_next(body,end); last ~= cp as int; next ~= if body[end] == ' ' { end } else { max(end+1,text::grapheme_end(body,end)) }
 			while next < body.len && body[next] != ' ':
 				cq, k := text::utf8_next(body,next)
-				if (spaceless(last) || spaceless(cq as int)) && !clinging(cq as int): break
+				if (lang::spaceless(last) || lang::spaceless(cq as int)) && !lang::clinging(cq as int): break
 				last = cq as int; next = max(next+1,text::grapheme_end(body,next))
 			if cut > at && ui::text_width(f, body[at..next]) > w: break
 			cut = next; end = if next < body.len && body[next] == ' ' { next + 1 } else { next }
@@ -401,7 +400,8 @@ measure(i int, fs f32):
 	if i == 11: ROWS[i].top = e[0]+1.8*fs; ROWS[i].foot = e[0]+tall+14.0; ROWS[i].height = e[0]+tall+24.0+e[1]; return
 	inner := max(if i == 7 { 52.0 as f32 } else if switched(i) || n == 0.0 { 48.0 as f32 } else { 0.0 as f32 },tall)
 	ROWS[i].height = e[0]+inner+e[1]; ROWS[i].top = e[0]+(inner-tall)*0.5+1.8*fs
-order(at int) int: q := if at < 51 { at } else { at-7 }; if at > 43 && at < 51 { at+38 } else if q == 57 { 78 } else if q > 57 && q < 79 { q-1 } else { q }
+order(at int) int: if at == 0 { 89 } else { usual(at-1) }
+usual(at int) int: q := if at < 51 { at } else { at-7 }; if at > 43 && at < 51 { at+38 } else if q == 57 { 78 } else if q > 57 && q < 79 { q-1 } else { q }
 gone(i int) bool: mob_look::APPLE && ROWS[i].route == 63 || i == 67 || (i >= 74 && i <= 80 && i != 78) || (i == 34 && ROWS[34].title.len == 0)
 layout(w f32, font ui::Font, face ui::Font, admin bool, mode bool, fs f32 = 1.0, looks bool = true):
 	focus := mob_look::LOOK.layout[..] == "amniview"
@@ -414,7 +414,8 @@ layout(w f32, font ui::Font, face ui::Font, admin bool, mode bool, fs f32 = 1.0,
 		if gone(i) || (i == 54 && !appguard::ENABLED) || ((i == 63 || i == 64) && !privacy::available(i)) || (i == 52 && COLOR_IDS.len <= 1) || (i >= 48 && i <= 50 && !looks) || (i == 10 && !focus) || (i == 72 && !mode) || (ROWS[i].section == 8 && !admin): continue
 		if sec != ROWS[i].section:
 			sec = ROWS[i].section; HEAD = if mob_look::APPLE { 25.0 } else { 8.0+16.0*fs }
-			if sec == 9 && !mob_look::APPLE: y += 24.0 else: NAV[sec] = y + 22.0; y += 28.0 + HEAD
+			if sec == 10: NAV[sec] = y-HEAD; y += 7.0
+			else if sec == 9 && !mob_look::APPLE: y += 24.0 else: NAV[sec] = y + 22.0; y += 28.0 + HEAD
 		if !mob_look::APPLE: side := edge(i); y += side[2]
 		ROWS[i].y = y
 		sw := switched(i)
@@ -434,7 +435,7 @@ summary(i int) byte[>..]:
 		if i == 37 || i == 55 || i == 58 || i == 62 || i == 63 || i == 65 || i == 66 || i == 72: return str("")
 		if i == 43: return str(lang::t("Open ›"))
 		if i == 69: return str("☕")
-		if i == 70: return str("🐛")
+		if i == 70 || i == 89: return str("🐛")
 		if i == 41: return str(notice::mute_label(notice::now_ms()))
 		if i == 30 && mob_look::LOOK.quick_emoji[..] == "picker": return str(lang::t("Open emoji picker")," ›")
 		if i == 52 || i == 54 || i == 64: return str(label(i,selected(i)))
