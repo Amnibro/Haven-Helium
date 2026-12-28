@@ -3,6 +3,7 @@ use mob_cut
 use os
 use gfx.codec_jpeg
 use gfx.codec_jpeg_enc
+use gfx.codec_png
 FAIL ~= 0
 check(ok bool, name const byte[:]):
 	if !ok: FAIL += 1; print("FAIL ",name)
@@ -32,6 +33,10 @@ geometry():
 	cropper::zoom(a,0.1,0.0,0.0,f); check(near(a.z,1.0) && like(cropper::part(a,f),[0.25,0.0,0.5,1.0]),"zooming out stops at the frame")
 	b := cropper::frame(300.0,500.0,cropper::ratio(2,360.0,800.0)); check(near(b.x,300.0) && near(b.y,120.0),"banner frame is five by two")
 	w := cropper::frame(300.0,500.0,cropper::ratio(3,360.0,800.0)); check(near(w.x,225.0) && near(w.y,500.0),"background frame has the shape of the screen")
+	a.x = 50.0; check(like(cropper::part(a,f),[1.0/6.0,0.0,0.5,1.0]) && like(cropper::part(a,f,true),[1.0/3.0,0.0,0.5,1.0]),"a mirrored screen cuts the side under the frame"); a.x = 0.0
+	tall := cropper::frame(300.0,500.0,0.43); far ~= cropper::Cut{path:str("x"),kind:3,w:400,h:300,x:9000.0}; cropper::settle(far,tall); opened := cropper::frame(700.0,500.0,1.2); cropper::settle(far,opened); shown := cropper::part(far,opened)
+	check(shown[0] > -0.001 && shown[0]+shown[2] < 1.001 && shown[1] > -0.001 && shown[1]+shown[3] < 1.001,"unfolding keeps the picture under the whole frame")
+	c := cropper::cover(400.0,300.0,0.5); d := cropper::cover(400.0,900.0,0.5); check(near(c.x,400.0) && near(c.y,800.0) && near(d.x,450.0) && near(d.y,900.0),"a background fills its place without being stretched")
 	cropper::turned(a); check(a.spin == 1 && a.w == 0 && a.ticket == 0,"turning loads the picture again")
 main():
 	geometry()
@@ -43,5 +48,8 @@ main():
 	s := made(from,to,[0.0,0.0,1.0,0.5],512,1); check(s[0] == 200 && s[1] == 200 && s[2] > 210 && s[4] < 40,"turned photo is cut after turning")
 	q := made(from,to,[0.0,0.0,1.0,1.0],100,0); check(q[0] == 100 && q[1] == 50,"result fits the size limit")
 	images::local(from,to); check(take().source.len == 0,"small photo without a cut stays untouched")
-	delete_file(from); delete_file(to); images::stop()
+	clear byte[>..] ~= []; clear.resize(700*280*4,0); png byte[>..] ~= []; for y 280: for x 140: for k 4: clear[(y*700+x)*4+k] = 255
+	codec_png::encode(700,280,4,clear[..],png); check(write_file(from,png[..]),"sample logo"); images::local(from,to,images::TILE,images::Box{},[0.0,0.0,1.0,1.0],1500); logo := take(); raw byte[>..] ~= []; back byte[>..] ~= []
+	kept := logo.source[..] == "/tmp/hv-cut-out.png" && read_file(logo.source[..],raw); lw,lh,fine := codec_png::decode(raw[..],back); check(kept && fine && lw == 700 && lh == 280 && back[3] == 255 && back[699*4+3] == 0 && raw.len < clear.len/7,"a cut logo keeps its clear background")
+	delete_file(from); delete_file(to); delete_file("/tmp/hv-cut-out.png"); images::stop()
 	if FAIL > 0: exit(1)

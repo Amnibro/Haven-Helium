@@ -3893,7 +3893,7 @@ photo_touch(a viewer::Album&, r ui::Rect):
 		a.at = 0.0; a.drag = false; a.multi = true
 		p := gfx::FINGERS[0]; q := gfx::FINGERS[1]; dx := p.x-q.x; dy := p.y-q.y
 		length := sqrt(dx*dx+dy*dy)
-		if a.pinch > 1.0: viewer::zoom(a,a.z*length/a.pinch,(p.x+q.x)*0.5/CUR_SC-cx,(p.y+q.y)*0.5/CUR_SC-cy)
+		if a.pinch > 1.0: mid := flow::at((p.x+q.x)*0.5,(p.y+q.y)*0.5,CUR_SC); viewer::zoom(a,a.z*length/a.pinch,mid.x-cx,mid.y-cy)
 		a.pinch = length; return
 	a.pinch = 0.0
 	if a.multi:
@@ -3952,7 +3952,7 @@ crop_close():
 crop_done(m Mob&, f float2):
 	m.shkind = 0
 	if CROP.owner[..] != core::destination(SERVERS[m.at])[..]: toast(m,"Selection canceled after switching chats"); return
-	cut := cropper::part(CROP,f); CROP.kept = true
+	cut := cropper::part(CROP,f,flow::FLIP > 0.0); CROP.kept = true
 	if CROP.kind == 3: WALL = images::local(CROP.path[..],str(dir(),"/chat_bg-",(time()*1000.0) as int,".jpg")[..],0,images::Box{},cut,cropper::edge(3),CROP.spin); return
 	core::HOLD.push(core::Held{path:copy(CROP.path),cut:cut,top:cropper::edge(CROP.kind),spin:CROP.spin}); core::upload_as(SERVERS[m.at],CROP.path[..],if CROP.kind == 1 { "/api/upload-avatar" } else { "/api/upload-banner" }); toast(m,lang::t("Uploading…"))
 wall_set(m Mob&, path const byte[:], made const byte[:]):
@@ -3966,7 +3966,7 @@ crop_touch(r ui::Rect, f float2):
 	mp := mpos(); cx := r.x+r.w*0.5; cy := r.y+r.h*0.5
 	if gfx::FINGERS.len >= 2:
 		p := gfx::FINGERS[0]; q := gfx::FINGERS[1]; dx := p.x-q.x; dy := p.y-q.y; length := sqrt(dx*dx+dy*dy); CROP.drag = false
-		if CROP.pinch > 1.0: cropper::zoom(CROP,CROP.z*length/CROP.pinch,(p.x+q.x)*0.5/CUR_SC-cx,(p.y+q.y)*0.5/CUR_SC-cy,f)
+		if CROP.pinch > 1.0: mid := flow::at((p.x+q.x)*0.5,(p.y+q.y)*0.5,CUR_SC); cropper::zoom(CROP,CROP.z*length/CROP.pinch,mid.x-cx,mid.y-cy,f)
 		CROP.pinch = length; return
 	CROP.pinch = 0.0
 	if gfx::mouse_pressed(1) && inside(mp,r): CROP.drag = true; CROP.px = mp.x; CROP.py = mp.y
@@ -3981,8 +3981,8 @@ crop_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 	g := ui::rect(r.x+(r.w-s.x)*0.5,r.y+(r.h-s.y)*0.5,s.x,s.y); ready := CROPTEX.id != 0 && CROP.w > 0
 	if ready:
 		if m.shkind == 91 && TAP_OK: crop_touch(r,s)
-		d := cropper::span(CROP,s); dim := ui::rgba(0,0,0,170); e := g.w*0.21
-		ui::push_scissor(c,r)
+		cropper::settle(CROP,s); d := cropper::span(CROP,s); dim := ui::rgba(0,0,0,170); e := g.w*0.21
+		ui::push_scissor(c,r); ui::fill_rect(c,g,0.0,mob_look::col_opaque(t.bg_primary))
 		ui::draw_image(c,ui::rect(r.x+(r.w-d.x)*0.5+CROP.x,r.y+(r.h-d.y)*0.5+CROP.y,d.x,d.y),ui::image_id(CROPTEX.id),cl)
 		for side [ui::rect(r.x,r.y,r.w,g.y-r.y),ui::rect(r.x,g.y+g.h,r.w,r.y+r.h-g.y-g.h),ui::rect(r.x,g.y,g.x-r.x,g.h),ui::rect(g.x+g.w,g.y,r.x+r.w-g.x-g.w,g.h)]: ui::fill_rect(c,side,0.0,dim)
 		if CROP.kind == 1: ui::push_scissor(c,g); ui::stroke_rect(c,ui::rect(g.x-e*0.5,g.y-e*0.5,g.w+e,g.h+e),(g.w+e)*0.5,e,dim); ui::push_scissor(c,r)
