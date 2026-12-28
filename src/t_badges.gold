@@ -10,6 +10,7 @@ use mob_search
 use mob_actions
 use mob_activity
 FAIL ~= 0
+TIP ~= 800
 DIR byte[>..] ~= []
 check(ok bool, label const byte[:]):
 	print(if ok { "PASS " } else { "FAIL " },label); if !ok: FAIL += 1
@@ -40,7 +41,7 @@ counts():
 	say(s,"aa",64,"hi"); say(s,"aa",65,"@milo"); core::settle(s,true,true); check(s.chans[0].unread == 0 && s.chans[0].ment == 0 && s.unseen.entries.len == 0 && same(s,1,0),"opening the server again clears the open channel")
 	core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":7,\"latestMessageId\":65},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":1,\"latestMessageId\":62}]]"); check(s.chans[0].unread == 0 && same(s,1,0),"a channel list never marks the channel on screen as unread")
 	core::settle(s,false,false); core::on_event(s,"welcome-message","[{\"channelCode\":\"aa\",\"message\":{\"id\":70,\"user_id\":9,\"content\":\"hello\"}}]"); core::on_event(s,"welcome-message","[{\"channelCode\":\"aa\",\"message\":{\"id\":70,\"user_id\":9,\"content\":\"hello\"}}]"); check(s.chans[0].unread == 1,"a welcome message off screen counts once")
-	core::enter(s,"aa",true); check(s.chans[0].unread == 1,"a line that comes back off screen keeps the count"); core::settle(s,true,true); check(s.chans[0].unread == 0,"looking at it clears it")
+	core::enter(s,"aa",true); check(s.chans[0].unread == 1,"a line that comes back off screen keeps the count"); core::settle(s,true,true); check(s.chans[0].unread == 1,"an empty screen that still waits for its messages keeps it too"); answer(s,60); check(s.chans[0].unread == 0,"looking at it clears it")
 	s.pip = str("bb"); fresh(s); say(s,"bb",80,"hi"); a := s.chans[1].unread; core::settle(s,false,false); say(s,"bb",81,"hi"); check(a == 0 && s.chans[1].unread == 1 && s.pipm.len == 2,"the second open channel follows the same rule")
 	s.pip.clear(); core::settle(s,true,true); s.mid = true; fresh(s); say(s,"aa",82,"hi"); check(s.chans[0].unread == 1,"a message below an older place in the channel still counts")
 	s.mid = false; core::settle(s,false,false); fresh(s); say(s,"bb",90,"@milo"); was := s.chans[1].ment; core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":0,\"latestMessageId\":82},{\"id\":2,\"code\":\"bb\",\"name\":\"bb\",\"unreadCount\":0,\"latestMessageId\":90}]]"); check(was == 1 && same(s,0,0) && s.unseen.entries.len == 0,"a mention read elsewhere while the line was down is gone from the next channel list")
@@ -87,8 +88,8 @@ answer(s core::Srv&, read int, echo bool = true):
 	raw := copy(s.ss[0].outq); s.ss[0].outq.clear(); at ~= 0
 	while find(raw[at..],"get-messages") >= 0:
 		at += find(raw[at..],"get-messages")+12; part := copy(raw[at..at+find(raw[at..],"}")]); after := figure(part[..],"after"); around := figure(part[..],"around"); limit := figure(part[..],"limit")
-		o ~= str("[{\"channelCode\":\"",if find(part[..],"bb") >= 0 { "bb" } else { "aa" },"\",\"messages\":["); id ~= max(800-(if limit > 0 { limit } else { 80 }),after+1); first := id
-		while id < 800: o.append(str(if id > first { "," } else { "" },"{\"id\":",id,",\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\"}")[..]); id += 1
+		o ~= str("[{\"channelCode\":\"",if find(part[..],"bb") >= 0 { "bb" } else { "aa" },"\",\"messages\":["); before := figure(part[..],"before"); top := if before > 0 { before } else { TIP }; id ~= max(top-(if limit > 0 { limit } else { 80 }),after+1); first := id
+		while id < top: o.append(str(if id > first { "," } else { "" },"{\"id\":",id,",\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\"}")[..]); id += 1
 		o.append(str("],\"lastReadMessageId\":",read,if echo && around > 0 { str(",\"around\":",around) } else { str("") },"}]")[..]); core::on_event(s,"message-history",o[..])
 asked(s core::Srv&) bool: find(s.ss[0].outq[..],"\\\"limit\\\":1}") >= 0 || find(s.ss[0].outq[..],"\"limit\":1}") >= 0
 sent(s core::Srv&, what const byte[:]) bool: o := find(s.ss[0].outq[..],what) >= 0; s.ss[0].outq.clear(); o
@@ -102,7 +103,7 @@ elsewhere():
 	fresh(s); s.unseen.entries.clear(); say(s,"bb",740,"@milo"); say(s,"bb",741,"hi"); core::on_event(s,"channel-read","[{\"channelCode\":\"bb\",\"messageId\":740}]"); check(same(s,2,0) && s.unseen.entries.len == 0,"reading only as far as the mention on another device leaves an ordinary badge")
 	for echo [true,false]:
 		q ~= make("http://127.0.0.1:139",if echo { 77 } else { 78 }); core::settle(q,true,true); core::enter(q,"bb"); core::settle(q,false,false); say(q,"bb",800,"@everyone"); listed(q,2); ok := asked(q); answer(q,700,echo); core::settle(q,true,true)
-		check(ok && q.msgs.len == 80 && q.more && q.asks.len == 0,if echo { "the short answer never cuts down a chat whose page came first" } else { "nor on a server that does not repeat what was asked" })
+		check(ok && q.msgs.len == 80 && q.more && !core::waiting(q,core::ASK_PAGE) && !core::waiting(q,core::ASK_PROBE),if echo { "the short answer never cuts down a chat whose page came first" } else { "nor on a server that does not repeat what was asked" })
 		core::enter(q,"aa"); core::settle(q,false,false); q.ss[0].outq.clear(); say(q,"bb",801,"@milo"); listed(q,7); core::settle(q,true,true); core::enter(q,"bb"); q.msgs.clear(); answer(q,700,echo); check(q.msgs.len == 80 && q.more,if echo { "a page that comes after the short answer is shown whole" } else { "there too" })
 		core::settle(q,false,false); say(q,"bb",802,"@everyone"); q.ss[0].outq.clear(); listed(q,9); ok2 := sent(q,"get-messages"); core::enter(q,"bb"); core::on_event(q,"message-history","[{\"channelCode\":\"bb\",\"messages\":[{\"id\":802,\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\"}],\"lastReadMessageId\":700}]"); check(ok2 && q.msgs.len == 1,"a question nobody answers never hides the next page")
 forums():
@@ -115,6 +116,47 @@ removed():
 	s ~= make("http://127.0.0.1:159",97); s.away = true; say(s,"bb",621,"@milo"); say(s,"bb",622,"hi"); core::on_event(s,"message-deleted","[{\"channelCode\":\"bb\",\"messageId\":621}]"); check(same(s,1,0) && s.unseen.entries.len == 0 && s.chans[1].pings.len == 0,"a deleted mention takes its badge with it")
 	s.ss[0].outq.clear(); listed(s,1); s.fresh = true; listed(s,1); answer(s,620); check(same(s,1,0),"the next channel list does not bring it back"); late ~= make("http://127.0.0.1:159",97); late.away = true; late.chans.clear(); late.fresh = true; listed(late,1); answer(late,620); check(same(late,1,0),"nor does starting the app again")
 	say(s,"bb",623,"@milo"); say(s,"bb",624,"@milo"); core::on_event(s,"message-deleted","[{\"channelCode\":\"bb\",\"messageId\":623}]"); check(same(s,2,1),"only the deleted mention goes"); core::on_event(s,"message-deleted","[{\"channelCode\":\"bb\",\"messageId\":500}]"); check(same(s,2,1),"deleting a message that was read long ago changes nothing"); core::on_event(s,"channel-messages-cleared","[{\"code\":\"bb\"}]"); check(s.chans[1].ment == 0 && s.unseen.entries.len == 0,"clearing a channel clears its mentions")
+tell(s core::Srv&, what const byte[:], rest const byte[:]): core::on_event(s,what,str("[{\"channelCode\":\"",rest,"}]")[..])
+reply(s core::Srv&, root int, count int): tell(s,"thread-updated",str("aa\",\"parentId\":",root,",\"thread\":{\"count\":",count,",\"senderId\":9,\"lastReplyAt\":\"2026-12-28T10:00:00.000Z\"}")[..])
+topics():
+	s ~= make("http://127.0.0.1:169",107); s.chans[0].forum = true; s.chans[0].mode = 1; core::settle(s,true,true); core::shown(s,true,true); s.ss[0].outq.clear()
+	say(s,"aa",60,"new topic"); check(same(s,0,0) && sent(s,"mark-forum-read"),"a topic that comes in while the forum is on screen is read on the server too")
+	core::shown(s,true,true); check(!sent(s,"mark-forum-read"),"and told only once"); core::settle(s,false,false); say(s,"aa",61,"@milo"); check(same(s,1,1) && !sent(s,"mark-forum-read"),"a topic after leaving counts")
+	core::settle(s,true,true); core::shown(s,true,true); check(same(s,0,0) && sent(s,"mark-forum-read"),"and clears when the forum is on screen again")
+	core::thread(s,60); s.see.deep = 2; s.ss[0].outq.clear(); reply(s,60,1); check(sent(s,"mark-thread-read"),"a reply that comes in under the topic on screen is read on the server too")
+	s.see.deep = 1; reply(s,60,2); check(!sent(s,"mark-thread-read"),"a reply below the part on screen is not"); core::shown(s,true,true); check(!sent(s,"mark-thread-read"),"nor while the topic stays scrolled up")
+	s.see.deep = 2; core::shown(s,true,true); check(sent(s,"mark-thread-read"),"scrolling down to it reads it")
+	say(s,"aa",62,"@milo"); check(same(s,1,1) && !sent(s,"mark-forum-read"),"another topic that comes in behind an open one counts"); s.smode = 0; s.sparent = 0; core::shown(s,true,true); check(same(s,0,0) && sent(s,"mark-forum-read"),"and is read back on the list")
+	core::settle(s,false,false); s.fresh = true; core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"is_forum\":1,\"unreadCount\":9,\"forumUnread\":0,\"latestMessageId\":62}]]"); check(same(s,0,0),"a forum counts its topics, never the messages inside them")
+receipts():
+	mob_look::LOOK.read_rcpt = false; s ~= make("http://127.0.0.1:179",117); core::settle(s,true,true); core::shown(s,true,true); s.ss[0].outq.clear(); say(s,"aa",60,"hi"); say(s,"aa",61,"hi"); core::shown(s,true,true)
+	check(same(s,0,0) && sent(s,"\"messageId\":61"),"with read receipts off the messages on screen are still read"); core::settle(s,false,false); say(s,"aa",62,"hi"); check(same(s,1,0),"and only what comes later counts")
+	prefs::set(s,"mob.read_rcpt","0"); s.ss[0].outq.clear(); core::on_event(s,"session-info","[{\"id\":117,\"username\":\"milo\"}]"); o := copy(s.ss[0].outq); check(find(o[..],"\"read_receipts\"") >= 0 && find(o[..],"\"off\"") >= 0,"and the server is told to keep them private"); prefs::set(s,"mob.read_rcpt","1"); mob_look::LOOK.read_rcpt = true
+emptied():
+	s ~= make("http://127.0.0.1:189",127); core::settle(s,true,true); say(s,"bb",60,"@milo"); core::enter(s,"bb"); core::shown(s,true,true); core::enter(s,"aa"); core::settle(s,false,false)
+	tell(s,"welcome-message","bb\",\"message\":{\"id\":61,\"user_id\":9,\"content\":\"hello\"}"); tell(s,"message-deleted","bb\",\"messageId\":60"); check(same(s,1,0),"deleting a mention that was read leaves the count of newer messages alone")
+	tell(s,"welcome-message","bb\",\"message\":{\"id\":62,\"user_id\":9,\"content\":\"hello\"}"); tell(s,"message-deleted","bb\",\"messageId\":60"); check(same(s,2,0),"also with two of them")
+	fresh(s); s.unseen.entries.clear(); say(s,"bb",70,"@everyone buy"); say(s,"bb",71,"buy"); tell(s,"new-message","bb\",\"message\":{\"id\":72,\"user_id\":8,\"username\":\"rosa\",\"content\":\"hi\"}"); tell(s,"messages-purged","bb\",\"userId\":9"); check(same(s,1,0) && s.unseen.entries.len == 0,"a purge takes the messages and the mentions of that person and no others"); listed(s,1); check(same(s,1,0),"the next channel list agrees")
+	fresh(s); say(s,"bb",73,"@milo",",\"created_at\":\"2026-12-28T10:00:00.000Z\""); say(s,"bb",74,"@milo",",\"created_at\":\"2026-12-28T12:00:00.000Z\""); tell(s,"messages-purged","bb\",\"userId\":9,\"before\":\"2026-12-28T11:00:00.000Z\""); check(same(s,1,1),"a purge up to a time leaves the later messages")
+	fresh(s); s.unseen.entries.clear(); say(s,"bb",75,"@milo"); say(s,"bb",76,"hi"); tell(s,"user-messages-purged","bb\",\"userId\":9,\"placeholder\":\"gone\""); check(same(s,0,0),"messages a moderator emptied stop counting"); listed(s,2); check(same(s,0,0),"even though the server still lists them"); say(s,"bb",77,"hi"); listed(s,3); check(same(s,1,0),"a new one after them counts"); tell(s,"channel-read","bb\",\"messageId\":77"); say(s,"bb",78,"hi"); listed(s,1); check(same(s,1,0),"and reading past them settles the count")
+	fresh(s); say(s,"bb",80,"@milo"); say(s,"bb",81,"hi"); tell(s,"messages-moved","bb\",\"messageIds\":[80],\"toChannel\":\"cc\""); check(same(s,1,0) && s.unseen.entries.len == 0,"a mention that was moved away stops counting"); tell(s,"message-burned","bb\",\"messageId\":81"); check(same(s,0,0),"and so does a burned message")
+	s.chans[0].unread = 0; say(s,"aa",90,"@milo"); say(s,"aa",91,"buy"); tell(s,"messages-purged","aa\",\"userId\":9"); check(same(s,0,0),"the same holds in the last open channel off screen"); say(s,"aa",92,"@milo"); tell(s,"messages-moved","aa\",\"messageIds\":[92],\"toChannel\":\"cc\""); check(same(s,0,0) && core::find_msg(s,92) < 0,"moving works there too")
+	q ~= make("http://127.0.0.1:199",137); q.away = true; say(q,"bb",600,"@milo"); q.fresh = true; q.ss[0].outq.clear(); listed(q,1); answer(q,599); check(same(q,1,1) && sent(q,"600"),"after the line dropped the app asks whether an unread mention still exists"); tell(q,"message-history","bb\",\"messages\":[],\"around\":600"); check(same(q,1,0) && q.unseen.entries.len == 0,"a mention deleted while the phone was offline is dropped")
+pages():
+	s ~= make("http://127.0.0.1:209",147); core::settle(s,true,true); say(s,"bb",60,"@milo hi"); s.fresh = true; listed(s,1); core::enter(s,"bb"); s.msgs.clear(); s.ss[0].outq.clear(); core::enter(s,"bb"); answer(s,60,false); core::older(s); was := s.older
+	tell(s,"message-history","bb\",\"messages\":[]"); check(was && !s.older && !s.more && s.msgs.len == 80,"an empty older page ends the loading when an earlier question was never answered")
+	q ~= make("http://127.0.0.1:219",157); core::settle(q,true,true); core::enter(q,"bb"); one := copy(q.ss[0].outq); q.ss[0].outq.clear(); core::enter(q,"bb"); two := copy(q.ss[0].outq); q.ss[0].outq = one; answer(q,60); core::older(q); three := copy(q.ss[0].outq); q.ss[0].outq = two; answer(q,60); core::older(q); q.ss[0].outq = str(three[..],q.ss[0].outq[..]); answer(q,60)
+	run ~= q.msgs.len > 0 && q.msgs[q.msgs.len-1].id == 799; for i q.msgs.len: run = run && q.msgs[i].id == q.msgs[0].id+i
+	check(run && !q.older && q.msgs.len == 160,"an older page that comes late never replaces the newest one")
+	core::on_event(q,"message-history",str("[{\"channelCode\":\"bb\",\"messages\":[{\"id\":",q.msgs[0].id-9,",\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\"}],\"lastReadMessageId\":60}]")[..]); check(q.msgs[q.msgs.len-1].id == 799,"nor does one that nobody asked for")
+scrolled():
+	s ~= make("http://127.0.0.1:229",167); core::settle(s,true,true); core::enter(s,"aa"); answer(s,60); core::shown(s,false,false); s.ss[0].outq.clear(); core::settle(s,false,false); say(s,"aa",801,"hi"); say(s,"aa",802,"@milo"); core::settle(s,true,true); core::shown(s,false,false)
+	check(same(s,2,1) && !sent(s,"mark-read"),"a chat that is scrolled up keeps its badge when the person comes back"); say(s,"aa",803,"hi"); core::shown(s,false,false); check(same(s,3,1),"and counts what comes in below")
+	core::enter(s,"aa",true); core::on_event(s,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":3,\"latestMessageId\":803}]]"); check(same(s,3,1),"also after the line comes back"); TIP = 804; answer(s,60); TIP = 800; core::shown(s,false,false); check(same(s,3,1) && !sent(s,"mark-read"),"and after the page is loaded again"); core::shown(s,true,true); check(same(s,0,0) && sent(s,"mark-read"),"scrolling down to them reads them here and on the server")
+	core::settle(s,false,false); core::settle(s,true,true); core::shown(s,false,false); check(same(s,0,0) && !sent(s,"mark-read"),"what was read stays read"); late ~= make("http://127.0.0.1:229",167); late.away = true; late.chans.clear(); late.fresh = true; core::on_event(late,"channels-list","[[{\"id\":1,\"code\":\"aa\",\"name\":\"aa\",\"unreadCount\":0,\"latestMessageId\":803}]]"); check(same(late,0,0) && late.unseen.entries.len == 0,"also after the app starts again")
+resting():
+	l core::Srv[>..] ~= []; l.push(make("http://127.0.0.1:239",177)); l.push(make("http://127.0.0.1:249",187)); l[1].away = true; core::settle(l[0],true,true); a := core::glow(l,0,l[0].rev); check(core::glow(l,0,l[0].rev) == a,"nothing is drawn again while nothing changes")
+	say(l[1],"bb",60,"@milo"); b := core::glow(l,0,l[0].rev); check(b != a,"a message on another server draws its badge right away"); tell(l[1],"channel-read","bb\",\"messageId\":60"); check(core::glow(l,0,l[0].rev) != b && same(l[1],0,0),"and so does reading it on another device")
 switch():
 	s ~= make("http://127.0.0.1:89",7); s.asked = -10.0; s.list_due = 0.0; check(!core::loading(s),"a server with its channels in place is ready"); s.chans.clear(); check(!core::loading(s),"a server without channels is ready"); s.list_due = clock()+10.0; check(core::loading(s),"a server whose channel list is on its way is loading"); s.list_due = 0.0; s.asked = clock(); check(core::loading(s),"a channel being fetched is loading"); s.st = core::S_LINK; check(core::loading(s),"a server being reached is loading")
 	check(flow::holding(0.5,false,false) && !flow::holding(1.1,false,false) && flow::holding(4.0,false,true) && !flow::holding(5.1,false,true) && !flow::holding(0.1,true,true),"the cover waits for a loading server and never past five seconds")
@@ -130,5 +172,7 @@ colors():
 	check(finder::label(12,2)[..] == "@2" && finder::label(12,-1)[..] == "12" && finder::label(12)[..] == "12" && finder::label(200,150)[..] == "@99+","a mention badge carries the sign and the number of mentions")
 main() int:
 	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
-	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); forums(); removed(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL > 0 { exit(1) }; 0
+	left byte[>..] ~= []; list_dir(DIR[..],left); for e split(left[..],'\n') { if starts_with(e,"prefs-") || starts_with(e,"mute-") { delete_file(str(DIR,"/",e)[..]) } }
+	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); forums(); removed(); topics(); receipts(); emptied(); pages(); scrolled(); resting(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
+	0
 ```
