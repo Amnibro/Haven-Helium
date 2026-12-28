@@ -73,7 +73,7 @@ drop(k int): remove_at(TID,k); remove_at(TVAL,k); remove_at(TLANG,k); remove_at(
 clear_all():
 	unasked(); TID.clear(); TVAL.clear(); TLANG.clear(); TORIG.clear(); TSAME.clear(); TRAW.clear()
 reset(s core::Srv&):
-	OWNER = s.uid; BASE = str(s.base[..]); CUR = str(s.cur[..]); FALLBACK.clear(); LANG = target(); AVAIL = -1; RETRY_AT = 0.0; STH.clear(); REQ.clear(); clear_all()
+	OWNER = s.uid; BASE = str(s.base[..]); CUR = str(s.cur[..]); FALLBACK.clear(); LANG = target(); AVAIL = -1; RETRY_AT = 0.0; sec_vault::drop(STH); sec_vault::drop(REQ); clear_all()
 toggle(id int):
 	k := find_i(TID[..], id)
 	if k >= 0: TORIG[k] = !TORIG[k]
@@ -108,7 +108,7 @@ settle(s core::Srv&, d json::Doc&, n int, id int) bool:
 	body := core::gs(d,n,"translated"); src := core::gs(d,n,"sourceLang"); raw := copy(s.msgs[k].text)
 	put(id,src[..],body[..],core::gb(d,n,"same"),raw[..]); true
 heard(s core::Srv&, line const byte[:]) bool:
-	if line == "reset": AVAIL = -1; RETRY_AT = 0.0; STH.clear(); REQ.clear(); clear_all(); return true
+	if line == "reset": AVAIL = -1; RETRY_AT = 0.0; sec_vault::drop(STH); sec_vault::drop(REQ); clear_all(); return true
 	d json::Doc ~= json::Doc{}; top,e := json::parse(line,d); if top < 0: return false
 	n := if json::kind(d,top) == json::K_ARR { core::kids(d,top) } else { top }; if n < 0: return false
 	if core::gs(d,n,"channelCode")[..] != s.cur[..] || norm(core::gs(d,n,"targetLang")[..])[..] != LANG[..]: return false
@@ -130,9 +130,9 @@ wanted(m core::Msg&) bool: m.id > 0 && m.tell == 0 && m.raw.len == 0 && !m.burne
 step(s core::Srv&):
 	if s.demo.len > 0 || s.base.len == 0 || s.token.len == 0: return
 	if BASE[..] != s.base[..] || OWNER != s.uid: reset(s)
-	if s.st != core::S_LIVE: AVAIL = -1; STH.clear(); REQ.clear(); unasked(); return
+	if s.st != core::S_LIVE: AVAIL = -1; sec_vault::drop(STH); sec_vault::drop(REQ); unasked(); return
 	now := clock(); tongue := target()
-	if LANG[..] != tongue[..]: LANG = tongue; REQ.clear(); clear_all(); s.rev += 1
+	if LANG[..] != tongue[..]: LANG = tongue; sec_vault::drop(REQ); clear_all(); s.rev += 1
 	if CUR[..] != s.cur[..]: CUR = str(s.cur[..]); unasked()
 	while s.tongues.len > 0:
 		line := copy(s.tongues[0]); remove_at(s.tongues,0)

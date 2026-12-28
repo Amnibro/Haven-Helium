@@ -1,5 +1,6 @@
 namespace sec_vault
 use mob_trust
+use mob_wake
 use os
 use ffi
 use json
@@ -135,11 +136,14 @@ url_allowed(url const byte[:]) bool:
 	false
 apply_keys(t net::Tls&, url const byte[:]):
 	if !t.plain: t.trust = trust::keys_for(url)
+drop(q net::Http[>..]&):
+	for i q.len: net::tls_close(q[i].c)
+	q.clear()
 http_open(method const byte[:], url const byte[:], headers const byte[:], body const byte[:]) net::Http:
 	if STRICT_HTTPS && !url_allowed(url):
 		h ~= net::Http{}; h.st = -1; h.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return h
 	h ~= net::http_start(method, url, headers, body)
-	apply_keys(h.c,url); h
+	apply_keys(h.c,url); wake::track(h.c.fd,clock()); h
 sio_open(base const byte[:], auth_json const byte[:], headers const byte[:], polling bool) net::Sio:
 	if STRICT_HTTPS && !url_allowed(base):
 		s ~= net::Sio{}; s.st = -1; s.err = str("HTTPS required for remote servers (HTTP is LAN-only)"); return s
