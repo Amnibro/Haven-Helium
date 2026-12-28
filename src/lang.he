@@ -12,6 +12,7 @@ SYSTEM byte[>..] ~= []
 REV int ~= 0
 ROOTS int[>..] ~= []
 REACH ~= 0
+BARE int[>..] ~= []
 size() int: EDGE.len / 2
 key(k int) const byte[:]: WORDS[EDGE[k * 2]..EDGE[k * 2 + 1]]
 word(k int) const byte[:]: WORDS[EDGE[k * 2 + 1]..EDGE[k * 2 + 2]]
@@ -33,6 +34,7 @@ slot(h int) int:
 	k ~= h & 16383
 	while ROOTS[k] != 0 && ROOTS[k] != h: k = (k + 1) & 16383
 	k
+mix(x const byte[:]) int: h ~= 7; for b x { h = blend(h,b as int) }; h
 learn(x const byte[:]):
 	if find(x,"\xE2\x80\x8B") < 0: return
 	if ROOTS.len == 0: for i 16384 { ROOTS.push(0) }
@@ -56,7 +58,7 @@ seek(data const byte[:], tag const byte[:]) int:
 	base := section(data, h[..])
 	if base >= 0 { base } else { section(data, twin) }
 load(data const byte[:], tag const byte[:]):
-	WORDS.clear(); EDGE.clear(); HOLES.clear(); ROOTS.clear(); REACH = 0; REV += 1
+	WORDS.clear(); EDGE.clear(); HOLES.clear(); ROOTS.clear(); BARE.clear(); REACH = 0; REV += 1
 	h := head(tag); if h.len == 0 || h[..] == "en": return
 	from := seek(data, tag); if from < 0: return
 	EDGE.push(0); a ~= 4; b ~= from
@@ -67,6 +69,7 @@ load(data const byte[:], tag const byte[:]):
 			learn(data[b..be])
 			WORDS.append(plain(data[a..ae])[..]); EDGE.push(WORDS.len); WORDS.append(plain(data[b..be])[..]); EDGE.push(WORDS.len)
 			if find(data[a..ae], "%") >= 0: HOLES.push(size() - 1)
+		else: BARE.push(mix(data[a..ae]))
 		a = ae + 1; b = be + 1
 apply():
 	tag := if CODE.len > 0 { CODE[..] } else { SYSTEM[..] }
@@ -123,12 +126,17 @@ unbroken(s const byte[:], edge int) int:
 			if !spaceless(last as int) && !spaceless(cp as int) || parts(s,at,last as int,loose > 0): return at
 			at = b
 	edge
+dotted(s const byte[:]) bool:
+	h := code(); if h != "tr" && h != "az": return false
+	k := mix(s); for x BARE: if x == k: return false
+	true
 caps(s const byte[:]) byte[>..]:
-	o byte[>..] ~= []; i ~= 0
+	o byte[>..] ~= []; i ~= 0; high := dotted(s)
 	while i < s.len:
 		cp,n := text::utf8_next(s,i); if n <= 0: break
 		i += n; v int ~= cp as int
 		if v == 0xDF: o.append("SS"); continue
+		if v == 0x69 && high: text::utf8_put(o,0x130); continue
 		if (v > 96 && v < 123) || (v > 0xDF && v < 0xFF && v != 0xF7) || (v > 0x3B0 && v < 0x3CC && v != 0x3C2) || (v > 0x42F && v < 0x450): v -= 32
 		else if v == 0xFF: v = 0x178
 		else if v == 0x131: v = 73
