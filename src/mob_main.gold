@@ -72,6 +72,7 @@ use snd
 use lang
 use gif
 use mob_images
+use mob_lift
 use mob_viewer
 use mob_host
 use mob_door
@@ -304,7 +305,10 @@ drawer_pull(m Mob&, x f32, w f32):
 struct Warp { on bool = false, sent bool = false, to int = -1, t f32 = 0.0, x f32 = -1.0, y f32 = -1.0, since real = 0.0 }
 WARP Warp ~= Warp{}
 warp_begin(m Mob&, i int): WARP = Warp{on:!calm(),to:i}
-warp_wait() bool: WARP.sent && WARP.t <= 0.41 && flow::NOW-WARP.since < 5.0 && WARP.to >= 0 && WARP.to < SERVERS.len && SERVERS[WARP.to].err.len == 0 && SERVERS[WARP.to].streak == 0 && (SERVERS[WARP.to].st == core::S_LINK || SERVERS[WARP.to].st == core::S_OFF && SERVERS[WARP.to].token.len > 0 || SERVERS[WARP.to].st == core::S_LIVE && SERVERS[WARP.to].chans.len == 0)
+warp_wait() bool:
+	if !WARP.sent || WARP.t > 0.41 || WARP.to < 0 || WARP.to >= SERVERS.len || SERVERS[WARP.to].err.len > 0 || SERVERS[WARP.to].streak > 0: return false
+	held := flow::NOW-WARP.since; st := SERVERS[WARP.to].st
+	held < 1.0 || held < 5.0 && (st == core::S_LINK || st == core::S_OFF && SERVERS[WARP.to].token.len > 0 || st == core::S_LIVE && (SERVERS[WARP.to].chans.len == 0 || clock()-SERVERS[WARP.to].asked < 10.0))
 warp_tick(m Mob&, dt f32):
 	if m.goto_server >= 0 && m.goto_server < SERVERS.len && m.goto_server != m.at && (!WARP.on || WARP.sent):
 		warp_begin(m,m.goto_server)
@@ -674,7 +678,7 @@ af_poll(m Mob&):
 	FILLED = INVIEW
 ready_photo(m Mob&, path const byte[:]):
 	for i m.pics.len: if m.pics[i].shape == images::TILE && m.pics[i].url[..] == path { forget_pic(m,i); break }
-	for i core::HOLD.len: if core::HOLD[i].path[..] == path { return }
+	if preparing(path): return
 	if core::is_pic(lower_ascii(path)[..]): core::HOLD.push(core::Held{path:str(path)})
 pump_photos():
 	for i core::HOLD.len:
@@ -1154,11 +1158,15 @@ deliver_pic(m Mob&) bool:
 		if !m.pics[i].small && !m.pics[i].full: img_dirty(m,hash(m.pics[i].url[..]))
 		return true
 	false
+preparing(path const byte[:]) bool:
+	for i core::HOLD.len: if core::HOLD[i].path[..] == path: return true
+	false
 pump_pics(m Mob&) bool:
 	changed ~= deliver_pic(m); pump_photos(); pump_file(m); pump_video(m)
 	for i m.pics.len:
 		if m.pics[i].st == 0:
 			if images::ACTIVE >= images::CAP: break
+			if m.pics[i].shape == images::TILE && preparing(m.pics[i].url[..]): continue
 			if m.pics[i].shape == images::TILE: k := images::local(m.pics[i].url[..]); m.pics[i].ticket = k; m.pics[i].st = if k > 0 { 1 } else { 3 }; continue
 			prior ~= 0
 			if m.pics[i].full:
@@ -1774,7 +1782,8 @@ mail_panel(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	dead := outbox::MAILS[i].state == outbox::DEAD; why := if !dead { str(lang::t("This message will be sent when Haven reconnects.")) } else if outbox::MAILS[i].err.len > 0 { copy(outbox::MAILS[i].err) } else { str(lang::t("Haven couldn't deliver this message.")) }
 	got := ask_box(c,m,f,lang::t(if dead { "Message not sent" } else { "Waiting to send" }),why[..],[lang::t(if dead { "Retry" } else { "OK" }),lang::t("Delete"),lang::t("Copy text")],false)
 	if got == 0: return
-	m.shkind = 0; s.rev += 1
+	inside_thread := outbox::MAILS[i].root > 0 && s.smode == 3 && outbox::MAILS[i].root == s.sparent; m.shkind = 0; s.rev += 1
+	if inside_thread: thread_back(m)
 	if got == 1 && dead: outbox::retry(i)
 	else if got == 2 && outbox::MAILS[i].state != outbox::FLY: outbox::drop(i)
 	else if got == 3: gfx::set_clipboard(outbox::MAILS[i].text[..]); toast(m,lang::t("Copied"))
@@ -1782,8 +1791,16 @@ mail_line(c ui::Context, ms core::Msg&, x f32, y f32, w f32, base u32, paint boo
 	if ms.mail < 2: return 0.0
 	t := mob_look::theme(); bad := ms.mail == 3; v := if bad { str(lang::t("Not sent · tap to retry"),if ms.mailerr.len > 0 { "\n" } else { "" },ms.mailerr) } else { str(lang::t("Sending…")) }
 	draw_wrap(c,F_SN,v[..],x,y+3.0,w,ui::font_height(F_SN)+3.0,base,if bad { mob_look::readable(t.danger,base) } else { t.text_muted },paint)+5.0
+post_bar(c ui::Context, m Mob&, s core::Srv&, x f32, bottom f32, w f32, bg u32) f32:
+	left := s.up.len+s.upq.len
+	if left == 0 || s.demo.len > 0: return 0.0
+	t := mob_look::theme(); pct := core::up_pct(s); h := ui::font_height(m.f_sm)+17.0; y := bottom-h; live := live_io(s)
+	line := str(if live { lang::t("Sending…") } else { lang::t("Waiting to send") },if live && s.up.len > 0 { str(" ",pct,"%") } else { str("") },if left > 1 { str(" · ",left) } else { str("") })
+	ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::col_opaque(bg)); mob_icons::draw(c,8,x+24.0,y+7.0+ui::font_height(m.f_sm)*0.5,15.0,t.accent)
+	label_at(c,m.f_sm,ui::rect(x+40.0,y+7.0,w-57.0,ui::font_height(m.f_sm)+2.0),line[..],bg,t.text_secondary)
+	ui::fill_rect(c,ui::rect(x+16.0,bottom-5.0,w-32.0,3.0),1.5,mob_look::col_opaque(t.border)); ui::fill_rect(c,ui::rect(x+16.0,bottom-5.0,max(3.0,(w-32.0)*pct as f32*0.01),3.0),1.5,mob_look::col_opaque(t.accent)); h
 foot_strips(c ui::Context, m Mob&, s core::Srv&, x f32, bottom f32, w f32) f32:
-	hold_wait(m,s); mail_back(m,s); high ~= selection_bar(c,m,s,x,bottom,w); k := core::find_chan(s,s.cur[..])
+	hold_wait(m,s); mail_back(m,s); post := post_bar(c,m,s,x,bottom,w,mob_look::theme().bg_secondary); high ~= post+selection_bar(c,m,s,x,bottom-post,w); k := core::find_chan(s,s.cur[..])
 	if k < 0 || s.demo.len > 0 || !s.chans[k].dm: return high
 	if GPSNOTE < 0: GPSNOTE = if file_exists(str(dir(),"/dm-notice.txt")[..]) { 1 } else { 0 }
 	if GPSNOTE == 0 && strip(c,m,x,bottom-high,w,lang::t("📍 Files in DMs are encrypted before they reach the server, so the server can't remove location data from them. Haven removes it from photos and videos on this device before sending, but other files keep whatever they carry. Turn off location in your camera for photos you'll send."),[lang::t("Got it")],false,high) == 1: GPSNOTE = 1; write_file(str(dir(),"/dm-notice.txt")[..],"1")
@@ -1868,7 +1885,7 @@ timed(m Mob&, s core::Srv&, body const byte[:], kind int):
 submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	thread := kind == 1 || kind == 3; media := kind >= 2
 	k := core::find_chan(s,s.cur[..])
-	away := !live_io(s); if away && (thread || s.demo.len > 0 || s.token.len == 0 || core::staged(s,0) > 0 || body.len == 0): toast(m,lang::t("You're offline. Reconnect and try again.")); return false
+	away := !live_io(s); if away && (s.demo.len > 0 || s.token.len == 0): toast(m,lang::t("You're offline. Reconnect and try again.")); return false
 	if !core::can_post(s,k) || (thread && s.closed && !s.can_manage && !s.is_admin) || (media && !core::can_attach(s,k)): toast(m,"Cannot post here"); return false
 	if secs > 0 && !s.destruct && !s.chans[k].dm: toast(m,"Self-destruct is unavailable here"); return false
 	panel := if thread { 1 } else { 0 }; count,item := core::staged(s,panel)
@@ -1879,7 +1896,7 @@ submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	if gate > 0 && (!away || gate == 1): hold(m,s,body,kind,secs,0,gate); return false
 	ok := if bundle { core::parcel(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else if body.len == 0 { count > 0 } else if thread { core::thread_say(s,body,secs) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs) } else { core::say(s,body,m.reply) }
 	if !ok: return false
-	if !media && !bundle && count > 0: core::flush_att(s,panel,secs)
+	if !media && !bundle && count > 0: core::flush_att(s,panel,secs,if thread || body.len > 0 { 0 } else { m.reply })
 	if thread:
 		THREADBURN = false; THREADSCROLL = THREADMAX
 		if !media: m.tdl = 0; THREADCARET = -1
@@ -1961,7 +1978,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	else: label_at(c,m.f_r,ui::rect(x+16.0,y+65.0,w-32.0,21.0),s.stitle[..],t.bg_tertiary,t.text_secondary)
 	count,item := core::staged(s,1); channel := core::find_chan(s,s.cur[..]); enabled := core::can_post(s,channel) && (!s.closed || s.can_manage || s.is_admin)
 	inputH := max(36.0 as f32,ui::font_height(m.mdf.r)+12.0)+entry::spread(m.mdf.r,m.tdraft[..m.tdl],max(39.0,w-71.0-40.0*(1.0+(if core::can_attach(s,channel) { 1.0 } else { 0.0 })+(if s.destruct { 1.0 } else { 0.0 })+(if s.highlight && s.official_api { 1.0 } else { 0.0 })))-8.0,7); bottom := y+h-16.0-inputH
-	area := ui::rect(x,y+111.0,w,max(1.0,bottom-y-119.0-(if count > 0 { 79.0 } else { 0.0 })))
+	post := post_bar(c,m,s,x,bottom-7.0-(if count > 0 { 77.0 } else { 0.0 }),w,t.bg_tertiary); area := ui::rect(x,y+111.0,w,max(1.0,bottom-y-119.0-post-(if count > 0 { 79.0 } else { 0.0 })))
 	room := max(w-88.0,57.0); order int[>..] ~= []; sizes f32[>..] ~= []; total ~= 0.0 as f32
 	if root: order.push(-1)
 	for i s.side.len: if s.side[i].id != s.sparent { order.push(i) }
@@ -5635,16 +5652,16 @@ draw_cat_head(c ui::Context, m Mob&, x f32, cy f32, w f32, h f32, inset f32, tit
 		mob_icons::draw(c, if closed { 49 } else { 48 }, x + inset + 23.0, mid, 12.0, t.text_muted)
 		pw := if unread > 0 { max(22.0 as f32, wide(m.f_xs, finder::label(unread)[..]) + 10.0) + 8.0 } else { 0.0 as f32 }
 		label_at(c, m.f_xs, ui::rect(x + inset + 35.0, mid - fh * 0.5, max(1.0, w - inset - 53.0 - right_pad - pw), fh + 2.0), title, bg, t.text_secondary)
-		if unread > 0: count_pill(c, m.f_xs, x + w - 18.0 - right_pad, mid, finder::label(unread)[..], if hot { t.accent } else { t.border }, if hot { mob_look::on_accent(t) } else { t.text_primary }, 20.0, 22.0)
+		if unread > 0: count_pill(c, m.f_xs, x + w - 18.0 - right_pad, mid, finder::label(unread)[..], if hot { t.danger } else { t.accent }, if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }, 20.0, 22.0)
 	else if APPLE:
 		rx ~= x + w - 14.0 - right_pad; mob_icons::draw(c, if closed { 49 } else { 48 }, rx - 7.0, mid, 12.0, t.text_muted); rx -= 17.0
-		if unread > 0: rx -= count_pill(c, m.f_xs, rx, mid, finder::label(unread)[..], if hot { t.danger } else { t.border }, if hot { 0xFFFFFFFF as u32 } else { t.text_primary }, 18.0, 18.0) + 7.0
+		if unread > 0: rx -= count_pill(c, m.f_xs, rx, mid, finder::label(unread)[..], if hot { t.danger } else { t.accent }, if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }, 18.0, 18.0) + 7.0
 		label_at(c, m.f_xs, ui::rect(x + 16.0 + inset, mid - fh * 0.5, max(1.0, rx - x - 20.0 - inset), fh + 2.0), title, bg, t.text_muted)
 	else:
 		mob_icons::draw(c, if closed { 49 } else { 48 }, x + 22.0 + inset, mid, 12.0, t.text_muted)
 		pw := if unread > 0 { max(18.0 as f32, wide(m.f_xs, finder::label(unread)[..]) + 10.0) + 8.0 } else { 0.0 as f32 }
 		label_at(c, m.f_xs, ui::rect(x + 34.0 + inset, mid - fh * 0.5, max(1.0, w - 48.0 - inset - right_pad - pw), fh + 2.0), title, bg, t.text_muted)
-		if unread > 0: count_pill(c, m.f_xs, x + w - 14.0 - right_pad, mid, finder::label(unread)[..], if hot { t.danger } else { t.border }, if hot { 0xFFFFFFFF as u32 } else { t.text_primary }, 18.0, 18.0)
+		if unread > 0: count_pill(c, m.f_xs, x + w - 14.0 - right_pad, mid, finder::label(unread)[..], if hot { t.danger } else { t.accent }, if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }, 18.0, 18.0)
 	tapped(ui::rect(x + inset, cy, max(1.0, w - inset - right_pad), h))
 draw_voice_users(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, ind f32, y f32, w f32, h f32, cy f32&, maxy f32&, bg u32):
 	if ch.dm || ch.vw.len == 0: return
@@ -5691,10 +5708,10 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	else: label_at(c,m.f_tb,ui::rect(ix,my_c,20.0,20.0*FS),"#",rbg,ic_fg,1)
 	rx ~= r.x+r.w-(if focus { 10.0 as f32 } else if in_card { 12.0 as f32 } else { 14.0 as f32 }); hit_m ~= false
 	if !muted && (ch.unread > 0 || ch.ment > 0):
-		hot := ch.ment > 0 || ch.dm
+		hot := ch.ment > 0 && !ch.dm || ch.dm && !focus
 		ub := if ch.ment > 0 && !ch.dm { str("@",finder::label(ch.ment)) } else { finder::label(max(1,ch.unread)) }
-		bc u32 := if hot { if focus { t.accent } else { t.danger } } else { t.border }
-		fc u32 := if hot { if focus { mob_look::on_accent(t) } else { 0xFFFFFFFF as u32 } } else { t.text_primary }
+		bc u32 := if hot { t.danger } else { t.accent }
+		fc u32 := if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) }
 		rx -= count_pill(c,if focus { m.f_sb } else { m.f_xs },rx,y+rh*0.5,ub[..],bc,fc,if focus { 22.0 } else { 18.0 },if focus { 24.0 } else { 18.0 }) + 7.0
 	show_bell := if focus || APPLE { muted } else { true }
 	if show_bell:
@@ -5747,7 +5764,7 @@ dm_rows(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, cy f32&, height f32&, f
 		if row.k < 0:
 			if cy+34.0 >= f.y && cy <= f.y+f.h:
 				title := if row.name.len == 0 { lang::caps(lang::t("Uncategorized")) } else { lang::caps(row.name[..]) }
-				if draw_cat_head(c,m,f.x,cy,f.w,34.0,0.0,title[..],row.closed,row.unread,true,focus): actions::fold_category(s,row.name[..])
+				if draw_cat_head(c,m,f.x,cy,f.w,34.0,0.0,title[..],row.closed,row.unread,!focus,focus): actions::fold_category(s,row.name[..])
 			cy += 34.0; height += 34.0; i += 1; continue
 		j ~= i
 		while (edge || braid) && j < actions::DMLIST.len && actions::DMLIST[j].k >= 0: j += 1
@@ -5915,7 +5932,13 @@ draw_srv_bubble(c ui::Context, m Mob&, idx int, r ui::Rect, act bool):
 	if !srv_face(c,m,idx,ir):
 		lb := srv_initial(SERVERS[idx].alias[..], SERVERS[idx].base[..]); tw0 := wide(m.f_sb, lb[..])
 		say(c, ui::rect(r.x + (r.w - tw0) * 0.5, r.y + (r.h - ui::font_height(m.f_sb)) * 0.5, 22.0, 18.0), lb[..], m.f_sb, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_primary))
-	if act: ui::stroke_circle(c, r, 2.0, mob_look::col_opaque(t.accent))
+	if act: ui::stroke_circle(c, r, 2.0, mob_look::col_opaque(t.accent)); return
+	n,hot := heat(SERVERS[idx])
+	if n > 0 && idx != m.srv_edit: count_pill(c,m.f_xs,r.x+r.w+3.0,r.y+r.h-8.0,finder::label(n)[..],if hot { t.danger } else { t.accent },if hot { mob_look::on_color(t.danger) } else { mob_look::on_accent(t) },18.0,18.0)
+heat(s core::Srv&) int, bool:
+	tot ~= 0; hot ~= false
+	for i s.chans.len: u,h := chan_unmuted_unread(s,i); tot += if h { max(u,1) } else { u }; hot = hot || h
+	return tot,hot
 strip_badges(c ui::Context, m Mob&, i int, sr ui::Rect):
 	t := mob_look::theme()
 	for j 4:
@@ -6110,11 +6133,11 @@ focus_editor(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bool = false):
 	if settings::TILES.len == 0: settings::tile_load(s)
 	t := mob_look::theme(); bh := 64.0; tw := if rail { 59.0 } else { (w - 28.0) / max(1,settings::TILES.len) as f32 }
-	ch_u ~= 0; dm_u ~= 0; al_u ~= 0; u_ch ~= 0; h_ch ~= false
+	ch_u ~= 0; dm_u ~= 0; al_u ~= 0; u_ch ~= 0; h_ch ~= false; ch_h ~= false; al_h ~= false
 	for i s.chans.len:
 		if s.chans[i].dm: dm_u += s.chans[i].unread
-		else: u_ch, h_ch = chan_unmuted_unread(s,i); ch_u += u_ch
-	for i s.inbox_data.items.len: if !s.inbox_data.items[i].read && s.inbox_data.items[i].kind != activity::CHANNEL: al_u += 1
+		else: u_ch, h_ch = chan_unmuted_unread(s,i); ch_u += u_ch; ch_h = ch_h || h_ch
+	for i s.inbox_data.items.len: if !s.inbox_data.items[i].read && s.inbox_data.items[i].kind != activity::CHANNEL: al_u += 1; al_h = al_h || s.inbox_data.items[i].kind == activity::MENTION
 	if !rail:
 		ui::fill_rect(c,ui::rect(x,y,w,bh),0.0,mob_look::col_opaque(t.bg_secondary))
 		ui::fill_rect(c,ui::rect(x,y,w,1.0),0.0,mob_look::col_opaque(t.border))
@@ -6134,8 +6157,8 @@ draw_amni_tabs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, rail bo
 		cnt := if i == 0 { ch_u } else if i == 1 { dm_u } else if i == 2 { al_u } else { 0 }
 		if cnt > 0:
 			n := finder::label(cnt); width := max(18.0 as f32,wide(m.f_xs,n[..])+10.0); by_p := r.y+(if rail { 4.0 } else { 2.0 })
-			ui::fill_rect(c,ui::rect(cx+7.0,by_p,width,18.0),9.0,mob_look::col_opaque(t.danger))
-			label_at(c,m.f_xs,ui::rect(cx+7.0,by_p+2.0,width,14.0),n[..],t.danger,mob_look::on_color(t.danger),1)
+			tone u32 := if i == 0 && ch_h || i == 2 && al_h { t.danger } else { t.accent }; ui::fill_rect(c,ui::rect(cx+7.0,by_p,width,18.0),9.0,mob_look::col_opaque(tone))
+			label_at(c,m.f_xs,ui::rect(cx+7.0,by_p+2.0,width,14.0),n[..],tone,mob_look::on_color(tone),1)
 		label_at(c,m.f_xs,ui::rect(r.x,r.y+35.0,r.w,14.0*FS),settings::tile_name(i),if rail && act { rail_bg } else { t.bg_secondary },fg,1)
 		if held(m,r): open_sheet(m,31)
 		else if tapped(r):
@@ -6474,7 +6497,7 @@ activity_filters(c ui::Context, m Mob&, b activity::Store&, r ui::Rect, clip ui:
 		x += cell.w+5.0
 	pop_clip(c,clip)
 activity_row(c ui::Context, m Mob&, a activity::Item&, r ui::Rect, title const byte[:]) int:
-	t := mob_look::theme(); call := a.kind == activity::CALL; accent u32 := if call { t.danger } else { t.accent }
+	t := mob_look::theme(); call := a.kind == activity::CALL; accent u32 := if call || a.kind == activity::MENTION { t.danger } else { t.accent }
 	chan := a.kind == activity::CHANNEL
 	who := if chan { if a.count == 1 { lang::f("%1$d new message",str(a.count)[..]) } else { lang::f("%1$d new messages",str(a.count)[..]) } } else if a.who.len > 0 { copy(a.who) } else if call { str(lang::t("Incoming call")) } else if notice::direct(a.kind) { str(if title.len > 0 { title } else { lang::t("Direct message") }) } else if a.kind == activity::THREAD { str(lang::t("Thread")) } else if a.kind == activity::REPLY { str(lang::t("Reply")) } else { str(lang::t("Mention")) }
 	when := fmt_time(a.at); more := a.count > 1 && !a.read && !chan; cnt_txt := if more { finder::label(a.count) } else { str("") }
@@ -10007,7 +10030,7 @@ main():
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
 	for i SERVERS.len: activity::save(SERVERS[i],true)
-	clear_feeds(m, 0); images::stop(); reel::stop(); trust::stop(); letters::stop(); serversync::stop(m.listing)
+	clear_feeds(m, 0); images::stop(); lift::stop(); reel::stop(); trust::stop(); letters::stop(); serversync::stop(m.listing)
 	gfx::close()
 	if NATIVE != 0: win_drop(NATIVE); NATIVE = 0
 ```

@@ -1,6 +1,8 @@
 use core
 use mob_share
 use tstamp
+use mob_lift
+use mob_outbox
 use os
 use net.sio
 use net.http
@@ -26,7 +28,7 @@ main():
 	dm := share::options(true,false,false,false); group := share::options(false,true,true,false)
 	check(dm.len == 5 && dm[0] == 2 && dm[1] == 3 && dm[2] == 5 && dm[3] == 6 && dm[4] == 9,"DM actions")
 	check(group.len == 10 && group[7] == 8 && group[9] == 10 && share::label(group[4]) == "Video (mark as spoiler)","share ordering")
-	s ~= core::Srv{uid:7,st:core::S_LIVE}
+	lift::DRY = true; s ~= core::Srv{uid:7,st:core::S_LIVE}
 	s.cur = str("test"); s.chans.push(core::Chan{code:str("test")}); s.ss.push(net::Sio{st:3,poll:true})
 	core::on_event(s,"server-settings","[{\"gif_search_available\":false}]"); check(s.gif_off,"server GIF setting")
 	core::on_event(s,"server-settings","[{}]"); check(!s.gif_off,"default GIF setting")
@@ -47,7 +49,7 @@ main():
 	s.cur = str("different"); core::flush_att(s); check(s.upq.len == 0,"wrong chat")
 	s.cur = str("test"); core::flush_att(s,0,30); check(s.upq.len == 1 && s.upq[0][..] == "!30:#test\nsample.jpg","preserve spoiler and timer")
 	core::up_step(s); check(s.upsecs == 30 && s.upspoiler && s.upc[..] == "test","restore flags")
-	s.up.push(net::Http{}); s.up[0].body = str("{\"url\":\"/uploads/one.png\"}"); core::up_done(s)
+	check(s.up.len == 1,"upload handed over"); s.up[0].body = str("{\"url\":\"/uploads/one.png\"}"); core::up_done(s)
 	check(find(s.ss[0].outq[..],"spoiler-img:/uploads/one.png") >= 0 && find(s.ss[0].outq[..],"destructSeconds") >= 0,"spoiler payload")
 	s.destruct = false; check(!core::say_to(s,"expired permission",0,false,30),"never downgrade timed messages")
 	th := share::options(false,true,true,true,true)
@@ -56,11 +58,21 @@ main():
 	check(share::lifetime(".5",false) == 30 && share::lifetime("1,25",true) == 4500 && share::lifetime("24",true) == 86400 && share::lifetime("1.5",false) == 90,"timer units")
 	for v ["", ".", "no", "1.2.3", "07.777", ".49", "1441", "-1", "+3", "1e2"]: check(share::lifetime(v,false) == 0,v)
 	s.sparent = 71; s.destruct = true; s.highlight = true; s.official = true; s.ss[0].outq.clear()
-	check(core::thread_say(s,"hello",71) && find(s.ss[0].outq[..],"\"parentId\":71") >= 0 && find(s.ss[0].outq[..],"\"destructSeconds\":71") >= 0 && find(s.ss[0].outq[..],"\"highlight\":true") >= 0,"timed official reply")
-	s.ss[0].outq.clear(); check(core::stage_att(s,"thread.png",1),"thread attachment")
+	outbox::MAILS.clear(); check(core::thread_say(s,"hello",71) && find(s.ss[0].outq[..],"\"parentId\":71") >= 0 && find(s.ss[0].outq[..],"\"destructSeconds\":7") >= 0 && find(s.ss[0].outq[..],"\"highlight\":true") >= 0,"timed official reply")
+	outbox::MAILS.clear(); s.ss[0].outq.clear(); check(core::stage_att(s,"thread.png",1),"thread attachment")
 	core::flush_att(s,1,37); core::up_step(s); s.sparent = 97
-	s.up.push(net::Http{}); s.up[0].body = str("{\"url\":\"/uploads/second.png\"}"); core::up_done(s)
-	check(find(s.ss[0].outq[..],"\"parentId\":71") >= 0 && find(s.ss[0].outq[..],"\"destructSeconds\":37") >= 0 && find(s.ss[0].outq[..],"\"parentId\":97") < 0,"upload keeps parent and timeout")
+	check(s.up.len == 1,"upload handed over"); s.up[0].body = str("{\"url\":\"/uploads/second.png\"}"); core::up_done(s)
+	check(find(s.ss[0].outq[..],"\"parentId\":71") >= 0 && find(s.ss[0].outq[..],"\"destructSeconds\":3") >= 0 && find(s.ss[0].outq[..],"\"parentId\":97") < 0,"upload keeps parent and timeout")
+	outbox::MAILS.clear(); s.ss[0].outq.clear(); s.sparent = 71; s.st = core::S_OFF
+	check(core::thread_say(s,"waits") && core::stage_att(s,"later.png",1) && s.ss[0].outq.len == 0 && outbox::MAILS.len == 1 && outbox::MAILS[0].root == 71,"thread text waits for the connection")
+	core::flush_att(s,1); core::up_step(s); check(s.up.len == 0 && s.upq.len == 1,"thread photo waits for the connection")
+	check(core::stage_att(s,"answer.png") && core::parcel(s,"look",12,false,0) && s.upq.len == 2,"reply with a photo is accepted offline")
+	s.st = core::S_LIVE; core::mail_step(s); check(find(s.ss[0].outq[..],"send-thread-message") >= 0 && find(s.ss[0].outq[..],"waits") >= 0,"thread text leaves after the reconnect")
+	core::up_step(s); s.up[0].body = str("{\"url\":\"/uploads/later.png\"}"); core::up_done(s); check(outbox::MAILS.len == 2 && outbox::MAILS[1].root == 71 && outbox::MAILS[1].text[..] == "/uploads/later.png","thread photo leaves after the reconnect")
+	core::up_step(s); s.up[0].body = str("{\"url\":\"/uploads/answer.png\"}"); core::up_done(s); core::up_step(s); check(outbox::MAILS.len == 3 && outbox::MAILS[2].reply == 12 && outbox::MAILS[2].root == 0 && outbox::MAILS[2].text[..] == "look\n/uploads/answer.png","reply keeps its text and photo together")
+	s.chans[0].dm = true; core::stage_att(s,"alone.png"); core::flush_att(s,0,0,12); check(s.upq.len == 1 && s.upq[0][..] == "^12:#test\nalone.png","a photo on its own keeps the reply"); s.upq.clear(); s.chans[0].dm = false
+	core::stage_att(s,"cut.png",1); core::flush_att(s,1); core::up_step(s); s.upno = 7; s.st = core::S_OFF; lift::MAIL.push(lift::Word{ticket:7,over:true}); core::up_step(s); check(s.up.len == 1 && s.upno == 0,"an upload cut off by a lost connection is kept")
+	s.st = core::S_LIVE; s.up.clear(); s.ss[0].outq.clear(); outbox::MAILS.clear(); s.sparent = 97
 	doc json::Doc ~= json::Doc{}
 	root,err := json::parse("{\"code\":\"test\",\"read_only\":true,\"media_enabled\":0}",doc)
 	s.chans[0] = core::chan_of(doc,root); s.ss[0].outq.clear()

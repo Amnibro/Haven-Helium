@@ -1,0 +1,106 @@
+namespace lift
+use lang
+use sec_vault
+use mob_trust
+use mob_location
+use os
+use net.http
+use net.tls
+use crypto.aead
+struct Load { ticket int = 0, path byte[>..] = [], ext byte[>..] = [], url byte[>..] = [], head byte[>..] = [], front byte[>..] = [], tail byte[>..] = [], keys byte[>..] = [], key byte[>..] = [], lead byte[>..] = [], most int = 0 }
+struct Word { ticket int = 0, pct int = 0, over bool = false, size int = 0, status int = 0, body byte[>..] = [], err byte[>..] = [] }
+struct Trip { ticket int = 0, url byte[>..] = [], head byte[>..] = [], keys byte[>..] = [], body byte[>..] = [], http net::Http[>..] = [], size int = 0, sent int = 0, tries int = 0, mark int = -1, told int = -1, at real = 0.0, due real = 0.0 }
+WAITS := [1.0,3.0,7.0,15.0]
+GONE := -1
+BITE := 65536
+WORKER ~= -1
+COUNTER ~= 0
+DRY ~= false
+HELD Load[>..] ~= []
+MAIL Word[>..] ~= []
+pack(v Load&, out byte[>..]&) int, byte[>..]:
+	f byte[>..] ~= []; out.clear()
+	if !read_file(v.path[..],f): return 0,str(lang::t("Could not read that file"))
+	if location::clean(f,v.ext[..]) < 0: return 0,str("Haven couldn't process this file. Please try again or upload a different file.")
+	if v.most > 0 && f.len > v.most: return 0,str(lang::t("Encrypted images must be under 25 MB."))
+	size := f.len; out.append(v.front[..])
+	if v.key.len > 0:
+		ct,ok := crypto::aead_seal(crypto::AES_GCM,v.key[..],v.lead[max(0,v.lead.len-12)..],"",f[..])
+		if !ok: return 0,str(lang::t("Encryption is not ready here yet, so nothing was sent"))
+		out.append(v.lead[..]); out.append(ct[..])
+	else: out.append(f[..])
+	out.append(v.tail[..]); return size,str("")
+open(t Trip&) net::Http:
+	h ~= net::http_start("POST",t.url[..],t.head[..],""); none := "Content-Length: 0\r\n"; k := find(h.req[..],none)
+	if k >= 0: h.req = str(h.req[..k],"Content-Length: ",t.body.len,"\r\n",h.req[k+none.len..])
+	if !h.c.plain: h.c.trust = copy(t.keys)
+	h
+mark(h net::Http&, sent int) int: (h.st+2)*1000000007+(h.c.st+2)*100003+sent*2+h.raw.len+h.body.len-h.c.wbuf.len
+patience(h net::Http&, sent int, size int) real: if h.st < 1 { 14.0 } else if sent < size || h.c.wbuf.len > 0 { 20.0 } else { 20.0+min(size,4194304) as real/25000.0 }
+shut(t Trip&):
+	for i t.http.len: if t.http[i].c.fd >= 0: net::tls_close(t.http[i].c)
+	t.http.clear(); t.sent = 0; t.mark = -1
+step(t Trip&, now real) bool:
+	if t.http.len == 0:
+		if now < t.due: return false
+		t.http.push(open(t)); t.tries += 1; t.at = now
+	rc := net::http_pump(t.http[0])
+	while rc == net::HTTP_PENDING && t.http[0].st == 1 && t.sent < t.body.len && t.http[0].c.wbuf.len < BITE:
+		n := min(BITE,t.body.len-t.sent); net::tls_write(t.http[0].c,t.body[t.sent..t.sent+n]); t.sent += n
+	seen := mark(t.http[0],t.sent)
+	if seen != t.mark: t.mark = seen; t.at = now
+	pct := clamp((t.sent-t.http[0].c.wbuf.len)*100/max(t.body.len,1),0,99)
+	if rc == net::HTTP_PENDING && pct != t.told: t.told = pct; qput(Word{ticket:t.ticket,pct:pct})
+	if rc == net::HTTP_PENDING && now-t.at < patience(t.http[0],t.sent,t.body.len): return false
+	good := rc == net::HTTP_DONE; code := if good { t.http[0].status } else { 0 }
+	if good && code < 502 || t.tries > WAITS.len:
+		qput(Word{ticket:t.ticket,pct:100,over:true,size:t.size,status:code,body:copy(t.http[0].body),err:copy(t.http[0].err)}); shut(t); return true
+	shut(t); t.due = now+WAITS[t.tries-1]; false
+next(wait int) Load, bool:
+	if wait < 0: return qget<Load>(),true
+	return qget<Load>(wait)
+thread_fn run():
+	trips Trip[>..] ~= []; wait ~= -1
+	loop:
+		job,got := next(wait)
+		if got:
+			if job.ticket == 0: break
+			if job.ticket < 0:
+				for i trips.len:
+					if trips[i].ticket != 0-job.ticket: continue
+					if trips[i].http.len > 0 && clock()-trips[i].at > 3.0: shut(trips[i])
+					if trips[i].http.len == 0: trips[i].due = 0.0
+			else:
+				t ~= Trip{ticket:job.ticket,url:copy(job.url),head:copy(job.head),keys:copy(job.keys)}; size,why := pack(job,t.body); t.size = size
+				if why.len > 0: qput(Word{ticket:job.ticket,over:true,status:GONE,err:why})
+				else: trips.push(t)
+		busy ~= false; i ~= trips.len
+		while i > 0:
+			i -= 1; before := trips[i].sent
+			if step(trips[i],clock()): remove_at(trips,i); continue
+			busy = busy || trips[i].sent != before
+		wait = if trips.len == 0 { -1 } else if busy { 0 } else { 5 }
+	for i trips.len: shut(trips[i])
+start():
+	if WORKER < 0: WORKER = thread_spawn(run)
+send(v Load&) int:
+	COUNTER += 1; v.ticket = COUNTER; v.keys = trust::keys_for(v.url[..])
+	if DRY: HELD.push(v); return COUNTER
+	if sec_vault::STRICT_HTTPS && !sec_vault::url_allowed(v.url[..]): MAIL.push(Word{ticket:COUNTER,over:true,err:str(sec_vault::HTTPS_ONLY)}); return COUNTER
+	start(); qput(v); COUNTER
+nudge(ticket int):
+	if WORKER >= 0 && ticket > 0: qput(Load{ticket:0-ticket})
+news(ticket int) Word:
+	loop:
+		w,ok := qpoll<Word>()
+		if !ok: break
+		MAIL.push(w)
+	out ~= Word{}; i ~= 0
+	while i < MAIL.len:
+		if MAIL[i].ticket != ticket: i += 1; continue
+		out = MAIL[i]; remove_at(MAIL,i)
+	while MAIL.len > 77: remove_at(MAIL,0)
+	out
+stop():
+	if WORKER < 0: return
+	qput(Load{}); thread_wait(WORKER); WORKER = -1

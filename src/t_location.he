@@ -1,9 +1,10 @@
 use mob_location
 use mob_blocklist
 use core
+use mob_lift
 use os
 use gfx.codec_png
-use net.tls
+use crypto.aead
 FAIL ~= 0
 check(ok bool, name const byte[:]):
 	if !ok: FAIL += 1; print("FAIL ",name)
@@ -23,6 +24,7 @@ policy():
 multipart(data const byte[:], clean const byte[:]):
 	f := "synthetic-haven-privacy.png"
 	if file_exists(f) || !write_file(f,data): check(false,"test fixture unavailable"); return
+	lift::DRY = true; made byte[>..] ~= [];
 	s ~= core::Srv{base:str("http://127.0.0.1:1"),st:core::S_LIVE,cur:str("synthetic"),sparent:27}
 	s.chans.push(core::Chan{code:str("synthetic")})
 	s.settings = str("{\"blocked_upload_extensions\":\"png\"}")
@@ -33,8 +35,14 @@ multipart(data const byte[:], clean const byte[:]):
 	check(s.up.len == 0 && find(s.note[..],"Encryption") >= 0,"no plain DM upload without key")
 	s.chans[0].dm = false; s.chans[0].peer = 0
 	core::stage_att(s,f,1,true); core::flush_att(s,1); s.cur = str("other"); core::up_step(s)
-	check(s.up.len == 1 && s.upt == 27 && s.upspoiler && s.cur[..] == "other" && s.upc[..] == "synthetic" && find(s.up[0].req[..],clean) > 0 && find(s.up[0].req[..],"GPS") < 0,"thread multipart cleaned before transport")
-	if s.up.len > 0 && s.up[0].c.fd >= 0: net::tls_close(s.up[0].c)
+	check(s.up.len == 1 && s.upt == 27 && s.upspoiler && s.cur[..] == "other" && s.upc[..] == "synthetic" && lift::HELD.len == 1,"thread upload handed over")
+	size,why := lift::pack(lift::HELD[0],made); check(why.len == 0 && size == clean.len && find(made[..],clean) > 0 && find(made[..],"GPS") < 0 && find(made[..],"\r\n\r\n") > 0 && made[made.len-13..] == "\r\n--hvn7b--\r\n","thread multipart cleaned before transport")
+	for i 32: lift::HELD[0].key.push((i*7) as byte)
+	for i 12: lift::HELD[0].lead.push((i*3) as byte)
+	big,note := lift::pack(lift::HELD[0],made); at := lift::HELD[0].front.len; plain,good := crypto::aead_open(crypto::AES_GCM,lift::HELD[0].key[..],made[at..at+12],"",made[at+12..made.len-lift::HELD[0].tail.len])
+	check(note.len == 0 && big == clean.len && good && plain[..] == clean,"sealed upload opens to the cleaned file")
+	lift::HELD[0].most = 7; none,limit := lift::pack(lift::HELD[0],made); check(none == 0 && limit.len > 0,"sealed upload limit")
+	lift::HELD[0].path = str("missing.png"); lost,gone := lift::pack(lift::HELD[0],made); check(lost == 0 && gone.len > 0,"missing file reported")
 	after byte[>..] ~= []
 	check(read_file(f,after) && after[..] == data,"source file left intact")
 	delete_file(f)
