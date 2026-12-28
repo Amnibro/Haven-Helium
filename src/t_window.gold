@@ -3,6 +3,7 @@ lang he
 use std, os
 ```he
 use core
+use sec_vault
 use e2e
 FAIL ~= 0
 check(ok bool, name const byte[:]):
@@ -19,6 +20,19 @@ room(from int, to int, dm bool = false) core::Srv:
 straight(s core::Srv&) bool:
 	for i 1..s.msgs.len: if s.msgs[i].id != s.msgs[i-1].id+1: return false
 	s.msgs.len > 0
+settled(url const byte[:]) int:
+	for i 2000:
+		v := sec_vault::looked(url)
+		if v != 0: return v
+		sleep_ms(3)
+	0
+lookups():
+	check(sec_vault::looked("https://192.0.2.7/x") == 1 && sec_vault::looked("http://[::1]:9") == 1 && sec_vault::looked("http://localhost:9") == 1,"a plain address needs no lookup")
+	t := clock(); v := sec_vault::looked("http://LOCALHOST:9"); check(v == 0 && clock()-t < 0.07,"a name is looked up on a worker"); check(settled("http://LOCALHOST:9") == 1 && sec_vault::looked("http://LOCALHOST:9") == 1,"a found name is remembered")
+	check(settled("http://bad..name") == -1,"a name that does not exist is reported"); check(sec_vault::looked("http://bad..name") == 0,"and looked up again the next time"); settled("http://bad..name")
+	s ~= core::Srv{uid:7}; s.base = str("http://bad..name"); s.token = str("t"); core::link(s); check(s.st == core::S_LINK && s.knock.len > 0,"a reconnect waits for the lookup without holding up the app")
+	for i 2000: if s.st == core::S_LINK { core::tend(s); sleep_ms(3) }
+	check(s.st == core::S_OFF && s.retry > clock() && s.knock.len == 0,"a failed lookup counts as a failed connection")
 main():
 	s ~= room(1000,1080); check(s.msgs.len == 80 && s.more && !s.mid,"first page"); tip ~= s.rev-s.idle
 	said(s,"other",5); check(s.rev-s.idle == tip && s.chans[1].unread == 1 && s.msgs.len == 80,"a message in another channel leaves the open list alone")
@@ -44,5 +58,6 @@ main():
 	q ~= room(1,1,true); q.keys = mine; q.keys.on = true; q.peers.push(e2e::Peer{id:7,pub:copy(theirs.pub),ek:copy(theirs.ek)}); said(q,"room",1,lost[..]); said(q,"room",2,good[..]); check(q.msgs.len == 2 && q.msgs[1].text[..] == "good morning" && q.msgs[0].raw.len > 0 && q.msgs[0].tried != 0,"sealed messages")
 	t := clock(); for i 700: core::unlock(q)
 	check(clock()-t < 0.07,"a message that cannot be opened is tried once"); mark := q.msgs[0].tried; q.keys = wrong; q.keys.on = true; core::unlock(q); check(q.msgs[0].tried != mark && q.msgs[0].text[..] == "lost" && q.msgs[0].raw.len == 0,"new keys open it")
+	lookups()
 	if FAIL > 0: exit(1)
 ```
