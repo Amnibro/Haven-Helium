@@ -29,19 +29,19 @@ known(key const byte[:]) int:
 store(f const Found&):
 	for i KNOWN.len: if KNOWN[i].key[..] == f.key[..] { remove_at(KNOWN,i); break }
 	KNOWN.push(copy(f)); if KNOWN.len > 70: remove_at(KNOWN,0)
-ask(base const byte[:]): CALL.clear(); CALL.push(sec_vault::http_open("GET",str(base,"/api/health")[..],"Accept: application/json\r\n",""))
+ask(base const byte[:]): sec_vault::drop(CALL); CALL.push(sec_vault::http_open("GET",str(base,"/api/health")[..],"Accept: application/json\r\n",""))
 begin(t const links::Target&, url const byte[:], label const byte[:]):
 	NOW = Trip{to:copy(t),url:str(url),label:str(label),mode:CHECKING,since:clock()}; i := known(t.base[..])
 	if i >= 0: NOW.got = copy(KNOWN[i])
 	else: ask(t.base[..])
-menu(url const byte[:]): CALL.clear(); NOW = Trip{url:str(url),mode:MENU}
-cancel(): CALL.clear(); NOW = Trip{}
-settle(base const byte[:], state int, h const links::Health&): CALL.clear(); NOW.got = Found{key:copy(NOW.to.base),base:str(base),name:copy(h.name),icon:copy(h.icon),at:clock(),state:state}; store(NOW.got)
+menu(url const byte[:]): sec_vault::drop(CALL); NOW = Trip{url:str(url),mode:MENU}
+cancel(): sec_vault::drop(CALL); NOW = Trip{}
+settle(base const byte[:], state int, h const links::Health&): sec_vault::drop(CALL); NOW.got = Found{key:copy(NOW.to.base),base:str(base),name:copy(h.name),icon:copy(h.icon),at:clock(),state:state}; store(NOW.got)
 step() bool:
 	if NOW.mode != CHECKING: return false
 	if NOW.got.state > 0: return true
 	if CALL.len == 0: return false
-	got := net::http_pump(CALL[0])
+	got := sec_vault::pump(CALL[0])
 	if got == net::HTTP_PENDING && clock()-NOW.since < 2.5: return false
 	if got != net::HTTP_DONE: settle(NOW.to.base[..],if find(CALL[0].err[..],"certificate rejected") >= 0 || find(CALL[0].c.err[..],"certificate rejected") >= 0 { UNSURE } else { ELSEWHERE },links::Health{}); return true
 	st := CALL[0].status; away := net::http_header(CALL[0].head[..],"location")

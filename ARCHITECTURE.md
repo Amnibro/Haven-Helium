@@ -145,6 +145,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `update-state` | OS → Core | Version code, priority and `available`, `downloaded`, `failed`, `blocked` or `none` | Not available yet |
 | `notice-words.txt` | Core → OS | Translated channel names and button labels for `Notices` | Notification button labels |
 | `notice-denied` | OS → Core | Notification permission was refused | Not used |
+| `closing` | OS → Core | Written while the activity ends so a sleeping app thread wakes and leaves in time | Not used |
 
 ## 4. Module Map (`src/`)
 
@@ -245,9 +246,9 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 
 - `flow::render` decides whether a frame is due. Input, animation, new events and moving pictures ask for one, otherwise the loop rests.
 - While something moves the loop waits at most 7 ms and the screen's own refresh sets the pace, so 60 and 120 Hz screens both get one frame per refresh. A fixed 17 ms wait misses every other refresh at 60 Hz.
-- `rest` waits for the next thing to do. On Android `wake` holds one waiting place for screen events, every open server socket, files that the bridge writes and pictures or link previews finished on other threads. Any of them ends the wait at once. iOS and desktop builds sleep in short slices and return as soon as `gfx::stirred` sees input.
+- `rest` waits for the next thing to do. On Android `wake` holds one waiting place for screen events, every open server socket and web request, files that the bridge writes and pictures or link previews finished on other threads. Any of them ends the wait at once. iOS and desktop builds sleep in short slices and return as soon as `gfx::stirred` sees input.
 - The loop keeps a short step (217 ms on screen, 70 ms on other quiet pages, 280 ms in the background) for 21 seconds after input or a new connection, for 2.8 seconds after news and while `astir` names a reason such as an open request, a call or a voice message. Otherwise `span` sleeps until the nearest deadline from `core::dues`, the open tools and the next change of a time label (`tstamp::TURN`), 14 seconds at most.
-- A sleep that lasts the full 14 seconds is a safety check. If it finds events that no wake-up announced, the connection log says so. Every 7 minutes the same log counts the wake-ups by cause and names what keeps the app awake. New code that waits for an answer adds its reason to `astir`, and new code with a timer adds its time to `span` or `core::dues`.
+- A sleep that lasts the full 14 seconds is a safety check. If it finds events that no wake-up announced, the connection log says so. Every 7 minutes the same log counts the wake-ups by cause and names what keeps the app awake. New code that waits for an answer adds its reason to `astir`, and new code with a timer adds its time to `span` or `core::dues`. Web requests on the main thread run through `sec_vault::pump`, which keeps the wait on the right socket and closes it at the end. A request that is given up goes through `sec_vault::drop`.
 - A still chat is redrawn when something changes, when a time label turns and at least every 28 seconds. `SECONDS` marks a frame that shows a running countdown or clock and keeps the one-second redraw.
 - `ui::fill_on_demand` looks up, measures and draws a letter the first time it appears on screen. The sheet starts at 1024 × 1024 and doubles when full. Fonts of different sizes share one parsed copy of the font file.
 - The app turns off the motion sensor and controller polling that SDL starts by default. Both kept waking the processor.

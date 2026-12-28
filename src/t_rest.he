@@ -1,11 +1,14 @@
 use core
+use mob_hop
 use mob_host
 use mob_wake
 use tstamp
 use os
 use net.sio
+use net.tcp
 use net.tls
 use net.http
+use net.sock
 FAIL ~= 0
 check(ok bool, label const byte[:]): print(if ok { "PASS " } else { "FAIL " },label); if !ok: FAIL += 1
 has(list const real[:], want real) bool:
@@ -49,5 +52,23 @@ searches():
 		hosting::SEEKING = silent; hosting::PROVED = false; hosting::ASK.push(sec_vault::http_open("GET","http://127.0.0.1:1/","","")); told ~= false; for i 700: if hosting::ASK.len > 0 { told = hosting::step(clock()) || told; sleep_ms(1) }
 		check(hosting::ASK.len == 0,"the question about a moved server ends"); check(told != silent,if silent { "a search that found nothing wakes nobody" } else { "an answer somebody waits for is reported" })
 	hosting::SEEKING = false
+names():
+	s ~= core::Srv{uid:5}; s.users.push(core::User{id:7,name:str("Rikku")}); check(core::renamed(s,3,10.0) && !core::renamed(s,3,10.1),"names are measured once")
+	s.users[0].name = str("Rikku the Swift"); s.rev += 1; check(core::renamed(s,3,10.2),"a name that changed its length counts in the same pass"); s.rev += 1; check(!core::renamed(s,3,10.3),"other news does not")
+	check(core::renamed(s,4,10.4) && !core::renamed(s,4,10.5),"another place counts at once"); s.users[0].name = str("Rik"); check(!core::renamed(s,4,15.3) && core::renamed(s,4,15.6),"a change that nobody announced counts after five seconds, however few passes there were")
+line(door int) int:
+	got ~= -1; for i 700: if got < 0 { got = net::accept(door); if got < 0 { sleep_ms(1) } }
+	got
+moved():
+	home := net::Addr{ip:0x7F000001,port:0}; door := net::listen(home); port := net::local_port(door); shut := net::listen(home); dead := net::local_port(shut); net::close(shut); check(!wake::tracked(clock()),"no request is open")
+	h ~= sec_vault::http_open("GET",str("http://127.0.0.1:",dead,"/")[..],"",""); first := h.c.ai; h.c.addrs.push(copy(net::tcp_resolve("127.0.0.1",port)[0])); rc ~= net::HTTP_PENDING; for i 700: if h.c.ai == first { rc = sec_vault::pump(h); sleep_ms(1) }
+	check(rc == net::HTTP_PENDING && h.c.ai == first+1,"a request goes on at the next address when the first refuses"); check(wake::tracked(clock()),"and still keeps the app at its pace")
+	w int[>..] ~= []; wake::asked(w); check(w.len == 1 && w[0] == wake::slot(h.c.fd,wake::IN),"its new socket ends the sleep"); far := line(door); for i 14: rc = sec_vault::pump(h); sleep_ms(1)
+	check(rc == net::HTTP_PENDING && wake::wait(35,true,w[..]) == wake::TIME && wake::tracked(clock()),"it waits for its answer"); net::send_all(far,"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"); check(wake::wait(700,true,w[..]) == wake::WIRE,"the answer ends the sleep")
+	for i 700: if rc == net::HTTP_PENDING { rc = sec_vault::pump(h); sleep_ms(1) }
+	check(rc == net::HTTP_DONE && h.body[..] == "ok" && !wake::tracked(clock()),"an answered request is forgotten"); net::close(far)
+	odd ~= sec_vault::http_open("GET",str("http://127.0.0.1:",port,"/")[..],"",""); far2 := line(door); net::send_all(far2,"nonsense\r\n\r\n"); rc = net::HTTP_PENDING; for i 700: if rc == net::HTTP_PENDING { rc = sec_vault::pump(odd); sleep_ms(1) }
+	check(rc == net::HTTP_ERR && odd.c.fd < 0 && !wake::tracked(clock()),"an answer that is no web page closes its line"); net::close(far2)
+	hop::ask(str("http://127.0.0.1:",port)[..]); check(wake::tracked(clock()),"a link check is a request"); hop::cancel(); check(!wake::tracked(clock()),"a link check that is called off closes its line"); net::close(door)
 main() int:
-	deadlines(); sockets(); reasons(); labels(); searches(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
+	deadlines(); sockets(); reasons(); labels(); searches(); names(); moved(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
