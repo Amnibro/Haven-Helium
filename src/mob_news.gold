@@ -149,9 +149,9 @@ all() byte[>..]:
 			o.append(if b.kind == HEADING { "\n\n" } else if b.kind == BULLET { "\n• " } else { "\n" })
 			for x b.spans: o.append(x.text[..])
 	return o
-flow(x0 f32, y f32, w f32, lh f32, face int, faint bool, list const Span[:], fonts const ui::Font[:]) f32:
+flow(x0 f32, y f32, w f32, lh f32, face int, faint bool, list const Span[:], fonts const ui::Font[:], turned bool = false) f32:
 	x ~= x0; cy ~= y; fresh ~= true
-	for sp list:
+	for sp, at list:
 		k := if sp.code { 4 } else if sp.bold && face == 0 { 1 } else { face }; gap := ui::text_width(fonts[k]," "); p ~= 0
 		while p < sp.text.len:
 			a := p
@@ -160,15 +160,18 @@ flow(x0 f32, y f32, w f32, lh f32, face int, faint bool, list const Span[:], fon
 			b := p; last ~= 0
 			while p < sp.text.len && sp.text[p] != ' ':
 				cp, n := text::utf8_next(sp.text[..],p)
-				if p > b && (lang::spaceless(last) || lang::spaceless(cp as int)) && !lang::clinging(cp as int): break
+				if p > b && lang::parts(sp.text[..],p,last): break
 				last = cp as int; p = max(p+1,text::grapheme_end(sp.text[..],p))
 			if p == b: break
-			tw := ui::text_width(fonts[k],sp.text[b..p])
-			if x+tw > x0+w && !fresh: x = x0; cy += lh
-			PIECES.push(Piece{text: str(sp.text[b..p]), x: x, y: cy, w: tw, face: k, faint: faint}); x += tw; fresh = false
+			tw := ui::text_width(fonts[k],sp.text[b..p]); g ~= 0; more := p == sp.text.len && at+1 < list.len
+			while more && g < list[at+1].text.len && list[at+1].text[g] != ' ':
+				cp, n := text::utf8_next(list[at+1].text[..],g); if lang::parts(list[at+1].text[..],g,last) { break }; last = cp as int; g += max(n,1)
+			if x+tw+(if g > 0 { ui::text_width(fonts[k],list[at+1].text[..g]) } else { 0.0 }) > x0+w && !fresh: x = x0; cy += lh
+			cut := if turned { md::ahead(sp.text[b..p]) } else { [0,0] }; ends := if cut[1] > 0 { [b,b+cut[0],b+cut[1],p] } else { [b,b,b,p] }; fresh = false
+			for i 3: if ends[i+1] > ends[i] { long := ui::text_width(fonts[k],sp.text[ends[i]..ends[i+1]]); PIECES.push(Piece{text: str(sp.text[ends[i]..ends[i+1]]), x: x, y: cy, w: long, face: k, faint: faint}); x += long }
 	cy+lh
-settle(from int, w f32, words const byte[:]):
-	if md::rtl(words) != (flow::FLIP > 0.0): for i from..PIECES.len: PIECES[i].x = w-PIECES[i].x-PIECES[i].w
+settle(from int, w f32, turned bool):
+	if turned != (flow::FLIP > 0.0): for i from..PIECES.len: PIECES[i].x = w-PIECES[i].x-PIECES[i].w
 layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
 	if w == WIDTH: return
 	WIDTH = w; INKED = false; PIECES.clear(); y f32 ~= 0.0; lh := 20.0*fs; indent := ui::text_width(fonts[0],"• ")
@@ -179,15 +182,15 @@ layout(w f32, fs f32, fonts const ui::Font[:], hint const byte[:]):
 		if dated(RELEASES[i].date[..]): PIECES.push(Piece{text: copy(RELEASES[i].date), x: tw+9.0, y: y+3.0*fs, w: ui::text_width(fonts[3],RELEASES[i].date[..]), face: 5, faint: true})
 		y += if RELEASES[i].version.len > 0 { 24.0*fs } else { 0.0 }
 		for b RELEASES[i].blocks:
-			from := PIECES.len; words byte[>..] ~= []; for x b.spans: words.append(x.text[..])
+			from := PIECES.len; words byte[>..] ~= []; for x b.spans { words.append(x.text[..]) }; turned := md::rtl(words[..],flow::FLIP > 0.0)
 			if b.kind == HEADING:
 				up Span[>..] ~= []
 				for x b.spans: up.push(Span{text: lang::caps(x.text[..])})
-				y = flow(0.0,y+(if y > 0.0 { lh*0.7 } else { 0.0 }),w,18.0*fs,3,true,up[..],fonts)
+				y = flow(0.0,y+(if y > 0.0 { lh*0.7 } else { 0.0 }),w,18.0*fs,3,true,up[..],fonts,turned)
 			else if b.kind == BULLET:
-				PIECES.push(Piece{text: str("•"), x: 0.0, y: y, w: indent, face: 0}); y = flow(indent,y,w-indent,lh,0,false,b.spans[..],fonts)
-			else: y = flow(0.0,y,w,lh,0,false,b.spans[..],fonts)
-			settle(from,w,words[..])
+				PIECES.push(Piece{text: str("•"), x: 0.0, y: y, w: indent, face: 0}); y = flow(indent,y,w-indent,lh,0,false,b.spans[..],fonts,turned)
+			else: y = flow(0.0,y,w,lh,0,false,b.spans[..],fonts,turned)
+			settle(from,w,turned)
 	TALL = y; if hint.len == 0: return
-	tail Span[>..] ~= []; tail.push(Span{text: str(hint)}); from := PIECES.len; y = flow(0.0,y+14.0,w,17.0*fs,5,true,tail[..],fonts); settle(from,w,hint); TALL = y
+	tail Span[>..] ~= []; tail.push(Span{text: str(hint)}); from := PIECES.len; turned := md::rtl(hint,flow::FLIP > 0.0); y = flow(0.0,y+14.0,w,17.0*fs,5,true,tail[..],fonts,turned); settle(from,w,turned); TALL = y
 ```

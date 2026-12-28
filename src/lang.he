@@ -1,5 +1,6 @@
 namespace lang
 use text
+use os
 NAMES const byte[:][] := ["System Default", "English", "Español", "Français", "Deutsch", "Português", "Italiano", "Русский", "日本語", "한국어", "简体中文", "繁體中文", "العربية", "Türkçe", "Nederlands", "Svenska", "Dansk", "Norsk", "Suomi", "Polski", "Čeština", "Українська", "עברית", "हिन्दी", "বাংলা", "Tiếng Việt", "ภาษาไทย", "Bahasa Indonesia", "Bahasa Melayu", "Afrikaans", "Amharic", "Armenian", "Azerbaijani", "Basque", "Belarusian", "Bulgarian", "Burmese", "Catalan", "Croatian", "Estonian", "Filipino", "Galician", "Georgian", "Greek", "Gujarati", "Hungarian", "Icelandic", "Kannada", "Kazakh", "Khmer", "Lao", "Latvian", "Lithuanian", "Macedonian", "Malayalam", "Marathi", "Mongolian", "Nepali", "Persian", "Punjabi", "Romanian", "Serbian", "Sinhala", "Slovak", "Slovenian", "Swahili", "Tamil", "Telugu", "Urdu", "Zulu", "Albanian", "Bosnian", "Cebuano", "Chichewa", "Corsican", "Esperanto", "Frisian", "Haitian Creole", "Hausa", "Hawaiian", "Hmong", "Igbo", "Indonesian", "Irish", "Javanese", "Kinyarwanda", "Kurdish", "Kyrgyz", "Latin", "Luxembourgish", "Malagasy", "Maltese", "Maori", "Norwegian", "Odia", "Pashto", "Samoan", "Scots Gaelic", "Sesotho", "Shona", "Sindhi", "Somali", "Sundanese", "Tajik", "Tatar", "Turkmen", "Uyghur", "Uzbek", "Welsh", "Xhosa", "Yiddish", "Yoruba", "Tagalog"]
 TAGS const byte[:][] := ["", "en", "es", "fr", "de", "pt", "it", "ru", "ja", "ko", "zh-CN", "zh-TW", "ar", "tr", "nl", "sv", "da", "nb", "fi", "pl", "cs", "uk", "iw", "hi", "bn", "vi", "th", "in", "ms", "af", "am", "hy", "az", "eu", "be", "bg", "my", "ca", "hr", "et", "fil", "gl", "ka", "el", "gu", "hu", "is", "kn", "kk", "km", "lo", "lv", "lt", "mk", "ml", "mr", "mn", "ne", "fa", "pa", "ro", "sr", "si", "sk", "sl", "sw", "ta", "te", "ur", "zu", "sq", "bs", "ceb", "ny", "co", "eo", "fy", "ht", "ha", "haw", "hmn", "ig", "id", "ga", "jv", "rw", "ku", "ky", "la", "lb", "mg", "mt", "mi", "no", "or", "ps", "sm", "gd", "st", "sn", "sd", "so", "su", "tg", "tt", "tk", "ug", "uz", "cy", "xh", "yi", "yo", "tl"]
 WORDS byte[>..] ~= []
@@ -75,7 +76,22 @@ index(x const byte[:]) int:
 		if c < 0 { hi = m - 1 } else { lo = m + 1 }
 	-1
 spaceless(cp int) bool: (cp >= 0x0E00 && cp <= 0x0EFF) || (cp >= 0x1000 && cp <= 0x109F) || (cp >= 0x1780 && cp <= 0x17FF) || (cp >= 0x2E80 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF00 && cp <= 0xFF9F)
-clinging(cp int) bool: cp == 0x3001 || cp == 0x3002 || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0x30FB || cp == 0x30FC || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF1A || cp == 0xFF1F
+clinging(cp int) bool: cp == 0x3001 || cp == 0x3002 || cp == 0x300D || cp == 0x300F || cp == 0x3011 || cp == 0x30FB || cp == 0x30FC || cp == 0xFF01 || cp == 0xFF09 || cp == 0xFF0C || cp == 0xFF1A || cp == 0xFF1F || cp >= 0xE2F && cp <= 0xE3A || cp >= 0xE45 && cp <= 0xE4E || cp >= 0xEAF && cp <= 0xEBD || cp >= 0xEC6 && cp <= 0xECE || cp >= 0x102B && cp <= 0x103E || cp == 0x104A || cp == 0x104B || cp >= 0x1056 && cp <= 0x1060 || cp >= 0x17B4 && cp <= 0x17DA
+reaching(cp int) bool: cp >= 0xE40 && cp <= 0xE44 || cp >= 0xEC0 && cp <= 0xEC4 || cp == 0x17D2 || cp == 0x1039 || cp == 0x300C || cp == 0x300E || cp == 0x3010 || cp == 0xFF08
+parts(s const byte[:], at int, last int) bool:
+	cp, n := text::utf8_next(s,at)
+	if !spaceless(last) && !spaceless(cp as int) || clinging(cp as int) || reaching(last): return false
+	if cp < 0x1000 || cp > 0x1021 || at+n >= s.len: return true
+	a, k := text::utf8_next(s,at+n); b, j := if a == 0x1037 && at+n+k < s.len { text::utf8_next(s,at+n+k) } else { text::utf8_next(s,at+n) }
+	b != 0x103A
+unbroken(s const byte[:], edge int) int:
+	at ~= edge
+	while at > 0 && at < s.len:
+		b ~= at-1; while b > 0 && s[b] & 192 == 128 { b -= 1 }
+		last, n := text::utf8_next(s,b); cp, k := text::utf8_next(s,at)
+		if !spaceless(last as int) && !spaceless(cp as int) || parts(s,at,last as int): return at
+		at = b
+	edge
 caps(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []; i ~= 0
 	while i < s.len:

@@ -185,7 +185,8 @@ text_edge(f ui::Font, s const byte[:], mw f32) int:
 		else:
 			hi = mid-1
 			while hi > lo && s[hi] & 192 == 128: hi -= 1
-	if lo > 0 && lo < s.len && (s[lo] >= 128 || s[lo-1] >= 128): return entry::prefix(s,lo)
+	if lo > 0 && lo < s.len && (s[lo] >= 128 || s[lo-1] >= 128): lo = entry::prefix(s,lo)
+	if lo > 0 && lo < s.len && s[lo] >= 0xE0: for one ui::layout(f,s) { if one.at < lo && one.at+one.n > lo { return one.at } }
 	lo
 fit_text(f ui::Font, s const byte[:], max_w f32) byte[>..]:
 	if s.len == 0 || wide(f,s) <= max_w: return str(s)
@@ -200,17 +201,17 @@ wrap_edge(f ui::Font, s const byte[:], mw f32) int:
 	if edge == n || s[edge] == ' ': return edge
 	last ~= edge
 	while last > 0 && s[last] != ' ': last -= 1
-	if last == 0: return edge
+	if last == 0: return lang::unbroken(s,edge)
 	end ~= edge
 	while end < n && s[end] != ' ': end += 1
-	if wide(f,s[last+1..end]) > mw { edge } else { last }
+	if wide(f,s[last+1..end]) > mw { lang::unbroken(s,edge) } else { last }
 draw_wrap(c ui::Context, f ui::Font, s const byte[:], x f32, y f32, mw f32, lh f32, bg u32, fg u32, paint bool = true, mid bool = false) f32:
-	p ~= 0; cy ~= y
+	p ~= 0; cy ~= y; turned := flow::FLIP > 0.0 && md::rtl(s,true)
 	while p < s.len:
 		while p < s.len && s[p] == ' ': p += 1
 		if p >= s.len: break
 		e := p+wrap_edge(f,s[p..],mw)
-		if paint && (!CLIP_ON || (cy+lh > CLIP_Y && cy < CLIP_Y+CLIP_H)): say(c, ui::rect(if mid { x+max(0.0,(mw-wide(f,s[p..e]))*0.5) } else { x }, cy, mw, lh), s[p..e], f, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)))
+		if paint && (!CLIP_ON || (cy+lh > CLIP_Y && cy < CLIP_Y+CLIP_H)): ink::say(c, ui::rect(if mid { x+max(0.0,(mw-wide(f,s[p..e]))*0.5) } else { x }, cy, mw, lh), s[p..e], f, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)), 0.0, turned)
 		cy += lh; p = if e < s.len && (s[e] == '\n' || s[e] == ' ') { e + 1 } else { e }
 	cy-y
 moved(i int, a int, b int) int: if i == a { b } else if i == b { a } else { i }
@@ -1347,7 +1348,7 @@ cust_idx(m Mob&, name const byte[:]) int:
 		for i m.cn.len: if lower_ascii(m.cn[i][..])[..] == q[..]: return i
 	-1
 wide(f ui::Font, s const byte[:]) f32: ink::wide(f,s)
-say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui::Color): ink::say(c,r,s,f,bg,fg)
+say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui::Color, own bool = false): ink::say(c,r,s,f,bg,fg,0.0,own && flow::FLIP > 0.0 && md::rtl(s,true))
 glyph_of(e const byte[:]) int: ink::glyph_of(e)
 draw_emoji_sprite(c ui::Context, m Mob&, e const byte[:], x f32, y f32, sz f32, bg u32, fg u32):
 	if reader::ON: reader::mark(c,ui::rect(x,y,sz,sz),reader::WORD,e)
@@ -1455,14 +1456,14 @@ hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad
 	lb := fit_text(f,label,max(r.w-14.0-space,20.0)); tw := wide(f,lb[..])
 	x := r.x+max(5.0,(r.w-tw-space)*0.5)
 	if mark > 0: mob_icons::draw(c,mark,x+7.0,r.y+r.h*0.5,14.0,fg)
-	say(c, ui::rect(x+space, r.y + max(2.0, (r.h - ui::font_height(f)) * 0.5), r.w - 8.0, 22.0), lb[..], f, mob_look::col_opaque(fill), mob_look::col_opaque(mob_look::status_ink(fg,fill)))
+	say(c, ui::rect(x+space, r.y + max(2.0, (r.h - ui::font_height(f)) * 0.5), r.w - 8.0, 22.0), lb[..], f, mob_look::col_opaque(fill), mob_look::col_opaque(mob_look::status_ink(fg,fill)), true)
 	tapped(if gh > 0.0 { hit_r(r,0.0,gh) } else { r })
 btn_tall(c ui::Context, m Mob&, label const byte[:], w f32) f32: if wide(m.f_sb,label) <= w-14.0 { 44.0 } else { max(52.0 as f32,draw_wrap(c,m.f_sb,label,0.0,0.0,w-14.0,ui::font_height(m.f_sb),0,0,false)+14.0) }
 obtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], fg u32, br u32, rad f32) bool:
 	t := mob_look::theme(); bg u32 := if touching(r) { t.bg_hover } else { t.bg_card }
 	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(bg)); ui::stroke_rect(c, r, mob_look::rad(rad), 1.0, mob_look::col_opaque(br))
 	lb := fit_text(m.f_r, label, max(r.w - 16.0, 20.0)); tw := wide(m.f_r, lb[..])
-	say(c, ui::rect(r.x + max(6.0, (r.w - tw) * 0.5), r.y + max(2.0, (r.h - ui::font_height(m.f_r)) * 0.5), r.w - 10.0, 22.0), lb[..], m.f_r, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)))
+	say(c, ui::rect(r.x + max(6.0, (r.w - tw) * 0.5), r.y + max(2.0, (r.h - ui::font_height(m.f_r)) * 0.5), r.w - 10.0, 22.0), lb[..], m.f_r, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)), true)
 	tapped(r)
 menu_row(c ui::Context, m Mob&, r ui::Rect, kind int, title const byte[:], sub const byte[:], ic_col u32, fg u32) bool:
 	t := mob_look::theme(); bg u32 := if touching(r) { t.bg_hover } else { t.bg_card }
@@ -7308,7 +7309,7 @@ label_at(c ui::Context, f ui::Font, r ui::Rect, value const byte[:], bg u32, fg 
 	tw := wide(f, txt[..])
 	dx := if align == 1 { (r.w - tw) * 0.5 } else if align == 2 { r.w - tw } else { 0.0 }
 	rise := if FS > 1.0 { max(0.0 as f32, ui::font_height(f) - r.h) * 0.5 } else { 0.0 }
-	say(c, ui::rect(r.x + dx, r.y - rise, r.w + 2.0, r.h + rise), txt[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)))
+	say(c, ui::rect(r.x + dx, r.y - rise, r.w + 2.0, r.h + rise), txt[..], f, mob_look::col_opaque(bg), mob_look::col_opaque(mob_look::status_ink(fg,bg)), true)
 data_list(c ui::Context,m Mob&,i int,x f32,y f32,w f32,h f32):
 	t := mob_look::theme(); bg u32 := t.bg_primary; sessions := i == 58
 	privacy::pump_list(SERVERS[m.at])
@@ -8566,13 +8567,13 @@ ask_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 news_dialog(c ui::Context, m Mob&, f ui::Rect):
 	t := mob_look::theme(); fonts := [m.f_r,m.f_sb,m.f_tb,m.f_xs,m.f_m,m.f_sm]; iw := min(497.0,f.w-28.0)-40.0
 	news::layout(iw,FS,fonts[..],if news::NOTE { "" } else { lang::t("Settings > What's New picks which updates show this.") })
-	title := str("🆕 ",if news::NOTE { str(lang::t("Haven has been rebuilt")) } else { lang::f("What's new in Haven %1$s",str("v",news::CURRENT)[..]) }); told := news::NOTE; extra := lang::t(if told { "Report a problem" } else { "Copy" }); rise := dialog_rise(c,m,iw+40.0,extra); top := draw_wrap(c,m.f_hd,title[..],0.0,0.0,iw,25.0*FS,0,0,false)+29.0; box := min(news::TALL+top+74.0+rise,f.h-54.0); r := dialog_box(c,m,f,"",box); area := ui::rect(r.x+7.0,r.y+top,r.w-14.0,box-top-64.0-rise); draw_wrap(c,m.f_hd,title[..],r.x+20.0,r.y+17.0,iw,25.0*FS,t.bg_tertiary,t.text_primary)
-	drag_scroll(m,712,area,news::SCROLL,max(0,(news::TALL-area.h+8.0) as int)); push_clip(c,area); x := r.x+20.0; y := area.y+4.0-news::SCROLL as f32
+	title := str("🆕 ",if news::NOTE { str(lang::t("Haven has been rebuilt")) } else { lang::f("What's new in Haven %1$s",str("v",news::CURRENT)[..]) }); told := news::NOTE; extra := lang::t(if told { "Report a problem" } else { "Copy" }); rise := dialog_rise(c,m,iw+40.0,extra); top := draw_wrap(c,m.f_hd,title[..],0.0,0.0,iw,25.0*FS,0,0,false)+29.0; box := min(news::TALL+top+74.0+rise,f.h-54.0); r := dialog_box(c,m,f,"",box); room := box-top-64.0-rise; roll := if room < 63.0*FS && news::TALL > room { top-17.0 } else { 0.0 as f32 }; area := ui::rect(r.x+7.0,r.y+top-roll,r.w-14.0,room+roll); if roll == 0.0: draw_wrap(c,m.f_hd,title[..],r.x+20.0,r.y+17.0,iw,25.0*FS,t.bg_tertiary,t.text_primary)
+	drag_scroll(m,712,area,news::SCROLL,max(0,(news::TALL+roll-area.h+8.0) as int)); push_clip(c,area); x := r.x+20.0; y := area.y+4.0+roll-news::SCROLL as f32; if roll > 0.0: draw_wrap(c,m.f_hd,title[..],x,area.y-news::SCROLL as f32,iw,25.0*FS,t.bg_tertiary,t.text_primary)
 	for p news::PIECES:
 		if y+p.y > area.y+area.h || y+p.y+27.0*FS < area.y: continue
 		if p.face == 4: ui::fill_rect(c,ui::rect(x+p.x-2.0,y+p.y+1.0,p.w+4.0,18.0*FS),4.0,mob_look::col_opaque(t.bg_primary))
 		label_at(c,fonts[p.face],ui::rect(x+p.x,y+p.y,p.w+4.0,20.0*FS),p.text[..],if p.face == 4 { t.bg_primary } else { t.bg_tertiary },if p.faint { t.text_muted } else { t.text_primary })
-	pop_more(c,f,area,news::TALL-area.h+8.0-news::SCROLL as f32); k := dialog_close(c,m,r,extra)
+	pop_more(c,f,area,news::TALL+roll-area.h+8.0-news::SCROLL as f32); k := dialog_close(c,m,r,extra)
 	news::sight(bare(m),fonts[..],ink::inked(m.f_hd,title[..]) && ink::inked(m.f_sb,extra) && ink::inked(m.f_sb,lang::t("Close"))); if news::QUIET && news::ripe(m.p_at) == 0: return
 	if k == 3 && told: news_shut(m.p_at); report_open(m,"")
 	else if k == 3: v := news::all(); gfx::set_clipboard(v[..]); toast(m,lang::t("Copied"))
