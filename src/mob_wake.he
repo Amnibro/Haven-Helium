@@ -18,7 +18,7 @@ WIRE := 3
 PAPER := 4
 IN := 1
 OUT := 4
-struct Task { fd int = -1, at real = 0.0, full real = 0.0, id byte[>..] = [] }
+struct Task { fd int = -1, out bool = true, at real = 0.0, full real = 0.0, id byte[>..] = [] }
 struct Nap { from real = 0.0, till real = 0.0, open real = 0.0, cap int = 0, lull int = 0, why int = 0 }
 BELL ~= -1
 NOTES ~= -1
@@ -62,7 +62,7 @@ wait(ms int, wide bool, wires const int[:]) int:
 left(now real, till real) int: max(0,((till-now)*1000.0+0.999) as int)
 next(began real, now real, floor int, limit int, times const real[:]) int:
 	best ~= limit
-	for t times: if t > 0.0: best = min(best,if t <= began { floor } else { max(1,left(now,t)) })
+	for t times: if t > 0.0: best = min(best,if t <= began { max(floor,((began-t)*1000.0) as int) } else { max(1,left(now,t)) })
 	best
 lull(last int) int: if last <= 0 || last >= 217 { 0 } else if last == 2 { 5 } else if last == 5 { 14 } else if last == 14 { 35 } else if last == 35 { 84 } else { 217 }
 gap(cap int) int: if CROWD < 4 { 0 } else { min(cap,7 << min(7,CROWD-4)) }
@@ -79,11 +79,12 @@ link(fd int) byte[>..]:
 	at := str("/proc/self/fd/",fd,"\0"); page byte[>..] ~= []; page.resize(70,0 as byte); n := c_link(ffi::ptr(at[..]),ffi::ptr(page[..]),page.len as uint)
 	if n > 0 { str(page[..min(n,page.len)]) } else { str("") }
 track(fd int, now real): tracked(now); id := link(fd); if id.len > 0: TASKS.push(Task{fd:fd,at:now,id:id})
-tracked(now real) bool:
+tracked(now real, but int = -1) bool:
 	i ~= 0; live ~= false
 	while i < TASKS.len:
 		line ~= [slot(TASKS[i].fd,IN)]; c_poll(ffi::ptr(bytes_of(line[..])),1 as uint,0 as i32); got := line[0] >> 48; TASKS[i].full = if got & IN == 0 { 0.0 } else if TASKS[i].full > 0.0 { TASKS[i].full } else { now }
 		if TASKS[i].full > 0.0 && now-TASKS[i].full > 14.0 || got & 32 != 0 || link(TASKS[i].fd)[..] != TASKS[i].id[..]: remove_at(TASKS,i); continue
-		live = live || TASKS[i].full > 0.0 || now-TASKS[i].at <= 77.0; i += 1
+		live = live || TASKS[i].fd != but && (TASKS[i].full > 0.0 || now-TASKS[i].at <= 77.0); i += 1
 	live
-asked(out int[>..]&): tracked(clock()); for one TASKS: out.push(slot(one.fd,IN))
+leans(fd int, out bool): for i TASKS.len: if TASKS[i].fd == fd { TASKS[i].out = out }
+asked(out int[>..]&): tracked(clock()); for one TASKS: out.push(slot(one.fd,if one.out { IN|OUT } else { IN }))

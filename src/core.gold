@@ -2977,11 +2977,11 @@ wires(s Srv&, out int[>..]&):
 	for i s.spy.len: wires(s.spy[i].io,out)
 wires(io net::Sio&, out int[>..]&):
 	if io.poll: for i io.hq.len { wire(io.hq[i].c,out) } else: wire(io.w.c,out)
-wire(c net::Tls&, out int[>..]&): if c.fd >= 0: out.push(wake::slot(c.fd,if net::tls_has_write(c) { wake::IN|wake::OUT } else { wake::IN }))
+wire(c net::Tls&, out int[>..]&): if c.fd >= 0: out.push(wake::slot(c.fd,if c.st == 0 || net::tls_has_write(c) { wake::IN|wake::OUT } else { wake::IN }))
 stirs(s Srv&) int: if s.ss.len == 0 { 0 } else { s.ss[0].next*1000+s.ss[0].ackid.len }
 astir(s Srv&) byte[>..]:
 	live := s.st == S_LIVE && s.ss.len > 0; key := mail_key(s)
-	str(if s.st == S_LINK || s.st == S_LOGIN { "joining" } else if live && s.ss[0].poll { "long polling" } else if in_call(s) || s.rings.len > 0 { "a call" } else if s.pw > 0 && s.pw < 4 || s.kact > 0 || live && s.pw > 2 && s.link_tv != s.tv { "account keys" } else if s.pager.waiting || s.pager.tagq >= 0 || s.feed.queue.len > 0 || s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.tokens.len > 0 || s.inbox_data.waiting.len > 0 { "a search" } else if s.up.len > 0 || live && s.upq.len > 0 { "an upload" } else if live && outbox::MAILS.len > 0 && (s.spy.len > 0 || outbox::first(key[..],outbox::WAIT) >= 0 || outbox::first(key[..],outbox::FLY) >= 0 || outbox::first(key[..],outbox::DOUBT) >= 0) { "unsent messages" } else { "" })
+	str(if s.st == S_LOGIN { "joining" } else if in_call(s) || s.rings.len > 0 { "a call" } else if s.pw > 0 && s.pw < 4 || s.kact > 0 || live && s.pw > 2 && s.link_tv != s.tv { "account keys" } else if s.pager.waiting || s.pager.tagq >= 0 || s.feed.queue.len > 0 || s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.tokens.len > 0 || s.inbox_data.waiting.len > 0 { "a search" } else if s.up.len > 0 || live && s.upq.len > 0 { "an upload" } else if live && outbox::MAILS.len > 0 && (s.spy.len > 0 || outbox::first(key[..],outbox::WAIT) >= 0 || outbox::first(key[..],outbox::FLY) >= 0 || outbox::first(key[..],outbox::DOUBT) >= 0) { "unsent messages" } else { "" })
 soonest(list const Msg[>..]&, best int) int:
 	v ~= best
 	for i list.len:
@@ -2992,6 +2992,10 @@ soonest(list const Msg[>..]&, best int) int:
 dues(s Srv&, now real, out real[>..]&):
 	if s.st == S_OFF && s.token.len > 0: out.push(s.retry)
 	if s.st == S_LIVE && s.ss.len > 0: out.append([s.ss[0].last+s.ss[0].pi+7.0,s.ss[0].last+s.ss[0].pi+s.ss[0].pt,s.pgs+15.0,s.list_due,s.watch.due,s.sweep])
+	if s.st == S_LINK && s.ss.len > 0: out.push(s.ss[0].last+(if !s.ss[0].poll && s.ss[0].st == 0 { 7.0 } else { s.ss[0].pi+s.ss[0].pt }))
+	if s.ss.len > 0 && (s.st == S_LINK || s.st == S_LIVE) && s.ss[0].poll && !s.ss[0].posting && s.ss[0].outq.len > 0 && s.ss[0].esid.len > 0: out.push(now+0.001)
+	if s.inbox_data.dirty && s.inbox_data.saved > now: out.push(s.inbox_data.saved)
+	if s.demo.len > 0: out.push(s.demo[0].chat); for i s.demo[0].due.len: out.push(s.demo[0].due[i].at)
 	if s.note.len > 0: out.push(s.noted)
 	for i s.typers.len: out.push(s.typers[i].until)
 	ends := soonest(s.pipm,soonest(s.side,soonest(s.msgs,0))); if ends > 0: out.push(now+(ends as real-time()))
