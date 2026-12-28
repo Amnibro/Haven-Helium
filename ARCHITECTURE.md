@@ -299,6 +299,7 @@ Forum flow: `core` pages topics by sort and tag, `mob_forum` turns a message int
 | `prefs-shared` | Key-Value | Device-wide `mob.*` look and behavior settings (most of the `47` `mob.*` preferences), reaction ranking, forum sort and notification settings, common to every server |
 | `legacy-import` | Marker | Written once the 9.4.4 upgrade import has finished. The upgrade notice needs it, and `note=` in `door.txt` records that the notice was read |
 | `prefs-<base>-<uid>` | Key-Value | Settings of one account: key pins, mutes, nicknames, direct message order, followed threads, unfinished forum posts (`forum_draft.<code>`), per-account `mob.dm_*` and `mob.friend_cards`, plus older installs' salted PBKDF2 `mob.lock_pin`, `mob.cert_pin` and `xlat.*` translation prefs |
+| `drafts` | Sealed text | Half-typed messages of every chat and thread, written about a second after the last change and at once when the app is left. A sent message leaves this file in the same step that puts it into the queue, a returned one enters it before it leaves the queue, and signing out removes the entries of that account |
 | `e2e-*` | Encrypted Blob | Per-server X25519 + ML-KEM/ML-DSA private key material |
 | `notice.txt` | Key-Value | Notification switches, timed mutes, update reminders, and custom activity apps |
 | `dates.txt` | Text | Cached localized month/weekday names, AM/PM labels, first weekday, and date patterns from the OS |
