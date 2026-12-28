@@ -813,8 +813,8 @@ poll_links(m Mob&):
 	hop_tick(m); offer_share(m)
 INBOX := 67
 offer_share(m Mob&):
+	if mob_inbox::waiting() && clock() > mob_inbox::HELD.until: mob_inbox::drop(); m.shkind = if m.shkind == INBOX { 0 } else { m.shkind }
 	if !mob_inbox::waiting() || m.shkind == INBOX: return
-	if clock() > mob_inbox::HELD.until: mob_inbox::drop(); return
 	if m.mode != 2 || m.ex.locked || WARP.on || front_up(m) || news::OPEN || ask::KIND != 0 || chan::KIND != 0 || trust_up() || call_busy() || m.at < 0 || m.at >= SERVERS.len || SERVERS[m.at].chans.len == 0 || !live_io(SERVERS[m.at]): return
 	if !mob_inbox::list(SERVERS[m.at],lang::t("Direct messages"),mob_look::LOOK.dms_first): mob_inbox::drop(); toast(m,lang::t("No channels you can post to on this server")); return
 	settings::OPEN = false; open_sheet(m,INBOX)
@@ -9945,9 +9945,11 @@ rest(ms int, step int):
 		doze(ms); return
 	left ~= ms
 	while left > 0 && !gfx::stirred(): sleep_ms(min(step,left)); left -= step
+QUEUED ~= 0.0
 astir(m Mob&, now real, foc bool, stuck bool) byte[>..]:
+	queued := wake::lasting(QUEUED,notice::WAITING.len > 0 || notice::CLEARS.len > 0 || notice::SWEEP || push::JOBS.len > 0,now,77.0)
 	for i SERVERS.len: why := core::astir(SERVERS[i]); if why.len > 0 { return why }
-	str(if now < HOT { "recent use" } else if now < WARM { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if notice::WAITING.len > 0 || notice::CLEARS.len > 0 || notice::SWEEP || push::JOBS.len > 0 || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || hosting::SEEKING || hosting::JOIN.len > 0 || hosting::ASK.len > 0 { "hosting" } else if reader::ON || appguard::ASK != 0 || webgame::SHOWN.len > 0 || foc && (games::OPEN || utils::TM_ON || utils::SW_ON || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
+	str(if now < HOT { "recent use" } else if now < WARM { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || hosting::SEEKING || hosting::JOIN.len > 0 || hosting::ASK.len > 0 { "hosting" } else if reader::ON || appguard::ASK != 0 || webgame::SHOWN.len > 0 || foc && (games::OPEN || utils::TM_ON || utils::SW_ON || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
 ease(m Mob&, now real, foc bool, stuck bool) bool:
 	if !ANDROID: return false
 	BECAUSE = astir(m,now,foc,stuck); EASED = if BECAUSE.len > 0 { 0.0 } else if EASED > 0.0 { EASED } else { now }
@@ -9967,6 +9969,7 @@ span(m Mob&, now real, floor int, foc bool) int:
 	if utils::TM_ON: DUES.push(utils::TM_END)
 	if play::DIRTY: DUES.push(play::SAVED+2.0)
 	if KEPTAT > 0.0: DUES.push(KEPTAT)
+	if mob_inbox::waiting(): DUES.push(mob_inbox::HELD.until)
 	if POSTER.step == 1: DUES.push(POSTER.at+47.0)
 	if actions::SOONEST > 0: DUES.push(now+(actions::SOONEST as real-wall))
 	if dbg::CFG.on && dbg::CFG.until > 0: DUES.push(now+(dbg::CFG.until as real/1000.0-wall))
@@ -10214,7 +10217,7 @@ main():
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
-	for i SERVERS.len: activity::save(SERVERS[i],true)
+	drafts_keep(m,true); for i SERVERS.len: activity::save(SERVERS[i],true)
 	clear_feeds(m, 0); images::stop(); lift::stop(); reel::stop(); trust::stop(); letters::stop(); serversync::stop(m.listing)
 	gfx::close()
 	if NATIVE != 0: win_drop(NATIVE); NATIVE = 0
