@@ -1980,7 +1980,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	for j order.len:
 		total += thread_height(m,s,order[..],j,room); sizes.push(total)
 	maxsc := max(0,ceil(total-area.h) as int)
-	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX: THREADSCROLL = maxsc
+	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX || maxsc > THREADMAX && THREADSCROLL >= THREADMAX-20: THREADSCROLL = maxsc
 	LASTTHREAD = s.sparent; THREADMAX = maxsc
 	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
 	down := maxsc-THREADSCROLL > 120; arrow := ui::rect(x+w-57.0,area.y+area.h-57.0,40.0,40.0)
@@ -2005,6 +2005,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if ROWHIT.profile > 0: card::begin(s,ROWHIT.profile)
 	if m.follow.len > 0: link := copy(m.follow); m.follow.clear(); core::follow(s,link[..])
 	if down && ibtn(c,arrow,12,18.0,t.accent,mob_look::on_accent(t),20.0) && TAP_OK: THREADSCROLL = maxsc; GLIDE = flow::Motion{}
+	s.see.deep = if THREADSCROLL >= maxsc-20 { 2 } else { 1 }
 	pop_clip(c,frame)
 	if !enabled: draw_wrap(c,m.f_sm,lang::t("This channel is read-only. Only members allowed to post here can reply or start a thread."),x+12.0,bottom,w-24.0,17.0,t.bg_tertiary,t.text_muted); return
 	if count > 0: draw_tray(c,m,s,1,x,bottom-84.0,w,frame)
@@ -4650,7 +4651,7 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 	else: drag_scroll(m,163,f,b.sc,maxsc)
 	if TAP_OK && gfx::mouse_released(1): m.sw_id = 0; m.sw_dx = 0.0
 	b.sc = clamp(b.sc,0,maxsc)
-	if s.more && !s.older && b.rows.len > 0 && maxsc-b.sc < 427: core::older(s)
+	if s.more && b.rows.len > 0 && maxsc-b.sc < 427: core::older(s)
 	push_clip(c,f); y ~= f.y+8.0-b.sc as f32; edge := f.x+f.w-12.0
 	if can:
 		label := lang::t("New post"); w := wide(m.f_b,label)+30.0
@@ -4775,6 +4776,9 @@ peel_home(m Mob&, s core::Srv&, x f32, w f32, dx f32, dy f32) bool:
 	true
 LEAP flow::Leap ~= flow::Leap{}
 ENTER real ~= -1.0
+glance(m Mob&, s core::Srv&, low bool, tail bool):
+	if s.smode == 3 && !NESTED && (if m.shkind != 0 { m.shkind } else if m.sh_p > 0.01 { m.sh_vis } else { 0 }) != 4: s.see.deep = 0
+	core::shown(s,low,tail)
 msg_ground(c ui::Context, m Mob&, t mob_look::Pal&, x f32, y f32, w f32, h f32, part f32):
 	ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.bg_primary,(255.0*part) as int))
 	if m.bg_tex.id != 0: ui::draw_image(c,ui::rect(x,y,w,h),ui::image_id(m.bg_tex.id),ui::rgba(255,255,255,(255.0*part) as int)); ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.bg_primary,((if t.light { 195.0 } else { 205.0 })*part) as int))
@@ -4792,9 +4796,9 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.bg_tex.id != 0: msg_ground(c,m,t,x,y,w,h,1.0)
 	ck_f := core::find_chan(s, s.cur[..])
 	if ck_f >= 0 && s.chans[ck_f].dm: ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.accent,18))
-	if ck_f >= 0 && s.chans[ck_f].mode == 2: ROWS.rev = -1; cal_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh)); return
+	if ck_f >= 0 && s.chans[ck_f].mode == 2: ROWS.rev = -1; glance(m,s,true,true); cal_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh)); return
 	if cal::CODE.len > 0: cal::leave()
-	if ck_f >= 0 && s.chans[ck_f].mode == 1: ROWS.spacing = lsp_mul(); ROWS.gap = mob_look::space(8.0); ROWS.rev = -1; forum_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh),core::can_post(s,ck_f)); return
+	if ck_f >= 0 && s.chans[ck_f].mode == 1: ROWS.spacing = lsp_mul(); ROWS.gap = mob_look::space(8.0); ROWS.rev = -1; glance(m,s,true,true); forum_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh),core::can_post(s,ck_f)); return
 	if s.msgs.len == 0:
 		ROWS.rev = -1; m.mvel = flow::Motion{}
 		if hosting::LOST > 0.0 && clock() >= hosting::LOST:
@@ -4841,9 +4845,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if !same && !calm(): ENTER = flow::NOW; AGAIN = true
 	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
-	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
-		lid := core::last_id(s)
-		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
+	glance(m,s,m.msc >= maxsc-20,flow::follow(mob_look::LOOK.auto_scroll[..],maxsc,m.msc as int))
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0; still := mob_look::LOOK.reduce_motion
 	if can && !SLIDE.on && !SCRUB && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): m.mdrag = 1; m.my0 = m.p_y0; m.msc0 = m.msc; flow::grab(m.mvel,1,m.p_y0,h); DID_DRAG = DID_DRAG || m.mvel.caught; m.sw_dx = 0.0
 	if m.mdrag == 1 && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && mp.y != m.mvel.last):
@@ -4858,8 +4860,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.mdrag == 1 && gfx::mouse_released(1): flow::loose(m.mvel,still); m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0
 	if !can: m.mvel = flow::Motion{}
 	if can && m.mdrag == 0: flow::roll(m.msc,m.mvel,maxsc,m.dt_ms,if inside(mp,area) { -gfx::mouse_wheel()*52.0 } else { 0.0 },still)
-	if m.msc < 48 && s.more && !s.older && live_io(s) && s.msgs.len >= 20: core::older(s)
-	if s.mid && maxsc - m.msc < 48 && !s.newer && live_io(s): core::newer(s)
+	if m.msc < 48 && s.more && live_io(s) && s.msgs.len >= 20: core::older(s)
+	if s.mid && maxsc - m.msc < 48 && live_io(s): core::newer(s)
 	card::account(s)
 	ROWHIT = Rowhit{}
 	cy ~= if tot < h { y + h - tot + top_p } else { y + top_p - m.msc - flow::snap(m.mvel.pull) }
@@ -9967,7 +9969,7 @@ main():
 				if kn[..] == "Escape" || kn[..] == "AC Back":
 					if !back_action(m) && IS_MOB && os_kind() != 1: write_file_atomic(str(dir(), "/bg-task")[..], "1")
 		live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len
-		rev := if live { SERVERS[m.at].rev } else { -1 }
+		rev := core::glow(SERVERS,m.at,if live { SERVERS[m.at].rev } else { -1 })
 		media := live && core::in_call(SERVERS[m.at])
 		if !foc: GLIDE = flow::Motion{}; m.mvel = flow::Motion{}
 		if !foc || gfx::mouse_pressed(1): m.mdrag = 0
