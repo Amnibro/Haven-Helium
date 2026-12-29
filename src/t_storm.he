@@ -10,6 +10,7 @@ use net.sio
 use json
 struct Row { id int = 0, uid int = 0, root int = 0, code byte[>..] = [], text byte[>..] = [], src byte[>..] = [], mask byte[>..] = [], gone bool = false }
 struct Said { code byte[>..] = [], root int = 0, text byte[>..] = [], n int = 0 }
+struct Shot { n int = 0, code byte[>..] = [], root int = 0 }
 DIR byte[>..] ~= []
 SEED ~= 1
 MODE ~= 0
@@ -24,6 +25,14 @@ TURN ~= 0
 PACE ~= 0
 POSTED ~= 0.0
 TAKEN ~= 0
+ALBUM ~= false
+SHOTS Shot[>..] ~= []
+LONE ~= 0
+SPLITS ~= 0
+holds(k int, f int) int: n ~= 0; key := str("/uploads/p",k,"_",f,"-"); for i ROWS.len { if find(ROWS[i].src[..],key[..]) >= 0 { n += 1 } } n
+shot(raw const byte[:]) int: at := find(raw,"/uploads/p"); if at < 0 { return -1 }; rest := raw[at+10..]; cut := find(rest,"_"); if cut < 0 { return -1 }; v,ok := parse_int(rest[..cut]); if ok { v as int } else { -1 }
+had(line const byte[:]) bool: for i ROWS.len { if find(ROWS[i].src[..],line) >= 0 { return true } } false
+bare(p const byte[:]) byte[>..]: at := rfind(p,"/"); str(p[at+1..p.len-4])
 dice(n int) int: SEED = (SEED*1103515245+12345)%2147483648; (SEED/65536)%n
 tell(what const byte[:]): TALE.append(what); TALE.push('\n')
 make() core::Srv:
@@ -57,6 +66,8 @@ store(s core::Srv&, uid int, code const byte[:], root int, text const byte[:], s
 	tell(str("  stored ",NEXT," ",code,"/",root," by ",uid," ",text)[..])
 	push(s,if root > 0 { "new-thread-message" } else { "new-message" },str("[{\"channelCode\":",core::jq(code),",",if root > 0 { str("\"parentId\":",root,",") } else { str("") },"\"message\":",line(ROWS[r]),"}]")[..])
 take(s core::Srv&, code const byte[:], root int, raw const byte[:]):
+	shoot := shot(raw); head := shoot >= 0 && find(raw,str("p",shoot,"_0-")[..]) >= 0; tail := shoot >= 0 && !head
+	if head && SHOTS[shoot].n > 10 && dice(3) == 0: tell(str("  the server refuses the first part ",raw)[..]); push(s,"error-msg","[\"You have been muted\"]"); return
 	if dice(15) == 0: tell(str("  the server refuses ",raw)[..]); push(s,"error-msg",if dice(2) == 0 { "[\"You have been muted\"]" } else { "[\"Slow down - you're sending messages too fast\"]" }); return
 	if !known(code): tell("  the server does not know this code"); push(s,"error-msg","[\"Channel not found. Try switching channels and back\"]"); return
 	left := POSTED+PACE as real-clock(); if code == "other" && left > 0.0: tell("  the server asks for a wait"); push(s,"error-msg",str("[\"Slow mode: wait ",(left as int)+1,"s before sending another message\"]")[..]); return
@@ -66,6 +77,7 @@ take(s core::Srv&, code const byte[:], root int, raw const byte[:]):
 	if root == 0 && text[..] == "/roll": store(s,7,code,0,str("rolled ",dice(7)+1)[..],"/roll"); return
 	if root == 0 && starts_with(text[..],"::Bob "): mask = str("Bob"); text = str(text[6..])
 	if starts_with(text[..],"@here"): text = str("@\xe2\x80\x8b",text[1..])
+	if tail: SPLITS += 1; if holds(shoot,0) == 0 { LONE += 1; tell(str("LONE PICTURES ",raw)[..]) }
 	clean := host::clean(text[..]); store(s,7,code,root,str(clean,if find(clean[..],"edit") >= 0 { " [edited by the server]" } else { "" })[..],outbox::tidy(raw),mask[..])
 serve(s core::Srv&, late bool = false):
 	if s.ss.len == 0: return
@@ -83,7 +95,7 @@ serve(s core::Srv&, late bool = false):
 	for i outbox::MAILS.len:
 		for f outbox::MAILS[i].files.len:
 			t := outbox::MAILS[i].files[f].ticket; if t <= 0: continue
-			bad := MODE == 1 || dice(5) == 0; lift::MAIL.push(lift::Word{ticket:t,pct:100,over:true,status:if bad { 502 } else { 200 },body:if bad { str("") } else { str("{\"url\":\"/uploads/",t,".png\"}") }})
+			bad := MODE == 1 || dice(5) == 0; lift::MAIL.push(lift::Word{ticket:t,pct:100,over:true,status:if bad { 502 } else { 200 },body:if bad { str("") } else { str("{\"url\":\"/uploads/",if ALBUM { str(bare(outbox::MAILS[i].files[f].path[..]),"-") } else { str("") },t,".png\"}") }})
 relink(s core::Srv&):
 	MODE = 2; if dice(2) == 0 { serve(s,true) }; OLD.clear(); HELD.clear(); MODE = 0
 	core::link(s); s.ss.clear(); s.ss.push(net::sio_local()); s.err.clear(); core::pump(s); s.st = core::S_LIVE; s.fresh = true; s.ss[0].last = clock(); s.retry = clock()+1000000.0; push(s,"channels-list",list()[..]); core::pump(s)
@@ -118,19 +130,21 @@ person(s core::Srv&, at int):
 	for k outbox::MAILS.len:
 		if outbox::MAILS[k].root != root || outbox::MAILS[k].code[..] != code[..] || outbox::tidy(outbox::MAILS[k].text[..]) != text[..]: continue
 		if outbox::MAILS[k].state != outbox::DEAD: return
-		if starts_with(outbox::MAILS[i].err[..],"This message may already") && !starts_with(outbox::MAILS[k].err[..],"This message may already"): person(s,k); return
-	seen := (starts_with(outbox::MAILS[i].err[..],"This message may already") || text[..] == "/roll" || starts_with(text[..],"/play")) && text.len > 0 && stored(code[..],root,text[..])+waiting(code[..],root,text[..]) > n
+		if starts_with(outbox::MAILS[i].err[..],"This message may already") && outbox::where(outbox::MAILS[k].after) < 0 && (!starts_with(outbox::MAILS[k].err[..],"This message may already") || outbox::MAILS[i].files.len == 0 && outbox::MAILS[k].files.len > 0): person(s,k); return
+	unsure := starts_with(outbox::MAILS[i].err[..],"This message may already"); seen := if !starts_with(text[..],"/") && outbox::MAILS[i].files.len > 0 && outbox::MAILS[i].files[0].line.len > 0 { (unsure || text.len == 0) && had(outbox::MAILS[i].files[0].line[..]) } else { (unsure || text[..] == "/roll" || starts_with(text[..],"/play")) && text.len > 0 && stored(code[..],root,text[..])+waiting(code[..],root,text[..]) > n }
 	tell(str(if seen { "deletes " } else { "retries " },code,"/",root," ",text," (",outbox::MAILS[i].err,")")[..]); if seen { core::mail_gone(s,i) } else { core::mail_retry(s,i) }
 say(s core::Srv&):
 	words := ["ok","ok","see you","good night\xe3\x80\x80","@here are you up","::Bob see you","a <b>bold</b> word","look <iframe src=\"x\"></iframe> here","please edit this","/roll","\xc2\xa0one two three","/hello there you","/play a song"]
-	text := words[dice(words.len)]; where := dice(5); root := if where == 3 { 71+dice(2) } else { 0 }; s.cur = str(if where == 1 { "other" } else if where == 2 { "dm" } else if where == 4 { "forum" } else { s.chans[core::chan_at(s,71,false)].code[..] }); home := if where%3 == 0 { copy(ROOM) } else { copy(s.cur) }; s.sparent = root; k ~= -1; clear := outbox::tidy(text); pic := dice(7) == 0 && where != 2
+	word := words[dice(words.len)]; where := dice(5); root := if where == 3 { 71+dice(2) } else { 0 }; s.cur = str(if where == 1 { "other" } else if where == 2 { "dm" } else if where == 4 { "forum" } else { s.chans[core::chan_at(s,71,false)].code[..] }); home := if where%3 == 0 { copy(ROOM) } else { copy(s.cur) }; s.sparent = root; k ~= -1; pic := dice(if ALBUM { 3 } else { 7 }) == 0 && where != 2; text := if ALBUM && pic && find(word,"/") >= 0 { "see you" } else { word }; count := if !pic { 0 } else if !ALBUM { 1 } else if dice(2) == 0 { 11+dice(12) } else { 1+dice(2) }; clear := outbox::tidy(text)
 	for i SAID.len: if SAID[i].root == root && SAID[i].code[..] == home[..] && SAID[i].text[..] == clear: k = i
 	if k < 0: SAID.push(Said{code:copy(home),root:root,text:str(clear)}); k = SAID.len-1
-	SAID[k].n += 1; tell(str("says ",s.cur,"/",root," ",clear,if pic { " with a picture" } else { "" })[..]); if pic: core::stage_att(s,str(DIR,"/cat.png")[..],if root > 0 { 1 } else { 0 })
+	SAID[k].n += 1; tell(str("says ",s.cur,"/",root," ",clear,if pic { str(" with pictures: ",count) } else { str("") })[..])
+	for f count: p := if ALBUM { str(DIR,"/p",SHOTS.len,"_",f,".png") } else { str(DIR,"/cat.png") }; if !file_exists(p[..]) { write_file(p[..],"not a real picture") }; core::stage_att(s,p[..],if root > 0 { 1 } else { 0 })
+	if ALBUM && pic: SHOTS.push(Shot{n:count,code:copy(home),root:root})
 	ok := if root > 0 { core::thread_say(s,text,0,if pic { 1 } else { -1 }) } else { core::say_to(s,text,0,false,if where == 2 && dice(3) == 0 { 3 } else { 0 },"",if pic { 0 } else { -1 }) }; if !ok { tell("REFUSED BY THE APP") }
 dead() int: n ~= 0; for i outbox::MAILS.len { if outbox::MAILS[i].state == outbox::DEAD { n += 1 } } n
 session(seed int) bool:
-	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; TAKEN = 0; OLD.clear(); HELD.clear(); ROWS.clear(); SAID.clear(); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
+	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; TAKEN = 0; OLD.clear(); HELD.clear(); ROWS.clear(); SHOTS.clear(); LONE = 0; SAID.clear(); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
 	for turn 37:
 		act := dice(20)
 		if act < 7: say(s)
@@ -150,6 +164,8 @@ session(seed int) bool:
 	good ~= outbox::MAILS.len == 0
 	if !good: tell(str("STUCK ",outbox::MAILS.len," state ",outbox::MAILS[0].state," ",outbox::MAILS[0].err)[..])
 	for i SAID.len: n := stored(SAID[i].code[..],SAID[i].root,SAID[i].text[..]); if n != SAID[i].n { good = false; tell(str("WRONG ",SAID[i].code,"/",SAID[i].root," ",SAID[i].text,": said ",SAID[i].n,", stored ",n)[..]) }
+	for k SHOTS.len: for f SHOTS[k].n: n := holds(k,f); if n != 1 { good = false; tell(str("WRONG picture ",k,"_",f," stored ",n)[..]) }
+	if LONE > 0: good = false
 	lone ~= 0; for i ROWS.len: if ROWS[i].root == 0 && ROWS[i].code[..] == "forum" && starts_with(ROWS[i].src[..],"/uploads/"): lone += 1
 	if lone > TAKEN: good = false; tell("WRONG a picture became a topic of its own")
 	for i s.ss.len: s.ss[i].outq.clear()
@@ -157,8 +173,11 @@ session(seed int) bool:
 main():
 	key ~= str(""); for i 64: key.push("0123456789abcdef"[(i*7)%16])
 	sec_vault::set_key_hex(key[..]); env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true; write_file_atomic(str(DIR,"/cat.png")[..],"not a real picture"); many byte[>..] ~= []; first byte[>..] ~= []
-	n,ok := parse_int(if env("STORMS",many) { many[..] } else { "277" }); a,given := parse_int(if env("STORM",first) { first[..] } else { "1" }); bad ~= 0; from := a as int; to := from+n as int
-	for i from..to:
-		if session(i): continue
-		bad += 1; if bad <= 3: print("session ",i,"\n",TALE)
-	print(if bad == 0 { "PASS " } else { "FAIL " },n," random sessions, ",bad," with a message lost or posted twice"); if bad > 0: exit(1)
+	n,ok := parse_int(if env("STORMS",many) { many[..] } else { "137" }); a,given := parse_int(if env("STORM",first) { first[..] } else { "1" }); bad ~= 0; from := a as int; to := from+n as int
+	for album 2:
+		ALBUM = album == 1
+		for i from..to:
+			if session(i): continue
+			bad += 1; if bad <= 3: print(if ALBUM { "album session " } else { "session " },i,"\n",TALE)
+	if n >= 70 && SPLITS == 0: bad += 1; print("no message was ever split")
+	print("second parts stored: ",SPLITS); print(if bad == 0 { "PASS " } else { "FAIL " },2*n," random sessions, ",bad," with a message lost or posted twice"); if bad > 0: exit(1)
