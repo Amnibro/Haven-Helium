@@ -101,7 +101,7 @@ toned(s const byte[:]) bool:
 	short && grave
 stem(c int) int: if c < 0x1EA4 || c > 0x1EF1 { small(c) } else if c < 0x1EAE { 0xE2 } else if c < 0x1EB8 { 0x103 } else if c > 0x1EBD && c < 0x1EC8 { 0xEA } else if c > 0x1ECF && c < 0x1EDA { 0xF4 } else if c > 0x1ED9 && c < 0x1EE4 { 0x1A1 } else if c > 0x1EE7 { 0x1B0 } else { small(c) }
 twin(c int) const byte[:]: if c < 0xDF || c > 0x180 { return "" }; b byte[>..] ~= []; push_utf8(b,c); k := find(TWINS,b[..]); if k < 0 { "" } else { TWINS[k+2..k+4] }
-mark(c int) bool: (c >= 0x300 && c < 0x370) || (c >= 0x591 && c < 0x5C8 && c != 0x5BE) || c == 0x640 || (c >= 0x64B && c < 0x660) || c == 0x670
+mark(c int) bool: (c >= 0x300 && c < 0x370) || (c >= 0x1160 && c < 0x1200) || c == 0x3099 || c == 0x309A || (c >= 0x591 && c < 0x5C8 && c != 0x5BE) || c == 0x640 || (c >= 0x64B && c < 0x660) || c == 0x670
 hexed(t const byte[:], p int) int:
 	if p < 0 || p+2 > t.len: return -1
 	a := digit_value(t[p]); b := digit_value(t[p+1]); if a > 15 || b > 15 { -1 } else { a*16+b }
@@ -121,10 +121,10 @@ rune(t const byte[:], p int, plain bool = false) int, int:
 	return cp, p+n*step
 take(t const byte[:], p int, plain bool = false, raw bool = false) int, int:
 	c ~= 0; n ~= 0; c, n = rune(t,p,plain)
-	while n < t.len && c > 64 && ((t[n] >= 0xCC && t[n] < 0xDA) || (!plain && (t[n] == '%' || t[n] == '\\'))):
+	while n < t.len && c > 64 && ((t[n] >= 0xCC && t[n] < 0xDA) || t[n] == 0xE1 || t[n] == 0xE3 || (!plain && (t[n] == '%' || t[n] == '\\'))):
 		m, e := rune(t,n,plain)
 		if !mark(m): break
-		x := text::compose_pair(c,m); c = if x > 0 { x } else { c }; n = e
+		x := if m == 0x3099 || m == 0x309A { c+m-0x3098 } else { text::compose_pair(c,m) }; c = if x > 0 { x } else { c }; n = e
 	return if raw { low(c) } else { small(c) }, n
 flat(s const byte[:], keep int = 0) byte[>..]: o byte[>..] ~= []; for c spell(s,keep > 0) { push_utf8(o,if keep > 1 || viet(c) { c } else { small(c) }) }; o
 spell(word const byte[:], raw bool = false) int[>..]:
@@ -145,12 +145,16 @@ fits(t const byte[:], p int, w const int[:], many int = 0, left int = 7) int:
 			i += 1; continue
 		if q >= t.len: return -1
 		c, n = take(t,q,false,loose)
-		if loose && i > 0 && n < t.len && gap(c) && w[i-1] != ' ' && (many >= 7 || (many > 3 && c != ' ' && c != 160) || (breed(w[i]) > 1 && breed(w[i]) < 5)): c, n = take(t,n,false,true)
+		if loose && i > 0 && n < t.len && gap(c) && w[i-1] != ' ' && (many >= 7 || (many > 3 && c != ' ' && c != 160) || (breed(w[i]) > 1 && breed(w[i]) < 5) || (breed(w[i]) == 1 && w.len > 2 && (if i+1 < w.len { n+3 < t.len && t[n+3] == ' ' } else { q > 3 && t[q-4] == ' ' }))): c, n = take(t,n,false,true)
 		if loose && left > 0 && (w[i] > 0xDE || c > 0xDE):
 			a := twin(w[i]); b := twin(c)
 			if a.len > 0 && a != b && n < t.len && small(c) == a[0] as int: x, m := take(t,n,false,true); e := if small(x) == a[1] as int { fits(t,m,w[i+1..],many,left-1) } else { -1 }; if e >= 0 { return e }
 			if b.len > 0 && a != b && i+1 < w.len && small(w[i]) == b[0] as int && small(w[i+1]) == b[1] as int: e := fits(t,n,w[i+2..],many,left-1); if e >= 0 { return e }
-		if (if loose { small(c) != small(w[i]) } else { c != w[i] }): return -1
+		if (if loose { small(c) != small(w[i]) } else { c != w[i] }):
+			if many < 5 || i < 1 || i+1 >= w.len || !listed(" a o u ",str([small(w[i-1]) as! byte])[..]): return -1
+			if w[i] == 'e' && small(c) == small(w[i+1]) && !listed(" a e i o u y ",str([small(c) as! byte])[..]): i += 1; continue
+			if small(c) != 'e' || n >= t.len || listed(" a e i o u y ",str([small(w[i]) as! byte])[..]): return -1
+			x, m := take(t,n); if x != small(w[i]) { return -1 }; q = m; i += 1; continue
 		q = n; i += 1
 	q
 glued(l byte, r byte) bool: (isalpha(l) && isalpha(r) && !(islower(l) && isupper(r))) || (isdigit(l) && isdigit(r))
