@@ -147,7 +147,10 @@ mark(s core::Srv&, id int):
 	if !selecting(s): SELECT.clear(); SELECTED = str(s.cur[..]); SELUID = s.uid
 	for j SELECT.len:
 		if SELECT[j] == id: remove_at(SELECT,j); return
-	if id > 0 && SELECT.len < 200: SELECT.push(id)
+	if id > 0 && SELECT.len < 200: SELECT.push(id); core::keep(s,id)
+settle(s core::Srv&, cited int):
+	on := selecting(s); j ~= if s.kept.len > (if on { SELECT.len } else { 0 })+(if cited > 0 { 1 } else { 0 }) { s.kept.len-1 } else { -1 }
+	while j >= 0: if s.kept[j].id != cited && !(on && marked(s.kept[j].id)) { remove_at(s.kept,j) }; j -= 1
 refresh(s core::Srv&, ms core::Msg&, inside bool, xl bool):
 	if SERVER[..] != s.base[..] || QUICK.len == 0: account(s)
 	if LOADED == ms.id && WITHIN == inside && CHOSEN[..] == s.cur[..] && REV == s.rev: return
@@ -539,11 +542,14 @@ marked(id int) bool:
 		if SELECT[i] == id: return true
 	false
 selection(s core::Srv&) byte[>..]:
-	b byte[>..] ~= []
-	for i s.msgs.len:
-		if !marked(s.msgs[i].id) || core::blocked_user(s,s.msgs[i].uid) || s.msgs[i].burned: continue
+	b byte[>..] ~= []; ids int[>..] ~= []
+	for i s.msgs.len: if marked(s.msgs[i].id): ids.push(s.msgs[i].id)
+	if ids.len < SELECT.len: ids = copy(SELECT); sort(ids[..]) { a,b => a < b }
+	for id ids:
+		k := core::find_msg(s,id); j := if k < 0 { core::find_kept(s,id) } else { -1 }
+		if k < 0 && j < 0 || core::blocked_user(s,if k >= 0 { s.msgs[k].uid } else { s.kept[j].uid }) || (if k >= 0 { s.msgs[k].burned } else { s.kept[j].burned }): continue
 		if b.len > 0: b.push('\n')
-		b.append(s.msgs[i].text[..])
+		b.append(if k >= 0 { s.msgs[k].text[..] } else { s.kept[j].text[..] })
 	b
 ADMIN_REV ~= -1
 ADMIN_ON ~= false

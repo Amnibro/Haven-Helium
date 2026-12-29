@@ -728,7 +728,7 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 	proc::spawn(["sh", "-c", "zenity --file-selection > \"$1\" 2>/dev/null; touch \"$1.ok\"", "_", p[..]], "")
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
-stage_files(m Mob&, raw const byte[:], panel int, spoiler bool):
+stage_files(m Mob&, raw const byte[:], panel int, spoiler bool) bool:
 	added ~= 0; heavy ~= 0
 	for file split(raw,'\n'):
 		if file.len == 0: continue
@@ -739,6 +739,7 @@ stage_files(m Mob&, raw const byte[:], panel int, spoiler bool):
 	if added > 0: m.at_chat = true
 	if heavy > 0: toast(m,lift::too_big(heavy)[..])
 	else if added == 0: toast(m,"Choose a chat before attaching a file")
+	heavy == 0 && added > 0
 LOOKING ~= true
 input_target(m Mob&):
 	if !IS_MOB: return
@@ -848,8 +849,8 @@ inbox_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	if s.cur[..] != code[..]: return
 	words := mob_inbox::joined(m.draft[..m.dl],mob_inbox::HELD.text[..]); setbuf(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; list byte[>..] ~= []
 	for one mob_inbox::HELD.files: list.append(one[..]); list.push('\n')
-	mob_inbox::drop(); if list.len > 0 { stage_files(m,list[..],0,false) }
-	m.at_chat = true; toast(m,lang::t("Shared content ready to send"))
+	mob_inbox::drop(); m.at_chat = true
+	if list.len == 0 || stage_files(m,list[..],0,false): toast(m,lang::t("Shared content ready to send"))
 open_url_now(m Mob&, fu const byte[:]):
 	if IS_MOB: write_file_atomic(str(dir(), "/open-url")[..], fu); return
 	if os_kind() == 1: proc::spawn(["open", fu], "")
@@ -1735,7 +1736,7 @@ edit_end(m Mob&): if m.edit != 0: setbuf(m.draft[..],m.dl,STASH[..]); STASH.clea
 CHATFOCUS ~= false
 answer(m Mob&, s core::Srv&, ms core::Msg&, quote bool):
 	if ms.boom > 0 || veil(m,ms) == 2: toast(m,if ms.boom > 0 { lang::t("Self-destructing messages can't be replied to or quoted") } else { cover(m,ms) }); return
-	if !NESTED && m.shkind != 4: edit_end(m); CHATFOCUS = true; m.reply = if quote { 0 } else { ms.id }; m.quote = if quote { ms.id } else { 0 }; return
+	if !NESTED && m.shkind != 4: edit_end(m); core::keep(s,ms.id); CHATFOCUS = true; m.reply = if quote { 0 } else { ms.id }; m.quote = if quote { ms.id } else { 0 }; return
 	k := core::find_user(s,ms.uid); at := if THREADCARET < 0 || THREADCARET > m.tdl { m.tdl } else { THREADCARET }
 	name := if k >= 0 && !ms.hook { s.users[k].name[..] } else { ms.user[..] }
 	if quote: next := str(actions::quote(ms.text[..],name,m.tdraft[..m.tdl]),if trim(m.tdraft[..m.tdl]).len == 0 { " " } else { "" }); setbuf(m.tdraft[..],m.tdl,next[..]); THREADCARET = m.tdl
@@ -4985,7 +4986,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	room := max(w-text_in()-left_in()-(if actions::selecting(s) { 24.0 } else { 0.0 }), 120.0)
 	gap := mob_look::space(8.0)+(if mob_look::LOOK.braid_form { 0.5 } else { 0.0 })+(if mob_look::LOOK.layout[..] == "amniview" { 0.25 } else { 0.0 })+(if neon() { 0.125 } else { 0.0 }); spacing := lsp_mul()
 	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0; tip ~= s.rev-s.idle
-	held := m.quote > 0 || m.reply > 0 || m.edit > 0 || actions::selecting(s)
+	held := m.quote > 0 || m.reply > 0 || m.edit > 0 || actions::selecting(s); actions::settle(s,max(m.quote,m.reply))
 	if !held && same && ROWS.rev == tip && ROWS.ids.len == s.msgs.len && m.mdrag != 1 && !m.mvel.on && s.jump == 0:
 		low := m.msc >= ROWS.lastmax as f32-20.0 && !s.mid
 		if core::shed(s,flow::first(ROWS,m.msc as f32-top_p),low): tip = s.rev-s.idle; m.stick = m.stick || low
@@ -5712,18 +5713,18 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if extra > 0.0:
 		ui::fill_rect(c,ui::rect(x,yy,w,extra),0.0,mob_look::col_opaque(t.bg_secondary))
 		ui::fill_rect(c,ui::rect(x+20.0,yy+8.0,3.0,extra-12.0),1.5,mob_look::col_opaque(if m.burn_s > 0 && !respond { t.danger } else { t.accent }))
-		rk := core::find_msg(s,if m.edit > 0 { m.edit } else if m.quote > 0 { m.quote } else { m.reply })
+		rk := core::find_msg(s,if m.edit > 0 { m.edit } else if m.quote > 0 { m.quote } else { m.reply }); kk := if rk < 0 && m.edit == 0 { core::find_kept(s,max(m.quote,m.reply)) } else { -1 }
 		gap := if mob_look::LOOK.large { 48.0 } else { 35.0 }
 		bx := x+w-48.0; by := yy+(extra-28.0)*0.5+2.0
 		if respond:
-			title := if rk >= 0 { s.msgs[rk].user[..] } else { lang::t("Reply") }
-			line := if rk >= 0 { compose::preview(s.msgs[rk].text[..]) } else { str("Original message unavailable") }
+			title := if rk >= 0 { s.msgs[rk].user[..] } else if kk >= 0 { s.kept[kk].user[..] } else { lang::t("Reply") }
+			line := if rk >= 0 { compose::preview(s.msgs[rk].text[..]) } else if kk >= 0 { compose::preview(s.kept[kk].text[..]) } else { str("Original message unavailable") }
 			tw := max(14.0,w-84.0-gap)
 			label_at(c,m.f_xs,ui::rect(x+31.0,yy+8.0,tw,15.0),fit_text(m.f_xs,title,tw)[..],t.bg_secondary,t.accent,0)
 			label_at(c,m.f_xs,ui::rect(x+31.0,yy+23.0,tw,15.0),fit_text(m.f_xs,line[..],tw)[..],t.bg_secondary,t.text_muted,0)
 			if ibtn_clear(c,ui::rect(bx-gap,by,28.0,28.0),if s.rp { 0xE050 } else { 0xE051 },18.0,if s.rp { t.accent } else { t.text_muted }): toast(m,compose::toggle(s))
 		else:
-			rl := if m.edit > 0 { str(lang::t("Editing message")) } else if m.quote > 0 { if rk >= 0 { lang::f("Quoting %1$s",s.msgs[rk].user[..]) } else { str("Quoted message unavailable") } } else if m.burn_s > 0 { str(lang::t("Self-destruct"),": ",m.burn_s,"s",if m.silent { " · Silent" } else { "" }) } else { str("Silent message (no notification)") }
+			rl := if m.edit > 0 { str(lang::t("Editing message")) } else if m.quote > 0 { if rk >= 0 { lang::f("Quoting %1$s",s.msgs[rk].user[..]) } else if kk >= 0 { lang::f("Quoting %1$s",s.kept[kk].user[..]) } else { str("Quoted message unavailable") } } else if m.burn_s > 0 { str(lang::t("Self-destruct"),": ",m.burn_s,"s",if m.silent { " · Silent" } else { "" }) } else { str("Silent message (no notification)") }
 			label_at(c,m.f_sm,ui::rect(x+31.0,yy+9.0,w-84.0,17.0),fit_text(m.f_sm,rl[..],w-84.0)[..],t.bg_secondary,if m.burn_s > 0 { t.danger } else { t.accent },0)
 		if ibtn_clear(c,ui::rect(bx,by,28.0,28.0),20,18.0,t.text_muted): m.quote = 0; m.reply = 0; edit_end(m); m.burn_s = 0; m.silent = false
 		yy += extra
@@ -5793,9 +5794,9 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			sender := if me >= 0 && s.users[me].display.len > 0 { s.users[me].display[..] } else { s.me[..] }
 			modified := if cmd[..] == "/shrug" { str("¯\\_(ツ)_/¯") } else if cmd[..] == "/tableflip" { str("(╯°□°）╯︵ ┻━┻") } else if cmd[..] == "/unflip" { str("┬─┬ノ( º _ ºノ)") } else if starts_with(cmd[..],"/me ") { str("_",sender," ",trim(raw[4..]),"_") } else { str(raw) }
 			msg := modified[..]
-			qk := if m.quote > 0 && m.edit == 0 { core::find_msg(s,m.quote) } else { -1 }
-			if m.quote > 0 && qk < 0: toast(m,"Quoted message unavailable"); return th
-			body := if qk >= 0 { actions::quote(s.msgs[qk].text[..],s.msgs[qk].user[..],msg) } else { str(msg) }
+			qk := if m.quote > 0 && m.edit == 0 { core::find_msg(s,m.quote) } else { -1 }; qo := if m.quote > 0 && m.edit == 0 && qk < 0 { core::find_kept(s,m.quote) } else { -1 }
+			if m.quote > 0 && qk < 0 && qo < 0: toast(m,"Quoted message unavailable"); return th
+			body := if qk >= 0 { actions::quote(s.msgs[qk].text[..],s.msgs[qk].user[..],msg) } else if qo >= 0 { actions::quote(s.kept[qo].text[..],s.kept[qo].user[..],msg) } else { str(msg) }
 			em_msg := mob_extra::apply_emote_words(body[..], m.cn[..])
 			gate := if m.edit > 0 { core::send_gate(s,s.cur[..]) } else { 0 }
 			if gate > 0: hold(m,s,em_msg[..],0,0,m.edit,gate)
@@ -7227,6 +7228,7 @@ settings_do(c ui::Context, m Mob&, i int):
 	if i == 37: if news::recent(core::VERSION) { news::show(FRONT.moved,!APPLE) }; news::fetch(SERVERS[m.at],""); return
 	route := settings::ROWS[i].route
 	if route == 59: PICKNEW = true
+	if route == easybot::PAGE: easybot::begin()
 	if route > 0: open_sheet(m,route)
 	if i == 55: m.ssc = 119
 set_shape(m Mob&, s core::Srv&, name const byte[:]):
@@ -9451,7 +9453,7 @@ selection_bar(c ui::Context, m Mob&, s core::Srv&, x f32, bottom f32, w f32) f32
 				if !all && actions::SELECT.len >= 200: toast(m,lang::t("You can select up to 200 topics at a time.")); break
 				actions::mark(s,s.msgs[i].id)
 	label_at(c,m.f_sb,ui::rect(x+14.0,y+(bar-20.0*FS)*0.5,max(17.0,right-x-64.0),20.0*FS),lang::f("%1$d selected",str(n)[..])[..],t.bg_secondary,t.text_primary)
-	if ibtn_clear(c,ui::rect(right-48.0,y+2.0,48.0,48.0),0xE034,17.0,t.text_muted): gfx::set_clipboard(actions::selection(s)[..]); actions::SELECT.clear(); toast(m,lang::t("Copied"))
+	if ibtn_clear(c,ui::rect(right-48.0,y+2.0,48.0,48.0),0xE034,17.0,t.text_muted): words := actions::selection(s); actions::SELECT.clear(); if words.len > 0 { gfx::set_clipboard(words[..]) }; toast(m,if words.len > 0 { lang::t("Copied") } else { "Those messages are no longer available" })
 	bar
 move_dialog(c ui::Context, m Mob&, s core::Srv&, p transfer::Picker&, f ui::Rect, wx f32, wy f32):
 	if !transfer::valid(s,p) || m.shkind != 43: m.shkind = 0; return
@@ -9987,7 +9989,7 @@ QUEUED ~= 0.0
 astir(m Mob&, now real, foc bool, stuck bool) byte[>..]:
 	queued := wake::lasting(QUEUED,notice::WAITING.len > 0 || notice::CLEARS.len > 0 || notice::SWEEP || push::JOBS.len > 0,now,77.0)
 	for i SERVERS.len: why := core::astir(SERVERS[i]); if why.len > 0 { return why }
-	str(if now < HOT { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || foc && (games::OPEN && games::due() <= play::NOW || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
+	str(if now < (if foc { HOT } else { HOT-14.0 }) { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || foc && (games::OPEN && games::due() <= play::NOW || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
 ease(m Mob&, now real, foc bool, stuck bool) bool:
 	if !ANDROID: return false
 	BECAUSE = astir(m,now,foc,stuck); EASED = if BECAUSE.len > 0 { 0.0 } else if EASED > 0.0 { EASED } else { now }
@@ -9999,6 +10001,7 @@ stir(now real, use bool, news bool):
 	fresh := use || news || sum != STIRS || live != ONLINE
 	if CHECKING && fresh: FINDS += 1; dbg::w(dbg::CONNECTION,str("A safety check found work that no wake-up announced (",FINDS," of ",CHECKS," checks)")[..])
 	if use || live > ONLINE: HOT = now+21.0
+	if live > ONLINE && TIDY < 0.0: TIDY = now+7.0
 	if fresh || ROUSED == wake::PAPER: NEWS = now; EASED = 0.0
 	QUICK = if ROUSED == wake::PAPER { 10 } else if fresh { max(QUICK,2) } else { max(0,QUICK-1) }
 	CHECKING = false; ROUSED = 0; STIRS = sum; ONLINE = live
@@ -10070,6 +10073,7 @@ main():
 	BORN = clock(); dbg::begin(dir()[..],ANDROID); report::begin(dir()[..],if APPLE { "ios" } else { "android" })
 	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
 	front := core::Srv{kdir:dir()}; mob_look::load_pref(front); access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
+	if ANDROID && file_exists(str(font_base(),"/words.zip")[..]): delete_file(str(font_base(),"/words.txt")[..])
 	speak := envs("HAVEN_LANG"); lang::begin(font_base()[..], dir()[..], if speak.len > 0 { speak[..] } else { envs("LANG")[..] }); dates_ask()
 	build_fonts(m, ui::Context{0}); c := ui::create_context(m.f_r); ui::set_scale(c, scale(m)); mob_look::apply_ui(c)
 	em ~= if ARG_EMOJI.len > 0 { str(ARG_EMOJI[..]) } else { envs("HN_EMOJI") }

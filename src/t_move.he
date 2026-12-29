@@ -16,6 +16,25 @@ show(s core::Srv&, q const byte[:]) byte[>..]:
 		if value.len > 0: value.push('|')
 		value.append(actions::TREE[j].label[..])
 	value
+page(from int, to int) byte[>..]:
+	o ~= str("[{\"channelCode\":\"room\",\"messages\":[")
+	for i from..to: o.append(str(if i > from { "," } else { "" },"{\"id\":",i,",\"user_id\":",if i%2 == 0 { 8 } else { 7 },",\"username\":\"milo\",\"content\":\"line ",i,"\",\"created_at\":\"2026-12-28T10:00:00.000Z\"}")[..])
+	o.append("]}]"); o
+told(s core::Srv&, name const byte[:], id int, more const byte[:] = ""): core::on_event(s,name,str("[{\"channelCode\":\"room\",\"messageId\":",id,more,"}]")[..])
+kept():
+	s ~= core::Srv{uid:5,cur:str("room")}; s.st = core::S_LIVE; s.ss.push(net::Sio{st:3,poll:true}); s.chans.push(core::Chan{code:str("room")}); s.chans.push(core::Chan{code:str("other")})
+	actions::SELECT.clear(); actions::account(s); core::on_event(s,"message-history",page(1,81)[..])
+	for id [9,3,5,7,4]: actions::mark(s,id)
+	check(actions::selection(s)[..] == "line 3\nline 4\nline 5\nline 7\nline 9","loaded messages are copied in order")
+	core::present(s); check(s.msgs.len == 0 && actions::selection(s)[..] == "line 3\nline 4\nline 5\nline 7\nline 9","a selection survives Jump to Present")
+	core::on_event(s,"message-history",page(3000,3080)[..]); actions::settle(s,0); actions::mark(s,3001); check(actions::selection(s)[..] == "line 3\nline 4\nline 5\nline 7\nline 9\nline 3001","old and new messages are copied together")
+	told(s,"message-edited",5,",\"content\":\"changed\""); told(s,"message-deleted",7); told(s,"message-burned",9); check(actions::selection(s)[..] == "line 3\nline 4\nchanged\nline 3001","edited, deleted and self-destructed messages stay correct while they are not loaded")
+	core::on_event(s,"messages-moved","[{\"channelCode\":\"room\",\"messageIds\":[3]}]"); check(actions::selection(s)[..] == "line 4\nchanged\nline 3001","a moved message leaves the copy")
+	core::on_event(s,"messages-purged","[{\"channelCode\":\"room\",\"userId\":7}]"); check(actions::selection(s)[..] == "line 4","purged messages leave the copy")
+	core::on_event(s,"user-messages-purged","[{\"channelCode\":\"room\",\"userId\":8,\"placeholder\":\"gone\"}]"); check(actions::selection(s)[..] == "gone","a purge notice replaces the kept text")
+	core::keep(s,3002); actions::SELECT.clear(); actions::settle(s,3002); check(s.kept.len == 1 && s.kept[0].id == 3002,"only the quoted message is kept"); core::present(s); check(core::find_msg(s,3002) < 0 && core::find_kept(s,3002) == 0 && s.kept[0].text[..] == "gone","a quote survives Jump to Present")
+	core::enter(s,"room",true); check(s.kept.len == 1,"a reconnect keeps the quote"); core::enter(s,"other"); check(s.kept.len == 0,"another channel starts clean")
+	core::enter(s,"room"); core::on_event(s,"message-history",page(1,81)[..]); core::keep(s,4); actions::settle(s,0); check(s.kept.len == 0,"nothing is kept when nothing is held")
 main():
 	s ~= core::Srv{uid:77,cur:str("help")}; s.st = core::S_LIVE; s.ss.push(net::Sio{st:3,poll:true})
 	channel(s,2,"alpha","",1); channel(s,1,"games",""); channel(s,4,"delta","TOPICS",1,2); channel(s,3,"gamma","TOPICS",1,1)
@@ -43,3 +62,4 @@ main():
 	check(transfer::poll(s,transfer::P)[..] == "Deleted 2 messages" && actions::SELECT.len == 0,"acknowledged selection clears")
 	for i 201: actions::mark(s,i+1)
 	check(actions::SELECT.len == 200,"server selection limit")
+	kept()

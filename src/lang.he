@@ -1,5 +1,7 @@
 namespace lang
 use text
+use codec.zip
+use os
 NAMES const byte[:][] := ["System Default", "English", "Español", "Français", "Deutsch", "Português", "Italiano", "Русский", "日本語", "한국어", "简体中文", "繁體中文", "العربية", "Türkçe", "Nederlands", "Svenska", "Dansk", "Norsk", "Suomi", "Polski", "Čeština", "Українська", "עברית", "हिन्दी", "বাংলা", "Tiếng Việt", "ภาษาไทย", "Bahasa Indonesia", "Bahasa Melayu", "Afrikaans", "Amharic", "Armenian", "Azerbaijani", "Basque", "Belarusian", "Bulgarian", "Burmese", "Catalan", "Croatian", "Estonian", "Filipino", "Galician", "Georgian", "Greek", "Gujarati", "Hungarian", "Icelandic", "Kannada", "Kazakh", "Khmer", "Lao", "Latvian", "Lithuanian", "Macedonian", "Malayalam", "Marathi", "Mongolian", "Nepali", "Persian", "Punjabi", "Romanian", "Serbian", "Sinhala", "Slovak", "Slovenian", "Swahili", "Tamil", "Telugu", "Urdu", "Zulu", "Albanian", "Bosnian", "Cebuano", "Chichewa", "Corsican", "Esperanto", "Frisian", "Haitian Creole", "Hausa", "Hawaiian", "Hmong", "Igbo", "Indonesian", "Irish", "Javanese", "Kinyarwanda", "Kurdish", "Kyrgyz", "Latin", "Luxembourgish", "Malagasy", "Maltese", "Maori", "Norwegian", "Odia", "Pashto", "Samoan", "Scots Gaelic", "Sesotho", "Shona", "Sindhi", "Somali", "Sundanese", "Tajik", "Tatar", "Turkmen", "Uyghur", "Uzbek", "Welsh", "Xhosa", "Yiddish", "Yoruba", "Tagalog"]
 TAGS const byte[:][] := ["", "en", "es", "fr", "de", "pt", "it", "ru", "ja", "ko", "zh-CN", "zh-TW", "ar", "tr", "nl", "sv", "da", "nb", "fi", "pl", "cs", "uk", "iw", "hi", "bn", "vi", "th", "in", "ms", "af", "am", "hy", "az", "eu", "be", "bg", "my", "ca", "hr", "et", "fil", "gl", "ka", "el", "gu", "hu", "is", "kn", "kk", "km", "lo", "lv", "lt", "mk", "ml", "mr", "mn", "ne", "fa", "pa", "ro", "sr", "si", "sk", "sl", "sw", "ta", "te", "ur", "zu", "sq", "bs", "ceb", "ny", "co", "eo", "fy", "ht", "ha", "haw", "hmn", "ig", "id", "ga", "jv", "rw", "ku", "ky", "la", "lb", "mg", "mt", "mi", "no", "or", "ps", "sm", "gd", "st", "sn", "sd", "so", "su", "tg", "tt", "tk", "ug", "uz", "cy", "xh", "yi", "yo", "tl"]
 WORDS byte[>..] ~= []
@@ -48,10 +50,17 @@ load(data const byte[:], tag const byte[:]):
 			WORDS.append(plain(data[a..ae])[..]); EDGE.push(WORDS.len); WORDS.append(plain(data[b..be])[..]); EDGE.push(WORDS.len)
 			if find(data[a..ae], "%") >= 0: HOLES.push(size() - 1)
 		a = ae + 1; b = be + 1
+unzip(path const byte[:], tag const byte[:], data byte[>..]&) bool:
+	raw byte[>..] ~= []; if !read_file(path, raw): return false
+	all, ok := codec::zip_list(raw[..]); if !ok: return false
+	names byte[>..] ~= []; for e all { names.append(str("\n=", e.name, "\n")[..]) }
+	at := seek(names[..], tag); if at < 0: return true
+	b byte[>..] ~= []; for e all { if e.name[..] == "en" || ends_with(names[..at], str("\n=", e.name, "\n")[..]) { b.clear(); if !codec::zip_extract(raw[..], e, b) { data.clear(); return false }; data.append(str("=", e.name, "\n", b)[..]) } }
+	true
 apply():
 	tag := if CODE.len > 0 { CODE[..] } else { SYSTEM[..] }
 	data byte[>..] ~= []; h := head(tag)
-	if h.len > 0 && h[..] != "en": read_file(str(HOME, "/words.txt")[..], data)
+	if h.len > 0 && h[..] != "en" && !unzip(str(HOME, "/words.zip")[..], tag, data): read_file(str(HOME, "/words.txt")[..], data)
 	load(data[..], tag)
 begin(home const byte[:], keep const byte[:], system const byte[:]):
 	HOME = str(home); SYSTEM = str(system); saved byte[>..] ~= []

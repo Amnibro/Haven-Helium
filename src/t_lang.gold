@@ -1,11 +1,21 @@
 into t_lang.he
 lang he
-use std, os
+use std, os, codec.zip
 ```he
 use lang
 check(name const byte[:], got const byte[:], want const byte[:]):
 	print(if got == want { "ok " } else { "FAIL " }, name, if got == want { str("") } else { str(" got [", got, "] want [", want, "]") }, "\n")
 	if got != want: exit(1)
+packed(data const byte[:]) byte[>..]:
+	o ~= codec::zip_writer_new(); a ~= 0
+	while a < data.len:
+		top := a + max(0, find(data[a..], "\n")) + 1; next := find(data[top - 1..], "\n="); b := if next < 0 { data.len } else { max(top, top + next) }
+		codec::zip_add(o, data[a + 1..top - 1], data[top..b]); a = b
+	codec::zip_finish(o)
+twin(home const byte[:], tag const byte[:]) int:
+	lang::CODE = str(tag); lang::HOME = str(home); lang::apply(); words := copy(lang::WORDS); edge := copy(lang::EDGE); holes := lang::HOLES.len
+	lang::HOME = str("/tmp/hvn-home/pack"); lang::apply()
+	if words[..] == lang::WORDS[..] && edge.len == lang::EDGE.len && holes == lang::HOLES.len { 1 } else { print("differs ", tag, "\n"); 0 }
 main() int:
 	home byte[>..] ~= []; env("WORDS", home)
 	pack := "=en\n%1$d friends\n%1$s joined %2$s\nBack\nDeletes in %s\nLine\\nTwo\nSave\n=de\n%1$d Freunde\n%2$s: %1$s ist da\nZurück\n\nZeile\\nZwei\nSpeichern\n=iw\n\n\nחזרה\n\n\n\n"
@@ -24,5 +34,10 @@ main() int:
 	for k lang::TAGS.len: lang::CODE = str(lang::TAGS[k]); lang::apply(); a := lang::swapped(kept,"Google Play","TestFlight"); b := lang::before(weekly,"Google Play"); c := lang::swapped("Phone model, Android version, screen and language","Android","iOS"); if find(a[..],"Google") < 0 && find(a[..],"TestFlight") >= 0 { clean += 1 } else { print("store ", lang::TAGS[k], " ", a[..], "\n") }; if find(b[..],"Google") < 0 && b.len > 21 && b.len < lang::t(weekly).len { short += 1 } else { print("cut ", lang::TAGS[k], " ", b[..], "\n") }; if find(c[..],"Android") < 0 { system += 1 } else { print("system ", lang::TAGS[k], " ", c[..], "\n") }
 	check("iPhone names TestFlight in every language", str(clean)[..], str(lang::TAGS.len)[..]); check("iPhone drops the store sentence in every language", str(short)[..], str(lang::TAGS.len)[..]); check("iPhone names iOS in every language", str(system)[..], str(lang::TAGS.len)[..])
 	check("every listed language loads", str(good)[..], str(lang::TAGS.len)[..])
+	full byte[>..] ~= []; read_file(str(home, "/words.txt")[..], full); raw byte[>..] ~= []; made byte[>..] ~= []; env("PACK", made); if made.len == 0 || !read_file(made[..], raw) { raw = packed(full[..]) }; make_dir("/tmp/hvn-home"); make_dir("/tmp/hvn-home/pack"); write_file("/tmp/hvn-home/pack/words.zip", raw[..]); same ~= 0; asked ~= 0
+	for tag ["es", "zh-CN", "zh-Hant-HK", "he-IL", "id", "nn-NO", "tl", "ji", "pt-BR", "xx", "en-GB", ""]: asked += 1; same += twin(home[..], tag)
+	for k lang::TAGS.len: asked += 1; same += twin(home[..], lang::TAGS[k])
+	check("the packed words say the same in every language", str(same)[..], str(asked)[..]); print("packed ", full.len, " to ", raw.len, "\n"); check("packed words take under half the room", if raw.len > 0 && raw.len * 2 < full.len { "yes" } else { "no" }, "yes")
+	write_file("/tmp/hvn-home/pack/words.zip", raw[..raw.len / 2]); write_file("/tmp/hvn-home/pack/words.txt", pack); lang::HOME = str("/tmp/hvn-home/pack"); lang::CODE = str("de"); lang::apply(); check("a broken pack falls back", lang::t("Save"), "Speichern"); delete_file("/tmp/hvn-home/pack/words.zip"); delete_file("/tmp/hvn-home/pack/words.txt"); lang::HOME = str(home); lang::CODE.clear()
 	0
 ```
