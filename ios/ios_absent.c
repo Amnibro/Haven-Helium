@@ -1,4 +1,5 @@
 #define ABSENT(name) __attribute__((visibility("hidden"))) long name(void) { return 0; }
+ABSENT(accept4)
 ABSENT(ACameraCaptureSession_close)
 ABSENT(ACameraCaptureSession_setRepeatingRequest)
 ABSENT(ACameraDevice_close)
@@ -38,5 +39,6 @@ ABSENT(inotify_add_watch)
 ABSENT(inotify_init1)
 ABSENT(ioctlsocket)
 ABSENT(SystemFunction036)
+ABSENT(WSAGetLastError)
 ABSENT(WSAPoll)
 ABSENT(WSAStartup)
