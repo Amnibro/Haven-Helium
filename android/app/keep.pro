@@ -1,0 +1,10 @@
+-dontobfuscate
+-dontoptimize
+-keep class com.havenapp.** { *; }
+-keep class org.libsdl.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclasseswithmembers class * { native <methods>; }
+-keepclassmembers enum * { public static **[] values(); public static ** valueOf(java.lang.String); }
+-keepclassmembers class * implements android.os.Parcelable { public static final ** CREATOR; }
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * { @androidx.annotation.Keep *; }
