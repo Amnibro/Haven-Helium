@@ -58,11 +58,11 @@ record(b Store&, item Item, method int = 0):
 	if b.items.len > 1 && b.items[b.items.len-2].at < v.at: sort(b.items[..]) { a,c => a.at > c.at || (a.at == c.at && a.id > c.id) }
 	if b.items.len > 147: remove_at(b.items,147)
 	modified(b)
-mark(b Store&, code const byte[:] = "", root int = 0, through int = 0, part bool = false):
+mark(b Store&, code const byte[:] = "", root int = 0, through int = 0, part bool = false, only int = 0):
 	for i b.items.len:
 		if b.items[i].read || code.len > 0 && b.items[i].code[..] != code: continue
 		if code.len > 0 && (root > 0 && b.items[i].root != root && (b.items[i].id != root || b.items[i].kind > REPLY) || root == 0 && b.items[i].kind == THREAD): continue
-		if through > 0 && (b.items[i].id > through || part && b.items[i].id <= 0): continue
+		if only > 0 && b.items[i].id != only && b.items[i].root != only || through > 0 && (b.items[i].id > through || part && b.items[i].id <= 0): continue
 		b.items[i].read = true; modified(b)
 unread(b Store&) int:
 	count ~= 0
@@ -149,7 +149,7 @@ message(s core::Srv&, k int, msg core::Msg&, mentioned bool, reply bool, root in
 	ensure(s)
 	who := if dm { copy(s.chans[k].name) } else { copy(msg.user) }
 	body := if core::sealed_burn(s,msg) { str(lang::t("🔥 Tap to view (30s after viewing)")) } else if msg.sensitive { str(lang::t("🔞 NSFW: tap to show")) } else if msg.text.len > 0 { preview(msg.text[..],group) } else { bots::summary(msg.parts[..]) }
-	seen := seed == 2 || seed == 0 && (s.inbox_data.viewed && code[..] == s.cur[..] && (if root > 0 { core::topic_at(s,code[..],root) == 2 } else { core::visible(s,s.chans[k].forum) }) || code[..] == s.pip[..])
+	seen := seed == 2 || seed == 0 && (s.inbox_data.viewed && code[..] == s.cur[..] && (if root > 0 { core::topic_at(s,code[..],root) == 2 } else { !s.mid && core::visible(s,s.chans[k].forum) }) || code[..] == s.pip[..])
 	rec := Item{kind:type_id,who:who,body:body,at:if msg.at > 0 { msg.at } else { time() as int },code:code,id:msg.id,root:root,by:msg.uid,read:seen}
 	record(s.inbox_data,rec,if seed > 0 { SEED } else { LIVE })
 rebuild(s core::Srv&):

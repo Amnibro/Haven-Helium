@@ -51,8 +51,8 @@ BLIND := 2147483641
 QUOTA := 21
 struct Ask { code byte[>..] = [], kind int = 0, from int = 0, at real = 0.0, top int = 0 }
 struct Unread { id int = 0, uid int = 0, at int = 0 }
-struct Sight { asks Ask[>..] = [], low bool = true, tail bool = true, deep int = 2, lag int = 0, wait real = 0.0, solid int = 0, solo int = 0, whole bool = false, from int = 0, seam int = 0, brink int = 0, sent real = 0.0, tries int = 0, relist bool = false, echo bool = false, ghost byte[>..] = [], turn int = 0, paid int = 0, since real = -100.0, wake real = 0.0, fails int = 0, top int = NOWHERE, when real = 0.0, old bool = false, held byte[>..] = [] }
-struct Chan { news Unread[>..] = [], haze int = 0, mark int = 0, vague int = 0, asked real = -10.0, again bool = false, vw Voice[>..] = [], tid int = 0, blog bool = false, level_rev int = -1, badge int = 0, starred bool = false, deflevel int = 0, mature bool = false, temporary bool = false, js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, override_ro bool = false, media_ok bool = true, text_ok bool = true, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, pings int[>..] = [], enc bool = false }
+struct Sight { asks Ask[>..] = [], low bool = true, tail bool = true, deep int = 2, lag int = 0, wait real = 0.0, solid int = 0, solo int = 0, whole bool = false, from int = 0, seam int = 0, brink int = 0, sent real = 0.0, tries int = 0, relist bool = false, stir bool = false, nods bool = false, echo bool = false, ghost byte[>..] = [], turn int = 0, paid int = 0, since real = -100.0, wake real = 0.0, fails int = 0, top int = NOWHERE, when real = 0.0, old bool = false, twice bool = false }
+struct Chan { news Unread[>..] = [], haze int = 0, mark int = 0, vague int = 0, asked real = -10.0, again bool = false, asks int = 0, prior int = 0, vw Voice[>..] = [], tid int = 0, blog bool = false, level_rev int = -1, badge int = 0, starred bool = false, deflevel int = 0, mature bool = false, temporary bool = false, js byte[>..] = [], nosb bool = false, id int = 0, name byte[>..] = [], code byte[>..] = [], topic byte[>..] = [], cat byte[>..] = [], dm bool = false, parent int = 0, pos int = 0, unread int = 0, latest int = 0, forum bool = false, peer int = 0, vc int = 0, vn byte[>..] = [], group bool = false, kind byte[>..] = [], priv bool = false, voice bool = true, ro bool = false, override_ro bool = false, media_ok bool = true, text_ok bool = true, notify byte[>..] = [], mode int = 0, draft byte[>..] = [], sub int = 0, ment int = 0, pings int[>..] = [], enc bool = false }
 struct React { emoji byte[>..] = [], n int = 0, mine bool = false, who byte[>..] = [] }
 struct Tap { ack int = -1, mid int = 0, id byte[>..] = [], value byte[>..] = [], at real = 0.0 }
 struct Pick { ack int = -1, role int = 0, on bool = false, at real = 0.0 }
@@ -498,13 +498,14 @@ drop_asks(s Srv&, kind int):
 claim(s Srv&, d json::Doc&, n int) int:
 	code := gs(d,n,"channelCode"); near := gi(d,n,"around"); hit ~= -1; lo ~= 0; hi ~= 0; ct ~= 0; c ~= kids(d,json::member(d,n,"messages")); k := find_chan(s,code[..]); board := k >= 0 && s.chans[k].forum
 	while c >= 0: id := gi(d,c,"id"); lo = if ct == 0 { id } else { min(lo,id) }; hi = max(hi,id); ct += 1; c = d.nodes[c].next
-	bare ~= false; for i s.see.asks.len: bare = bare || k >= 0 && s.chans[k].latest > 0 && s.see.asks[i].kind == ASK_PROBE && s.see.asks[i].code[..] == code[..]
+	bare ~= false; paged ~= false
+	for i s.see.asks.len: if s.see.asks[i].code[..] == code[..]: bare = bare || k >= 0 && s.chans[k].latest > 0 && s.see.asks[i].kind == ASK_PROBE; paged = paged || board && code[..] == s.cur[..] && s.fpick.len > 0 && s.see.asks[i].kind == ASK_PAGE
 	top := if k >= 0 { s.chans[k].latest } else { 0 }; open := code[..] == s.cur[..]
 	for late [false,true]:
 		for i s.see.asks.len:
 			if hit >= 0 || s.see.asks[i].code[..] != code[..]: continue
 			v := s.see.asks[i].kind; from := s.see.asks[i].from
-			if if near == NOWHERE || near == BLIND { v == ASK_PROBE && (from == NOWHERE) == (near == BLIND) } else if near == SEEDED { v == ASK_SEED } else if near > 0 { (v == ASK_NEAR || v == ASK_CHECK && ct < 2) && (from == near || from == gi(d,json::member(d,n,"threadReply"),"messageId")) } else if v == ASK_CHECK || s.see.echo && (v == ASK_PROBE || v == ASK_SEED || v == ASK_NEAR) { false } else if ct == 0 { v != ASK_PAGE || !bare && (!s.older || s.msgs.len == 0 || !open) } else if v == ASK_OLDER { hi < (if board { top } else { from }) } else if v == ASK_NEWER { lo > from && (hi < top || ct < PAGE || open && s.newer) } else if v == ASK_SEED { ct == from } else { v != ASK_PROBE && (late || v != ASK_PAGE) }: hit = i
+			if if near == NOWHERE || near == BLIND { v == ASK_PROBE && (from == NOWHERE) == (near == BLIND) } else if near == SEEDED { v == ASK_SEED } else if near > 0 { (v == ASK_NEAR || v == ASK_CHECK && ct < 2) && (from == near || from == gi(d,json::member(d,n,"threadReply"),"messageId")) } else if v == ASK_CHECK || s.see.echo && (v == ASK_PROBE || v == ASK_SEED || v == ASK_NEAR) { false } else if ct == 0 { if paged { v == ASK_PAGE } else { v != ASK_PAGE || !bare && (!s.older || s.msgs.len == 0 || !open) } } else if v == ASK_OLDER { hi < (if board { top } else { from }) } else if v == ASK_NEWER { lo > from && (hi < top || ct < PAGE || open && s.newer) } else if v == ASK_SEED { ct == from } else { v != ASK_PROBE && (late || v != ASK_PAGE) }: hit = i
 	s.see.from = if hit < 0 { NOWHERE } else { s.see.asks[hit].from }; s.see.top = if hit < 0 { NOWHERE } else { s.see.asks[hit].top }; s.see.when = if hit < 0 { 0.0 } else { s.see.asks[hit].at }; if hit < 0: return if near == NOWHERE || near == BLIND { ASK_PROBE } else if near == SEEDED { ASK_SEED } else { -1 }
 	kind := s.see.asks[hit].kind; from := s.see.asks[hit].from
 	if s.msgs.len > 0 && code[..] == s.cur[..]: s.older = s.older && (kind != ASK_OLDER || from == oldest(s)); s.newer = s.newer && (kind != ASK_NEWER || from == s.msgs[s.msgs.len-1].id)
@@ -1328,11 +1329,11 @@ search_pump(s Srv&):
 		j = d.nodes[j].next
 unseen_init(s Srv&):
 	if s.unseen.user == s.uid: return
-	s.unseen.user = s.uid; s.unseen.high = 0; s.unseen.latest = 0; s.unseen.entries.clear(); s.unseen.dirty = false; s.dues.entries.clear(); s.dues.dirty = false; s.blank.entries.clear(); s.blank.dirty = false
+	s.unseen.user = s.uid; s.unseen.high = 0; s.unseen.latest = 0; s.unseen.entries.clear(); s.unseen.dirty = false; s.dues.entries.clear(); s.dues.dirty = false; s.dues.most = 700; s.blank.entries.clear(); s.blank.dirty = false
 	if s.uid <= 0 || s.kdir.len == 0: return
 	saved := prefs::get(s,"mentions.list",""); cap,ok := parse_int(prefs::get(s,"mentions.upto","0")[..])
 	finder::decode(s.unseen,saved[..]); s.unseen.high = if ok { max(0,cap) } else { 0 }
-	finder::decode(s.dues,prefs::get(s,"read.dues","")[..],true); finder::decode(s.blank,prefs::get(s,"read.blank","")[..])
+	finder::decode(s.dues,prefs::get(s,"read.dues","")[..],true); finder::decode(s.blank,prefs::get(s,"read.blank","")[..]); s.see.ghost = prefs::get(s,"read.ghost","")
 unseen_save(s Srv&):
 	if !s.unseen.dirty: return
 	s.unseen.dirty = false; s.rev += 1
@@ -1343,25 +1344,29 @@ keep(s Srv&, force bool = false):
 	i ~= s.dues.entries.len
 	while i > 0:
 		i -= 1; told := s.dues.entries[i].told
-		if told > 0.0 && !s.see.echo && s.ss.len > 0 && s.ss[0].last > told+1.4 && find(s.dues.entries[i].code[..],"#") > 0: remove_at(s.dues.entries,i); s.dues.dirty = true
+		if told > 0.0 && !s.see.echo && s.ss.len > 0 && s.ss[0].last > told+1.4 && find(s.dues.entries[i].code[..],"#") > 0 && !ends_with(s.dues.entries[i].code[..],"#0"): remove_at(s.dues.entries,i); s.dues.dirty = true
 	if !s.dues.dirty && !s.blank.dirty || !force && !s.away && s.st == S_LIVE || s.uid <= 0 || s.kdir.len == 0: return
 	s.dues.dirty = false; s.blank.dirty = false; b ~= prefs::Batch{}
-	prefs::put(b,"read.dues",finder::encode(s.dues)[..]); prefs::put(b,"read.blank",finder::encode(s.blank)[..]); prefs::commit(s,b)
+	prefs::put(b,"read.dues",finder::encode(s.dues)[..]); prefs::put(b,"read.blank",finder::encode(s.blank)[..]); prefs::put(b,"read.ghost",s.see.ghost[..]); prefs::commit(s,b)
 repay(s Srv&):
 	unseen_init(s); s.see.wake = 0.0; if s.st != S_LIVE || s.ss.len == 0: return
-	now := clock(); busy := asking(s,""); left ~= 0; n := s.dues.entries.len; turn := s.see.turn
+	now := clock(); busy := asking(s,""); left ~= 0; calls ~= 0; n := s.dues.entries.len; turn := s.see.turn
 	for j n:
 		i := (turn+j)%n; told := s.dues.entries[i].told; cd := copy(s.dues.entries[i].code); cut := find(cd[..],"#"); up := s.dues.entries[i].id
-		if told < 0.0 || told > 0.0 && (if cut < 0 { s.see.old } else { !s.see.echo }): continue
-		if cut < 0:
-			left += 1; stale := told > 0.0 && now-told > 7.0; if told > 0.0 && !stale || stale && busy >= 14: continue
-			s.dues.entries[i].told = now; net::sio_emit(s.ss[0],"mark-read",arg(cd[..],str(",\"messageId\":",up)[..])[..]); if stale: busy += 1; probe(s,find_chan(s,cd[..]))
+		if told < 0.0 || told > 0.0 && (if cut < 0 { s.see.old && !s.see.nods } else { !s.see.echo && !ends_with(cd[..],"#0") }): continue
+		all := ends_with(cd[..],"#0"); if all && told == 0.0: s.dues.entries[i].told = -1.0; continue
+		if cut < 0 || all:
+			tries := s.dues.entries[i].tries; if tries >= 7 || all && s.see.fails >= 7: continue
+			calls += 1; stale := told > 0.0 && now-told > 7.0*(1+tries) as real; if told > 0.0 && !stale || stale && busy >= 14: continue
+			if all: board_ask(s,find_chan(s,cd[0..cut])); continue
+			s.dues.entries[i].tries = if stale { tries+1 } else { tries }; s.dues.entries[i].told = now
+			net::sio_emit(s.ss[0],"mark-read",arg(cd[..],str(",\"messageId\":",up)[..])[..]); if stale: busy += 1; probe(s,find_chan(s,cd[..]))
 			continue
 		left += 1; if busy >= 14 || (if told > 0.0 { now-told < 7.0 } else { !spare(s) }): continue
 		k := find_chan(s,cd[0..cut]); root,ok := parse_int(cd[cut+1..cd.len]); if k < 0 || !ok || asking(s,cd[0..cut],root) > 0: continue
-		if s.see.echo { busy += 1; s.see.turn = i+1; fetch(s,cd[0..cut],ASK_CHECK,str(",\"around\":",root,",\"limit\":1")[..],root) } else { probe(s,k) }
+		if s.see.echo { busy += 1; s.see.turn = i+1; fetch(s,cd[0..cut],ASK_CHECK,str(",\"around\":",root,",\"limit\":1")[..],root) } else if s.see.old { s.see.paid += 1; s.dues.entries[i].told = now; net::sio_emit(s.ss[0],"mark-thread-read",str("{\"parentId\":",root,"}")[..]); if s.chans[k].forum { board_ask(s,k) } } else { probe(s,k) }
 	for k s.chans.len: if s.chans[k].asked > 0.0 && s.see.fails < 7: left += 1; if now-s.chans[k].asked > 7.0 { board_ask(s,k) }
-	s.see.fails = if left == 0 { 0 } else { s.see.fails }; s.see.wake = if left == 0 { 0.0 } else if spare(s) { now+7.0*(1+s.see.fails) as real } else { s.see.since+10.1 }
+	s.see.fails = if left == 0 { 0 } else { s.see.fails }; s.see.wake = if left+calls == 0 { 0.0 } else if spare(s) || left == 0 { now+7.0*(1+s.see.fails) as real } else { s.see.since+10.1 }; keep(s)
 arm(s Srv&): if s.see.wake <= 0.0: s.see.wake = clock()+7.1
 spare(s Srv&) bool:
 	if clock()-s.see.since > 10.0: s.see.since = clock(); s.see.paid = 0
@@ -1370,10 +1375,10 @@ asking(s Srv&, code const byte[:], root int = 0) int:
 	ct ~= 0
 	for i s.see.asks.len: if s.see.asks[i].kind == ASK_CHECK && clock()-s.see.asks[i].at < 7.0 && (code.len == 0 || s.see.asks[i].code[..] == code && (root == 0 || s.see.asks[i].from == root)): ct += 1
 	ct
-checked(s Srv&, k int, root int, last int, open int):
+checked(s Srv&, k int, root int, last int, open int, soft bool = false):
 	topic := str(s.chans[k].code,"#",root); i := finder::spot(s.dues,topic[..]); s.see.fails = 0; if i < 0: return
-	up := s.dues.entries[i].id; told := s.dues.entries[i].told; board := s.chans[k].forum
-	if last < 0 || open == 0 || board && last > up || told > 0.0 && open < 0: finder::seen(s.dues,topic[..])
+	up := s.dues.entries[i].id; told := s.dues.entries[i].told; board := s.chans[k].forum; s.dues.entries[i].soft = soft
+	if last < 0 || open == 0 || told > 0.0 && open < 0: finder::seen(s.dues,topic[..])
 	else if last > up: s.dues.entries[i].told = -1.0
 	else if told > 0.0: s.dues.entries[i].told = 0.0; s.see.since = clock(); s.see.paid = QUOTA
 	else if spare(s):
@@ -1386,9 +1391,9 @@ strays(chans const Chan[:], u finder::Unseen&):
 		i -= 1; cut := find(u.entries[i].code[..],"#"); size := if cut < 0 { u.entries[i].code.len } else { cut }; held ~= false
 		for k chans.len: held = held || chans[k].code[..] == u.entries[i].code[0..size]
 		if !held: remove_at(u.entries,i); u.dirty = true
-untold(s Srv&, code const byte[:]) int:
-	head := str(code,"#"); ct ~= 0
-	for i s.dues.entries.len: if s.dues.entries[i].told == 0.0 && starts_with(s.dues.entries[i].code[..],head[..]): ct += 1
+untold(s Srv&, code const byte[:], since real = 0.0) int:
+	head := str(code,"#"); all := str(code,"#0"); ct ~= 0
+	for i s.dues.entries.len: whole := s.dues.entries[i].code[..] == all[..]; if !s.dues.entries[i].soft && (s.dues.entries[i].told == 0.0 && !whole || since > 0.0 && s.dues.entries[i].told > since) && starts_with(s.dues.entries[i].code[..],head[..]): ct += if whole { NOWHERE } else { 1 }
 	ct
 settled(s Srv&, code const byte[:]):
 	head := str(code,"#"); i ~= s.dues.entries.len
@@ -1403,38 +1408,47 @@ sighted(s Srv&, code const byte[:]):
 	if k >= 0:
 		if s.chans[k].unread > 0 || s.chans[k].ment > 0: s.chans[k].unread = 0; s.chans[k].ment = 0; s.rev += 1
 		s.chans[k].news.clear(); s.chans[k].pings.clear(); s.chans[k].haze = 0
-	unseen_init(s); finder::seen(s.unseen,code); finder::seen(s.blank,code); unseen_save(s)
+	unseen_init(s); finder::seen(s.unseen,code); if k < 0 || !s.chans[k].forum { finder::seen(s.blank,code) }; unseen_save(s)
+read_whole(s Srv&, k int):
+	unseen_init(s); cd := copy(s.chans[k].code); board := s.chans[k].forum; if !board && s.chans[k].latest <= bound(s,k): return
+	row := if board { str(cd,"#0") } else { copy(cd) }; finder::raise(s.dues,row[..],max(1,s.chans[k].latest),clock()); arm(s); if board: net::sio_emit(s.ss[0],"mark-forum-read",arg(cd[..],"")[..]); s.chans[k].prior = s.chans[k].asks; board_ask(s,k)
 all_read(s Srv&) bool:
 	if s.st != S_LIVE || s.ss.len == 0 || !net::sio_emit(s.ss[0],"mark-all-read",""): return false
 	unseen_init(s)
-	for i s.chans.len: cd := copy(s.chans[i].code); if s.chans[i].forum && s.chans[i].unread > 0 { net::sio_emit(s.ss[0],"mark-forum-read",arg(cd[..],"")[..]) }; if !s.chans[i].forum && s.chans[i].latest > bound(s,i) { finder::raise(s.dues,cd[..],s.chans[i].latest,clock()); arm(s) }; sighted(s,cd[..])
+	for i s.chans.len: cd := copy(s.chans[i].code); if !s.chans[i].forum || s.chans[i].unread > 0 { read_whole(s,i) }; sighted(s,cd[..])
 	s.unseen.entries.clear(); s.unseen.dirty = true; unseen_save(s); keep(s,true); s.rev += 1; true
 arrive(s Srv&, code const byte[:], k int, m Msg&, hot bool) bool:
 	mine := m.uid == s.uid || blocked_user(s,m.uid); board := k >= 0 && s.chans[k].forum
-	if code == s.cur[..]:
-		s.owed = true; if s.see.whole: s.see.solid = max(s.see.solid,m.id)
-		if visible(s,board):
-			pay(s); return false
+	near := code == s.cur[..] && visible(s,board) && (!board || find_msg(s,m.id) >= 0)
+	if code == s.cur[..]: s.owed = true; if s.see.whole: s.see.solid = max(s.see.solid,m.id)
 	if k < 0 || mine: return false
-	if s.chans[k].unread == 0: s.chans[k].news.clear()
-	if s.chans[k].unread == 0 || s.chans[k].ment == 0: s.chans[k].ment = 0; s.chans[k].pings.clear()
+	if board: finder::seen(s.dues,str(code,"#0")[..])
+	fall_in(s,k,m.id,m.uid,m.at,hot); !near
+fall_in(s Srv&, k int, id int, uid int, at int, hot bool = false):
+	board := s.chans[k].forum; if s.chans[k].unread == 0: s.chans[k].news.clear()
+	if !board && (s.chans[k].unread == 0 || s.chans[k].ment == 0): s.chans[k].ment = 0; s.chans[k].pings.clear()
 	if s.chans[k].news.len >= 700: s.chans[k].haze = max(s.chans[k].haze,s.chans[k].news[0].id); remove_at(s.chans[k].news,0)
-	s.chans[k].unread += 1; s.chans[k].news.push(Unread{id:m.id,uid:m.uid,at:m.at}); s.rev += 1
-	if hot: s.chans[k].ment += 1; s.chans[k].pings.push(m.id)
-	true
+	s.chans[k].unread += 1; s.chans[k].news.push(Unread{id:id,uid:uid,at:at}); s.rev += 1
+	if hot: s.chans[k].ment += 1; s.chans[k].pings.push(id)
+	if board: s.chans[k].ment = min(s.chans[k].unread,s.chans[k].pings.len)
 bound(s Srv&, k int) int: max(max(0,s.chans[k].mark),finder::reach(s.dues,s.chans[k].code[..]))
 vanish(s Srv&, code const byte[:], id int, kept bool = false):
 	if id <= 0: return
 	activity::change(s.inbox_data,code,id); unalert(s,code,0,id); k := find_chan(s,code); if k < 0: return
-	if !kept: topic := str(code,"#",id); finder::seen(s.dues,topic[..])
-	n ~= s.chans[k].news.len-1; hot := within(s.chans[k].pings[..],id); fog := s.chans[k].unread > s.chans[k].news.len && (s.chans[k].forum || id <= s.chans[k].haze && id > bound(s,k))
+	if !kept && s.chans[k].latest == id: s.chans[k].latest = id-1; if code == s.cur[..] && s.see.solid == id { s.see.solid = 1; for i s.msgs.len { if s.msgs[i].mail == 0 && s.msgs[i].id < id { s.see.solid = max(s.see.solid,s.msgs[i].id) } } }
+	if !kept: topic := str(code,"#",id); finder::seen(s.dues,topic[..]); rearm(s,code)
+	n ~= s.chans[k].news.len-1; hot := within(s.chans[k].pings[..],id); fog := s.chans[k].unread > s.chans[k].news.len && (s.chans[k].forum || id <= s.chans[k].haze && id > bound(s,k)); held := finder::holds(s.blank,code,id)
 	while n >= 0 && s.chans[k].news[n].id != id: n -= 1
-	unping(s,k,id,id); if n >= 0: remove_at(s.chans[k].news,n)
+	unping(s,k,id,id); if !kept: finder::seen(s.blank,code,id,id)
+	if n >= 0: remove_at(s.chans[k].news,n)
 	if n >= 0 || hot:
 		s.chans[k].unread = max(0,s.chans[k].unread-1); s.rev += 1
 		if kept: finder::add(s.blank,code,id); keep(s,true)
-	else if finder::holds(s.blank,code,id): if !kept: finder::seen(s.blank,code,id,id); keep(s)
-	else if fog && !kept: if s.chans[k].forum { board_ask(s,k) } else { probe(s,k,true) }
+	else if held: keep(s)
+	if !kept && (s.chans[k].forum && (n >= 0 || hot) || fog && n < 0 && !hot && !held): if s.chans[k].forum { board_ask(s,k) } else { probe(s,k,true) }
+rearm(s Srv&, code const byte[:]):
+	head := str(code,"#"); hit ~= false; for i s.dues.entries.len: if s.dues.entries[i].told < 0.0 && starts_with(s.dues.entries[i].code[..],head[..]) && !ends_with(s.dues.entries[i].code[..],"#0"): s.dues.entries[i].told = 0.0; hit = true
+	if hit: repay(s)
 probe(s Srv&, k int, stale bool = false):
 	if k < 0 || s.st != S_LIVE: return
 	from := if s.see.echo && s.chans[k].mark != 0 && !s.chans[k].forum { s.chans[k].mark } else { NOWHERE }; s.chans[k].vague = max(s.chans[k].vague,if stale { 2 } else { 1 })
@@ -1454,6 +1468,7 @@ audit(s Srv&, d json::Doc&, n int, k int, from int):
 		own := !s.chans[k].dm && (reply || mentions(s,m.text[..])); s.chans[k].news.push(Unread{id:m.id,uid:m.uid,at:m.at})
 		if own || reply || s.chans[k].dm && within(old[..],m.id) || ping(s,m.text[..]) || rping(s,m.text[..]): if s.chans[k].dm || m.id > s.unseen.high: s.chans[k].pings.push(m.id)
 		if own && noisy: finder::add(s.unseen,cd[..],m.id,true)
+	for j s.chans[k].news.len: s.chans[k].latest = max(s.chans[k].latest,s.chans[k].news[j].id)
 	for j late.len: s.chans[k].news.push(copy(late[j])); if within(old[..],late[j].id): s.chans[k].pings.push(late[j].id)
 	i = s.blank.entries.len
 	while i > 0:
@@ -1463,7 +1478,7 @@ audit(s Srv&, d json::Doc&, n int, k int, from int):
 		i -= 1; if s.unseen.entries[i].code[..] == cd[..] && !within(s.chans[k].pings[..],s.unseen.entries[i].id): remove_at(s.unseen.entries,i); s.unseen.dirty = true
 	s.chans[k].unread = s.chans[k].news.len; s.chans[k].ment = s.chans[k].pings.len; s.rev += 1; unseen_save(s); keep(s,true)
 	if cd[..] == s.cur[..] && s.chans[k].unread > 0: s.owed = true
-recount(s Srv&): if s.list_tries > 0 { s.see.relist = true } else if s.list_due <= 0.0 { s.list_due = clock()+0.7 }
+recount(s Srv&): if s.list_tries > 0 || s.list_due > clock()+0.7 { s.see.relist = true } else if s.list_due <= 0.0 { s.list_due = clock()+0.7 }
 doubt(s Srv&, k int):
 	if k < 0 || !s.see.echo || s.chans[k].forum: return
 	for i s.chans[k].pings.len: if i+7 >= s.chans[k].pings.len { fetch(s,s.chans[k].code[..],ASK_CHECK,str(",\"around\":",s.chans[k].pings[i],",\"limit\":1")[..],s.chans[k].pings[i]) }
@@ -1479,7 +1494,7 @@ scrub(list Msg[>..]&, uid int, cut int, line const byte[:], kept bool) bool:
 board_ask(s Srv&, k int):
 	if s.ss.len == 0 || k < 0: return
 	s.chans[k].again = clock()-s.chans[k].asked < 7.0; if s.chans[k].again: return
-	s.chans[k].asked = clock(); net::sio_emit(s.ss[0],"get-forum-unread",arg(s.chans[k].code[..],"")[..]); arm(s)
+	s.chans[k].asked = clock(); s.chans[k].asks += 1; net::sio_emit(s.ss[0],"get-forum-unread",arg(s.chans[k].code[..],"")[..]); arm(s)
 glow(list Srv[>..]&, at int, seed int) int:
 	sum ~= seed
 	for i list.len: if i != at { tally(list[i]); sum = (sum*31+list[i].heat.n*1021+list[i].heat.at) & 0xffffffffffff }
@@ -1488,7 +1503,9 @@ unping(s Srv&, k int, up int, from int = 0):
 	unseen_init(s); finder::seen(s.unseen,s.chans[k].code[..],up,from); unseen_save(s); i ~= s.chans[k].pings.len
 	while i > 0:
 		i -= 1
-		if up <= 0 || s.chans[k].pings[i] >= from && s.chans[k].pings[i] <= up: remove_at(s.chans[k].pings,i)
+		if up > 0 && (s.chans[k].pings[i] < from || s.chans[k].pings[i] > up): continue
+		if s.chans[k].forum && from == up && up > 0: finder::add(s.blank,s.chans[k].code[..],up)
+		remove_at(s.chans[k].pings,i)
 	if s.chans[k].ment > s.chans[k].pings.len: s.chans[k].ment = s.chans[k].pings.len; s.rev += 1
 unseen_count(s Srv&, code const byte[:]) int:
 	ct ~= 0
@@ -1572,11 +1589,12 @@ feed_read(s Srv&, code const byte[:], id int, follow bool = false, emit bool = f
 	s.rev += 1; if !read: return
 	k := find_chan(s,code); board := k >= 0 && s.chans[k].forum; on := s.ss.len > 0 && s.st == S_LIVE; topic := str(code,"#",id)
 	if board: unping(s,k,id,id)
-	unseen_init(s); if !emit: finder::seen(s.dues,topic[..]); return
+	unseen_init(s); row := if board && s.cur[..] == code { find_msg(s,id) } else { -1 }; had := finder::reach(s.dues,topic[..]) > 0; if row >= 0: glimpse(s,k,row,!emit)
+	if !emit: finder::seen(s.dues,topic[..]); return
 	if s.smode == 3 && s.sparent == id && s.cur[..] == code: finder::raise(s.dues,topic[..],if s.side.len > 0 { max(id,s.side[s.side.len-1].id) } else { id },if on { clock() } else { 0.0 })
 	if on: net::sio_emit(s.ss[0],"mark-thread-read",str("{\"parentId\":",id,"}")[..]); repay(s); if board: board_ask(s,k)
 	else:
-		if board: s.chans[k].unread = max(0,s.chans[k].unread-1)
+		if board && row < 0 && !had: s.chans[k].unread = max(0,s.chans[k].unread-1)
 		keep(s)
 feed_seen(s Srv&):
 	for i s.feed.rows.len:
@@ -2041,56 +2059,68 @@ read_to(s Srv&, code const byte[:], id int):
 	if s.away: s.owed = true; return
 	if code.len == 0 || id <= 0: return
 	unseen_init(s); k := find_chan(s,code); on := s.st == S_LIVE && s.ss.len > 0
-	if id > (if k >= 0 { bound(s,k) } else { finder::reach(s.dues,code) }):
+	if id > (if k >= 0 { bound(s,k) } else { finder::reach(s.dues,code) }) && (code != s.cur[..] || !s.see.whole || s.fpick.len > 0 || last_id(s) > 0):
 		finder::raise(s.dues,code,id,if on { clock() } else { 0.0 }); if on: arm(s)
 		if on: net::sio_emit(s.ss[0],"mark-read",arg(code,str(",\"messageId\":",id)[..])[..])
 	read_update(s,code,id,false,false); keep(s)
 seen(s Srv&): s.owed = true; pay(s)
 shown(s Srv&, low bool, tail bool):
 	far := s.jump > 0 && (find_msg(s,s.jump) >= 0 || s.hunt || waiting(s,ASK_NEAR)); if !far: s.jump = 0
-	s.see.low = low && !s.mid && !far; s.see.tail = tail && !far; pay(s)
-visible(s Srv&, board bool) bool: !s.away && (s.smode != 3 || s.sparent <= 0 || s.see.deep == 0) && (board || s.see.low && !s.mid)
-lone(s Srv&, k int, board bool):
+	s.see.low = low && !s.mid && !far; s.see.tail = tail && !far; pay(s,true)
+visible(s Srv&, board bool) bool: !s.away && (s.smode != 3 || s.sparent <= 0 || s.see.deep == 0) && (if board { s.jump <= 0 || !s.hunt && !waiting(s,ASK_NEAR) || find_msg(s,s.jump) >= 0 } else { s.see.low && !s.mid })
+lone(s Srv&, k int):
 	top := last_id(s); floor_id := max(s.see.solid,s.see.solo); if top <= floor_id: return
 	code := copy(s.cur); s.see.solo = top; unseen_init(s)
 	for i s.msgs.len:
-		id := s.msgs[i].id; if s.msgs[i].mail != 0 || id <= floor_id || s.msgs[i].uid == s.uid || blocked_user(s,s.msgs[i].uid) || !board && id <= (if k < 0 { finder::reach(s.dues,code[..]) } else { bound(s,k) }): continue
-		topic := str(code,"#",id); if board { finder::raise(s.dues,topic[..],id) } else { finder::add(s.blank,code[..],id) }
-		if k < 0: continue
-		n ~= s.chans[k].news.len-1; fog := !board && s.chans[k].unread > s.chans[k].news.len && id <= s.chans[k].haze
+		id := s.msgs[i].id; if s.msgs[i].mail != 0 || id <= floor_id || s.msgs[i].uid == s.uid || blocked_user(s,s.msgs[i].uid) || id <= (if k < 0 { finder::reach(s.dues,code[..]) } else { bound(s,k) }): continue
+		finder::add(s.blank,code[..],id); if k < 0: continue
+		n ~= s.chans[k].news.len-1; fog := s.chans[k].unread > s.chans[k].news.len && id <= s.chans[k].haze
 		while n >= 0 && s.chans[k].news[n].id != id: n -= 1
 		if n >= 0: remove_at(s.chans[k].news,n)
 		if n >= 0 || fog: unping(s,k,id,id); s.chans[k].unread = max(0,s.chans[k].unread-1); s.rev += 1
 	repay(s); keep(s,true)
-pay(s Srv&):
+pay(s Srv&, drawn bool = false):
 	if s.away: return
-	s.owed = s.owed && s.cur.len > 0; if !s.owed && s.see.lag == 0: return
+	s.owed = s.owed && s.cur.len > 0; if !s.owed && s.see.lag == 0 && (s.see.whole || s.mid || s.cur.len == 0): return
 	k := find_chan(s,s.cur[..]); board := k >= 0 && s.chans[k].forum; on := s.st == S_LIVE && s.ss.len > 0
 	if s.smode != 3 || s.sparent <= 0: s.see.lag = 0
 	if on && (s.see.lag == 2 || s.see.lag == 3 && clock()-s.see.wait > 14.0): s.see.lag = 3; s.see.wait = clock(); net::sio_emit(s.ss[0],"get-thread-messages",str("{\"parentId\":",s.sparent,"}")[..])
 	if !on && s.see.lag > 1 && s.side.len > 0: s.see.lag = 1
 	if s.see.lag == 1 && s.see.deep == 2: s.see.lag = 0; topic := copy(s.cur); feed_read(s,topic[..],s.sparent,false,true)
-	hunt := s.jump > 0 && s.hunt && s.see.solid == 0; if !s.owed || !visible(s,board) && !hunt: return
-	if !s.see.whole && !hunt: lone(s,k,board)
-	if s.see.solid == 0 || board && on && !s.see.whole:
+	if board && s.owed && drawn && visible(s,true): topics(s,k)
+	hunt := !board && s.jump > 0 && s.hunt && s.see.solid == 0; if !board && (!s.owed || !(drawn && visible(s,false)) && !hunt): return
+	if !board && !s.see.whole && !hunt: lone(s,k)
+	if if board { !s.see.whole && !s.mid } else { s.see.solid == 0 }:
 		if on && clock()-s.see.sent > 7.0*(1+3*s.see.tries*s.see.tries) as real: s.see.tries += 1; s.see.sent = clock(); drop_asks(s,ASK_PAGE); fetch(s,s.cur[..],ASK_PAGE,forum_args(s)[..])
 		return
-	cd := copy(s.cur); s.owed = false
-	if !board: read_to(s,cd[..],s.see.solid); return
-	few := topics(s,cd[..],on,s.chans[k].unread); sighted(s,cd[..]); if s.inbox_data.viewed: activity::mark(s.inbox_data,cd[..])
-	if few && !s.see.echo: s.see.held = copy(cd)
-	if on && !few: net::sio_emit(s.ss[0],"mark-forum-read",arg(cd[..],"")[..])
-	if on: repay(s); net::sio_emit(s.ss[0],"mark-read",arg(cd[..],str(",\"messageId\":",max(s.chans[k].latest,last_id(s)))[..])[..]) else: keep(s)
-topics(s Srv&, code const byte[:], on bool, had int) bool:
-	rows int[>..] ~= []; ups int[>..] ~= []
-	for i s.msgs.len:
-		if s.msgs[i].id <= 0 || s.msgs[i].mail != 0: continue
-		td json::Doc ~= json::Doc{}; last ~= 0; fresh ~= s.msgs[i].uid != s.uid
-		if s.msgs[i].thr.len > 0: r,bad := json::parse(s.msgs[i].thr[..],td); last = gi(td,r,"lastReplyId"); fresh = json::member(td,r,"unread") < 0 || gb(td,r,"unread")
-		up := max(last,s.msgs[i].id); if fresh && s.msgs[i].told < up: rows.push(i); ups.push(up)
-	few := on && !s.see.old && had <= rows.len && rows.len <= QUOTA
-	for i rows.len: s.msgs[rows[i]].told = ups[i]; topic := str(code,"#",s.msgs[rows[i]].id); finder::raise(s.dues,topic[..],ups[i],if on && !few { clock() } else { 0.0 })
-	few
+	if !board: cd := copy(s.cur); s.owed = false; read_to(s,cd[..],s.see.solid)
+unseen_row(s Srv&, i int) int, bool:
+	id := s.msgs[i].id; if id <= 0 || s.msgs[i].mail != 0: return 0,false
+	td json::Doc ~= json::Doc{}; last ~= 0; fresh ~= s.msgs[i].uid != s.uid; soft ~= false
+	if s.msgs[i].thr.len > 0: r,bad := json::parse(s.msgs[i].thr[..],td); last = gi(td,r,"lastReplyId"); fresh = json::member(td,r,"unread") < 0 || gb(td,r,"unread"); soft = gb(td,r,"muted")
+	up := if fresh && s.msgs[i].told < max(last,id) { max(last,id) } else { 0 }; return up,soft
+glimpse(s Srv&, k int, i int, known bool = false) bool:
+	id := s.msgs[i].id; if id <= 0 || s.msgs[i].mail != 0: return false
+	code := copy(s.chans[k].code); topic := str(code,"#",id); up,soft := unseen_row(s,i)
+	if s.inbox_data.viewed: activity::mark(s.inbox_data,code[..],0,0,false,id)
+	unping(s,k,id,id); if id > s.chans[k].mark && (up > 0 || s.fresh): finder::add(s.blank,code[..],id)
+	if up == 0: return false
+	s.msgs[i].told = up; if known: return false
+	j := finder::spot(s.dues,topic[..]); held := j >= 0 && (s.dues.entries[j].told == 0.0 || s.dues.entries[j].id >= up); extra := s.chans[k].unread > s.chans[k].news.len
+	n ~= s.chans[k].news.len-1
+	while n >= 0 && s.chans[k].news[n].id != id: n -= 1
+	if n >= 0: remove_at(s.chans[k].news,n)
+	if !soft && (n >= 0 || !held && extra): s.chans[k].unread = max(0,s.chans[k].unread-1); s.rev += 1
+	finder::raise(s.dues,topic[..],up,0.0,soft); unalert(s,code[..],id); unalert(s,code[..],0,id)
+	true
+topics(s Srv&, k int):
+	s.owed = false; unseen_init(s); code := copy(s.chans[k].code); hit ~= false; on := s.st == S_LIVE && s.ss.len > 0; sure := on && (s.see.whole || s.mid)
+	for i s.msgs.len: hit = glimpse(s,k,i) || hit
+	top ~= max(s.chans[k].latest,last_id(s)); for id s.chans[k].pings: top = min(top,id-1)
+	for i s.unseen.entries.len: if s.unseen.entries[i].code[..] == code[..]: top = min(top,s.unseen.entries[i].id-1)
+	s.chans[k].ment = min(s.chans[k].pings.len,s.chans[k].unread); if sure && !s.fresh: read_to(s,code[..],top)
+	if hit { repay(s) } else if sure && s.chans[k].unread > 0 { board_ask(s,k) }
+	keep(s,!sure)
 settle(s Srv&, on bool, viewed bool):
 	back := viewed && s.away; gone := !viewed && !s.away; s.away = !viewed; s.inbox_data.viewed = viewed; focus(s,on)
 	if back && s.pip.len > 0 && s.pipm.len > 0: read_to(s,s.pip[..],s.pipm[s.pipm.len-1].id)
@@ -2138,7 +2168,7 @@ amend(s Srv&, d json::Doc&, n int, nm const byte[:]):
 	retext(s.msgs[k], gs(d, n, "content")[..], gs(d, n, "editedBy")[..], gs(d, n, "editedAt")[..]); unlock(s); return
 anchor(s Srv&, k int):
 	s.see.whole = !s.mid; s.see.solid = if s.mid { 0 } else { max(1,if k >= 0 { s.chans[k].latest } else { 0 }) }; if s.mid: return
-	for i s.msgs.len: if s.msgs[i].mail == 0: s.see.solid = max(s.see.solid,s.msgs[i].id)
+	for i s.msgs.len: if s.msgs[i].mail == 0: s.see.solid = max(s.see.solid,s.msgs[i].id); if k >= 0: s.chans[k].latest = max(s.chans[k].latest,s.msgs[i].id)
 	if k >= 0: s.chans[k].haze = min(s.chans[k].haze,s.see.solid)
 history(s Srv&, d json::Doc&, n int, kind int = -1):
 	if s.pip.len > 0 && gs(d, n, "channelCode")[..] == s.pip[..]:
@@ -2166,7 +2196,8 @@ history(s Srv&, d json::Doc&, n int, kind int = -1):
 	else: s.bottom = !ar; s.mid = ar; s.newer = false
 	s.msgs.clear()
 	for i got.len: s.msgs.push(got[i])
-	s.older = false; s.rev += 1; unlock(s); if !back: anchor(s,bk); seen(s)
+	s.older = false; s.rev += 1; unlock(s); if !back: anchor(s,bk)
+	if !back || board: seen(s)
 	if s.jump <= 0 || find_msg(s, s.jump) >= 0 || waiting(s,ASK_NEAR): return
 	if s.hunt: s.hunt = false; fetch(s,s.cur[..],ASK_NEAR,str(",\"around\":",s.jump)[..],s.jump); return
 	s.jump = 0; note(s, lang::t("That message has been deleted"))
@@ -2180,7 +2211,7 @@ tot_up(s Srv&, v Chan&, z int, top int, sure const int[:]) bool:
 	had := if z >= 0 { max(0,s.chans[z].unread-late.len) } else { 0 }; still = still && sure.len <= had
 	if total == 0 && (s.blocked.len == 0 || v.mark >= top): finder::seen(s.dues,v.code[..]); finder::seen(s.blank,v.code[..])
 	for i s.blank.entries.len: if s.blank.entries[i].code[..] == v.code[..] && s.blank.entries[i].id > base: hid += 1
-	clear := due == 0 && hid == 0; v.unread = if total == 0 || due > 0 && top > 0 && top <= due { 0 } else if clear { total } else if still { min(had,total) } else { min(total,max(max(1,sure.len),total-hid)) }
+	clear := due == 0 && hid == 0; v.unread = if total == 0 || due > 0 && top > 0 && top <= due { 0 } else if clear { total } else if still && !(s.see.stir && total > had+hid) { min(had,total) } else { min(total,max(max(1,sure.len),total-hid)) }
 	i ~= if s.fresh && (!still || v.unread != had) { v.news.len } else { 0 }; v.unread += late.len
 	while i > 0:
 		i -= 1; if !within(late[..],v.news[i].id): remove_at(v.news,i)
@@ -2189,7 +2220,7 @@ tot_up(s Srv&, v Chan&, z int, top int, sure const int[:]) bool:
 	i = v.pings.len
 	while i > 0:
 		i -= 1; if v.unread == 0 || v.pings[i] <= base || finder::holds(s.blank,v.code[..],v.pings[i]): remove_at(v.pings,i)
-	(v.unread > 0 || total > had+hid && (due == 0 || top > due)) && !clear && !(still && total == had+hid)
+	(s.fresh || s.see.stir || v.vague > 0) && hid > 0 && total > 0 || (v.unread > 0 || total > had+hid && (due == 0 || top > due)) && !clear && !(still && total == had+hid)
 below(d json::Doc&, arr int, top int) bool:
 	k ~= kids(d,arr)
 	while k >= 0:
@@ -2202,33 +2233,38 @@ refresh_channels(s Srv&, d json::Doc&, n int):
 	head.resize(s.chans.len * 2 + 1,-1)
 	for i s.chans.len:
 		j := channel_slot(s.chans[i].code[..],head.len); link.push(head[j]); head[j] = i
-	c ~= kids(d,n)
+	c ~= kids(d,n); full ~= s.see.echo; x ~= c
+	while x >= 0: full = full || json::member(d,x,"unreadMentionIds") >= 0; x = d.nodes[x].next
 	while c >= 0:
 		v ~= chan_of(d,c,s.uid); z ~= head[channel_slot(v.code[..],head.len)]; top := v.latest
 		while z >= 0 && s.chans[z].code[..] != v.code[..]: z = link[z]
 		if z >= 0:
 			v.starred = s.chans[z].starred; v.draft = s.chans[z].draft; v.latest = max(v.latest,s.chans[z].latest); v.vc = s.chans[z].vc; v.vn = s.chans[z].vn; v.vw = s.chans[z].vw
-			v.vague = min(1,s.chans[z].vague); v.mark = s.chans[z].mark; v.haze = s.chans[z].haze; v.news = copy(s.chans[z].news); v.pings = copy(s.chans[z].pings)
-		here := v.code[..] == s.cur[..] && s.see.whole; on := here && visible(s,v.forum); if here: s.see.solid = max(s.see.solid,top)
+			v.vague = min(1,s.chans[z].vague); v.mark = s.chans[z].mark; v.haze = s.chans[z].haze; v.news = copy(s.chans[z].news); v.pings = copy(s.chans[z].pings); v.asked = s.chans[z].asked; v.again = s.chans[z].again; v.asks = s.chans[z].asks; v.prior = s.chans[z].prior
+		if v.code[..] == s.cur[..] && s.see.whole: s.see.solid = max(s.see.solid,top)
 		ids := json::member(d,c,"unreadMentionIds"); if !v.forum && v.unread > 0 && v.mark > 0 && (top > 0 && v.mark >= top || below(d,ids,v.mark)): v.mark = 0; v.vague = 1
 		s.unseen.latest = max(s.unseen.latest,v.latest); sure int[>..] ~= []; base := max(max(0,v.mark),finder::reach(s.dues,v.code[..]))
-		if !v.dm && !(on && v.forum) && ids >= 0 && notification(s,v.code[..],v.dm,v.deflevel) < 2:
+		if !v.dm && ids >= 0 && notification(s,v.code[..],v.dm,v.deflevel) < 2:
 			j ~= kids(d,ids)
 			while j >= 0:
 				id,good := json::as_i64(d,j)
-				if good && (v.forum || id > base) && !finder::holds(s.blank,v.code[..],id): finder::add(s.unseen,v.code[..],id,true); sure.push(id)
+				if good && id > base && !finder::holds(s.blank,v.code[..],id): finder::add(s.unseen,v.code[..],id,true); sure.push(id)
 				j = d.nodes[j].next
 		open ~= !v.forum && tot_up(s,v,z,top,sure[..])
-		if v.forum: v.unread = if on { 0 } else { max(0,v.unread-untold(s,v.code[..])) }
-		if v.unread > 0:
+		raw := v.unread; if v.forum: v.unread = max(0,raw-untold(s,v.code[..])); if raw == 0 { for id sure { finder::add(s.blank,v.code[..],id) } }
+		if raw > 0:
 			for i s.unseen.entries.len: if s.unseen.entries[i].code[..] == v.code[..] && !within(v.pings[..],s.unseen.entries[i].id): v.pings.push(s.unseen.entries[i].id)
-			for id v.pings: if !within(sure[..],id): open = open || s.fresh || z < 0 || v.unread != s.chans[z].unread; break
+			p ~= if v.forum && full { v.pings.len } else { 0 }
+			while p > 0:
+				p -= 1; id := v.pings[p]; live ~= false; if !s.fresh || id > s.see.brink: for i v.news.len: live = live || v.news[i].id == id
+				if (id <= top || !live) && id > base && !within(sure[..],id): remove_at(v.pings,p); finder::seen(s.unseen,v.code[..],id,id)
+			for id v.pings: if !within(sure[..],id): open = open || s.fresh || z < 0 || top > s.chans[z].latest || v.unread != s.chans[z].unread; break
 			s.owed = s.owed || v.code[..] == s.cur[..]
 		else: v.pings.clear(); v.news.clear(); finder::seen(s.unseen,v.code[..])
 		v.ment = min(v.unread,v.pings.len); if open || v.vague > 0 && v.unread > 0: asks.push(fresh.len)
 		fresh.push(v); c = d.nodes[c].next
 	s.chans = fresh; if s.chans.len > 0: strays(s.chans[..],s.dues); strays(s.chans[..],s.blank); strays(s.chans[..],s.unseen); keep(s,true)
-	unseen_save(s); pay(s); for i asks.len: if i < 21 { probe(s,asks[i]) }
+	s.see.stir = s.see.stir && (s.see.relist || s.list_due > 0.0); unseen_save(s); pay(s); for i asks.len: if i < 21 { probe(s,asks[i]) }
 	activity::tally(s)
 reply_ping(s Srv&):
 	on := if s.rp { 1 } else { 0 }
@@ -2239,7 +2275,9 @@ read_update(s Srv&, code const byte[:], id int, forum bool, sure bool = true):
 	if id > 0: finder::seen(s.blank,code,id)
 	if k < 0: finder::seen(s.unseen,code,id); unseen_save(s)
 	if k < 0 || (forum && !s.chans[k].forum): return
-	unping(s,k,id); if s.chans[k].forum && !forum: activity::mark(s.inbox_data,code,0,id,s.chans[k].unread > 0); return
+	unping(s,k,id); if s.chans[k].forum && !forum:
+		if sure: s.chans[k].mark = max(s.chans[k].mark,id); if s.chans[k].unread == 0: activity::mark(s.inbox_data,code,0,id)
+		return
 	was := s.chans[k].unread; fog ~= max(0,was-s.chans[k].news.len); i ~= s.chans[k].news.len; if sure: s.chans[k].mark = max(s.chans[k].mark,id)
 	if id <= 0 || s.chans[k].latest <= id || s.chans[k].haze <= id: fog = 0; s.chans[k].haze = 0
 	while i > 0:
@@ -2323,11 +2361,11 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		if k >= 0 && s.chans[k].forum: board_ask(s,k)
 		if nm == "thread-read": feed_read(s,code[..],gi(d,n,"parentId")); if gi(d,n,"parentId") > 0 { unalert(s,code[..],gi(d,n,"parentId")) }; return
 	if nm == "channel-read" || nm == "forum-read":
-		code := gs(d,n,"channelCode")
-		k := find_chan(s,code[..]); id := gi(d,n,"messageId"); moved := k >= 0 && (id <= 0 || id > s.chans[k].mark); read_update(s,code[..],id,nm == "forum-read"); if nm == "forum-read": settled(s,code[..])
+		code := gs(d,n,"channelCode"); s.see.nods = s.see.nods || nm == "channel-read"
+		k := find_chan(s,code[..]); id := gi(d,n,"messageId"); moved := k >= 0 && (id <= 0 || id > s.chans[k].mark); read_update(s,code[..],id,nm == "forum-read"); if nm == "forum-read": settled(s,code[..]); finder::seen(s.dues,str(code,"#0")[..])
 		if nm == "channel-read" && k >= 0: if s.chans[k].forum { board_ask(s,k) } else if moved && s.chans[k].unread > s.chans[k].news.len { probe(s,k,true) }
 		if nm == "channel-read": s.sweep = clock()+0.7
-		if nm == "forum-read" || k < 0 || id <= 0 || s.chans[k].latest <= id: unalert(s,code[..],0,0,0,nm == "channel-read")
+		if nm == "forum-read" || k < 0 || id <= 0 || s.chans[k].latest <= id && (!s.chans[k].forum || s.chans[k].unread == 0): unalert(s,code[..],0,0,0,nm == "channel-read")
 		return
 	if s.watch.due > 0.0 && (nm == "online-users" || nm == "new-message"):
 		code := gs(d,n,"channelCode")
@@ -2429,10 +2467,12 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "forum-unread":
 		fk := find_chan(s, gs(d, n, "channelCode")[..])
 		if fk < 0: return
-		s.chans[fk].asked = -10.0; s.see.fails = 0; if s.chans[fk].again: board_ask(s,fk)
-		open := s.chans[fk].code[..] == s.cur[..]; if gi(d,n,"count") <= 0: settled(s,s.chans[fk].code[..])
-		if open && visible(s,true) && s.see.whole: return
-		s.owed = s.owed || open; s.chans[fk].unread = max(0,gi(d,n,"count")-untold(s,s.chans[fk].code[..])); s.rev += 1; if s.chans[fk].unread <= 0: sighted(s,gs(d,n,"channelCode")[..])
+		early := s.chans[fk].prior > 0; since := if early { 0.001 } else { s.chans[fk].asked }; s.chans[fk].asked = if early { s.chans[fk].asked } else { -10.0 }; s.chans[fk].asks = max(0,s.chans[fk].asks-1); s.chans[fk].prior = max(0,s.chans[fk].prior-1); s.see.fails = 0; if s.chans[fk].again && !early: board_ask(s,fk)
+		raw := gi(d,n,"count"); all := str(s.chans[fk].code,"#0"); z := finder::spot(s.dues,all[..]); told := if z >= 0 { s.dues.entries[z].told } else { 0.0 }
+		if told > 0.0 && told <= since && s.ss.len > 0:
+			if raw == 0 { finder::seen(s.dues,all[..]) } else if since-told > 7.0*(1+s.dues.entries[z].tries) as real { s.dues.entries[z].tries += 1; s.dues.entries[z].told = clock(); net::sio_emit(s.ss[0],"mark-forum-read",arg(s.chans[fk].code[..],"")[..]); s.chans[fk].prior = s.chans[fk].asks; board_ask(s,fk) }
+		s.chans[fk].unread = max(0,raw-untold(s,s.chans[fk].code[..],since)); s.chans[fk].ment = min(s.chans[fk].unread,s.chans[fk].pings.len); s.rev += 1
+		if raw == 0: s.chans[fk].ment = 0; s.chans[fk].haze = 0; s.chans[fk].news.clear(); rest := copy(s.chans[fk].pings); for id rest { unping(s,fk,id,id) }; unping(s,fk,0)
 		return
 	if nm == "pong-check" && s.pgt > 0.0: s.pgm = ((clock() - s.pgt) * 1000.0) as int; s.pgt = 0.0; return
 	if nm == "dm-receipt" && s.rcc.len > 0 && gs(d, n, "code")[..] == s.rcc[..]: read_status(s,d,n)
@@ -2512,7 +2552,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 			s.me = gs(d, u, "username")
 		return
 	if nm == "blocked-users-updated":
-		blocks(s,d,json::member(d,n,"blockedIds"))
+		blocks(s,d,json::member(d,n,"blockedIds")); s.see.stir = true; s.see.solo = 0; s.owed = true
 		for k s.chans.len:
 			i ~= s.chans[k].news.len
 			while i > 0: i -= 1; if blocked_user(s,s.chans[k].news[i].uid) { id := s.chans[k].news[i].id; unping(s,k,id,id); remove_at(s.chans[k].news,i); s.chans[k].unread = max(0,s.chans[k].unread-1); s.rev += 1 }
@@ -2532,11 +2572,12 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "channel-deleted" && gs(d,n,"code").len > 0: unalert(s,gs(d,n,"code")[..])
 	if nm == "channel-created" || nm == "channel-deleted" || nm == "channel-renamed": net::sio_emit(s.ss[0], "get-channels", ""); return
 	if nm == "message-history":
-		code := gs(d,n,"channelCode"); k := find_chan(s,code[..]); up := gi(d,n,"lastReadMessageId"); near ~= gi(d,n,"around"); kind := claim(s,d,n); near = if near == BLIND { NOWHERE } else { near }; if near != 0: s.see.echo = true; s.see.old = false; s.see.held.clear()
-		if k >= 0 && up > 0: if s.chans[k].forum { unping(s,k,up) } else { read_update(s,code[..],up,false) }
+		code := gs(d,n,"channelCode"); k := find_chan(s,code[..]); up := gi(d,n,"lastReadMessageId"); near ~= gi(d,n,"around"); kind := claim(s,d,n); near = if near == BLIND { NOWHERE } else { near }
+		if near != 0: news := !s.see.echo; s.see.echo = true; s.see.old = false; for v s.chans { if news && v.forum && v.pings.len > 0 { recount(s); break } }
+		if k >= 0 && up > 0: read_update(s,code[..],up,false)
 		if k >= 0 && up <= 0 && s.chans[k].mark == 0 && json::member(d,n,"lastReadMessageId") >= 0: s.chans[k].mark = -1
 		if kind == ASK_PROBE && near == 0 && !s.see.echo:
-			s.see.old = true; settled(s,code[..]); if s.see.held[..] == code[..]: s.see.held.clear(); net::sio_emit(s.ss[0],"mark-forum-read",arg(code[..],"")[..])
+			if k >= 0 && s.chans[k].forum && code[..] == s.cur[..] && s.fpick.len > 0 && !s.see.twice { s.see.twice = true; probe(s,k) } else { s.see.old = true; repay(s) }
 		if k >= 0 && kind == ASK_PROBE:
 			if near == 0 && s.chans[k].vague > 1 && s.chans[k].unread > s.chans[k].news.len: recount(s)
 			s.chans[k].vague = 0
@@ -2548,13 +2589,13 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		if kind == ASK_CHECK && k >= 0:
 			t := kids(d,json::member(d,n,"messages")); if t < 0 && !obj(d,json::member(d,n,"threadReply")): unping(s,k,near,near)
 			if t >= 0 && s.see.ghost.len > 0 && gs(d,t,"content")[..] == s.see.ghost[..]: vanish(s,code[..],near,true)
-			th := if t >= 0 { json::member(d,t,"thread") } else { -1 }; if near > 0: checked(s,k,near,if t >= 0 { gi(d,th,"lastReplyId") } else { -1 },if th < 0 { -1 } else if json::member(d,th,"unread") >= 0 { gb(d,th,"unread") as int } else if json::member(d,th,"newCount") >= 0 { min(1,gi(d,th,"newCount")) } else { -1 })
+			th := if t >= 0 { json::member(d,t,"thread") } else { -1 }; if near > 0: checked(s,k,near,if t >= 0 { gi(d,th,"lastReplyId") } else { -1 },if th < 0 { -1 } else if json::member(d,th,"unread") >= 0 { gb(d,th,"unread") as int } else if json::member(d,th,"newCount") >= 0 { min(1,gi(d,th,"newCount")) } else { -1 },th >= 0 && gb(d,th,"muted"))
 		if kind < 0 && near > 0 && near != s.jump: return
 		if kind != ASK_PROBE && kind != ASK_CHECK && !activity::seed(s,d,n,1) && kind != ASK_SEED: history(s,d,n,kind)
 		return
 	if nm == "channels-list": net::sio_emit(s.ss[0], "get-voice-counts", "")
 	if nm == "channels-list":
-		s.list_due = 0.0; s.list_tries = 0
+		s.list_due = if s.list_tries == 0 && s.list_due <= clock()+0.7 { s.list_due } else { 0.0 }; s.list_tries = 0
 		refresh_channels(s,d,n); repay(s)
 		if s.see.relist: s.see.relist = false; recount(s)
 		k := find_chan(s, s.cur[..]); s.rev += 1
@@ -2648,8 +2689,12 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		if k >= 0: for i s.chans[k].news.len { if s.chans[k].news[i].uid == uid && (cut <= 0 || s.chans[k].news[i].at < cut) { ids.push(s.chans[k].news[i].id) } }
 		for i s.inbox_data.items.len: if s.inbox_data.items[i].by == uid && s.inbox_data.items[i].id > 0 && s.inbox_data.items[i].code[..] == code[..] && (cut <= 0 || s.inbox_data.items[i].at < cut) && !within(ids[..],s.inbox_data.items[i].id) { ids.push(s.inbox_data.items[i].id) }
 		for v ids: vanish(s,code[..],v,kept)
-		if kept: s.see.ghost = copy(phv)
-		if k >= 0 && s.chans[k].unread > s.chans[k].news.len: if s.chans[k].forum { board_ask(s,k) } else { probe(s,k,true) }
+		if kept && s.see.ghost[..] != phv[..]: s.see.ghost = copy(phv); s.blank.dirty = true; keep(s)
+		hid ~= false; for i s.blank.entries.len: hid = hid || !kept && s.blank.entries[i].code[..] == code[..]
+		if k >= 0 && s.chans[k].forum:
+			if s.chans[k].pings.len > 0: recount(s)
+			rearm(s,code[..])
+		if k >= 0 && (hid || s.chans[k].unread > s.chans[k].news.len): if s.chans[k].forum { board_ask(s,k) } else { probe(s,k,true) }
 		if code[..] == s.pip[..] && scrub(s.pipm,uid,cut,phv[..],kept): s.pipgen += 1; s.rev += 1
 		if code[..] != s.cur[..]: return
 		if scrub(s.side,uid,cut,phv[..],kept): s.sidegen += 1
@@ -2781,11 +2826,16 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		return
 	if nm == "thread-updated" || nm == "message-pinned" || nm == "message-unpinned":
 		if nm == "thread-updated":
-			feed_update(s,d,n); ck := find_chan(s,gs(d,n,"channelCode")[..]); by := gi(d,json::member(d,n,"thread"),"senderId")
-			if ck >= 0 && s.chans[ck].forum && by != s.uid && !blocked_user(s,by): if s.chans[ck].code[..] == s.cur[..] && visible(s,true) && s.see.whole { s.owed = true; pay(s) } else { board_ask(s,ck) }
-		k := if gs(d, n, "channelCode")[..] == s.cur[..] { find_msg(s, gi(d, n, if nm == "thread-updated" { "parentId" } else { "messageId" })) } else { -1 }
-		if k >= 0 && nm == "thread-updated": s.msgs[k].tc = gi(d, json::member(d, n, "thread"), "count"); s.msgs[k].thr = node(d, json::member(d, n, "thread")); s.msgs[k].hw = 0.0
-		if k >= 0 && nm != "thread-updated": s.msgs[k].pinned = nm == "message-pinned"; s.msgs[k].boom = if nm == "message-pinned" { 0 } else { s.msgs[k].boom }
+			feed_update(s,d,n); ck := find_chan(s,gs(d,n,"channelCode")[..]); th := json::member(d,n,"thread"); by := gi(d,th,"senderId"); root := gi(d,n,"parentId")
+			at := if gs(d,n,"channelCode")[..] == s.cur[..] { find_msg(s,root) } else { -1 }
+			old ~= 0; soft ~= false; if at >= 0: old,soft = unseen_row(s,at)
+			if at >= 0: s.msgs[at].tc = gi(d,th,"count"); s.msgs[at].thr = node(d,th); s.msgs[at].hw = 0.0; if soft && s.msgs[at].thr.len > 2: s.msgs[at].thr.resize(s.msgs[at].thr.len-1); s.msgs[at].thr.append(",\"muted\":true}")
+			if ck >= 0 && s.chans[ck].forum:
+				if at >= 0 && by == s.uid: glimpse(s,ck,at,true)
+				s.owed = s.owed || at >= 0 && by != s.uid; if by != s.uid: finder::seen(s.dues,str(s.chans[ck].code,"#0")[..])
+				if at < 0 || by == s.uid || !visible(s,true) { if !blocked_user(s,by) { board_ask(s,ck) } } else if old == 0 && !soft { fall_in(s,ck,root,by,0) }
+		k := if nm != "thread-updated" && gs(d,n,"channelCode")[..] == s.cur[..] { find_msg(s,gi(d,n,"messageId")) } else { -1 }
+		if k >= 0: s.msgs[k].pinned = nm == "message-pinned"; s.msgs[k].boom = if nm == "message-pinned" { 0 } else { s.msgs[k].boom }
 		if s.ss.len > 0 && nm != "thread-updated" && gs(d,n,"channelCode")[..] == s.cur[..]: net::sio_emit(s.ss[0], "get-pinned-messages", arg(s.cur[..], "")[..])
 		s.rev += 1; return
 	if nm == "topic-updated":
@@ -2906,8 +2956,8 @@ link(s Srv&):
 	a byte[>..] ~= []; a.append("{\"token\":"); json::format_string(a, s.token[..]); a.append(",\"presenceDeltas\":1,\"tabId\":\"native\"}")
 	seq := if s.ss.len > 0 { s.ss[0].next } else { 1 }
 	s.ss.clear(); s.see.asks.clear(); s.see.whole = false; for i s.chans.len: s.see.brink = max(s.see.brink,s.chans[i].latest); if !s.fresh: s.see.seam = max(s.see.seam,s.chans[i].latest)
-	for i s.dues.entries.len: s.dues.entries[i].told = 0.0
-	s.see.fails = 0; s.see.held.clear(); for i s.chans.len: s.chans[i].asked = -10.0; s.chans[i].again = false
+	for i s.dues.entries.len: s.dues.entries[i].told = 0.0; s.dues.entries[i].tries = 0
+	s.see.fails = 0; for i s.chans.len: s.chans[i].asked = -10.0; s.chans[i].again = false; s.chans[i].asks = 0; s.chans[i].prior = 0
 	s.demo.clear(); if demo::mine(s.base[..]) { s.demo.push(demo::make((clock()*1000.0) as int)); s.ss.push(net::sio_local()) } else { s.ss.push(sec_vault::sio_open(s.base[..], a[..], CLIENT_AGENT[..], false)) }; s.ss[0].next = seq; s.st = S_LINK; s.fresh = true; s.link_tv = s.tv; s.kick = 0; s.rca = -1; s.rma = -1; s.rmb = -1; s.taps.clear(); s.pa = -1; s.rcw = 0
 auth(s Srv&, base const byte[:], mode int, user const byte[:], pass const byte[:], extra const byte[:]):
 	b byte[>..] ~= []; cut := find(extra, "\n"); x1 := if cut >= 0 { extra[0..cut] } else { extra }; rest := if cut >= 0 { extra[cut + 1..extra.len] } else { extra[0..0] }; cut2 := find(rest, "\n"); x2 := if cut2 >= 0 { rest[0..cut2] } else { rest }; x3 := if cut2 >= 0 { rest[cut2 + 1..rest.len] } else { rest[0..0] }; hd byte[>..] ~= []; hd.append("Content-Type: application/json\r\n")
@@ -3254,7 +3304,7 @@ resume(s Srv&):
 	if s.pw == 3 || s.knew == 2: pw_store(s)
 	if s.knew == 1: key_send(s)
 pump(s Srv&) int:
-	r := tend(s); mail_step(s); mail_rows(s); r
+	r := tend(s); pay(s,true); mail_step(s); mail_rows(s); r
 tend(s Srv&) int:
 	if s.pager.waiting || s.pager.tagq >= 0: search_pump(s)
 	if s.feed.queue.len > 0: feed_pump(s)
