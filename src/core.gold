@@ -3167,6 +3167,7 @@ resume(s Srv&):
 pump(s Srv&) int:
 	r := tend(s); up_step(s); timers(s); mail_step(s); mail_rows(s); r
 tend(s Srv&) int:
+	if s.rings.len > 0: rings_step(s,clock())
 	if s.pager.waiting || s.pager.tagq >= 0: search_pump(s)
 	if s.feed.queue.len > 0: feed_pump(s)
 	if s.st == S_LOGIN: login_step(s); return s.st
@@ -3270,7 +3271,6 @@ tend(s Srv&) int:
 		for i s.call[0].peers.len { up += (if s.call[0].peers[i].tx.len > 0 { 1 } else { 0 }) + s.call[0].peers[i].vn * 1000 }
 		up += if video_peer(s) >= 0 { 7 } else { 0 }
 		if up != s.cup: s.cup = up; s.rev += 1
-	if s.rings.len > 0: rings_step(s, clock())
 	s.st
 fd(s Srv&) int: if s.st == S_LINK || s.st == S_LIVE { net::sio_fd(s.ss[0]) } else { -1 }
 struct Faces { turn int = 0, sum int = 0, at real = -7.0 }
@@ -3295,7 +3295,7 @@ wire(c net::Tls&, out int[>..]&): if c.fd >= 0: out.push(wake::slot(c.fd,if c.st
 stirs(s Srv&) int: if s.ss.len == 0 { 0 } else { s.ss[0].next*1000+s.ss[0].ackid.len }
 astir(s Srv&) byte[>..]:
 	live := s.st == S_LIVE && s.ss.len > 0
-	str(if s.st == S_LOGIN { "joining" } else if in_call(s) || s.rings.len > 0 { "a call" } else if s.pw > 0 && s.pw < 4 || s.kact > 0 || live && s.pw > 2 && s.link_tv != s.tv { "account keys" } else if s.pager.waiting || s.pager.tagq >= 0 || s.feed.queue.len > 0 || s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.tokens.len > 0 || s.inbox_data.waiting.len > 0 { "a search" } else if live && (s.up.len > 0 || s.upq.len > 0) { "an upload" } else if live && s.spy.len > 0 { "unsent messages" } else { "" })
+	str(if s.st == S_LOGIN { "joining" } else if live && (in_call(s) || s.rings.len > 0) { "a call" } else if s.pw == 2 || live && (s.pw == 1 || s.pw == 3 || s.kact > 0 || s.pw > 2 && s.link_tv != s.tv) { "account keys" } else if live && (s.pager.waiting || s.pager.tagq >= 0 || s.feed.queue.len > 0 || s.inbox_data.q > 0 || s.inbox_data.pending.len > 0 || s.inbox_data.tokens.len > 0 || s.inbox_data.waiting.len > 0) { "a search" } else if live && (s.up.len > 0 || s.upq.len > 0) { "an upload" } else if live && s.spy.len > 0 { "unsent messages" } else { "" })
 soonest(list const Msg[>..]&, best int) int:
 	v ~= best
 	for i list.len:
@@ -3313,6 +3313,9 @@ dues(s Srv&, now real, out real[>..]&):
 	if s.demo.len > 0: out.push(s.demo[0].chat); for i s.demo[0].due.len: out.push(s.demo[0].due[i].at)
 	if s.note.len > 0: out.push(s.noted)
 	for i s.typers.len: out.push(s.typers[i].until)
+	for i s.rings.len: out.push(s.rings[i].until)
+	if s.pw == 1: out.push(s.pwt+15.0)
+	if s.kact > 0: out.push(s.kat+15.0)
 	ends := soonest(s.pipm,soonest(s.side,soonest(s.msgs,0))); if ends > 0: out.push(now+(ends as real-time()))
 gr(d json::Doc&, n int, k const byte[:]) real:
 	if !obj(d, n): return 0.0
