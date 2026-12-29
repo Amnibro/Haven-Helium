@@ -403,7 +403,7 @@ talk_step(t Talk&):
 		d json::Doc ~= json::Doc{}; n, bad := json::parse(back[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }; reads := if first >= 0 { json::member(d,first,"reads") } else { -1 }; t.calls[i].id = -1; t.fresh = true
 		for id t.calls[i].ids: at := if reads >= 0 { json::member(d,reads,str(id)[..]) } else { -1 }; if reads >= 0: t.poses.push(Pos{id,if at >= 0 { gi(d,reads,str(id)[..]) } else { -1 }})
 	if t.asked && t.queue.len > 0 && !t.told && clock()-t.born > t.most*0.4: pose(t,"get-channels","")
-	if t.seek { t.busy = !t.told } else if !lost && t.asked && (t.fresh || t.near && clock() >= t.next) { t.fresh = false; t.next = clock()+0.1; t.busy = weigh(t,false); if !t.busy && t.linger == 0.0 { t.linger = clock()+0.35 } }
+	if t.seek { t.busy = !t.told } else if !lost && t.asked && (t.fresh || t.near && clock() >= t.next) { t.fresh = false; t.next = clock()+0.1; more := weigh(t,false); t.busy = more; if !t.busy && t.linger == 0.0 { t.linger = clock()+0.35 } }
 	idle := !t.busy && (!t.quick || t.queue.len+pending(t) == 0 || clock() >= t.linger)
 	if lost || t.asked && idle || clock()-t.born > (if t.heard { t.most } else { min(t.most*0.7,3.5) }): t.over = true; net::sio_close(t.line[0]); t.line.clear(); if t.heard { delete_file(str(HOME,"/",silent(t.base[..])[..])[..]) }; if t.told || t.known || t.refused { delete_file(str(HOME,"/",silent(t.base[..],true)[..])[..]) }
 converse(all Talk[>..]&, known bool = false):
@@ -413,7 +413,7 @@ converse(all Talk[>..]&, known bool = false):
 		if known: for one all: if one.told && chan_for(one): going = false
 		if going: sleep(0.02)
 	for i all.len: if all[i].line.len > 0: net::sio_close(all[i].line[0]); all[i].line.clear()
-	for i all.len: if !all[i].seek && all[i].busy: all[i].busy = weigh(all[i],true)
+	for i all.len: if !all[i].seek && all[i].busy: more := weigh(all[i],true); all[i].busy = more
 chan_for(t Talk&) bool:
 	if t.code.len > 0: return chan_at(t,t.code[..]) >= 0
 	b := book(t.base[..]); picked(t,b).len > 0
@@ -460,11 +460,24 @@ meant(t Talk&, b Book&, k int, q Bell&, r Row&, f int = -1) bool:
 		if one.id == q.id || one.code[..] != q.code[..] || one.key != r.key || one.key == q.key || one.mate < 0 || one.mate == q.id || one.first && beside(t,k,r.id) || q.state == DRAWN && one.state == HELD && one.mate == 0: continue
 		want[one.ways%7] += (!paired(b,one)) as int
 	need := max(want[1 << GOOGLE],want[1 << UNIFIED]); need > 0 && need >= have
-born_by(b Book&, q Bell&, at int) int:
-	lag ~= 0; known ~= false; for n b.nums: if n.born > 0 && (!known || n.at/1000-n.born < lag): lag = n.at/1000-n.born; known = true
+born_by(b Book&, at int) int:
+	lag ~= 0; known ~= false; low := max(0,b.nums.len-28); for i low..b.nums.len:
+		if b.nums[i].born == 0: continue
+		off := b.nums[i].at/1000-b.nums[i].born; sure ~= abs(off) <= 7; for j low..b.nums.len: if b.nums[j].born > 0 && abs(b.nums[j].at-b.nums[i].at) > 7000 && abs(b.nums[j].at/1000-b.nums[j].born-off) <= 7: sure = true
+		if sure && (!known || off < lag): lag = off; known = true
 	if known && at > 0 { at/1000-lag } else { 0 }
+fitting(t Talk&, b Book&, k int, q Bell&) bool:
+	since := born_by(b,q.sent); if since == 0: return true
+	for r t.pasts[k].rows: if r.key == q.key && abs(r.born-since) <= 77 && waits(t,b,k,r): return true
+	false
+snug(t Talk&, b Book&, k int, q Bell&) int:
+	since := born_by(b,q.sent); best ~= 0; gap ~= 36; if since == 0: return 0
+	for r t.pasts[k].rows:
+		if r.key == q.key && abs(r.born-since) <= 35: return 0
+		if r.who == q.who && r.edited && waits(t,b,k,r) && abs(r.born-since) < gap: best = r.id; gap = abs(r.born-since)
+	best
 pick(t Talk&, b Book&, k int, q Bell&, mode int, bar int, top int = 0) int:
-	free int[>..] ~= []; least ~= 4; now := notice::now_ms(); after ~= 0; till := born_by(b,q,q.id+STALE); rest int[7] ~= [0; 7]; spare ~= 0; since := born_by(b,q,if mode == 0 || q.sent > 0 { q.sent } else { q.id }); if q.state == DRAWN && mode == 0: for one b.bells: if one.id > q.id && !one.first && (one.mate == 0 || one.mate > q.id) && one.code[..] == q.code[..] && one.key == q.key && ((one.ways & q.ways) != 0 || !close_by(q,one)) && !paired(b,one): rest[one.ways%7] += 1; after = max(after,rest[one.ways%7])
+	free int[>..] ~= []; least ~= 4; now := notice::now_ms(); after ~= 0; till := born_by(b,q.id+STALE); rest int[7] ~= [0; 7]; spare ~= 0; since := born_by(b,if mode == 0 || q.sent > 0 { q.sent } else { q.id }); if q.state == DRAWN && mode == 0: for one b.bells: if one.id > q.id && !one.first && (one.mate == 0 || one.mate > q.id) && one.code[..] == q.code[..] && one.key == q.key && ((one.ways & q.ways) != 0 || !close_by(q,one)) && !paired(b,one) && fitting(t,b,k,one): rest[one.ways%7] += 1; after = max(after,rest[one.ways%7])
 	for r t.pasts[k].rows:
 		if r.id <= bar || mode > 0 && till > 0 && r.born > till || top > 0 && r.id >= top || !waits(t,b,k,r) || mode > 0 && meant(t,b,k,q,r): continue
 		fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.edited } else if mode == 2 { r.text == q.text && r.text != 0 } else { loud(t.room,t.pasts[k].code[..],t.pasts[k].dm,r.mine || r.hit,now) }
@@ -473,7 +486,7 @@ pick(t Talk&, b Book&, k int, q Bell&, mode int, bar int, top int = 0) int:
 	if bar > 0 && (least & 1) == 1 || top > 0 && after == 0: return 0
 	if top > 0: after -= 1
 	best ~= 0; born ~= 0; if since > 0: for r t.pasts[k].rows: for one free: if one == least*WIDE-r.id && (best == 0 || abs(r.born-since) <= abs(born-since)): best = r.id; born = r.born
-	if best > 0: return if born-since > 77 && (bar > 0 || after >= free.len) { 0 } else { best }
+	if best > 0: return if born-since > 35 && (bar > 0 || after >= free.len) { 0 } else { best }
 	if least < 2: after = max(0,after-spare)
 	sort(free[..]); if after >= free.len: return 0
 	rank := (free[after]+WIDE-1)/WIDE; if least < 2 && rank > 1 || bar > 0 && (rank & 1) == 1 { 0 } else { rank*WIDE-free[after] }
@@ -491,7 +504,8 @@ begun(t Talk&, k int, r Row&, last bool) int:
 	2
 strays(t Talk&, b Book&, k int, f int, q Bell&, mode int, last bool) int, int, int:
 	read ~= 0; busy ~= false; tried ~= 0
-	till := born_by(b,q,q.id+STALE); many := t.finds[f].rows.len; since := born_by(b,q,q.sent); turns int[>..] ~= []; for i many: turns.push((if since > 0 { abs(since-t.finds[f].rows[i].born) } else if q.first { many-i } else { i })*1024+i)
+	till := born_by(b,q.id+STALE); many := t.finds[f].rows.len; since := born_by(b,q.sent); queue ~= q.first; for one b.bells: queue = queue || q.state == DRAWN && one.id > q.id && one.code[..] == q.code[..] && one.key == q.key && !close_by(q,one) && !paired(b,one)
+	turns int[>..] ~= []; for i many: turns.push((if since > 0 { abs(since-t.finds[f].rows[i].born) } else if queue { many-i } else { i })*1024+i)
 	sort(turns[..]); for turn turns:
 		r := copy(t.finds[f].rows[turn%1024]); fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.key != q.key } else { r.text == q.text && r.text != 0 && r.who != q.who }; at := listed(b,r.id)
 		if !fit || r.own || mode > 0 && till > 0 && r.born > till || beside(t,k,r.id) || at >= 0 && !b.nums[at].held || mode > 0 && meant(t,b,k,q,r,f) || tried >= 3: continue
@@ -504,13 +518,13 @@ decide(t Talk&, b Book&, q Bell&, last bool) Say:
 	code := if blank { picked(t,b) } else { copy(q.code) }; if code.len == 0: return done
 	k := history(t,b,code[..]); v := t.version; t.pasts[k].dm = t.pasts[k].dm || q.dm; bar := b.spots[spot(b,code[..])].judged; sole := !blank && !q.first; f ~= -1; read ~= 0
 	if t.pasts[k].gone || q.state == DRAWN && q.top > 0 && t.pasts[k].read >= q.top: return done
-	fresh := if sole { pick(t,b,k,q,0,max(bar,1)) } else { 0 }; if fresh > 0: return Say{RING,code,fresh,0,1}
+	tight := if sole { snug(t,b,k,q) } else { 0 }; fresh := if sole && tight == 0 { pick(t,b,k,q,0,max(bar,1)) } else { 0 }; if fresh > 0: return Say{RING,code,fresh,0,1}
 	mate ~= 0; close ~= false; for n b.nums: if twins(n,q) && !beyond(q,n.at): fits := nigh(q,n.at) || q.mate == -n.id; if mate == 0 || fits && !close || fits == close && n.id > mate { mate = n.id; close = fits }
 	twin := Say{COPY,copy(code),mate,0,2}; strung := !t.pasts[k].dm && (v >= 4030 || q.first && v >= 4026); loom ~= false; for r t.pasts[k].rows: loom = loom || r.last > max(0,mate-28) && listed(b,r.last) < 0
 	if v == 0 || t.pasts[k].low < 0: return wait
-	older := if sole { pick(t,b,k,q,0,0) } else { 0 }; near := older > 0 && mate > 0 && nearby(t,b,k,-1,older,mate,700)
+	older := if sole && tight == 0 { pick(t,b,k,q,0,0) } else { 0 }; near := older > 0 && mate > 0 && nearby(t,b,k,-1,older,mate,700)
 	if older > 0 && mate > 0 && (q.state == DRAWN || near || !close || q.sent > 0 && b.nums[listed(b,mate)].at-q.sent > STALE): mate = 0
-	edit := if sole { pick(t,b,k,q,1,0) } else { 0 }; over ~= false; for r t.pasts[k].rows: over = over || r.id == edit && t.pasts[k].forum && r.last >= mate
+	edit := if tight > 0 { tight } else if sole { pick(t,b,k,q,1,0) } else { 0 }; over ~= false; for r t.pasts[k].rows: over = over || r.id == edit && t.pasts[k].forum && r.last >= mate
 	if edit > 0 && mate > 0 && !over && (!close || nearby(t,b,k,-1,edit,mate)): mate = 0
 	if mate > 0 && (close && !loom || !strung): return twin
 	if strung && !blank:
@@ -526,7 +540,7 @@ decide(t Talk&, b Book&, q Bell&, last bool) Say:
 	if older > 0: return Say{RING,code,older,0,4}
 	far := if q.state == DRAWN && q.top > 0 && t.pasts[k].low > max(t.pasts[k].read,0)+1 { -1 } else { reach(t,k) }; if far <= 0: return if far < 0 { Say{act:LOST,id:t.pasts[k].top,..} } else { wait }
 	if edit > 0: return Say{RING,code,edit,0,5}
-	if sole: for r t.pasts[k].rows: if r.key == q.key && !r.own && r.id > bar && r.id <= t.pasts[k].read && listed(b,r.id) < 0: return done
+	since := born_by(b,if q.sent > 0 { q.sent } else { q.id }); if sole: for r t.pasts[k].rows: if r.key == q.key && !r.own && r.id > bar && r.id <= t.pasts[k].read && listed(b,r.id) < 0 && (since == 0 || abs(r.born-since) <= (if q.sent > 0 { 77 } else { 700 })): return done
 	for mode [1, 2]:
 		if f >= 0:
 			act, id, root := strays(t,b,k,f,q,mode,last); if act == PEND: return wait
@@ -783,7 +797,7 @@ arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 
 	while bell_at(b,q.id) >= 0: q.id += 1
 	if !twice && one.kind != notice::CALL: b.bells.push(q)
 	keep(b); unhold(fd); if twice || one.kind == notice::CALL || mute: note("suppressed",if twice { "duplicate transport" } else { "do not disturb" }); return str("")
-	t ~= talk(base[..],if abs(now-b.quiet) < 7000 { "" } else { pass(base[..])[..] },BY-clock()); t.own = q.id; t.quick = true; t.code = code; t.near = near && base.len > 0 && attended(base[..]); for old lines_of(shown): if old.base[..] == base[..] && base.len > 0: t.lines.push(old)
+	word := if abs(now-b.quiet) < 7000 { str("") } else { pass(base[..]) }; t ~= talk(base[..],word[..],BY-clock()); t.own = q.id; t.quick = true; t.code = code; t.near = near && base.len > 0 && attended(base[..]); for old lines_of(shown): if old.base[..] == base[..] && base.len > 0: t.lines.push(old)
 	all Talk[>..] ~= []; all.push(t); converse(all); if all[0].open: WAIT = 7000
 	str(WAIT,"\t",if all[0].clears.len > 0 { all[0].clears[..] } else { "\n" },all[0].slips[..])
 scope_name(n int) const byte[:]: if n > 0 { "mentions" } else { "all" }
