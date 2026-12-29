@@ -1,5 +1,6 @@
 use letters
 use os
+use ttf
 seen(d letters::Desk&, text const byte[:]) letters::Drawn: letters::draw(d,letters::Order{text:str(text),px:48,strong:false})
 same(d letters::Desk&, a const byte[:], b const byte[:]) bool: x := seen(d,a); y := seen(d,b); x.w > 0 && x.w == y.w && x.h == y.h && x.pix[..] == y.pix[..]
 spelled() int:
@@ -11,8 +12,17 @@ spelled() int:
 		p := split(row,"|"); w := seen(d,p[0]); if w.w > 0 && w.adv >= seen(d,p[1]).adv+seen(d,p[2]).adv-0.5: bad += 1; print("BAD joined sign ",p[0],"\n")
 	for row ["பு|ப","பா|ப","ப்க|ப"]: p := split(row,"|"); if seen(d,p[0]).w > 0 && same(d,p[0],p[1]) { bad += 1; print("BAD sign lost ",p[0],"\n") }
 	bad
+code(s const byte[:]) int: n ~= 0; for ch s { v := ch as int; n = if v > 57 { n*16+v-87 } else { n*16+v-48 } }; if s == "reph" { -2 } else { n }
+placed() int:
+	d ~= letters::Desk{}; bad ~= 0
+	for row [["கை","bc8 b95"],["பொ","bc6 baa bbe"],["கோ","bc7 b95 bbe"],["ல்லை","bb2 bc8 bb2"],["ക്കോ","d47 d15 d3e"],["കൈ","d48 d15"],["ပေ","1031 1015"],["कि","93f 915"],["र्कि","93f 915 reph"],["কি","9bf 995"],["কো","9c7 995 9be"],["ਕਿ","a3f a15"],["કિ","abf a95"],["କେ","b47 b15"],["කො","dd9 d9a dcf"],["កេ","17c1 1780"]]:
+		cps := letters::points(row[0]); at := letters::font_for(d,cps,false); if at < 0: print("no font on this computer for ",row[0],"\n"); continue
+		run := letters::shaped(d.inf[at],cps); want := split(row[1]," "); good ~= run.g.len == want.len && run.cp.len == want.len
+		for w, i want: if good { good = run.cp[i] == code(w) }; for v want { if good && code(v) > 0 && code(v) != code(w) && run.g[i] == ttf::glyph_index(d.inf[at],code(v)) { good = false } }
+		came ~= str(""); for n run.cp { came.append(str(" ",n)[..]) }; if !good { bad += 1; print("BAD place of a sign in ",row[0],", wanted ",row[1],", got",came[..],"\n") }
+	bad
 main():
-	bad ~= spelled(); got ~= 0; blank ~= 0
+	bad ~= spelled()+placed(); got ~= 0; blank ~= 0
 	letters::order_one("漢",17,false); letters::order_one("한",17,true); letters::order_one("",17,false)
 	t0 := clock(); print("asked in the background: ",if t0-clock() < 0.1 { "ok" } else { "BAD" },"\n")
 	while got < 3 && clock()-t0 < 77.0:

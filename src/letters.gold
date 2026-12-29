@@ -122,8 +122,8 @@ seated(w const Line&, front const Line&) Line:
 	for c, i w.cp: if c == -1 { o.g.push(w.g[i]); o.cp.push(c) }
 	for i w.g.len: if i >= cut && w.cp[i] >= 0 { o.g.push(w.g[i]); o.cp.push(w.cp[i]) }; if i == last-1 && w.cp[0] == -2 { o.g.push(w.g[0]); o.cp.push(-2) }
 	o
-shaped(f ttf::Info&, cps const int[>..]&) int[>..]:
-	w ~= Line{}; front ~= Line{}; script := script_of(cps[0]); o int[>..] ~= []; said int[>..] ~= []
+shaped(f ttf::Info&, cps const int[>..]&) Line:
+	w ~= Line{}; front ~= Line{}; script := script_of(cps[0]); o ~= Line{}; said int[>..] ~= []
 	for cp cps:
 		said.push(cp); j ~= said.len-1; low := cp & 0x7F; high := cp >= 0xC00 && cp < 0xD00 && low >= 0x3E && low < 0x4D && (low < 0x41 || low > 0x45)
 		while high && j > 1: said[j] = said[j-1]; j -= 1; said[j] = cp
@@ -134,7 +134,7 @@ shaped(f ttf::Info&, cps const int[>..]&) int[>..]:
 			if v == 0 || v == 0x200C: continue
 			lead ~= false; for l LEADS { if l == v { lead = true } }
 			if lead { front.g.push(ttf::glyph_index(f,v)); front.cp.push(v) } else { w.g.push(ttf::glyph_index(f,v)); w.cp.push(v) }
-	if script.len == 0: for g, i w.g { o.push(g) }; return o
+	if script.len == 0: return w
 	gs := ttf::find_table(f.d[..],f.fo,"GSUB")
 	for tag STAGES:
 		if tag.len == 0: w = seated(w,front); continue
@@ -145,19 +145,22 @@ shaped(f ttf::Info&, cps const int[>..]&) int[>..]:
 				tied := i+2 < w.cp.len && stop(w.cp[i+1]) && stem(w.cp[i+2]); early := tag == "rphf" || tag == "half"
 				if (!early || tied) && (tag != "rphf" || i == 0) && bend(f.d[..],gs,w,i,law,0) && (tag == "pref" || tag == "rphf"): w.cp[i] = if tag == "pref" { -1 } else { -2 }
 				i += 1
-	for g, i w.g: if w.cp[i] != 0x200D { o.push(g) }
+	for g, i w.g: if w.cp[i] != 0x200D { o.g.push(g); o.cp.push(w.cp[i]) }
 	o
+points(t const byte[:]) int[>..]:
+	cps int[>..] ~= []; i ~= 0
+	while i < t.len:
+		c := t[i] as int; n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+		cp ~= if n == 1 { c } else { c & (127 >> n) }; for k n-1 { cp = cp << 6 | (t[i+1+k] as int) & 63 }
+		cps.push(cp); i += n
+	cps
 draw(d Desk&, q const Order&) Drawn:
 	o ~= Drawn{text:copy(q.text),px:q.px,strong:q.strong}
-	cps int[>..] ~= []; i ~= 0
-	while i < q.text.len:
-		c := q.text[i] as int; n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
-		cp ~= if n == 1 { c } else { c & (127 >> n) }; for k n-1 { cp = cp << 6 | (q.text[i+1+k] as int) & 63 }
-		cps.push(cp); i += n
+	cps ~= points(q.text[..])
 	if cps[0] >= 0x590 && cps[0] < 0x900: cps = joined(cps)
 	at := font_for(d,cps,q.strong)
 	if at < 0: o.adv = q.px as f32*0.6; return o
-	run := shaped(d.inf[at],cps); sc := q.px as f32/ttf::ru16(d.inf[at].d[..],d.inf[at].head+18) as f32; wide := q.px*(cps.len+run.len+1); tall := q.px*3; base := q.px*2
+	run := shaped(d.inf[at],cps).g; sc := q.px as f32/ttf::ru16(d.inf[at].d[..],d.inf[at].head+18) as f32; wide := q.px*(cps.len+run.len+1); tall := q.px*3; base := q.px*2
 	px byte[>..] ~= []; px.resize(wide*tall,0); one byte[>..] ~= []; pen ~= q.px as f32
 	for g run:
 		if g == 0: continue
