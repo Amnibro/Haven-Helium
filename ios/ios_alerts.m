@@ -85,11 +85,20 @@ static void hv_put_up(NSString *key, UNNotificationContent *c) { [UNUserNotifica
 static void hv_clear_badge(void) {
 	if (@available(iOS 16.0, *)) [UNUserNotificationCenter.currentNotificationCenter setBadgeCount:0 withCompletionHandler:nil];
 }
-static void hv_drop_room(NSString *room) {
+static int hv_part(NSString *address, NSString *key) {
+	NSRange at = [address rangeOfString:key];
+	return at.location == NSNotFound ? 0 : [address substringFromIndex:at.location + at.length].intValue;
+}
+static BOOL hv_goes(NSString *line, NSString *place) {
+	if ([hv_same_room(place) caseInsensitiveCompare:hv_same_room(line)] != NSOrderedSame || [line containsString:@"&gone=bell="] || [line containsString:@"&call="]) return NO;
+	int msg = hv_part(place, @"&message="), root = hv_part(place, @"&thread="), upto = hv_part(line, @"&gone=upto="), one = hv_part(line, @"&gone="), under = hv_part(line, @"&thread=");
+	return upto > 0 ? root == 0 && msg <= upto : one > 0 ? msg == one : under == 0 || root == under;
+}
+static void hv_drop_room(NSString *line) {
 	UNUserNotificationCenter *uc = UNUserNotificationCenter.currentNotificationCenter;
 	[uc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *all) {
 		NSMutableArray<NSString *> *gone = [NSMutableArray array];
-		for (UNNotification *n in all) if ([hv_same_room(hv_address(n.request.content.userInfo)) caseInsensitiveCompare:room] == NSOrderedSame) [gone addObject:n.request.identifier];
+		for (UNNotification *n in all) if (hv_goes(line, hv_address(n.request.content.userInfo))) [gone addObject:n.request.identifier];
 		if (gone.count > 0) [uc removeDeliveredNotificationsWithIdentifiers:gone];
 	}];
 }

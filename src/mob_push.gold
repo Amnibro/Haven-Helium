@@ -1,7 +1,7 @@
 into mob_push.he
 lang he
 namespace push
-use std, os, json, base64, crypto.hash, crypto.aead, crypto.ecc, crypto.rand, net.http, net.sio
+use std, os, ffi, json, base64, crypto.hash, crypto.aead, crypto.ecc, crypto.rand, net.http, net.sio
 ```he
 use lang
 use sec_vault
@@ -12,13 +12,19 @@ use mob_flat
 use tstamp
 use core
 use mob_outbox
+extern "libc.so.6?" {
+	lock_open(p uint, fl i32, mode int, r3 int, r4 int, r5 int, r6 int, r7 int, v int) i32 = "open";
+	lock_flock(fd i32, op i32) i32 = "flock";
+	lock_close(fd i32) i32 = "close";
+}
 struct Post { base byte[>..] = [], tag byte[>..] = [], place byte[>..] = [], sent byte[>..] = [], asked real = -100.0, at int = 0 }
 struct Word { base byte[>..] = [], name byte[>..] = [], data byte[>..] = [] }
-struct Room { me byte[>..] = [], uid int = 0, quiet bool = false, level int = 0, scope int = 0, roles byte[>..][>..] = [], codes byte[>..][>..] = [], sorts int[>..] = [], modes int[>..] = [], untils int[>..] = [] }
+struct Room { me byte[>..] = [], uid int = 0, quiet bool = false, level int = 0, scope int = 0, roles byte[>..][>..] = [], codes byte[>..][>..] = [], sorts int[>..] = [], modes int[>..] = [], untils int[>..] = [], shut int[>..] = [] }
 PLAIN := 0
 DIRECT := 1
 CROWD := 2
 SEALED := 3
+FORUM := 4
 HOME byte[>..] ~= []
 PUB byte[>..] ~= []
 AUTH byte[>..] ~= []
@@ -115,6 +121,7 @@ room_file(base const byte[:]) byte[>..]: str(HOME,"/push-room-",hash(notice::bar
 snapshot(base const byte[:], r Room&) bool:
 	o := str("me=",r.me[..],"\nuid=",r.uid,"\nquiet=",r.quiet as int,"\nlevel=",r.level,"\nscope=",r.scope,"\n")
 	for one r.roles: o.append(str("role=",one[..],"\n")[..])
+	for one r.shut: o.append(str("shut=",one,"\n")[..])
 	for i r.codes.len: o.append(str("room=",r.codes[i][..],"|",r.sorts[i],"|",r.modes[i],"|",r.untils[i],"\n")[..])
 	at := notice::bare(base)
 	for i NAMES.len:
@@ -137,6 +144,7 @@ recall(base const byte[:]) Room, bool:
 		else if key == "level" && ok: r.level = n
 		else if key == "scope" && ok: r.scope = n
 		else if key == "role": r.roles.push(str(v))
+		else if key == "shut" && ok: r.shut.push(n)
 		else if key == "room":
 			bits := split(v,'|')
 			if bits.len == 4: a, x := parse_int(bits[1]); b, y := parse_int(bits[2]); c, z := parse_int(bits[3]); r.codes.push(str(bits[0])); r.sorts.push(a); r.modes.push(b); r.untils.push(c)
@@ -153,20 +161,51 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 	for one r.roles: if notice::tagged(low[..],one[..]): return copy(one), true
 	return str(""), false
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
-struct Mark { room int = 0, text int = 0, sent int = 0, at int = 0, route int = 0, raw int = 0 }
-struct Quest { place byte[>..] = [], code byte[>..] = [], marks Mark[>..] = [], last int = 0, state int = 0, met bool[>..] = [], before int = 0, page int = 0, find bool = false, busy int = -1, ring int = 0, late bool = false, live bool = false, old bool = false }
-trace(m Mark&) byte[>..]: str("&print=",m.text,"&sent=",m.sent,"&at=",m.at)
-traced(link const byte[:]) Mark: Mark{0,notice::number(link,"print"),notice::number(link,"sent"),notice::number(link,"at"),UNIFIED,0}
+struct Bye { base byte[>..] = [], at int = 0, tries int = 0, token byte[>..] = [], place byte[>..] = [], phone byte[>..] = [], codes byte[>..] = [] }
+struct Num { id int = 0, code byte[>..] = [], root int = 0, born int = 0, at int = 0, twin bool = false, ways int = 0, key int = 0, alt int = 0, held bool = false, raw int = 0 }
+struct Bell { id int = 0, state int = 0, ways int = 0, sent int = 0, top int = 0, mate int = 0, raw int = 0, code byte[>..] = [], title byte[>..] = [], body byte[>..] = [], who int = 0, text int = 0, key int = 0, dm bool = false, first bool = false }
+struct Spot { code byte[>..] = [], judged int = 0, start int = 0, read int = 0 }
+struct Ring { code byte[>..] = [], at int = 0, late bool = false }
+struct Book { base byte[>..] = [], raw byte[>..] = [], version int = 0, quiet int = 0, spots Spot[>..] = [], nums Num[>..] = [], bells Bell[>..] = [], rings Ring[>..] = [] }
+struct Row { id int = 0, born int = 0, who int = 0, text int = 0, key int = 0, name byte[>..] = [], body byte[>..] = [], lost bool = false, own bool = false, mine bool = false, hit bool = false, sealed bool = false, edited bool = false, calm bool = false, missed bool = false, last int = 0, many int = 0, news int = -1 }
+struct Past { code byte[>..] = [], rows Row[>..] = [], read int = -1, low int = -1, top int = 0, pages int = 0, brim int = 0, start int = 0, judged int = -1, rung int = 0, born int = 0, title byte[>..] = [], begun bool = false, gone bool = false, forum bool = false, dm bool = false }
+struct Look { id int = 0, state int = 0, root int = 0, row Row = Row{} }
+struct Pos { id int = 0, read int = 0 }
+struct Strand { code byte[>..] = [], id int = 0, mine bool = false, many int = 0, news int = -1, last int = 0 }
+struct Find { query byte[>..] = [], rows Row[>..] = [], state int = 0 }
+struct Want { code byte[>..] = [], kind int = 0, arg int = 0 }
+struct Chan { code byte[>..] = [], name byte[>..] = [], unread int = 0, latest int = 0, dm bool = false }
+struct Asked { id int = 0, ids int[>..] = [] }
+struct Line { place byte[>..] = [], base byte[>..] = [], code byte[>..] = [], id int = 0, bell int = 0, root int = 0, ring int = 0, late bool = false, state int = 0, owed byte[>..] = [], slip byte[>..] = [], tail byte[>..] = [] }
+struct Say { act int = 0, code byte[>..] = [], id int = 0, root int = 0, step int = 0 }
+struct Talk { base byte[>..] = [], room Room = Room{}, line net::Sio[>..] = [], version int = 0, lines Line[>..] = [], own int = 0, quick bool = false, near bool = false, seek bool = false, slot int = 0, code byte[>..] = [], sent byte[>..][>..] = [], queue Want[>..] = [], pasts Past[>..] = [], looks Look[>..] = [], poses Pos[>..] = [], strung byte[>..][>..] = [], strands Strand[>..] = [], finds Find[>..] = [], chans Chan[>..] = [], calls Asked[>..] = [], alive byte[>..][>..] = [], done int[>..] = [], clears byte[>..] = [], slips byte[>..] = [], told bool = false, asked bool = false, heard bool = false, known bool = false, live bool = false, over bool = false, refused bool = false, fresh bool = false, busy bool = true, open bool = false, next real = 0.0, linger real = 0.0, born real = 0.0, most real = 0.0 }
+OWES ~= false
+LATER ~= 0.0
+WAIT ~= 1680000
 GOOGLE := 0
 UNIFIED := 1
-LIVE := 2
-SCREEN := 3
 STALE := 77000
-PAGE ~= 77
-PAGES := 14
-SLACK := 420000
-MISSED := -2
-WHOLE := 0x7FFFFFFFFFFFFFFF
+WIDE := 1 << 40
+SLOW := 2100
+OPEN := 0
+DRAWN := 1
+HELD := 2
+HUSHED := 3
+LOST := -1
+PEND := 0
+RING := 1
+COPY := 2
+ENTER := 3
+SHUT := 4
+HOLDS := 2
+EMPTY := 1
+THERE := 2
+MOVED := 3
+NEWEST := 0
+AFTER := 1
+BEFORE := 2
+AROUND := 3
+BY ~= 0.0
 print_of(s const byte[:]) int: ((hash(s) as int) & 0xFFFFFFFFFFFF) | 1
 THREADED := "Started a thread on your message:"
 gist(text const byte[:]) int:
@@ -182,181 +221,588 @@ shown(text const byte[:]) byte[>..]:
 	head := if starts_with(text,THREADED) { THREADED.len } else { 0 }; o byte[>..] ~= []
 	for row split(text[head..],'\n'): v := trim(row); o.append(if starts_with(v,"file:") && v.len > 5 && v[5] != '/' { str("[",v,"](") } else { str(v) }); o.push('\n')
 	str(text[..head],if head > 0 { " " } else { "" },compose::digest(o[..]))
-room_key(base const byte[:], code const byte[:], ring bool = false) int: print_of(str(sec_vault::url_host(base)[..],"|",code,if ring { "|call" } else { "" })[..])
-marks(name const byte[:], now int, into Mark[>..]&):
-	raw byte[>..] ~= []; read_file(str(HOME,"/",name)[..],raw)
-	for line split(raw[..],'\n'):
-		n int[>..] ~= []
-		for part split(line,' '): v, ok := parse_int(part); if ok: n.push(v)
-		if n.len == 6 && n[3] <= now && now-n[3] < (if n[4] == SCREEN { STALE } else { 72*notice::HOUR }): into.push(Mark{n[0],n[1],n[2],n[3],n[4],n[5]})
-near(a Mark&, b Mark&) bool:
-	both := a.sent > 0 && b.sent > 0; reach := if a.route == SCREEN || b.route == SCREEN || both && (a.text == 0 || b.text == 0) { 7000 } else if a.text != 0 && a.text == gist("Incoming call") { 28000 } else { 45000 }
-	abs(a.at-b.at) <= reach || both && abs(a.sent-b.sent) <= reach
-claim(m Mark&) int:
-	mine Mark[>..] ~= []; all Mark[>..] ~= []; own := if m.route >= LIVE { "live-seen.txt" } else { "push-seen.txt" }; marks(own,m.at,mine)
-	for one mine: if m.raw != 0 && one.raw == m.raw: return max(1,one.at)
-	while mine.len > 69: remove_at(mine,0)
-	mine.push(m); o byte[>..] ~= []
-	for one mine: o.append(str(one.room," ",one.text," ",one.sent," ",one.at," ",one.route," ",one.raw,"\n")[..])
-	write_file_atomic(str(HOME,"/",own)[..],o[..])
-	marks(if m.route >= LIVE { "push-seen.txt" } else { "live-seen.txt" },m.at,all)
-	for one mine: all.push(one)
-	list Mark[>..] ~= []; used int[>..] ~= []
-	while all.len > 0:
-		k ~= 0
-		for i all.len: if all[i].at < all[k].at || all[i].at == all[k].at && all[i].route < all[k].route: k = i
-		one := all[k]; remove_at(all,k); if one.room != m.room: continue
-		way := 1 << min(one.route,LIVE); hit ~= -1
-		for loose 2: for i list.len: if hit < 0 && (used[i] & way) == 0 && near(list[i],one) && (list[i].text == one.text || loose == 1 && (list[i].text == 0 || one.text == 0)): hit = i
-		if one.at == m.at && one.route == m.route && one.text == m.text && one.raw == m.raw: return if hit < 0 { 0 } else { max(1,list[hit].at) }
-		if hit < 0: list.push(one); used.push(way)
-		else: used[hit] = used[hit] | way
-	0
-same(m Mark&, g int, at int) bool:
-	born := if m.sent > 0 { m.sent } else { m.at }
-	if g != 0 && m.text != 0: return g == m.text && at-born <= 45000 && (m.sent == 0 || born-at <= 45000)
-	(g == 0 || m.text == 0) && abs(at-born) <= (if m.sent > 0 { 7000 } else { 45000 })
-rest(q Quest&, m Mark&) bool: q.busy >= 0 && q.busy < (if m.sent > 0 { m.sent-SLACK } else { m.at-12*notice::HOUR })
-verdict(q Quest&, d json::Doc&, n int, read int) int:
-	if q.last > read || q.live: return -1
-	k ~= d.nodes[json::member(d,n,"messages")].first; count ~= 0; low ~= 0; oldest ~= 0; left ~= false; seen ~= 0; lost ~= q.old; q.met.resize(q.marks.len,false)
-	while k >= 0:
-		id := gi(d,k,"id"); at := tstamp::parse_iso(gs(d,k,"created_at")[..])*1000; print := gist(gs(d,k,"content")[..])
-		for i q.marks.len: if same(q.marks[i],print,at): if id > read { return -1 } else { q.met[i] = true }
-		if count == 0 || id < low: low = id; oldest = at
-		if id <= read: seen = max(seen,at)
-		if q.ring > 0 && id > read && at >= q.ring-45000 && gb(d,k,"system") && starts_with(gs(d,k,"content")[..],"Missed call from "): lost = true
-		count += 1; k = d.nodes[k].next
-	for i q.marks.len:
-		one := q.marks[i]; if rest(q,one) && (read == WHOLE || (if one.sent > 0 { one.sent } else { one.at })+SLACK < seen): q.met[i] = true
-		if q.met[i]: continue
-		since := (if one.sent > 0 { one.sent } else { one.at })-(if one.sent > 0 || one.text == 0 { 45000 } else { 12*notice::HOUR }); left = true
-		if count < PAGE || oldest < since: return -1
-	if q.ring > 0: if lost { return if q.late { -1 } else { MISSED } }; left = read != WHOLE && count >= PAGE && oldest >= q.ring-45000
-	q.before = low; if left { 2 } else { 1 }
-newest(d json::Doc&, n int) int:
-	k ~= d.nodes[json::member(d,n,"messages")].first; top ~= 0
-	while k >= 0: top = max(top,gi(d,k,"id")); k = d.nodes[k].next
-	top
-aged(version const byte[:]) bool:
-	bits := split(version,'.'); if bits.len < 2: return false
-	a, one := parse_int(bits[0]); b, two := parse_int(bits[1]); one && two && a*1000+b < 4030
-waiting(d json::Doc&, n int) int:
-	k ~= d.nodes[json::member(d,n,"threads")].first; top ~= 0
-	while k >= 0: at := tstamp::parse_iso(gs(d,k,"last_reply_at")[..])*1000; if gi(d,k,"new_count") > 0 { top = max(top,if at > 0 { at } else { WHOLE }) }; k = d.nodes[k].next
-	top
-turn(line net::Sio&, list Quest[>..]&, i int):
-	for j i: if list[j].state == 2 && list[j].before == list[i].before && list[j].code[..] == list[i].code[..]: return
-	list[i].page += 1
-	if list[i].page > PAGES || !net::sio_emit(line,"get-messages",str("{\"code\":",jq(list[i].code[..])[..],",\"limit\":",PAGE,if list[i].before > 0 { str(",\"before\":",list[i].before) } else { str("") },"}")[..]): list[i].state = -1
-inquire(base const byte[:], token const byte[:], list Quest[>..]&, most real):
-	left ~= list.len; asked ~= false; born := clock(); unread int[>..] ~= []
-	if base.len == 0 || token.len == 0 || left == 0: return
-	line ~= sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false); name byte[>..] ~= []; args byte[>..] ~= []; unread.resize(left,-1)
-	while left > 0 && clock()-born < most:
-		st := net::sio_pump(line)
-		if st == net::SIO_ERR || st == net::SIO_CLOSED: left = 0
-		if st == net::SIO_OPEN && !asked: asked = true; net::sio_emit(line,"visibility-change","{\"visible\":false}"); net::sio_emit(line,"get-channels","")
-		while left > 0 && net::sio_event(line,name,args) > -2:
-			d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
-			if first < 0: continue
-			if name[..] == "session-info": old := aged(gs(d,first,"version")[..]); for i list.len: list[i].old = old
-			if name[..] == "dm-call-state" && json::member(d,first,"calls") >= 0:
-				k ~= d.nodes[json::member(d,first,"calls")].first
-				while k >= 0: for i list.len { if list[i].ring > 0 && gb(d,k,"ringing") && gs(d,k,"code")[..] == list[i].code[..] { list[i].live = true } }; k = d.nodes[k].next
-			if name[..] == "channels-list" && json::kind(d,first) == json::K_ARR:
-				for i list.len:
-					k ~= d.nodes[first].first
-					while k >= 0: if gs(d,k,"code")[..] == list[i].code[..] { unread[i] = gi(d,k,"unreadCount") }; k = d.nodes[k].next
-					if list[i].state == 0: list[i].state = if unread[i] < 0 { -1 } else if list[i].find || unread[i] == 0 && list[i].last > 0 && list[i].marks.len == 0 { 1 } else if list[i].marks.len > 0 { 3 } else { 2 }; if list[i].state == 2 { turn(line,list,i) } else if list[i].state == 3 { net::sio_emit(line,"get-channel-threads",str("{\"code\":",jq(list[i].code[..])[..],"}")[..]) }
-			else if name[..] == "channel-threads" && json::member(d,first,"threads") >= 0:
-				busy := waiting(d,first)
-				for i list.len: if list[i].state == 3 && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].busy = busy; calm ~= unread[i] == 0; for one list[i].marks { calm = calm && rest(list[i],one) }; list[i].state = if calm { 1 } else { 2 }; if !calm { turn(line,list,i) }
-			else if name[..] == "message-history" && json::member(d,first,"messages") >= 0:
-				top := newest(d,first)
-				for i list.len: if list[i].state == 2 && (list[i].before == 0 || top < list[i].before) && list[i].code[..] == gs(d,first,"channelCode")[..]: list[i].state = verdict(list[i],d,first,if unread[i] == 0 { WHOLE } else { gi(d,first,"lastReadMessageId") }); if list[i].state == 2 { turn(line,list,i) }
-			left = 0
-			for one list: if one.state == 0 || one.state >= 2: left += 1
-		if clock()-born > most*0.5: for i list.len: if list[i].state == 3: list[i].state = 2; turn(line,list,i)
-		if left > 0: sleep(0.02)
-	net::sio_close(line)
-quests(text const byte[:]) Quest[>..]:
-	all Quest[>..] ~= []
-	for line split(text,'\n'):
-		bits := split(line,'\t'); base := notice::part(bits[0],"server")
-		if base.len == 0 || notice::number(bits[0],"thread") > 0 || notice::number(bits[0],"call") > notice::number(bits[0],"at"): continue
-		q ~= Quest{place:str(bits[0]),code:notice::room(bits[0]),last:notice::number(bits[0],"message"),ring:if notice::number(bits[0],"call") > 0 { notice::number(bits[0],"at") } else { 0 },late:notice::number(bits[0],"late") > 0,..}
-		for i 1..bits.len: m := traced(bits[i]); if m.at > 0 { q.marks.push(m) } else { q.state = -1 }
-		if q.last == 0 && q.marks.len == 0 && q.ring == 0: q.state = -1
-		all.push(q)
-	all
-given_up(q Quest&, now int) byte[>..]:
-	if q.ring == 0 || q.late || q.live || q.state == 1 || q.state != MISSED && now-q.ring <= STALE: return str("")
-	who := unb64u(notice::part(q.place[..],"who")[..])
-	str("\t",notice::slip(notice::part(q.place[..],"server")[..],notice::Note{kind:notice::CALL,code:copy(q.code),place:unb64u(notice::part(q.place[..],"in")[..]),sender:copy(who),text:lang::f("Missed call from %1$s",who[..]),late:true,when:q.ring,mode:notice::SWAP})[..])
-sweep(text const byte[:]) byte[>..]:
-	all ~= quests(text); bases byte[>..][>..] ~= []; o byte[>..] ~= []; calls byte[>..] ~= []
-	for q all:
-		base := notice::part(q.place[..],"server"); fresh ~= true
-		for one bases: if one[..] == base[..]: fresh = false
-		if fresh: bases.push(base)
-	for base bases:
-		list Quest[>..] ~= []
-		for one all: if one.state == 0 && notice::part(one.place[..],"server")[..] == base[..]: list.push(one)
-		inquire(base[..],pass(base[..])[..],list,7.0)
-		for one list: if one.state == 1 { o.append(one.place[..]); o.push('\n') }; calls.append(given_up(one,notice::now_ms())[..])
-	o.append(calls[..]); o
-home_of(code const byte[:], bases byte[>..][>..]&) int:
-	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
-	if bases.len == 1: return 0
-	likely ~= -1
-	for i bases.len:
-		key := pass(bases[i][..]); list Quest[>..] ~= []; if key.len == 0: continue
-		list.push(Quest{code:str(code),find:true,..}); inquire(bases[i][..],key[..],list,max(1.4,7.0/(bases.len as real)))
-		if list[0].state == 1: return i
-		if list[0].state == 0 && likely < 0: likely = i
-	likely
-judge(base const byte[:], r Room&, code const byte[:], title const byte[:], body const byte[:], now int, sent int = 0, route int = UNIFIED, raw int = 0) notice::Note, byte[>..]:
-	none ~= notice::Note{}; cut ~= -1; t := trim(title); s := trim(body)
-	for i t.len: if starts_with(t[i..]," in #") && i > 0: cut = i
-	who := str(if cut > 0 { trim(t[..cut]) } else { t }); place := str(if cut > 0 { trim(t[cut+5..]) } else { t[..0] })
-	at := seat(r,code); sort := if at >= 0 { r.sorts[at] } else if place[..] == "DM" { DIRECT } else { PLAIN }; dm := sort == DIRECT || sort == CROWD
-	target, hit := called(r,s)
-	born := if sent > 0 { min(sent,now) } else { now }
-	ring := s == "Incoming call" && (dm || at < 0 && place.len > 0 && sec_vault::low_s(place[..])[..] == sec_vault::low_s(who[..])[..])
-	kind := if ring { notice::CALL } else if !dm && starts_with(s,"Started a thread on your message:") { notice::REPLY } else if sort == CROWD { notice::GROUP } else if dm { notice::DM } else if hit { notice::MENTION } else { notice::CHANNEL }
-	if notice::muted(now): return none, str("global mute")
-	if r.quiet: return none, str("do not disturb")
-	loud := kind == notice::MENTION || kind == notice::REPLY
-	if !dm && !ring && r.level > (if loud { 1 } else { 0 }): return none, str("server mute")
-	mode := if at < 0 { r.scope } else if r.modes[at] == 2 && r.untils[at] > 0 && r.untils[at]*1000 <= now { 0 } else { r.modes[at] }
-	if !ring && (mode >= 2 || mode == 1 && !loud && !dm): return none, str("filter mode=",mode)
-	seen := Mark{room_key(base,code,ring),if envelope(s) || sort == SEALED { 0 } else { gist(s) },min(sent,now),now,route,raw}; if claim(seen) > 0: return none, str("duplicate transport")
-	return notice::Note{kind:kind,code:str(code),place:if place.len > 0 { place } else { copy(who) },sender:copy(who),text:if ring && now-born > STALE { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s) },target:if kind == notice::MENTION { target } else { str("") },sealed:envelope(s) || sort == SEALED,late:ring && now-born > STALE,when:born,mode:notice::PUSHED,mark:if ring { str("") } else { trace(seen) }}, str("")
+voice(name const byte[:]) int: print_of(trim(if starts_with(name,"[BOT] ") { name["[BOT] ".len..] } else { name }))
+pair(who int, text int) int: print_of(str(who,"|",text)[..])
+titled(title const byte[:]) byte[>..], byte[>..]:
+	t := trim(title); cut ~= -1; for i t.len: if i > 0 && starts_with(t[i..]," in #"): cut = i
+	return str(if cut > 0 { trim(t[..cut]) } else { t }), str(if cut > 0 { trim(t[cut+5..]) } else { t[..0] })
+hold() int:
+	if HOME.len == 0: return -1
+	path := str(HOME,"/claim-lock"); path.push(0); fd := lock_open(ffi::ptr(path[..]),(if os_kind() == 1 { 513 } else { 65 }) as i32,384,0,0,0,0,0,384) as int; if fd >= 0 { lock_flock(fd as i32,2 as i32) }; fd
+unhold(fd int): if fd >= 0 { lock_flock(fd as i32,8 as i32); lock_close(fd as i32) }
 stamp(name const byte[:]) int:
 	mem byte[>..] ~= []; read_file(str(HOME,"/",name)[..],mem); at, ok := parse_int(trim(mem[..])); if ok { at } else { 0 }
-arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED, near bool = false) byte[>..]:
-	now := notice::now_ms(); d json::Doc ~= json::Doc{}; plain, unlocked := open(raw); n, e := json::parse(if unlocked { plain[..] } else { raw },d)
+ranked(version const byte[:]) int:
+	bits := split(version,'.'); if bits.len < 2: return 0
+	a, one := parse_int(bits[0]); b, two := parse_int(bits[1]); if one && two { a*1000+b } else { 0 }
+silent(base const byte[:], quick bool = false) byte[>..]: str(if quick { "push-slow-" } else { "push-down-" },hash(notice::bare(base)[..]) as int)
+down(base const byte[:], quick bool = false) bool: abs(notice::now_ms()-stamp(silent(base)[..])) <= STALE || quick && abs(notice::now_ms()-stamp(silent(base,true)[..])) <= STALE
+blame(t Talk&): quick := t.most < 3.5; if if quick { !t.told && !t.refused } else { !t.heard }: write_file_atomic(str(HOME,"/",silent(t.base[..],quick)[..])[..],str(notice::now_ms())[..])
+ledger(base const byte[:]) byte[>..]: str(HOME,"/alerts-",hash(notice::bare(base)[..]) as int,".txt")
+sign(q Bell&): who, place := titled(q.title[..]); q.dm = place[..] == "DM"; q.first = starts_with(trim(q.body[..]),THREADED); q.who = voice(who[..]); q.text = gist(q.body[..]); q.key = pair(q.who,q.text)
+book(base const byte[:]) Book:
+	b ~= Book{base:notice::bare(base),..}; if HOME.len == 0: return b
+	read_file(ledger(base)[..],b.raw)
+	for line split(b.raw[..],'\n'):
+		bits := split(line,'\t'); n int[>..] ~= []; for one bits: v, ok := parse_int(one); n.push(if ok { v } else { 0 })
+		if bits.len == 3 && bits[0] == "server": b.version = n[1]; b.quiet = n[2]
+		else if bits.len == 5 && bits[0] == "chat": b.spots.push(Spot{str(bits[1]),n[2],n[3],n[4]})
+		else if bits.len == 4 && bits[0] == "call": b.rings.push(Ring{str(bits[1]),n[2],n[3] > 0})
+		else if bits.len == 12 && bits[0] == "num": b.nums.push(Num{n[1],str(bits[2]),n[3],n[4],n[5],n[6] > 0,n[7],n[8],n[9],n[10] > 0,n[11]})
+		else if bits.len == 11 && bits[0] == "bell": q ~= Bell{id:n[1],state:n[2],ways:n[3],sent:n[4],top:n[5],mate:n[6],raw:n[7],code:str(bits[8]),title:unb64u(bits[9]),body:unb64u(bits[10]),..}; sign(q); b.bells.push(q)
+	pledged(b); b
+debts() byte[>..][>..]:
+	all byte[>..][>..] ~= []; names byte[>..] ~= []; if list_dir(notice::room_dir()[..],names): for name split(names[..],'\n'): if trim(name).len > 0: all.push(str(trim(name)))
+	all
+owed(name const byte[:]) byte[>..]: slip byte[>..] ~= []; read_file(str(notice::room_dir()[..],"/",name)[..],slip); slip
+pledged(b Book&):
+	for name debts():
+		slip := owed(name[..]); rows := split(slip[..],'\n'); if rows.len < 14 || notice::part(rows[2],"server")[..] != b.base[..]: continue
+		id := notice::number(rows[2],"message"); root := notice::number(rows[2],"thread"); if id <= 0 || listed(b,id) >= 0: continue
+		enter(b,Num{id:id,code:notice::room(rows[2]),root:root,at:notice::now_ms(),twin:root == 0 || rows[7].len > 6 && rows[7][rows[7].len-6..] == "|reply",key:pair(voice(rows[6]),if rows[9] == lang::t("🔒 Encrypted message") { 0 } else { gist(rows[9]) }),..})
+		mate := if rows.len > 15 { bell_at(b,notice::aimed(rows[15],"bell=")) } else { -1 }; if mate >= 0: remove_at(b.bells,mate)
+listed(b Book&, id int) int:
+	for i b.nums.len: if b.nums[i].id == id: return i
+	-1
+bell_at(b Book&, id int) int:
+	for i b.bells.len: if b.bells[i].id == id: return i
+	-1
+spot(b Book&, code const byte[:]) int:
+	for i b.spots.len: if b.spots[i].code[..] == code: return i
+	b.spots.push(Spot{str(code),0,0,0}); b.spots.len-1
+enter(b Book&, n Num&):
+	at := listed(b,n.id); s := spot(b,n.code[..]); if n.root == 0 && !n.held: b.spots[s].judged = max(b.spots[s].judged,n.id)
+	if at >= 0 { b.nums[at] = copy(n) } else { b.nums.push(copy(n)) }
+keep(b Book&):
+	now := notice::now_ms(); many := b.nums.len; for q many: i := many-1-q; if b.nums[i].held && abs(now-b.nums[i].at) > STALE: remove_at(b.nums,i)
+	while b.nums.len > 700: remove_at(b.nums,0)
+	while b.rings.len > 7: remove_at(b.rings,0)
+	while b.bells.len > 77: remove_at(b.bells,0)
+	o := str("server\t",b.version,"\t",b.quiet,"\n"); for one b.spots: o.append(str("chat\t",one.code[..],"\t",one.judged,"\t",one.start,"\t",one.read,"\n")[..])
+	for n b.nums: o.append(str("num\t",n.id,"\t",n.code[..],"\t",n.root,"\t",n.born,"\t",n.at,"\t",n.twin as int,"\t",n.ways,"\t",n.key,"\t",n.alt,"\t",n.held as int,"\t",n.raw,"\n")[..])
+	for q b.bells: o.append(str("bell\t",q.id,"\t",q.state,"\t",q.ways,"\t",q.sent,"\t",q.top,"\t",q.mate,"\t",q.raw,"\t",q.code[..],"\t",b64u(q.title[..])[..],"\t",b64u(q.body[..])[..],"\n")[..])
+	for one b.rings: o.append(str("call\t",one.code[..],"\t",one.at,"\t",one.late as int,"\n")[..])
+	if HOME.len == 0 || o[..] == b.raw[..]: return
+	write_file_atomic(ledger(b.base[..])[..],o[..]); b.raw = o; if b.bells.len > 0: write_file_atomic(str(HOME,"/alerts-due")[..],"look")
+beyond(q Bell&, at int) bool: q.sent > 0 && q.sent <= q.id && q.sent-at > 35000
+nigh(q Bell&, at int) bool: !beyond(q,at) && (abs(at-q.id) <= STALE || q.sent > 0 && abs(at-q.sent) <= STALE)
+close_by(q Bell&, one Bell&) bool: nigh(q,one.id) || one.sent > 0 && nigh(q,one.sent)
+twins(n Num&, q Bell&) bool: n.twin && !n.held && n.code[..] == q.code[..] && (n.key == q.key || n.alt == q.key) && (n.ways & q.ways) == 0 && (!q.first || n.root != 0)
+rung(b Book&, code const byte[:], now int, born int, late bool, any bool = false) bool:
+	span := if late { STALE } else { 28000 }; for one b.rings: if one.code[..] == code && (one.late == late || any) && (abs(one.at-now) <= span || abs(one.at-born) <= span): return true
+	b.rings.push(Ring{str(code),now,late}); false
+loud(r Room&, code const byte[:], dm bool, direct bool, now int) bool:
+	at := seat(r,code); mode := if at < 0 { r.scope } else if r.modes[at] == 2 && r.untils[at] > 0 && r.untils[at]*1000 <= now { 0 } else { r.modes[at] }
+	(dm || r.level <= (direct as int)) && mode < 2 && (mode == 0 || direct || dm)
+judge(r Room&, q Bell&, now int) notice::Note:
+	who, place := titled(if q.title.len > 0 { q.title[..] } else { "Haven" }); s := str(if q.body.len > 0 { trim(q.body[..]) } else { lang::t("New message") }); at := seat(r,q.code[..]); sort := if at >= 0 { r.sorts[at] } else if q.dm { DIRECT } else { PLAIN }; dm := sort == DIRECT || sort == CROWD
+	target, hit := called(r,s[..]); born := if q.sent > 0 { min(q.sent,now) } else if q.id > 0 { min(q.id,now) } else { now }
+	ring := s[..] == "Incoming call" && (dm || at < 0 && place.len > 0 && sec_vault::low_s(place[..])[..] == sec_vault::low_s(who[..])[..]); late := ring && now-born > STALE
+	kind := if ring { notice::CALL } else if !dm && q.first { notice::REPLY } else if sort == CROWD { notice::GROUP } else if dm { notice::DM } else if hit { notice::MENTION } else { notice::CHANNEL }
+	notice::Note{kind:kind,code:copy(q.code),place:if place.len > 0 { copy(place) } else { copy(who) },sender:copy(who),text:if late { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s[..]) },target:if kind == notice::MENTION { copy(target) } else { str("") },sealed:envelope(s[..]) || sort == SEALED,late:late,when:born}
+unpaid(base const byte[:], id int, swap bool = false) byte[>..]:
+	for name debts(): slip := owed(name[..]); rows := split(slip[..],'\n'); if rows.len > 2 && (swap || !ends_with(name[..],"-now")) && (notice::number(rows[2],"bell") == id || swap && rows.len > 15 && ends_with(rows[15],str("&gone=bell=",id)[..])) && notice::part(rows[2],"server")[..] == base: return copy(name)
+	str("")
+trade(base const byte[:], n notice::Note&, id int): old := unpaid(base,id); n.bell = id; n.mode = if old.len > 0 { notice::NEW } else { notice::SWAP }; notice::paid(old[..])
+claim(base const byte[:], n notice::Note&, quiet bool, draw bool) int:
+	now := notice::now_ms(); born := n.when/1000; n.when = if n.when > 0 { min(n.when,now) } else { now }; fd := hold(); b ~= book(base); did ~= (!quiet) as int; bound ~= false
+	if n.kind == notice::CALL: if rung(b,n.code[..],now,now,n.late): did = (did > 0 && n.late) as int; if n.late: n.mode = notice::HUSHED
+	else if n.msg > 0:
+		at := listed(b,n.msg); one ~= Num{id:n.msg,code:copy(n.code),root:n.root,born:if at >= 0 { b.nums[at].born } else { born },at:now,twin:n.root == 0 || n.kind == notice::REPLY || n.kind == notice::MENTION,key:pair(voice(n.sender[..]),if n.sealed { 0 } else { gist(if n.raw.len > 0 { n.raw[..] } else { n.text[..] }) }),..}
+		mate ~= -1; for i b.bells.len: if b.bells[i].state == DRAWN && b.bells[i].code[..] == n.code[..] && b.bells[i].key == one.key: mate = i
+		if at >= 0 && !b.nums[at].held: did = 0
+		else if n.root == 0 && n.msg <= b.spots[spot(b,n.code[..])].read: did = 0; enter(b,one)
+		else if quiet || mate < 0: enter(b,one)
+		else if n.held == 0 || now-n.held <= SLOW: did = HOLDS; n.held = if n.held > 0 { n.held } else { now }; one.held = true; enter(b,one)
+		else: one.ways = b.bells[mate].ways; enter(b,one); notice::paid(n.owed[..]); n.owed.clear(); trade(b.base[..],n,b.bells[mate].id); remove_at(b.bells,mate); bound = true
+	if (did == 1 && draw || bound) && n.mode != notice::HUSHED: notice::owe(base,n)
+	keep(b); if did == HOLDS && draw && n.owed.len == 0: notice::owe(base,n)
+	if !bound && did != 1 && (did == 0 || !draw) && n.owed.len > 0: notice::paid(n.owed[..]); n.owed.clear()
+	unhold(fd); if bound && !draw { 0 } else { did }
+past_of(t Talk&, code const byte[:]) int:
+	for i t.pasts.len: if t.pasts[i].code[..] == code: return i
+	at := seat(t.room,code); sort := if at >= 0 { t.room.sorts[at] } else { PLAIN }; t.pasts.push(Past{code:str(code),forum:sort == FORUM,dm:sort == DIRECT || sort == CROWD,..}); t.pasts.len-1
+chan_at(t Talk&, code const byte[:]) int:
+	for i t.chans.len: if t.chans[i].code[..] == code: return i
+	-1
+pose(t Talk&, name const byte[:], args const byte[:]) bool:
+	key := str(name," ",args); if t.line.len == 0: return false
+	for one t.sent: if one[..] == key[..]: return false
+	t.sent.push(key); net::sio_emit(t.line[0],name,args)
+fetch(t Talk&, code const byte[:], kind int, arg int):
+	forum := t.pasts[past_of(t,code)].forum; more := if kind == AROUND { str(",\"around\":",arg,",\"limit\":1}") } else if forum { str(",\"sort\":\"created\",\"limit\":28}") } else if kind == NEWEST { str(",\"limit\":28}") } else { str(",\"",if kind == AFTER { "after" } else { "before" },"\":",arg,",\"limit\":77}") }
+	if pose(t,"get-messages",str("{\"code\":",jq(code)[..],more[..])[..]): t.queue.push(Want{str(code),kind,arg})
+history(t Talk&, b Book&, code const byte[:]) int:
+	k := past_of(t,code); if t.pasts[k].begun: return k
+	t.pasts[k].begun = true; ids int[>..] ~= []; for n b.nums: if n.root == 0 && n.code[..] == code: ids.push(n.id)
+	sort(ids[..]); start := max(b.spots[spot(b,code)].start,if ids.len >= 7 { ids[ids.len-7] } else { 0 }); t.pasts[k].start = start; fetch(t,code,if start > 0 && !t.pasts[k].forum { AFTER } else { NEWEST },start); k
+reach(t Talk&, k int) int:
+	if t.pasts[k].low < 0: return 0
+	if t.pasts[k].low <= max(t.pasts[k].read,0)+1: return 1
+	if t.pasts[k].pages >= 4: return -1
+	fetch(t,copy(t.pasts[k].code)[..],BEFORE,t.pasts[k].low); 0
+looked(t Talk&, code const byte[:], id int, ask bool = true) int:
+	for i t.looks.len: if t.looks[i].id == id: return i
+	if ask: fetch(t,code,AROUND,id)
+	-1
+posed(t Talk&, ids const int[:]):
+	want int[>..] ~= []; for id ids: known ~= id <= 0; for one t.calls { for old one.ids { known = known || old == id } }; for old want { known = known || old == id }; if !known && want.len < 200: want.push(id)
+	if want.len == 0 || t.version < 4027 || t.line.len == 0: return
+	o := str("{\"parentIds\":["); for i want.len: o.append(str(if i > 0 { "," } else { "" },want[i])[..])
+	o.append("]}"); at := net::sio_call(t.line[0],"get-thread-read-state",o[..]); t.calls.push(Asked{at,want})
+upto(t Talk&, id int) int:
+	for one t.poses: if one.id == id: return one.read
+	-2
+kid(d json::Doc&, n int, key const byte[:]) int: at := json::member(d,n,key); if at < 0 { -1 } else { d.nodes[at].first }
+row_of(t Talk&, d json::Doc&, k int, forum bool) Row:
+	text := gs(d,k,"content"); alias := gs(d,k,"persona_username"); name := if alias.len > 0 { alias } else { gs(d,k,"username") }; uid := gi(d,k,"user_id"); back := json::member(d,k,"replyContext"); knot := json::member(d,k,"thread"); target, hit := called(t.room,text[..]); sealed := envelope(text[..])
+	dark := sealed || gi(d,k,"burn_seconds") > 0 || gs(d,k,"destruct_at").len > 0; own := uid > 0 && uid == t.room.uid; mine := back >= 0 && t.room.uid > 0 && gi(d,back,"user_id") == t.room.uid; plain := gb(d,k,"system") || gb(d,k,"is_system") || gs(d,k,"type")[..] == "missed_call"; shut ~= false; for one t.room.shut: shut = shut || one == uid
+	who := voice(name[..]); word := if dark { 0 } else { gist(text[..]) }; veil := compose::masked(text[..min(text.len,4200)]); seen := shown(veil[..])
+	Row{id:gi(d,k,"id"),born:tstamp::parse_iso(gs(d,k,"created_at")[..]),who:who,text:word,key:pair(who,word),name:copy(name),body:if dark || trim(seen[..]).len == 0 { str(lang::t("Sent a message")) } else if gb(d,k,"nsfw") { str(lang::t("NSFW content hidden")) } else { notice::flat(seen[..],120) },lost:own || shut || plain || gb(d,k,"silent") || gs(d,k,"imported_from").len > 0 && !mine,own:own,mine:mine,hit:hit,sealed:sealed,edited:gs(d,k,"edited_at").len > 0,calm:forum && knot >= 0 && json::member(d,knot,"unread") >= 0 && !gb(d,knot,"unread"),missed:plain && starts_with(text[..],"Missed call from "),last:if knot >= 0 { gi(d,knot,"lastReplyId") } else { 0 },many:if knot >= 0 { gi(d,knot,"count") } else { 0 },news:if knot >= 0 && json::member(d,knot,"newCount") >= 0 { gi(d,knot,"newCount") } else { -1 }}
+hear(t Talk&, name const byte[:], args const byte[:]):
+	d json::Doc ~= json::Doc{}; n, bad := json::parse(args,d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
+	if first < 0: return
+	if name == "session-info": t.version = ranked(gs(d,first,"version")[..])
+	else if name == "dm-call-state": t.alive.clear(); c ~= kid(d,first,"calls"); while c >= 0: if gb(d,c,"ringing") { t.alive.push(gs(d,c,"code")) }; c = d.nodes[c].next
+	else if name == "error-msg":
+		if t.queue.len > 0 && (find(args,"Not a member") >= 0 || find(args,"needs a role") >= 0): t.pasts[past_of(t,copy(t.queue[0].code)[..])].gone = true; remove_at(t.queue,0)
+	else if name == "channels-list" && json::kind(d,first) == json::K_ARR:
+		t.told = true; t.chans.clear(); c ~= d.nodes[first].first; while c >= 0: t.chans.push(Chan{gs(d,c,"code"),gs(d,c,"name"),gi(d,c,"unreadCount"),max(gi(d,c,"latestMessageId"),gi(d,c,"latest_message_id")),gi(d,c,"is_dm") != 0 || gb(d,c,"is_dm")}); c = d.nodes[c].next
+		many := t.queue.len; for q many: i := many-1-q; if chan_at(t,copy(t.queue[i].code)[..]) < 0: t.pasts[past_of(t,copy(t.queue[i].code)[..])].gone = true; remove_at(t.queue,i)
+	else if name == "channel-threads" && json::member(d,first,"threads") >= 0:
+		code := gs(d,first,"channelCode"); t.strung.push(copy(code)); c ~= kid(d,first,"threads"); while c >= 0: t.strands.push(Strand{copy(code),gi(d,c,"id"),t.room.uid > 0 && gi(d,c,"user_id") == t.room.uid,gi(d,c,"reply_count"),if json::member(d,c,"new_count") >= 0 { gi(d,c,"new_count") } else { -1 },tstamp::parse_iso(gs(d,c,"last_reply_at")[..])}); c = d.nodes[c].next
+	else if name == "search-results" || name == "search-throttled":
+		slot, ok := parse_int(gs(d,first,"token")[..]); at ~= if ok && slot < t.finds.len { slot } else { -1 }; for i t.finds.len: if at < 0 && t.finds[i].state == 0: at = i
+		if at < 0 || t.finds[at].state != 0: return
+		t.finds[at].state = if name == "search-results" { 1 } else { -1 }; c ~= kid(d,first,"results"); while c >= 0: t.finds[at].rows.push(row_of(t,d,c,false)); c = d.nodes[c].next
+	else if name == "message-history" && json::member(d,first,"messages") >= 0:
+		code := gs(d,first,"channelCode"); w ~= Want{kind:-1,..}; for i t.queue.len: if w.kind < 0 && t.queue[i].code[..] == code[..]: w = copy(t.queue[i]); remove_at(t.queue,i); break
+		if w.kind < 0: return
+		k := past_of(t,code[..]); t.known = true; t.pasts[k].read = max(t.pasts[k].read,gi(d,first,"lastReadMessageId")); c ~= kid(d,first,"messages"); many ~= 0; low ~= 0; top ~= 0; link := json::member(d,first,"threadReply"); one ~= Look{id:w.arg,state:EMPTY,..}; if w.kind == AROUND && link >= 0 && gi(d,link,"messageId") == w.arg: one.state = MOVED; one.root = gi(d,link,"parentId")
+		while c >= 0:
+			r := row_of(t,d,c,t.pasts[k].forum); many += 1; low = if low == 0 { r.id } else { min(low,r.id) }; top = max(top,r.id); at ~= -1; c = d.nodes[c].next
+			if w.kind == AROUND: if r.id == w.arg && one.state != MOVED { one.state = THERE }; one.row = r; continue
+			for i t.pasts[k].rows.len: if t.pasts[k].rows[i].id == r.id: at = i
+			if at >= 0 { t.pasts[k].rows[at] = r } else { t.pasts[k].rows.push(r) }
+		if w.kind == AROUND: t.looks.push(one); return
+		t.pasts[k].top = max(t.pasts[k].top,top); if w.kind == BEFORE: t.pasts[k].pages += 1
+		if w.kind == AFTER && (many == 0 || many >= 77): t.pasts[k].brim = top; fetch(t,code[..],NEWEST,0); return
+		t.pasts[k].low = if w.kind == AFTER { w.arg+1 } else if t.pasts[k].forum || many < (if w.kind == BEFORE { 77 } else { 28 }) { 0 } else if t.pasts[k].brim > 0 && low <= t.pasts[k].brim+1 { t.pasts[k].start+1 } else { low }
+talk(base const byte[:], token const byte[:], most real) Talk:
+	r, ok := recall(base); t ~= Talk{base:notice::bare(base),room:r,over:base.len == 0 || token.len == 0 || most <= 0.0,most:most,..}
+	t.live = !t.over; if t.live: t.line.push(sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false))
+	t.born = clock(); t
+pending(t Talk&) int:
+	many ~= 0; for one t.calls: many += (one.id >= 0) as int
+	many
+talk_step(t Talk&):
+	if t.over: return
+	st := net::sio_pump(t.line[0]); name byte[>..] ~= []; args byte[>..] ~= []; lost := st == net::SIO_ERR || st == net::SIO_CLOSED; if t.line[0].st >= 2: t.heard = true
+	if lost: t.refused = t.heard && !t.asked && t.line[0].w.err.len == 0 && !starts_with(t.line[0].err[..],"polling")
+	if st == net::SIO_OPEN && !t.asked: t.asked = true; t.fresh = true; net::sio_emit(t.line[0],"visibility-change","{\"visible\":false}"); if t.seek: pose(t,"get-channels","")
+	while net::sio_event(t.line[0],name,args) > -2: hear(t,name[..],args[..]); t.fresh = true
+	many := t.calls.len; for i many:
+		back byte[>..] ~= []; if t.calls[i].id < 0 || !net::sio_ack(t.line[0],t.calls[i].id,back): continue
+		d json::Doc ~= json::Doc{}; n, bad := json::parse(back[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }; reads := if first >= 0 { json::member(d,first,"reads") } else { -1 }; t.calls[i].id = -1; t.fresh = true
+		for id t.calls[i].ids: at := if reads >= 0 { json::member(d,reads,str(id)[..]) } else { -1 }; if reads >= 0: t.poses.push(Pos{id,if at >= 0 { gi(d,reads,str(id)[..]) } else { -1 }})
+	if t.asked && t.queue.len > 0 && !t.told && clock()-t.born > t.most*0.4: pose(t,"get-channels","")
+	if t.seek { t.busy = !t.told } else if !lost && t.asked && (t.fresh || t.near && clock() >= t.next) { t.fresh = false; t.next = clock()+0.1; more := weigh(t,false); t.busy = more; if !t.busy && t.linger == 0.0 { t.linger = clock()+0.35 } }
+	idle := !t.busy && (!t.quick || t.queue.len+pending(t) == 0 || clock() >= t.linger)
+	if lost || t.asked && idle || clock()-t.born > (if t.heard { t.most } else { min(t.most*0.7,3.5) }): t.over = true; net::sio_close(t.line[0]); t.line.clear(); if t.heard { delete_file(str(HOME,"/",silent(t.base[..])[..])[..]) }; if t.told || t.known || t.refused { delete_file(str(HOME,"/",silent(t.base[..],true)[..])[..]) }
+converse(all Talk[>..]&, known bool = false):
+	going ~= true
+	while going:
+		going = false; for i all.len: talk_step(all[i]); going = going || !all[i].over
+		if known: for one all: if one.told && chan_for(one): going = false
+		if going: sleep(0.02)
+	for i all.len: if all[i].line.len > 0: net::sio_close(all[i].line[0]); all[i].line.clear()
+	for i all.len: if !all[i].seek && all[i].busy: more := weigh(all[i],true); all[i].busy = more
+chan_for(t Talk&) bool:
+	if t.code.len > 0: return chan_at(t,t.code[..]) >= 0
+	b := book(t.base[..]); picked(t,b).len > 0
+picked(t Talk&, b Book&) byte[>..]:
+	best ~= 0; code byte[>..] ~= []; now := notice::now_ms(); for c t.chans: bar ~= 0; for s b.spots { if s.code[..] == c.code[..] { bar = s.judged } }; if c.unread > 0 && c.latest > max(best,bar) && loud(t.room,c.code[..],c.dm,true,now): best = c.latest; code = copy(c.code)
+	code
+sought(t Talk&, code const byte[:], born int, first bool) int:
+	day := tstamp::iso(max(0,born-86400)); query := str("in:#",code,if first || t.version < 4030 { "" } else { " mentions:me" }," after:",day[..10]); for i t.finds.len: if t.finds[i].query[..] == query[..]: return i
+	t.finds.push(Find{query:copy(query),..}); pose(t,"search-messages",str("{\"query\":",jq(query[..])[..],",\"token\":\"",t.finds.len-1,"\"}")[..]); t.finds.len-1
+threaded(t Talk&, code const byte[:]) bool:
+	for one t.strung: if one[..] == code: return true
+	pose(t,"get-channel-threads",str("{\"code\":",jq(code)[..],"}")[..]); false
+trail(t Talk&, b Book&, k int, r Row&, first bool, last bool, weak bool = false) int, int:
+	at := listed(b,r.id); root ~= if at >= 0 { b.nums[at].root } else { 0 }; code := copy(t.pasts[k].code); wait := last as int; v := t.version
+	for one t.pasts[k].rows: if one.last == r.id: root = one.id
+	if root <= 0 && v >= 4032:
+		n := looked(t,code[..],r.id); st := if n < 0 { 0 } else { t.looks[n].state }; if st == 0: return wait, -1
+		if st != MOVED: return 3, 0
+		root = t.looks[n].root
+	if root > 0 && first:
+		for one t.pasts[k].rows: if one.id == root && !one.own: return 3, 0
+		for one t.strands: if one.id == root && one.code[..] == code[..] && !one.mine: return 3, 0
+	if root > 0 && v >= 4027:
+		posed(t,[root]); read := upto(t,root); return if read == -2 { wait } else if read < 0 { 3 } else if r.id <= read { 2 } else { 1 }, root
+	if !threaded(t,code[..]): return wait, if root > 0 { root } else { -1 }
+	ids int[>..] ~= [r.id]; for one t.strands: if one.code[..] == code[..] && one.id < r.id && one.last >= r.born && (!first || one.mine) && (root <= 0 || one.id == root): ids.push(one.id)
+	if ids.len == 1: return 3, 0
+	open int[>..] ~= []; if v >= 4027:
+		posed(t,ids[..]); if upto(t,r.id) >= 0: return 3, 0
+		for i ids.len: read := upto(t,ids[i]); if read == -2 { return wait, -1 }; if i > 0 && read >= 0 && read < r.id { open.push(ids[i]) }
+	else: for one t.strands: if one.code[..] == code[..] && one.id < r.id && one.last >= r.born && one.mine && one.many == one.news: open.push(one.id)
+	if open.len == 0 || weak && passed(t,code[..],r.id) { return 2, ids[1] }; return 1, if open.len == 1 { open[0] } else { -1 }
+waits(t Talk&, b Book&, k int, r Row&) bool: at := listed(b,r.id); !r.lost && r.id > t.pasts[k].read && !r.calm && (at < 0 || b.nums[at].held)
+paired(b Book&, q Bell&) bool:
+	for n b.nums: if twins(n,q): return true
+	false
+passed(t Talk&, code const byte[:], id int) bool:
+	for one t.strands: if one.code[..] == code && one.id < id && upto(t,one.id) >= id: return true
+	false
+meant(t Talk&, b Book&, k int, q Bell&, r Row&, f int = -1) bool:
+	want int[7] ~= [0; 7]; have ~= (!beside(t,k,r.id)) as int; for one t.pasts[k].rows: have += (one.key == r.key && waits(t,b,k,one)) as int
+	if f >= 0: for one t.finds[f].rows: at := listed(b,one.id); have += (one.id != r.id && one.key == r.key && !beside(t,k,one.id) && !passed(t,t.pasts[k].code[..],one.id) && (at < 0 || b.nums[at].held)) as int
+	for one b.bells:
+		if one.id == q.id || one.code[..] != q.code[..] || one.key != r.key || one.key == q.key || one.mate < 0 || one.mate == q.id || one.first && beside(t,k,r.id) || q.state == DRAWN && one.state == HELD && one.mate == 0: continue
+		want[one.ways%7] += (!paired(b,one)) as int
+	need := max(want[1 << GOOGLE],want[1 << UNIFIED]); need > 0 && need >= have
+born_by(b Book&, at int) int:
+	lag ~= 0; known ~= false; low := max(0,b.nums.len-28); for i low..b.nums.len:
+		if b.nums[i].born == 0: continue
+		off := b.nums[i].at/1000-b.nums[i].born; sure ~= abs(off) <= 7; for j low..b.nums.len: if b.nums[j].born > 0 && abs(b.nums[j].at-b.nums[i].at) > 7000 && abs(b.nums[j].at/1000-b.nums[j].born-off) <= 7: sure = true
+		if sure && (!known || off < lag): lag = off; known = true
+	if known && at > 0 { at/1000-lag } else { 0 }
+fitting(t Talk&, b Book&, k int, q Bell&) bool:
+	since := born_by(b,q.sent); if since == 0: return true
+	for r t.pasts[k].rows: if r.key == q.key && abs(r.born-since) <= 77 && waits(t,b,k,r): return true
+	false
+snug(t Talk&, b Book&, k int, q Bell&) int:
+	since := born_by(b,q.sent); best ~= 0; gap ~= 36; if since == 0: return 0
+	for r t.pasts[k].rows:
+		if r.key == q.key && abs(r.born-since) <= 35: return 0
+		if r.who == q.who && r.edited && waits(t,b,k,r) && abs(r.born-since) < gap: best = r.id; gap = abs(r.born-since)
+	best
+pick(t Talk&, b Book&, k int, q Bell&, mode int, bar int, top int = 0) int:
+	free int[>..] ~= []; least ~= 4; now := notice::now_ms(); after ~= 0; till := born_by(b,q.id+STALE); rest int[7] ~= [0; 7]; spare ~= 0; since := born_by(b,if mode == 0 || q.sent > 0 { q.sent } else { q.id }); if q.state == DRAWN && mode == 0: for one b.bells: if one.id > q.id && !one.first && (one.mate == 0 || one.mate > q.id) && one.code[..] == q.code[..] && one.key == q.key && ((one.ways & q.ways) != 0 || !close_by(q,one)) && !paired(b,one) && fitting(t,b,k,one): rest[one.ways%7] += 1; after = max(after,rest[one.ways%7])
+	for r t.pasts[k].rows:
+		if r.id <= bar || mode > 0 && till > 0 && r.born > till || top > 0 && r.id >= top || !waits(t,b,k,r) || mode > 0 && meant(t,b,k,q,r): continue
+		fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.edited } else if mode == 2 { r.text == q.text && r.text != 0 } else { loud(t.room,t.pasts[k].code[..],t.pasts[k].dm,r.mine || r.hit,now) }
+		rank := ((since == 0 || mode > 0) && listed(b,r.id) >= 0) as int*2+(mode == 0 && (r.edited || t.pasts[k].forum && r.last > 0)) as int; if fit: free.push(rank*WIDE-r.id); least = min(least,rank)
+		if fit && mode == 0 && since == 0 && listed(b,r.id) >= 0: spare += 1
+	if bar > 0 && (least & 1) == 1 || top > 0 && after == 0: return 0
+	if top > 0: after -= 1
+	best ~= 0; born ~= 0; if since > 0: for r t.pasts[k].rows: for one free: if one == least*WIDE-r.id && (best == 0 || abs(r.born-since) <= abs(born-since)): best = r.id; born = r.born
+	if best > 0: return if born-since > 35 && (bar > 0 || after >= free.len) { 0 } else { best }
+	if least < 2: after = max(0,after-spare)
+	sort(free[..]); if after >= free.len: return 0
+	rank := (free[after]+WIDE-1)/WIDE; if least < 2 && rank > 1 || bar > 0 && (rank & 1) == 1 { 0 } else { rank*WIDE-free[after] }
+beside(t Talk&, k int, id int) bool:
+	for r t.pasts[k].rows: if r.id == id: return true
+	false
+nearby(t Talk&, b Book&, k int, f int, id int, mate int, span int = 35) bool:
+	born := b.nums[listed(b,mate)].born; for r t.pasts[k].rows: if r.id == id && born > 0 && abs(r.born-born) <= span: return true
+	if f >= 0: for r t.finds[f].rows: if r.id == id && born > 0 && abs(r.born-born) <= span: return true
+	false
+begun(t Talk&, k int, r Row&, last bool) int:
+	for one t.pasts[k].rows: if one.own && one.id < r.id && one.last >= r.id: return 1
+	code := copy(t.pasts[k].code); if !threaded(t,code[..]): return if last { 2 } else { 0 }
+	for one t.strands: if one.code[..] == code[..] && one.mine && one.id < r.id && one.last >= r.born: return 1
+	2
+strays(t Talk&, b Book&, k int, f int, q Bell&, mode int, last bool) int, int, int:
+	read ~= 0; busy ~= false; tried ~= 0
+	till := born_by(b,q.id+STALE); many := t.finds[f].rows.len; since := born_by(b,q.sent); queue ~= q.first; for one b.bells: queue = queue || q.state == DRAWN && one.id > q.id && one.code[..] == q.code[..] && one.key == q.key && !close_by(q,one) && !paired(b,one)
+	turns int[>..] ~= []; for i many: turns.push((if since > 0 { abs(since-t.finds[f].rows[i].born) } else if queue { many-i } else { i })*1024+i)
+	sort(turns[..]); for turn turns:
+		r := copy(t.finds[f].rows[turn%1024]); fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.key != q.key } else { r.text == q.text && r.text != 0 && r.who != q.who }; at := listed(b,r.id)
+		if !fit || r.own || mode > 0 && till > 0 && r.born > till || beside(t,k,r.id) || at >= 0 && !b.nums[at].held || mode > 0 && meant(t,b,k,q,r,f) || tried >= 3: continue
+		if mode == 1 && q.first: open := begun(t,k,r,last); busy = busy || open == 0; if open != 1: continue
+		tried += 1; st, root := trail(t,b,k,r,q.first,last,mode > 0); if st == 1: return if busy && !last { PEND } else { RING }, r.id, root
+		busy = busy || st == 0; if st == 2 && read == 0: read = r.id
+	return if busy { PEND } else if read > 0 { ENTER } else { SHUT }, read, 0
+decide(t Talk&, b Book&, q Bell&, last bool) Say:
+	blank := q.code.len == 0; wait := Say{act:if last { LOST } else { PEND },..}; done := Say{act:SHUT,..}; if blank && !t.told: pose(t,"get-channels",""); return wait
+	code := if blank { picked(t,b) } else { copy(q.code) }; if code.len == 0: return done
+	k := history(t,b,code[..]); v := t.version; t.pasts[k].dm = t.pasts[k].dm || q.dm; bar := b.spots[spot(b,code[..])].judged; sole := !blank && !q.first; f ~= -1; read ~= 0
+	if t.pasts[k].gone || q.state == DRAWN && q.top > 0 && t.pasts[k].read >= q.top: return done
+	tight := if sole { snug(t,b,k,q) } else { 0 }; fresh := if sole && tight == 0 { pick(t,b,k,q,0,max(bar,1)) } else { 0 }; if fresh > 0: return Say{RING,code,fresh,0,1}
+	mate ~= 0; close ~= false; for n b.nums: if twins(n,q) && !beyond(q,n.at): fits := nigh(q,n.at) || q.mate == -n.id; if mate == 0 || fits && !close || fits == close && n.id > mate { mate = n.id; close = fits }
+	twin := Say{COPY,copy(code),mate,0,2}; strung := !t.pasts[k].dm && (v >= 4030 || q.first && v >= 4026); loom ~= false; for r t.pasts[k].rows: loom = loom || r.last > max(0,mate-28) && listed(b,r.last) < 0
+	if v == 0 || t.pasts[k].low < 0: return wait
+	older := if sole && tight == 0 { pick(t,b,k,q,0,0) } else { 0 }; near := older > 0 && mate > 0 && nearby(t,b,k,-1,older,mate,700)
+	if older > 0 && mate > 0 && (q.state == DRAWN || near || !close || q.sent > 0 && b.nums[listed(b,mate)].at-q.sent > STALE): mate = 0
+	edit := if tight > 0 { tight } else if sole { pick(t,b,k,q,1,0) } else { 0 }; over ~= false; for r t.pasts[k].rows: over = over || r.id == edit && t.pasts[k].forum && r.last >= mate
+	if edit > 0 && mate > 0 && !over && (!close || nearby(t,b,k,-1,edit,mate)): mate = 0
+	if mate > 0 && (close && !loom || !strung): return twin
+	if strung && !blank:
+		born ~= (if q.sent > 0 { min(q.sent,q.id) } else { q.id })/1000; for r t.pasts[k].rows: if r.id == t.pasts[k].top: born = min(born,r.born)
+		f = sought(t,code[..],born,q.first); if t.finds[f].state <= 0: return if (t.finds[f].state < 0 || last) && mate > 0 { twin } else if t.finds[f].state < 0 { Say{act:LOST,..} } else { wait }
+		act, id, root := strays(t,b,k,f,q,0,last && mate == 0); if act == RING && (mate == 0 || !close || nearby(t,b,k,f,id,mate,700)): prior := if sole { pick(t,b,k,q,0,0,id) } else { 0 }; return if prior > 0 { Say{RING,code,prior,0,4} } else { Say{RING,code,id,root,3} }
+		if act == PEND: return if last && mate > 0 { twin } else { wait }
+		read = if act == ENTER { id } else { 0 }
+		if mate > 0 && loom:
+			act, id, root = strays(t,b,k,f,q,1,false); if act == RING && (!close || nearby(t,b,k,f,id,mate)): return Say{RING,code,id,root,5}
+			if act == PEND && !last: return wait
+	if mate > 0: return twin
+	if older > 0: return Say{RING,code,older,0,4}
+	far := if q.state == DRAWN && q.top > 0 && t.pasts[k].low > max(t.pasts[k].read,0)+1 { -1 } else { reach(t,k) }; if far <= 0: return if far < 0 { Say{act:LOST,id:t.pasts[k].top,..} } else { wait }
+	if edit > 0: return Say{RING,code,edit,0,5}
+	since := born_by(b,if q.sent > 0 { q.sent } else { q.id }); if sole: for r t.pasts[k].rows: if r.key == q.key && !r.own && r.id > bar && r.id <= t.pasts[k].read && listed(b,r.id) < 0 && (since == 0 || abs(r.born-since) <= (if q.sent > 0 { 77 } else { 700 })): return done
+	for mode [1, 2]:
+		if f >= 0:
+			act, id, root := strays(t,b,k,f,q,mode,last); if act == PEND: return wait
+			if act == RING: return Say{RING,code,id,root,5}
+		if mode == 2 || blank: continue
+		if read > 0: return Say{ENTER,code,read,-1,6}
+		if sole: for r t.pasts[k].rows: if r.key == q.key && !r.own: return done
+		for n b.nums: if n.code[..] == q.code[..] && (n.key == q.key || n.alt == q.key) && (sole || n.root != 0): return done
+		same := if sole { pick(t,b,k,q,2,0) } else { 0 }; if same > 0: return Say{RING,code,same,0,7}
+	any := if !q.first && (blank || q.state != DRAWN) { pick(t,b,k,q,3,bar) } else { 0 }; if any > 0 { Say{RING,code,any,0,7} } else { done }
+sound(t Talk&, b Book&, q Bell&, say Say&) bool:
+	r ~= Row{}; k := past_of(t,say.code[..]); now := notice::now_ms(); own := say.step == 1 || say.step == 3 || say.step == 4; for one t.pasts[k].rows: if one.id == say.id: r = copy(one)
+	for f t.finds: for one f.rows: if r.id == 0 && one.id == say.id: r = copy(one)
+	n ~= judge(t.room,q,now); dm := t.pasts[k].dm; hit := r.hit || own && n.kind == notice::MENTION; n.code = copy(say.code); n.msg = say.id; n.root = say.root; if r.born > 0: n.when = min(now,r.born*1000)
+	if !own: n.sender = copy(r.name); n.text = copy(r.body); n.sealed = r.sealed
+	if q.code.len == 0: at := chan_at(t,say.code[..]); if at >= 0: n.place = copy(t.chans[at].name)
+	if !dm: n.kind = if hit { notice::MENTION } else if say.root != 0 || r.mine || q.first { notice::REPLY } else { notice::CHANNEL }
+	else if n.kind != notice::GROUP: n.kind = notice::DM
+	if n.kind == notice::MENTION: target, found := called(t.room,if own { q.body[..] } else { r.body[..] }); n.target = copy(target)
+	enter(b,Num{id:say.id,code:copy(say.code),root:say.root,born:r.born,at:if q.state == DRAWN { q.id } else { now },twin:true,ways:if own { q.ways } else { 0 },key:if r.id > 0 { r.key } else { q.key },alt:q.key,raw:q.raw,..})
+	if say.act != RING || q.state == HUSHED || q.state != DRAWN && (t.room.quiet || notice::muted(now) || !loud(t.room,say.code[..],dm,hit || r.mine || say.root != 0 || q.first,now)): return false
+	if q.state == DRAWN { trade(t.base[..],n,q.id) } else if q.id > 0 { notice::paid(unpaid(t.base[..],q.id)[..]) }
+	for i t.lines.len: if t.lines[i].id == say.id && t.lines[i].owed.len > 0: notice::paid(t.lines[i].owed[..]); t.lines[i].owed.clear(); t.lines[i].state = 2
+	t.slips.append(str("\t",notice::owe(t.base[..],n)[..])[..]); note("posted",str("kind=",notice::name_of(n.kind)," ch=",n.code[..]," step=",say.step)[..])
+	if n.mode != notice::NEW: return true
+	if q.state == OPEN && say.step != 3 && (q.ways & 2) != 0: t.pasts[k].rung = say.id; t.pasts[k].born = r.born; t.pasts[k].title = copy(q.title)
+	widget::load(HOME[..]); if widget::OPENED: widget::arrived(t.base[..],n.code[..],n.place[..],notice::direct(n.kind),n.kind == notice::MENTION || n.kind == notice::REPLY); widget::settle()
+	true
+close(t Talk&, b Book&, i int, say Say&):
+	q := copy(b.bells[i]); remove_at(b.bells,i); at := listed(b,say.id); kept ~= false
+	if say.act == COPY && at >= 0: b.nums[at].ways = b.nums[at].ways|q.ways; b.nums[at].raw = q.raw
+	if say.act == RING || say.act == ENTER: kept = sound(t,b,q,say)
+	if kept: for j b.bells.len: if b.bells[j].mate == q.id: b.bells[j].mate = -say.id
+	if q.state == DRAWN && !kept: notice::paid(unpaid(t.base[..],q.id)[..]); t.clears.append(str(q.code[..],"?server=",t.base[..],"&gone=bell=",q.id,"\n")[..])
+	if !kept && q.id == t.own: note("suppressed",str("act=",say.act," step=",say.step)[..])
+lonely(t Talk&, b Book&, i int, top int):
+	q := copy(b.bells[i]); now := notice::now_ms(); n ~= judge(t.room,q,now); old := unpaid(t.base[..],q.id); t.done.push(q.id)
+	if old.len == 0:
+		b.bells[i].state = HELD; b.bells[i].top = top
+		for one b.bells:
+			if one.id == q.id || one.state != DRAWN || one.code[..] != q.code[..] || one.key != q.key || !close_by(q,one) && unpaid(t.base[..],one.id).len == 0: continue
+			ways ~= one.ways; for old b.bells: if old.mate == one.id: ways = ways|old.ways
+			if (ways & q.ways) == 0: b.bells[i].mate = one.id; return
+		for m b.nums: if twins(m,q) && nigh(q,m.at): return
+		if q.code.len > 0 && !loud(t.room,q.code[..],notice::direct(n.kind),n.kind == notice::MENTION || n.kind == notice::REPLY,now): return
+	b.bells[i].state = DRAWN; b.bells[i].top = top; if old.len > 0: return
+	n.bell = q.id; t.slips.append(str("\t",notice::owe(t.base[..],n)[..])[..]); note("posted",str("kind=",notice::name_of(n.kind)," ch=",q.code[..]," alone")[..])
+	widget::load(HOME[..]); if widget::OPENED && t.base.len > 0: widget::arrived(t.base[..],n.code[..],n.place[..],notice::direct(n.kind),n.kind == notice::MENTION || n.kind == notice::REPLY); widget::settle()
+stand(t Talk&, b Book&, one Line&, last bool) int:
+	k := past_of(t,one.code[..]); ask := !t.quick || one.root == 0 && t.pasts[k].low >= 0 && one.id >= t.pasts[k].low; v := t.version; stay := if last { 2 } else { 0 }; if t.pasts[k].gone: return 1
+	if one.id <= 0:
+		if one.bell > 0 && bell_at(b,one.bell) >= 0: return 2
+		if one.bell > 0 && b.nums.len+b.bells.len > 0: return if unpaid(t.base[..],one.bell,true).len > 0 { 2 } else { 1 }
+		if !ask: return stay
+		if !t.told: pose(t,"get-channels",""); return stay
+		c := chan_at(t,one.code[..]); if c < 0: return 1
+		if one.ring == 0: return if t.chans[c].unread > 0 { 2 } else { 1 }
+		for code t.alive: if code[..] == one.code[..]: return 2
+		h := history(t,b,one.code[..]); if v == 0 || t.pasts[h].low < 0: return stay
+		miss ~= false; for r t.pasts[h].rows: miss = miss || r.missed && r.id > t.pasts[h].read
+		if miss: return if one.late { 2 } else { 3 }
+		return if v >= 4030 { 1 } else if one.late || abs(notice::now_ms()-one.ring) <= STALE { 2 } else { 3 }
+	if listed(b,one.id) < 0: enter(b,Num{id:one.id,code:copy(one.code),root:one.root,at:notice::now_ms(),..})
+	for r t.pasts[k].rows: if r.id == one.id && looked(t,one.code[..],one.id,false) < 0: t.looks.push(Look{one.id,THERE,0,copy(r)}); b.nums[listed(b,one.id)].root = 0
+	at := listed(b,one.id); n := looked(t,one.code[..],one.id,ask); st := if n < 0 { 0 } else { t.looks[n].state }; forum := t.pasts[k].forum
+	if st == MOVED { b.nums[at].root = t.looks[n].root } else if st == THERE && v >= 4032 { b.nums[at].root = 0 }
+	root ~= b.nums[at].root; if st == EMPTY && (root == 0 || !forum || v >= 4032): return 1
+	if root == 0:
+		if t.pasts[k].read >= one.id && (st > 0 || !ask) || st == THERE && t.looks[n].row.calm: return 1
+		if st == 0 || v == 0: return stay
+		if v < 4027 || v >= 4032: return 2
+		posed(t,[one.id]); read := upto(t,one.id); if read != -1: return if read == -2 { stay } else { 2 }
+		root = -1; b.nums[at].root = -1
+	if v == 0: return stay
+	if root > 0 && v >= 4027:
+		if ask: posed(t,[root]);
+		read := upto(t,root); if read == -2 || st == 0 && ask: return stay
+		if read < 0 || one.id <= read: return 1
+	else if root > 0:
+		if v < 4025: return if st == 0 { stay } else { 2 }
+		p := looked(t,one.code[..],root,ask); if p < 0: return stay
+		return if t.looks[p].state != THERE || t.looks[p].row.news == 0 || t.looks[p].row.news == 1 && t.looks[p].row.last != one.id { 1 } else { 2 }
+	else:
+		if v < 4025: return if st == 0 { stay } else { 2 }
+		strung ~= false; for name t.strung: strung = strung || name[..] == one.code[..]
+		if !strung: if ask { pose(t,"get-channel-threads",str("{\"code\":",jq(one.code[..])[..],"}")[..]) }; return stay
+		ids int[>..] ~= []; hope ~= false; idle ~= false; for s t.strands: if s.code[..] == one.code[..] && s.last >= b.nums[at].born: ids.push(s.id); hope = hope || v < 4027 && s.news != 0
+		if v >= 4027: if ask { posed(t,ids[..]) }; for id ids: read := upto(t,id); idle = idle || read == -2; hope = hope || read >= 0 && read < one.id
+		return if hope { 2 } else if idle { stay } else { 1 }
+	if st != EMPTY || !ask: return 2
+	f := sought(t,one.code[..],if b.nums[at].born > 0 { b.nums[at].born } else { notice::now_ms()/1000-604800 },true); if t.finds[f].state <= 0: return if t.finds[f].state == 0 { stay } else { 2 }
+	for r t.finds[f].rows: if r.id == one.id: return 2
+	if t.finds[f].rows.len < 25 { 1 } else { 2 }
+ride(t Talk&, code const byte[:]):
+	ids int[>..] ~= []; many ~= 0; for one t.lines: if one.id > 0: ids.push(one.id); ids.push(one.root)
+	for turn 2:
+		for i t.lines.len:
+			one := copy(t.lines[i]); top ~= one.code[..] != code; for old t.lines: if old.code[..] == one.code[..] && old.id > one.id: top = false
+			if one.id > 0 && many < 7 && (if turn == 0 { top } else { !top && (one.root > 0 || one.code[..] != code) }): many += 1; fetch(t,one.code[..],AROUND,one.id)
+	posed(t,ids[..])
+weigh(t Talk&, last bool) bool:
+	now := notice::now_ms(); busy ~= false; stuck int[>..] ~= []; fd := hold(); b ~= book(t.base[..]); reset ~= false; if t.version > 0 { b.version = t.version } else if t.known { t.version = b.version }
+	for p t.pasts: for r p.rows: for n b.nums: reset = reset || n.born > 0 && (r.id < n.id && r.born > n.born+77 || r.id == n.id && abs(r.born-n.born) > 77)
+	if reset: b.nums.clear(); b.spots.clear()
+	for i t.pasts.len:
+		if t.pasts[i].low < 0 || t.pasts[i].gone: continue
+		s := spot(b,copy(t.pasts[i].code)[..]); b.spots[s].read = max(b.spots[s].read,t.pasts[i].read); if t.pasts[i].judged < 0: t.pasts[i].judged = b.spots[s].judged
+		ids int[>..] ~= []; for r t.pasts[i].rows: ids.push(r.id)
+		sort(ids[..]); if ids.len >= 8 && !t.pasts[i].forum: b.spots[s].start = ids[ids.len-8]
+	for turn 2:
+		i ~= 0
+		while i < b.bells.len:
+			q := copy(b.bells[i]); own := q.id == t.own; skip ~= q.state == OPEN && !own && abs(now-q.id) < SLOW; for one t.done: skip = skip || one == q.id
+			if skip || (q.state == DRAWN) != (turn == 0): i += 1; continue
+			tie := print_of(str(q.code[..],"|",q.key)[..]); room := print_of(q.code[..]); jam ~= false; early ~= false; for one stuck { jam = jam || one == tie; early = early || one == room }
+			say ~= if jam || !t.live { Say{act:if last { LOST } else { PEND },..} } else { decide(t,b,q,last) }; if say.act == RING && (own && t.near || early) && !last: say.act = PEND
+			if say.act == PEND: stuck.push(tie); stuck.push(if q.state == DRAWN { room } else { tie }); busy = busy || !t.quick || own || q.state == OPEN; i += 1; continue
+			if say.act != LOST: close(t,b,i,say); continue
+			stuck.push(tie); if last && !t.known && own && t.live && clock()-t.born > 0.7: b.quiet = now
+			if q.state != OPEN: t.open = true; i += 1; continue
+			lonely(t,b,i,say.id); t.open = true; i += 1
+	if t.quick && !last: ride(t,copy(t.code)[..])
+	for k t.pasts.len:
+		if t.pasts[k].rung == 0: continue
+		idle ~= false; for q b.bells: idle = idle || q.code[..] == t.pasts[k].code[..] && (q.state == DRAWN || q.state == HELD)
+		rows := copy(t.pasts[k].rows); rang := t.pasts[k].rung; since := t.pasts[k].born-35; t.pasts[k].rung = 0; q := Bell{code:copy(t.pasts[k].code),title:copy(t.pasts[k].title),..}
+		for r rows:
+			due ~= !idle && r.id > max(0,t.pasts[k].judged) && r.id < rang && r.born >= since && waits(t,b,k,r) && listed(b,r.id) < 0 && loud(t.room,q.code[..],t.pasts[k].dm,r.mine || r.hit,now); for one b.bells: due = due && (one.code[..] != q.code[..] || one.key != r.key)
+			if due: sound(t,b,q,Say{RING,copy(q.code),r.id,0,7})
+	for j t.lines.len:
+		if t.lines[j].state != 0: continue
+		one := copy(t.lines[j]); st := if t.live { stand(t,b,one,last) } else { 2 }; busy = busy || st == 0 && !t.quick; t.lines[j].state = st
+		if st == 1 && one.owed.len == 0 && one.place.len > 0: t.clears.append((if one.id > 0 { str(one.code[..],"?server=",t.base[..],"&gone=",one.id,"\n") } else if one.bell > 0 { str(one.code[..],"?server=",t.base[..],"&gone=bell=",one.bell,"\n") } else { str(one.place[..],"\n") })[..])
+		if st == 1 && one.owed.len > 0: t.clears.append(one.tail[..])
+		at := listed(b,one.id); if at >= 0 && (st == 1 && one.place.len == 0 || (st == 1 || st == 2) && one.owed.len > 0): b.nums[at].held = false
+	keep(b); unhold(fd); busy
+lines_of(text const byte[:]) Line[>..]:
+	all Line[>..] ~= []
+	for line split(text,'\n'):
+		bits := split(line,'\t'); if find(bits[0],"?server=") <= 0: continue
+		for one bits:
+			twice ~= find(one,"?server=") <= 0 || notice::number(one,"call") > notice::number(one,"at"); for old all: twice = twice || old.place[..] == one
+			if !twice: all.push(Line{place:str(one),base:notice::part(one,"server"),code:notice::room(one),id:notice::number(one,"message"),bell:notice::number(one,"bell"),root:notice::number(one,"thread"),ring:if notice::number(one,"call") > 0 { notice::number(one,"at") } else { 0 },late:notice::number(one,"late") > 0,..})
+	all
+given_up(one Line&, now int, mode int) byte[>..]:
+	if one.ring == 0 || one.late || one.state == 1 || one.state != 3 && now-one.ring <= STALE: return str("")
+	who := unb64u(notice::part(one.place[..],"who")[..]); fd := hold(); b ~= book(one.base[..]); rung(b,one.code[..],now,one.ring,true); keep(b); unhold(fd)
+	str("\t",notice::slip(one.base[..],notice::Note{kind:notice::CALL,code:copy(one.code),place:unb64u(notice::part(one.place[..],"in")[..]),sender:copy(who),text:lang::f("Missed call from %1$s",who[..]),late:true,when:one.ring,mode:mode,owed:copy(one.owed)})[..])
+owing(shown Line[>..]&) Line[>..]:
+	all Line[>..] ~= []; now := notice::now_ms()
+	for name debts():
+		bits := split(name[..],'-'); torn := bits[bits.len-1] == "now"; if bits.len < 4 || bits.len > 6: continue
+		p, whole := parse_int(bits[0]); at, dated := parse_int(bits[2]); held, timed := parse_int(bits[if bits.len > 4 && bits[4] != "now" { 4 } else { 2 }]); if whole && (torn || abs(now-held) <= STALE) && notice::life(p)[..] == str(bits[0],"-",bits[1])[..]: OWES = OWES || !torn; continue
+		slip := owed(name[..]); rows := split(slip[..],'\n'); drawn ~= !dated || now-at > 72*notice::HOUR || rows.len < 15; for one shown: drawn = drawn || one.place[..] == rows[2]
+		one ~= lines_of(if drawn { "" } else { rows[2] }); if one.len == 0: notice::paid(name[..]); continue
+		one[0].owed = copy(name); one[0].slip = str("\t"); for i 14: one[0].slip.append(str(rows[i],"\n")[..])
+		if rows.len > 15 && rows[15].len > 0: one[0].tail = str(rows[15],"\n")
+		all.push(one[0])
+	all
+astray(bases byte[>..][>..]&) byte[>..]:
+	b ~= book(""); o byte[>..] ~= []; list := copy(b.bells); for q list:
+		at := home_of(q.code[..],bases); if at < -1: continue
+		fd := hold(); b = book(""); i := bell_at(b,q.id); if i >= 0: remove_at(b.bells,i); keep(b); if at >= 0 { h ~= book(bases[at][..]); h.bells.push(copy(q)); keep(h) } else { notice::paid(unpaid("",q.id)[..]); o.append(str(q.code[..],"?server=&gone=bell=",q.id,"\n")[..]) }
+		unhold(fd)
+	o
+sweep(text const byte[:], off bool = false) byte[>..]:
+	OWES = false; now := notice::now_ms(); all ~= lines_of(text); talks Talk[>..] ~= []; bases byte[>..][>..] ~= []; quiet ~= false; due ~= false; names byte[>..] ~= []
+	for one owing(all): all.push(one)
+	for one POSTS: bases.push(copy(one.base))
+	o := if off { str("") } else { astray(bases) }; slips byte[>..] ~= []; for one ["push-seen.txt","live-seen.txt"]: delete_file(str(HOME,"/",one)[..])
+	for one bases: for old ["push-skew-","push-counts-"]: delete_file(str(HOME,"/",old,hash(notice::bare(one[..])[..]) as int)[..])
+	for i all.len: if all[i].base.len == 0 && all[i].id == 0 && (all[i].bell == 0 || !off): at := if off { -2 } else { home_of(all[i].code[..],bases) }; if at >= 0 { all[i].base = copy(bases[at]) } else if at == -1 { all[i].state = 1; o.append(str(all[i].place[..],"\n")[..]) }
+	for one all: known ~= one.base.len == 0; for base bases { known = known || base[..] == one.base[..] }; if !known: bases.push(copy(one.base))
+	for base bases:
+		mine Line[>..] ~= []; for one all: if one.base[..] == base[..] && one.state == 0: mine.push(copy(one))
+		b := book(base[..]); for n b.nums { if n.held { mine.push(Line{base:copy(base),code:copy(n.code),id:n.id,root:n.root,..}) } }; if mine.len == 0 && b.bells.len == 0: continue
+		key := if off { str("") } else { pass(base[..]) }; talks.push(talk(base[..],key[..],7.0)); talks[talks.len-1].lines = mine; quiet = quiet || key.len > 0 && talks[talks.len-1].over
+	converse(talks); for one all: if one.base.len == 0 || one.state != 0: slips.append(handed(one,now)[..])
+	for t talks: quiet = quiet || t.live && (!t.heard || t.busy || t.open); o.append(t.clears[..]); slips.append(t.slips[..]); for one t.lines: slips.append(handed(one,now)[..])
+	for base [str("")]: b := book(base[..]); due = due || b.bells.len > 0
+	for base bases: b := book(base[..]); due = due || b.bells.len > 0
+	if due { write_file_atomic(str(HOME,"/alerts-due")[..],"look") } else { delete_file(str(HOME,"/alerts-due")[..]) }
+	misses := if quiet { min(4,stamp("push-miss")+1) } else { 0 }; WAIT = if off || OWES { 97000 } else if quiet { 97000 << (misses-1) } else { 1680000 }
+	if misses > 0 && !off { write_file_atomic(str(HOME,"/push-miss")[..],str(misses)[..]) } else { delete_file(str(HOME,"/push-miss")[..]) }
+	str(if o.len > 0 { o[..] } else { "\n" },slips[..])
+handed(one Line&, now int) byte[>..]:
+	if one.owed.len == 0: return given_up(one,now,notice::SWAP)
+	fd := hold(); heir := if one.state == 1 { str("") } else { notice::adopt(one.owed[..]) }; if one.state == 1: notice::paid(one.owed[..])
+	unhold(fd); if heir.len == 0: return str("")
+	next := copy(one); next.owed = heir; late := given_up(next,now,notice::NEW); if late.len > 0 { late } else { str(one.slip[..],heir[..],"\n",one.tail[..]) }
+homes() byte[>..][>..]: raw byte[>..] ~= []; all byte[>..][>..] ~= []; read_file(str(HOME,"/push-home.txt")[..],raw); for line split(raw[..],'\n') { if find(line,"|") > 0 { all.push(str(line)) } }; all
+housed(code const byte[:], base const byte[:]) int:
+	all ~= homes(); o byte[>..] ~= []; while all.len > 27: remove_at(all,0)
+	for one all: if !starts_with(one[..],str(code,"|")[..]): o.append(str(one[..],"\n")[..])
+	o.append(str(code,"|",base,"\n")[..]); write_file_atomic(str(HOME,"/push-home.txt")[..],o[..]); 0
+home_of(code const byte[:], bases byte[>..][>..]&, most real = 2.8) int:
+	gone := byes(); talks Talk[>..] ~= []; at ~= 0; unsure ~= 0; left ~= false; quick := most < 2.8
+	for i bases.len: r, ok := recall(bases[i][..]); if ok && seat(r,code) >= 0: return i
+	for one homes(): for i bases.len: if one[..] == str(code,"|",bases[i][..])[..]: return i
+	for one gone: for part split(one.codes[..],','): if part == str(hash(code) as int)[..]: return -1
+	if bases.len == 0 || bases.len == 1 && gone.len == 0: return bases.len-1
+	for i bases.len+gone.len:
+		base := if i < bases.len { copy(bases[i]) } else { copy(gone[i-bases.len].base) }; key := if i < bases.len { pass(base[..]) } else { unsealed(gone[i-bases.len].token[..],base[..]) }
+		if key.len > 0 && quick && down(base[..],true): if i < bases.len { unsure += 1; at = i } else { left = true }; continue
+		if key.len > 0 { t ~= talk(base[..],key[..],most); t.seek = true; t.code = str(code); t.slot = i; talks.push(t) } else if bases.len == 1 && i == 0 { unsure = 1 }
+	converse(talks,true)
+	for t talks: if quick && t.over: blame(t)
+	for t talks:
+		i := t.slot
+		if t.told && chan_for(t): if i < bases.len { if code.len > 0 { housed(code,bases[i][..]) }; return i }; return -1
+		if !t.told: if i < bases.len { unsure += 1; at = i } else { left = true }
+	if unsure == 0 { -1 } else if unsure == 1 && !left { at } else { -2 }
+unsealed(token const byte[:], base const byte[:]) byte[>..]: open, plain := sec_vault::open_token(token,base); open
+byes() Bye[>..]:
+	raw byte[>..] ~= []; all Bye[>..] ~= []; read_file(str(HOME,"/push-bye.txt")[..],raw)
+	for line split(raw[..],'\n'): bits := split(line,'|'); if bits.len == 7: a, x := parse_int(bits[1]); b, y := parse_int(bits[2]); all.push(Bye{str(bits[0]),a,b,str(bits[3]),unb64u(bits[4]),unb64u(bits[5]),str(bits[6])})
+	all
+due(one Bye&) bool: one.tries < 7 && one.token.len > 0
+parted(base const byte[:], add Bye[>..]&, tries int = 0):
+	fd := hold(); all ~= byes(); o byte[>..] ~= []; now := notice::now_ms()
+	many := all.len; for q many: i := many-1-q; if all[i].base[..] == base: if tries > 0 { all[i].tries += tries; if !due(all[i]) { all[i].token.clear(); all[i].place.clear(); all[i].phone.clear() } } else { remove_at(all,i) }
+	for one add: all.push(copy(one))
+	while all.len > 7: remove_at(all,0)
+	for one all: if due(one) || now-one.at < 672*notice::HOUR: o.append(str(one.base[..],"|",one.at,"|",one.tries,"|",one.token[..],"|",b64u(one.place[..])[..],"|",b64u(one.phone[..])[..],"|",one.codes[..],"\n")[..])
+	if o.len > 0 { write_file_atomic(str(HOME,"/push-bye.txt")[..],o[..]) } else { delete_file(str(HOME,"/push-bye.txt")[..]) }; unhold(fd)
+goodbye(one Bye&) Errand:
+	e ~= Errand{base:copy(one.base),token:unsealed(one.token[..],one.base[..]),code:copy(one.phone),text:copy(one.place),born:clock(),bye:true,..}
+	if e.token.len > 0: e.line.push(sec_vault::sio_open(e.base[..],str("{\"token\":",jq(e.token[..])[..],"}")[..],"",false))
+	e
+leaving(spare bool = false) bool:
+	none Bye[>..] ~= []; if LEAVING.len == 0 && clock() < LEAVE_AT: return false
+	if LEAVING.len == 0:
+		any ~= false; for one byes(): if due(one): any = true; if !spare || !down(one.base[..]): LEAVING.push(goodbye(one))
+		LEAVE_AT = if any { clock()+LEAVE_GAP } else { 1.0e18 }; LEAVE_GAP = min(777.0,LEAVE_GAP*2.0)
+	many := LEAVING.len
+	for q many:
+		i := many-1-q; did := errand_step(LEAVING[i]); if did == 0: continue
+		if did > 0 || LEAVING[i].refused: parted(LEAVING[i].base[..],none,if did > 0 { 7 } else { 1 })
+		if spare && !LEAVING[i].heard: write_file_atomic(str(HOME,"/",silent(LEAVING[i].base[..])[..])[..],str(notice::now_ms())[..])
+		remove_at(LEAVING,i)
+	LEAVING.len > 0
+farewell(): LEAVE_AT = 0.0; while leaving(true) { sleep(0.02) }
+arrive(raw const byte[:], hint const byte[:], bases byte[>..][>..]&, sent int = 0, route int = UNIFIED, near bool = false, shown const byte[:] = "") byte[>..]:
+	d json::Doc ~= json::Doc{}; plain, unlocked := open(raw); n, e := json::parse(if unlocked { plain[..] } else { raw },d); BY = clock()+2.1; WAIT = 840000
 	if n < 0: note("up_parse_error",str("len=",raw.len)[..]); return str("")
-	code := gs(d,n,"channelCode"); title := gs(d,n,"title"); body := gs(d,n,"body")
-	at := if hint.len > 0 { -1 } else { home_of(code[..],bases) }
-	base := if hint.len > 0 { notice::bare(hint) } else if at >= 0 { copy(bases[at]) } else { str("") }
-	known ~= false
+	code := gs(d,n,"channelCode"); at := if hint.len > 0 { -1 } else { home_of(code[..],bases,2.1) }; base := if hint.len > 0 { notice::bare(hint) } else if at >= 0 { copy(bases[at]) } else { str("") }; known ~= at == -2; now := notice::now_ms()
 	for one bases: if one[..] == base[..]: known = true
 	if !known: note("signed_out",str("ch=",code[..])[..]); return str("")
-	if near && attended(base[..]): note("suppressed","app open"); return str("")
-	r, ok := recall(base[..]); one, why ~= judge(base[..],r,code[..],if title.len > 0 { title[..] } else { "Haven" },if body.len > 0 { body[..] } else { lang::t("New message") },now,sent,route,if unlocked { print_of(raw) } else if route == GOOGLE && sent > 0 { print_of(str(raw,"@",sent)[..]) } else { 0 })
-	if one.kind == 0: note("suppressed",why[..]); return str("")
-	if sent > 0 && now-sent > STALE && one.kind != notice::CALL && now-stamp("push-down.txt") > STALE:
-		ask Quest[>..] ~= []; ask.push(Quest{code:copy(code),marks:[Mark{0,if one.sealed { 0 } else { gist(body[..]) },min(sent,now),now,route,0}],..}); inquire(base[..],pass(base[..])[..],ask,5.0)
-		if ask[0].state == 1: note("suppressed","already read"); return str("")
-		if ask[0].state >= 0: write_file_atomic(str(HOME,"/push-down.txt")[..],str(now)[..])
-	note("posted",str("kind=",notice::name_of(one.kind)," ch=",code[..])[..])
-	if one.kind != notice::CALL:
-		widget::load(HOME[..])
-		if widget::OPENED: widget::arrived(base[..],one.code[..],one.place[..],notice::direct(one.kind),one.kind == notice::MENTION || one.kind == notice::REPLY); widget::settle()
-	if near: one.mode = notice::NEAR
-	notice::slip(base[..],one)
+	r, ok := recall(base[..]); mute := notice::muted(now) || r.quiet; q ~= Bell{id:now,state:if mute { HUSHED } else { OPEN },ways:1 << route,sent:min(sent,now),raw:if unlocked { print_of(raw) } else if route == GOOGLE && sent > 0 { print_of(str(raw,"@",sent)[..]) } else { 0 },code:copy(code),title:gs(d,n,"title"),body:gs(d,n,"body"),..}; sign(q); one ~= judge(r,q,now)
+	if one.kind != notice::CALL && code.len > 0 && !loud(r,code[..],notice::direct(one.kind),true,now): note("suppressed","settings"); return str("")
+	fd := hold(); b ~= book(base[..]); twice ~= false; for m b.nums: twice = twice || q.raw != 0 && m.raw == q.raw
+	for m b.bells: twice = twice || q.raw != 0 && m.raw == q.raw
+	if one.kind == notice::CALL && !mute && !twice: twice = rung(b,code[..],now,one.when,one.late,one.late); if !twice: one.owed.clear(); call := notice::owe(base[..],one); keep(b); unhold(fd); note("posted",str("kind=call ch=",code[..])[..]); return str(WAIT,"\t\n\t",call[..])
+	while bell_at(b,q.id) >= 0: q.id += 1
+	if !twice && one.kind != notice::CALL: b.bells.push(q)
+	keep(b); unhold(fd); if twice || one.kind == notice::CALL || mute: note("suppressed",if twice { "duplicate transport" } else { "do not disturb" }); return str("")
+	word := if abs(now-b.quiet) < 7000 { str("") } else { pass(base[..]) }; t ~= talk(base[..],word[..],BY-clock()); t.own = q.id; t.quick = true; t.code = code; t.near = near && base.len > 0 && attended(base[..]); for old lines_of(shown): if old.base[..] == base[..] && base.len > 0: t.lines.push(old)
+	all Talk[>..] ~= []; all.push(t); converse(all); if all[0].open: WAIT = 7000
+	str(WAIT,"\t",if all[0].clears.len > 0 { all[0].clears[..] } else { "\n" },all[0].slips[..])
 scope_name(n int) const byte[:]: if n > 0 { "mentions" } else { "all" }
 WATCHED byte[>..] ~= str("?")
 attend(bases const byte[:]): if WATCHED[..] != bases && write_file_atomic(str(HOME,"/push-live.txt")[..],bases): WATCHED = str(bases)
@@ -377,15 +823,18 @@ serve() bool:
 	if lines.len < 4 || !env("HAVEN_PUSH",dir) || dir.len == 0: return false
 	env("HAVEN_WORDS",words); env("HAVEN_LANG",speak); env("HAVEN_FRONT",near); sec_vault::set_key_hex(trim(lines[0])); lang::begin(words[..],dir[..],speak[..]); notice::load(dir[..]); load(dir[..])
 	if lines[1] == "widget": widget::load(dir[..]); widget::paint(); return true
-	if lines[1] == "sweep": write_stdout(sweep(unb64u(lines[3])[..])); return true
+	notice::LIFE = notice::life(notice::up_pid() as int)
+	if lines[1] == "sweep": o := sweep(unb64u(lines[3])[..],lines[2] == "off"); return finish(str(WAIT,"\t",o)[..])
 	body := unb64u(lines[3]); hint byte[>..] ~= []; bases byte[>..][>..] ~= []
 	if lines[1] == "reply":
-		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); did := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
+		for one POSTS: bases.push(copy(one.base))
+		code := notice::room(lines[2]); base ~= notice::part(lines[2],"server"); if base.len == 0 { at := home_of(code[..],bases); if at >= 0 { base = copy(bases[at]) } }; did := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
 		write_stdout(verdict(did)[..]); if did > 0 { widget::load(dir[..]); widget::read(base[..],code[..]); widget::settle() }; return did > 0
 	google := lines[2].len == 0 || starts_with(lines[2],"at="); sent, timed := parse_int(if google && lines[2].len > 3 { lines[2][3..] } else { "0" })
 	for i POSTS.len: bases.push(copy(POSTS[i].base)); if !google && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
 	if !google && hint.len == 0: return false
-	out := arrive(body[..],hint[..],bases,if timed { max(0,sent) } else { 0 },if google { GOOGLE } else { UNIFIED },near[..] == "true"); write_stdout(out); true
+	out := arrive(body[..],hint[..],bases,if timed { max(0,sent) } else { 0 },if google { GOOGLE } else { UNIFIED },near[..] == "true",if lines.len > 4 { unb64u(trim(lines[4]))[..] } else { "" }); finish(out[..])
+finish(out const byte[:]) bool: write_stdout(out); flush_stdout(); lock_close(1 as i32); farewell(); true
 pass(base const byte[:]) byte[>..]:
 	raw byte[>..] ~= []; d json::Doc ~= json::Doc{}
 	if !read_file(str(HOME,"/servers.json")[..],raw): return str("")
@@ -408,7 +857,9 @@ tell(base const byte[:], name const byte[:], data const byte[:]): OUT.push(Word{
 settle(base const byte[:], line const byte[:], scope int):
 	if HOME.len == 0 || !keys(): return
 	at ~= post_of(base); now := clock()
-	if at < 0: at = POSTS.len; POSTS.push(Post{base:notice::bare(base)}); save()
+	if at < 0:
+		at = POSTS.len; POSTS.push(Post{base:notice::bare(base)}); save(); none Bye[>..] ~= []; parted(POSTS[at].base[..],none)
+		for q LEAVING.len: if LEAVING[LEAVING.len-1-q].base[..] == POSTS[at].base[..]: LEAVING[LEAVING.len-1-q].line.clear()
 	up := active(); want := if up { copy(POSTS[at].place) } else { copy(TOKEN) }
 	if up && POSTS[at].tag.len == 0: POSTS[at].tag = str(sec_vault::to_hex(crypto::random_bytes(14)[..])[..]); write_file_atomic(str(HOME,"/up-tok-",POSTS[at].tag[..])[..],POSTS[at].base[..]); save()
 	if want.len == 0:
@@ -424,12 +875,15 @@ settle(base const byte[:], line const byte[:], scope int):
 		if TOKEN.len > 0: tell(base,"unregister-fcm-token",str("{\"token\":",jq(TOKEN[..])[..],"}")[..])
 	else: tell(base,"register-fcm-token",str("{\"token\":",jq(want[..])[..],",\"scope\":\"",scope_name(scope),"\",\"pushKey\":",push_key()[..],"}")[..])
 	POSTS[at].sent = mark; POSTS[at].at = notice::now_ms(); note(if up { "up_subscribed" } else { "token_registered" },""); save()
-forget(base const byte[:]):
-	at := post_of(base)
-	if at < 0: return
+forget(base const byte[:], token const byte[:] = ""):
+	at := post_of(base); own := notice::bare(base); r, ok := recall(base); codes byte[>..] ~= []; add Bye[>..] ~= []; if at < 0 && token.len == 0: return
+	for one r.codes: codes.append(str(if codes.len > 0 { "," } else { "" },hash(one[..]) as int)[..])
+	for one homes(): cut := find(one[..],"|"); if one[cut+1..] == own[..]: codes.append(str(if codes.len > 0 { "," } else { "" },hash(one[..cut]) as int)[..])
+	add.push(Bye{copy(own),notice::now_ms(),if token.len > 0 { 0 } else { 7 },if token.len > 0 { sec_vault::seal_token(token,own[..]) } else { str("") },if at < 0 { str("") } else { copy(POSTS[at].place) },copy(TOKEN),codes}); parted(own[..],add); LEAVE_AT = 0.0; LEAVE_GAP = 7.0
+	delete_file(str(HOME,"/",silent(base)[..])[..]); delete_file(str(HOME,"/",silent(base,true)[..])[..]); if at < 0: return
 	if POSTS[at].place.len > 0: tell(base,"push-unsubscribe",str("{\"endpoint\":",jq(POSTS[at].place[..])[..],"}")[..])
 	if TOKEN.len > 0: tell(base,"unregister-fcm-token",str("{\"token\":",jq(TOKEN[..])[..],"}")[..])
-	retire(at); remove_at(POSTS,at); delete_file(room_file(base)[..]); save()
+	retire(at); remove_at(POSTS,at); delete_file(room_file(base)[..]); delete_file(ledger(base)[..]); save()
 retire(at int):
 	if POSTS[at].tag.len == 0: return
 	if APPS.len > 0: ask(str("unregister\n",APPS[0][..],"\n",POSTS[at].tag[..])[..])
@@ -487,7 +941,7 @@ report(live bool, apple bool = false) byte[>..]:
 	raw byte[>..] ~= []; read_file(str(HOME,"/push-last.txt")[..],raw); bits := split(raw[..],'\n')
 	at, ok := parse_int(if bits.len > 2 { bits[2] } else { "0" })
 	o.append(str("Last push received: ",since(if ok { at } else { 0 },now)[..],"\n  status=",if bits.len > 2 { bits[0] } else { "(none yet)" },"\n  detail=",if bits.len > 2 { bits[1] } else { "" },"\n\n")[..])
-	perm := fact(1); o.append(str("OS notification permission: ",if perm[..] == "granted" { "Granted" } else if perm[..] == "denied" { "DENIED — pushes blocked at OS level" } else if apple { "Not requested yet" } else { "N/A (pre-Android 13)" },if apple { "\nAlerts:\n" } else { "\nApp notifications enabled: " },if apple { "" } else { fact(2)[..] },if apple { "" } else { "\nNotification channels:\n" })[..])
+	perm := fact(1); o.append(str("OS notification permission: ",if perm[..] == "granted" { "Granted" } else if perm[..] == "denied" { "DENIED — pushes blocked at OS level" } else if apple { "Not requested yet" } else { "N/A (pre-Android 13)" },if apple { "\nAlerts:\n" } else { "\nApp notifications enabled: " },if apple || FACTS.len < 3 { "" } else { FACTS[2][..] },if apple { "" } else { "\nNotification channels:\n" })[..])
 	for i FACTS.len:
 		if i < 3 || FACTS[i].len == 0: continue
 		eq := find(FACTS[i][..],"=")
@@ -496,8 +950,11 @@ report(live bool, apple bool = false) byte[>..]:
 	quiet := if notice::MUTE <= 0 { str("Off") } else if left <= 0 { str("Off (expired)") } else { str(age(left)[..]," remaining") }
 	o.append(str("\nmute_until: ",quiet[..],if apple { "" } else { "\n\nAlso under Push delivery › Diagnostics." })[..])
 	o
-struct Errand { base byte[>..] = [], token byte[>..] = [], code byte[>..] = [], text byte[>..] = [], who byte[>..] = [], root int = 0, read bool = false, born real = 0.0, me int = 0, at real = 0.0, due real = 0.0, floor int = -1, asked bool = false, sent bool = false, calm bool = false, kin bool = false, sought bool = false, firm bool = false, line net::Sio[>..] = [], look net::Sio[>..] = [] }
+struct Errand { base byte[>..] = [], token byte[>..] = [], code byte[>..] = [], text byte[>..] = [], who byte[>..] = [], root int = 0, read bool = false, born real = 0.0, me int = 0, at real = 0.0, due real = 0.0, floor int = -1, asked bool = false, sent bool = false, calm bool = false, kin bool = false, sought bool = false, firm bool = false, line net::Sio[>..] = [], look net::Sio[>..] = [], bye bool = false, heard bool = false, refused bool = false }
 RUNNING Errand[>..] ~= []
+LEAVING Errand[>..] ~= []
+LEAVE_AT ~= 0.0
+LEAVE_GAP ~= 7.0
 errand(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int, read bool) Errand:
 	e ~= Errand{base:str(base),token:str(token),code:str(code),text:str(text),who:sec_vault::to_hex(crypto::random_bytes(7)[..]),root:root,read:read,born:clock(),..}; if !read: outbox::helped(HOME[..],true)
 	if base.len > 0 && token.len > 0 && code.len > 0 && (read || text.len > 0): e.line.push(sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false))
@@ -535,11 +992,16 @@ errand_seek(e Errand&) int:
 		e.sought = false
 	0
 errand_look(e Errand&) int:
-	st := net::sio_pump(e.line[0]); name byte[>..] ~= []; args byte[>..] ~= []
-	if st == net::SIO_OPEN && !e.asked: e.asked = true; net::sio_emit(e.line[0],"get-channels","")
+	st := net::sio_pump(e.line[0]); name byte[>..] ~= []; args byte[>..] ~= []; e.heard = e.heard || e.line[0].st >= 2
+	if st == net::SIO_ERR || st == net::SIO_CLOSED: e.refused = e.heard && !e.asked && e.line[0].w.err.len == 0 && !starts_with(e.line[0].err[..],"polling"); return -1
+	if st == net::SIO_OPEN && !e.asked:
+		e.asked = true; if e.bye && e.code.len > 0: net::sio_emit(e.line[0],"unregister-fcm-token",str("{\"token\":",jq(e.code[..])[..],"}")[..])
+		if e.bye && e.text.len > 0: net::sio_emit(e.line[0],"push-unsubscribe",str("{\"endpoint\":",jq(e.text[..])[..],"}")[..])
+		net::sio_emit(e.line[0],"get-channels","")
 	while net::sio_event(e.line[0],name,args) > -2:
 		d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
-		if name[..] == "session-info": e.me = gi(d,first,"id")
+		if name[..] == "channels-list" && e.bye: return 1
+		else if name[..] == "session-info": e.me = gi(d,first,"id")
 		else if name[..] == "channels-list" && !e.sent && !e.sought:
 			k ~= if first >= 0 && json::kind(d,first) == json::K_ARR { d.nodes[first].first } else { -1 }; open ~= false
 			while k >= 0: if gs(d,k,"code")[..] == e.code[..] { open = e.read || (gi(d,k,"is_dm") == 0 && gi(d,k,"is_group") == 0 && gi(d,k,"encrypted") == 0) }; k = d.nodes[k].next
@@ -559,15 +1021,16 @@ errand_look(e Errand&) int:
 	hang(e.line); hang(e.look); e.due = clock(); 0
 verdict(did int) byte[>..]: str(if did > 0 { "sent" } else if did == -2 { "unsure" } else { "failed" })
 errand_tick(dir const byte[:]) bool:
+	parting := leaving()
 	if RUNNING.len == 0:
 		raw byte[>..] ~= []; from := str(dir,"/note-act")
-		if !read_file(from[..],raw): return false
-		delete_file(from[..]); lines := split(raw[..],'\n'); if lines.len < 2: return false
+		if !read_file(from[..],raw): return parting
+		delete_file(from[..]); lines := split(raw[..],'\n'); if lines.len < 2: return parting
 		base := notice::part(lines[1],"server"); code := notice::room(lines[1]); text := unb64u(if lines.len > 2 { trim(lines[2]) } else { "" })
 		RUNNING.push(errand(base[..],pass(base[..])[..],code[..],trim(text[..]),notice::number(lines[1],"thread"),lines[0] == "read"))
 	did := errand_step(RUNNING[0])
 	if did != 0: RUNNING.clear(); write_file_atomic(str(dir,"/note-act-res")[..],verdict(did)[..])
-	did == 0
+	did == 0 || parting
 answer(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int) int:
 	e ~= errand(base,token,code,text,root,false); did ~= errand_step(e)
 	while did == 0: sleep(0.02); did = errand_step(e)

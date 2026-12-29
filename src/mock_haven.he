@@ -1,0 +1,226 @@
+namespace mock
+use mob_push
+use mob_notice
+use tstamp
+use core
+use mob_threads
+use os
+use json
+use net.httpd
+struct Msg { id int = 0, room byte[>..] = [], root int = 0, uid int = 0, name byte[>..] = [], text byte[>..] = [], at int = 0, back int = 0, edited bool = false, gone bool = false, hush bool = false }
+struct Room { code byte[>..] = [], name byte[>..] = [], sort int = 0, mode int = 0, read int = 0 }
+struct Pos { root int = 0, read int = 0 }
+struct World { state byte[>..] = [], version byte[>..] = [], wait int = 0, skew int = 0, ahead int = 0, next int = 100, msgs Msg[>..] = [], rooms Room[>..] = [], roots Pos[>..] = [] }
+struct Later { due int = 0, conn int = 0, text byte[>..] = [] }
+struct Shown { place byte[>..] = [], key byte[>..] = [], text byte[>..] = [], call bool = false, id int = 0 }
+struct Parcel { id int = 0, code byte[>..] = [], title byte[>..] = [], body byte[>..] = [], sent int = 0 }
+struct Whose { place byte[>..] = [], id int = 0 }
+HERE byte[>..] ~= []
+SHADE Shown[>..] ~= []
+SOUNDS Shown[>..] ~= []
+FRONT ~= false
+OPENED byte[>..] ~= []
+BASE byte[>..] ~= []
+DUE ~= 0
+BATCH ~= false
+BASES byte[>..][>..] ~= []
+S core::Srv ~= core::Srv{}
+WHOSE Whose[>..] ~= []
+file(name const byte[:]) byte[>..]: raw byte[>..] ~= []; read_file(str(HERE,"/",name)[..],raw); raw
+put(name const byte[:], text const byte[:]): write_file_atomic(str(HERE,"/",name)[..],text)
+number(text const byte[:]) int: v, ok := parse_int(trim(text)); if ok { v } else { 0 }
+clock_of(w World&) int: notice::now_ms()+w.skew
+iso(ms int) byte[>..]: day := tstamp::civil(ms/1000); s := ms/1000%86400; str(day.y,"-",tstamp::two(day.m),"-",tstamp::two(day.d),"T",tstamp::two(s/3600),":",tstamp::two(s/60%60),":",tstamp::two(s%60),"Z")
+pack(text const byte[:]) byte[>..]: push::b64u(if text.len > 0 { text } else { " " })
+save(w World&, n int):
+	o := str("set\t",w.state[..],"\t",w.version[..],"\t",w.wait,"\t",w.skew,"\t",w.ahead,"\n")
+	for r w.rooms: o.append(str("room\t",r.code[..],"\t",r.name[..],"\t",r.sort,"\t",r.mode,"\t",r.read,"\n")[..])
+	for p w.roots: o.append(str("pos\t",p.root,"\t",p.read,"\n")[..])
+	for m w.msgs: o.append(str("msg\t",m.id,"\t",m.room[..],"\t",m.root,"\t",m.uid,"\t",m.name[..],"\t",pack(m.text[..])[..],"\t",m.at,"\t",m.back,"\t",m.edited as int,m.gone as int,m.hush as int,"\n")[..])
+	put(str("world-",n)[..],o[..])
+load(n int) World:
+	w ~= World{}; raw := file(str("world-",n)[..])
+	for line split(raw[..],'\n'):
+		b := split(line,'\t')
+		if b.len == 6 && b[0] == "set": w.state = str(b[1]); w.version = str(b[2]); w.wait = number(b[3]); w.skew = number(b[4]); w.ahead = number(b[5])
+		else if b.len == 6 && b[0] == "room": w.rooms.push(Room{str(b[1]),str(b[2]),number(b[3]),number(b[4]),number(b[5])})
+		else if b.len == 3 && b[0] == "pos": w.roots.push(Pos{number(b[1]),number(b[2])})
+		else if b.len == 10 && b[0] == "msg": w.msgs.push(Msg{number(b[1]),str(b[2]),number(b[3]),number(b[4]),str(b[5]),push::unb64u(b[6]),number(b[7]),number(b[8]),b[9][0] == '1',b[9][1] == '1',b[9][2] == '1'})
+	w
+level(w World&) int: push::ranked(w.version[..])
+room_at(w World&, code const byte[:]) int:
+	for i w.rooms.len: if w.rooms[i].code[..] == code: return i
+	-1
+msg_at(w World&, id int) int:
+	for i w.msgs.len: if w.msgs[i].id == id: return i
+	-1
+pos_of(w World&, root int) int:
+	for p w.roots: if p.root == root: return p.read
+	-1
+follow(w World&, root int, id int):
+	for i w.roots.len: if w.roots[i].root == root: w.roots[i].read = max(w.roots[i].read,id); return
+	w.roots.push(Pos{root,id})
+read(w World&, code const byte[:], id int): k := room_at(w,code); w.rooms[k].read = max(w.rooms[k].read,id)
+unread(w World&, m Msg&) bool:
+	k := room_at(w,m.room[..]); if m.gone || m.uid == 1: return false
+	if m.root > 0: return m.id > pos_of(w,m.root)
+	m.id > w.rooms[k].read && (w.rooms[k].sort != push::FORUM || pos_of(w,m.id) < 0)
+post(w World&, code const byte[:], uid int, text const byte[:], root int = 0, back int = 0) int:
+	w.next += 1; w.msgs.push(Msg{id:w.next,room:str(code),root:root,uid:uid,name:str(if uid == 1 { "amber" } else if uid == 2 { "milo" } else { "ivy" }),text:str(text),at:clock_of(w),back:back,..}); if uid == 1: if root > 0 { follow(w,root,w.next) } else { read(w,code,w.next) }
+	w.next
+thread(w World&, root int) int, int, int:
+	many ~= 0; last ~= 0; news ~= 0; seen := pos_of(w,root); for m w.msgs: if m.root == root && !m.gone: many += 1; last = m.id; news += (m.uid != 1 && m.id > seen) as int
+	return many, last, news
+row(w World&, m Msg&, bare bool = false) byte[>..]:
+	o := str("{\"id\":",m.id,",\"user_id\":",m.uid,",\"username\":",push::jq(m.name[..])[..],",\"content\":",push::jq(m.text[..])[..],",\"created_at\":\"",iso(m.at)[..],"\""); if bare: o.append(str(",\"channel_code\":",push::jq(m.room[..])[..],"}")[..]); return o
+	if m.edited: o.append(str(",\"edited_at\":\"",iso(m.at+7000)[..],"\"")[..])
+	if m.hush: o.append(",\"silent\":true")
+	if starts_with(m.text[..],"Missed call from "): o.append(",\"system\":true")
+	if m.back > 0: o.append(str(",\"reply_to\":7,\"replyContext\":{\"id\":7,\"user_id\":",m.back,",\"username\":\"",if m.back == 1 { "amber" } else { "ivy" },"\",\"content\":\"before\"}")[..])
+	many, last, news := thread(w,m.id); k := room_at(w,m.room[..]); forum := w.rooms[k].sort == push::FORUM
+	if (many > 0 || forum) && m.root == 0: o.append(str(",\"thread\":{\"count\":",many,",\"lastReplyId\":",last,if level(w) >= 4025 { str(",\"newCount\":",news) } else { str("") },if forum { str(",\"unread\":",if pos_of(w,m.id) < 0 || news > 0 { "true" } else { "false" }) } else { str("") },"}")[..])
+	o.append("}"); o
+history(w World&, d json::Doc&, data int) byte[>..]:
+	code := push::gs(d,data,"code"); k := room_at(w,code[..]); if k < 0: return str("")
+	limit := max(1,min(100,if push::gi(d,data,"limit") > 0 { push::gi(d,data,"limit") } else { 80 })); after := push::gi(d,data,"after"); before := push::gi(d,data,"before"); around := push::gi(d,data,"around"); forum := w.rooms[k].sort == push::FORUM; list int[>..] ~= []; link ~= str("")
+	cursor := max(after,before); known ~= !forum || cursor == 0; for m w.msgs: known = known || m.id == cursor && !m.gone && m.root == 0
+	for i w.msgs.len:
+		m := copy(w.msgs[i]); if m.gone || m.room[..] != code[..]: continue
+		if around > 0:
+			if m.id != around: continue
+			if m.root == 0 || level(w) < 4032 && !forum { list.push(i) } else if level(w) >= 4032 { list.push(msg_at(w,m.root)); link = str(",\"threadReply\":{\"parentId\":",m.root,",\"messageId\":",m.id,"}") }
+			continue
+		if m.root == 0 && known && (after == 0 || m.id > after) && (before == 0 || m.id < before): list.push(i)
+	while list.len > limit: remove_at(list,if after > 0 { list.len-1 } else { 0 })
+	o := str("[\"message-history\",{\"channelCode\":",push::jq(code[..])[..],",\"lastReadMessageId\":",w.rooms[k].read,if around > 0 { str(",\"around\":",around) } else { str("") },link[..],",\"messages\":["); for i list.len: o.append(str(if i > 0 { "," } else { "" },row(w,w.msgs[list[i]])[..])[..])
+	str(o[..],"]}]")
+named(w World&, text const byte[:]) bool: find(text,"@amber") >= 0 || find(text,"@everyone") >= 0
+channels(w World&) byte[>..]:
+	o := str("[\"channels-list\",[")
+	for i w.rooms.len:
+		many ~= 0; top ~= 0; for m w.msgs: if m.room[..] == w.rooms[i].code[..] && m.root == 0 && !m.gone: top = max(top,m.id); many += (m.uid != 1 && m.id > w.rooms[i].read) as int
+		o.append(str(if i > 0 { "," } else { "" },"{\"code\":",push::jq(w.rooms[i].code[..])[..],",\"name\":",push::jq(w.rooms[i].name[..])[..],",\"is_dm\":",if w.rooms[i].sort == push::DIRECT { 1 } else { 0 },",\"unreadCount\":",many,",\"latestMessageId\":",top,"}")[..])
+	str(o[..],"]]")
+threads(w World&, code const byte[:]) byte[>..]:
+	o := str("[\"channel-threads\",{\"channelCode\":",push::jq(code)[..],",\"threads\":["); first ~= true
+	for m w.msgs:
+		if m.room[..] != code || m.root > 0 || m.gone: continue
+		many, last, news := thread(w,m.id); at := msg_at(w,last); if many == 0: continue
+		o.append(str(if first { "" } else { "," },"{\"id\":",m.id,",\"content\":",push::jq(m.text[..])[..],",\"created_at\":\"",iso(m.at)[..],"\",\"username\":",push::jq(m.name[..])[..],",\"user_id\":",m.uid,",\"reply_count\":",many,",\"last_reply_at\":\"",iso(w.msgs[at].at)[..],"\"",if level(w) >= 4025 { str(",\"new_count\":",news) } else { str("") },"}")[..]); first = false
+	str(o[..],"]}]")
+search(w World&, d json::Doc&, data int, times int[>..]&) byte[>..]:
+	now := notice::now_ms(); while times.len > 0 && now-times[0] > 10000: remove_at(times,0)
+	mark := push::gs(d,data,"token"); if times.len >= 10: return str("[\"search-throttled\",{\"token\":",push::jq(mark[..])[..],"}]")
+	times.push(now); code ~= str(""); day ~= str(""); mine ~= false; query := push::gs(d,data,"query"); for part split(query[..],' '): if starts_with(part,"in:#") { code = str(part[4..]) } else if starts_with(part,"after:") { day = str(part[6..]) } else if part == "mentions:me" { mine = true }
+	o := str("[\"search-results\",{\"token\":",push::jq(mark[..])[..],",\"results\":["); many ~= 0; k := room_at(w,code[..])
+	for q w.msgs.len:
+		m := copy(w.msgs[w.msgs.len-1-q]); stamp := iso(m.at); if many >= 25 || k < 0 || w.rooms[k].sort == push::DIRECT || m.gone || m.room[..] != code[..] || day.len == 10 && tstamp::parse_iso(stamp[..]) < tstamp::parse_iso(str(day[..],"T00:00:00Z")[..]) || mine && (m.uid == 1 || m.back != 1 && !named(w,m.text[..])): continue
+		o.append(str(if many > 0 { "," } else { "" },row(w,m,true)[..])[..]); many += 1
+	str(o[..],"]}]")
+reads(w World&, d json::Doc&, data int) byte[>..]:
+	o := str("[{\"reads\":{"); first ~= true; at := json::member(d,data,"parentIds"); c ~= if at >= 0 { d.nodes[at].first } else { -1 }
+	while c >= 0:
+		id, ok := json::as_i64(d,c); k := msg_at(w,id); c = d.nodes[c].next; if !ok || k < 0 || w.msgs[k].gone || w.msgs[k].root > 0: continue
+		o.append(str(if first { "" } else { "," },"\"",id,"\":",max(0,pos_of(w,id)))[..]); first = false
+	str(o[..],"}}]")
+answer(w World&, n int, text const byte[:], ack bool, times int[>..]&) byte[>..]:
+	d json::Doc ~= json::Doc{}; top, bad := json::parse(text,d); if top < 0: return str("")
+	name, ok := json::as_string(d,d.nodes[top].first); data := d.nodes[d.nodes[top].first].next; append_file(str(HERE,"/log-",n)[..],str(text,"\n")[..])
+	if name == "get-thread-read-state" && ack && level(w) >= 4027: return reads(w,d,data)
+	if name == "get-sessions": return str("[\"sessions-list\",{\"sessions\":[{\"current\":true,\"since\":",clock_of(w),"}]}]")
+	if name == "get-channels" { channels(w) } else if name == "get-messages" { history(w,d,data) } else if name == "get-channel-threads" { threads(w,push::gs(d,data,"code")[..]) } else if name == "search-messages" { search(w,d,data,times) } else { str("") }
+serve(n int):
+	s ~= net::httpd_start("127.0.0.1",0); put(str("port-",n)[..],str(s.port)[..]); ev ~= net::HttpdEv{..}; queue Later[>..] ~= []; times int[>..] ~= []; since := clock()
+	while !file_exists(str(HERE,"/stop")[..]) && clock()-since < 1400.0:
+		net::httpd_tick(s,3)
+		while net::httpd_next(s,ev):
+			w := load(n); notice::AHEAD = w.ahead
+			if ev.kind == net::HD_REQUEST && find(ev.req.path[..],"/api/") >= 0: net::httpd_respond(s,ev.conn,200,"","{}")
+			else if ev.kind == net::HD_REQUEST && w.state[..] == "off": net::httpd_respond(s,ev.conn,503,"","away")
+			else if ev.kind == net::HD_REQUEST && w.state[..] != "dead": if net::httpd_ws_accept(s,ev.conn,""): net::httpd_ws_send(s,ev.conn,"0{\"sid\":\"a\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":20000}",false)
+			if ev.kind != net::HD_MESSAGE: continue
+			if starts_with(ev.msg[..],"40"): net::httpd_ws_send(s,ev.conn,if w.state[..] == "deny" { "44{\"message\":\"Invalid token\"}" } else { "40{\"sid\":\"b\"}" },false); if w.state[..] != "deny": net::httpd_ws_send(s,ev.conn,str("42[\"session-info\",{\"version\":\"",w.version[..],"\"}]")[..],false)
+			else if starts_with(ev.msg[..],"42"):
+				at := find(ev.msg[..],"["); text := if at > 0 { answer(w,n,ev.msg[at..],at > 2,times) } else { str("") }; if text.len > 0: queue.push(Later{notice::now_ms()+w.wait,ev.conn,str(if at > 2 { str("43",ev.msg[2..at]) } else { str("42") },text[..])})
+				if text.len > 0 && find(ev.msg[..],"\"get-channels\"") > 0: queue.push(Later{notice::now_ms()+w.wait,ev.conn,str("42[\"dm-call-state\",{\"calls\":[",if file_exists(str(HERE,"/ringing")[..]) { str("{\"code\":\"",file("ringing"),"\",\"ringing\":true}") } else { str("") },"]}]")})
+		i ~= 0; while i < queue.len: if queue[i].due <= notice::now_ms() { net::httpd_ws_send(s,queue[i].conn,queue[i].text[..],false); remove_at(queue,i) } else { i += 1 }
+	net::httpd_stop(s)
+start(me const byte[:], n int) byte[>..]:
+	delete_file(str(HERE,"/port-",n)[..]); run_command(str("'",me,"' mock '",HERE,"' ",n," > /dev/null 2>&1 &")[..]); for q 700: if number(file(str("port-",n)[..])[..]) == 0: sleep(0.01)
+	str("http://127.0.0.1:",trim(file(str("port-",n)[..])[..]))
+pushed(w World&, m Msg&) byte[>..], byte[>..]:
+	k := room_at(w,m.room[..]); head := str(m.name[..]," in #",if w.rooms[k].sort == push::DIRECT { "DM" } else { w.rooms[k].name[..] }); none := str(""); if m.uid == 1 || m.hush: return none, none
+	body := if starts_with(m.text[..],"{\"v\":") { str("Sent a message") } else { copy(m.text) }; if m.root == 0: return head, body
+	up := msg_at(w,m.root); first ~= true; for one w.msgs: if one.root == m.root && one.id < m.id: first = false
+	if first && level(w) >= 4026 && up >= 0 && w.msgs[up].uid == 1: return head, str("Started a thread on your message: ",body[..])
+	if m.back == 1 && level(w) >= 4030: return head, body
+	return none, none
+parcel(title const byte[:], body const byte[:], code const byte[:]) byte[>..]: str("{\"title\":",push::jq(title)[..],",\"body\":",push::jq(body)[..],",\"channelCode\":",push::jq(code)[..],"}")
+event(w World&, m Msg&) byte[>..], byte[>..]:
+	if m.root == 0: return str("new-message"), str("[{\"channelCode\":",push::jq(m.room[..])[..],",\"message\":",row(w,m)[..],"}]")
+	up := msg_at(w,m.root); first ~= true; mine ~= up >= 0 && w.msgs[up].uid == 1; for one w.msgs: if one.root == m.root && one.id < m.id: first = false; mine = mine || one.uid == 1
+	return str("new-thread-message"), str("[{\"channelCode\":",push::jq(m.room[..])[..],",\"parentId\":",m.root,",\"message\":",row(w,m)[..],",\"followerIds\":[",if mine { "1" } else { "" },"]",if first && up >= 0 && w.msgs[up].uid == 1 { ",\"threadStartedFor\":1" } else { "" },"}]")
+erase(line const byte[:], exact bool):
+	keys byte[>..][>..] ~= []; if exact: for i SHADE.len { tail ~= SHADE[i].place[..] == line; for j SHADE.len { tail = tail && (j <= i || SHADE[j].key[..] != SHADE[i].key[..]) }; if tail { keys.push(copy(SHADE[i].key)) } }
+	many := SHADE.len; for q many: i := many-1-q; hit ~= (!exact || find(line,"&gone=") > 0) && notice::covers(line,SHADE[i].place[..]); for key keys { hit = hit || SHADE[i].key[..] == key[..] }; if hit: remove_at(SHADE,i)
+plan(ms int): DUE = if DUE > 0 { min(DUE,notice::now_ms()+ms) } else { notice::now_ms()+ms }
+idle() bool: owed byte[>..] ~= []; list_dir(str(HERE,"/owed")[..],owed); SHADE.len == 0 && trim(owed[..]).len == 0 && !file_exists(str(HERE,"/alerts-due")[..])
+lay(text const byte[:]):
+	rows := split(text,'\n'); if rows.len < 14: return
+	mode := number(rows[13]); at ~= -1; call := rows[10] == "call"; if rows.len > 14: notice::paid(rows[14])
+	if mode == 3 && FRONT: return
+	if mode == 1: for i SHADE.len: if at < 0 && (if call { SHADE[i].key[..] == rows[7] } else { rows.len > 15 && notice::covers(rows[15],SHADE[i].place[..]) }): at = i
+	if mode == 1 && at < 0 && (!call || ends_with(rows[2],"&late=1")): return
+	if at >= 0: remove_at(SHADE,at)
+	one := Shown{str(rows[2]),str(rows[7]),str(rows[1]),call,whose(rows[2])}; if call: many := SHADE.len; for q many { if SHADE[many-1-q].key[..] == one.key[..] { remove_at(SHADE,many-1-q) } }
+	SHADE.push(one); if mode == 0 || mode == 3: SOUNDS.push(one); plan(840000)
+tell(out const byte[:]) int:
+	if out.len == 0: return 0
+	bits := split(out,'\t'); if bits.len > 1: for line split(bits[1],'\n') { if line.len > 0 { erase(line,true) } }
+	for i bits.len: if i > 1: lay(bits[i])
+	number(bits[0])
+places() byte[>..]:
+	o byte[>..] ~= []; keys byte[>..][>..] ~= []
+	for one SHADE: known ~= false; for key keys { known = known || key[..] == one.key[..] }; if !known: keys.push(copy(one.key))
+	for key keys: last ~= str(""); lines ~= str(""); for one SHADE { if one.key[..] == key[..] { last = copy(one.place); if !one.call { lines.append(str("\t",one.place[..])[..]) } } }; o.append(str(last[..],lines[..],"\n")[..])
+	o
+whose(place const byte[:]) int:
+	id := notice::number(place,"message"); if id > 0: return id
+	for one WHOSE: if one.place[..] == place: return one.id
+	0
+owns(out const byte[:], id int):
+	for part split(out,'\t'): rows := split(part,'\n'); if rows.len > 13 && whose(rows[2]) == 0: WHOSE.push(Whose{str(rows[2]),id})
+held(id int) int:
+	many ~= 0; for one SHADE: many += (one.id == id) as int
+	many
+rang(id int) int:
+	many ~= 0; for one SOUNDS: many += (one.id == id) as int
+	many
+attach(w World&, base const byte[:]):
+	BASE = str(base); S = core::Srv{base:str(base),me:str("amber"),uid:1,..}; r ~= push::Room{me:str("amber"),uid:1,..}; SHADE.clear(); SOUNDS.clear(); WHOSE.clear(); FRONT = false; OPENED.clear(); DUE = 0; push::LATER = 0.0
+	for x w.rooms: S.chans.push(core::Chan{deflevel:x.mode,name:copy(x.name),code:copy(x.code),dm:x.sort == push::DIRECT,forum:x.sort == push::FORUM,..}); r.codes.push(copy(x.code)); r.sorts.push(x.sort); r.modes.push(x.mode); r.untils.push(0)
+	push::snapshot(base,r)
+look(off bool = false) int: out := push::sweep(places()[..],off); rest := tell(str(push::WAIT,"\t",out)[..]); DUE = if idle() { 0 } else { notice::now_ms()+rest }; rest
+packed(w World&, id int) Parcel: m := copy(w.msgs[msg_at(w,id)]); title, body := pushed(w,m); Parcel{id,copy(m.room),title,body,m.at-w.skew}
+ring(p Parcel&, route int, kill bool = false) bool:
+	if p.title.len == 0: return false
+	out := push::arrive(parcel(p.title[..],p.body[..],p.code[..])[..],if route == push::UNIFIED { BASE[..] } else { "" },BASES,if route == push::GOOGLE { p.sent } else { 0 },route,FRONT,places()[..]); owns(out[..],p.id); plan(840000); if !kill: rest := tell(out[..]); if rest > 0: plan(rest)
+	true
+step(w World&):
+	if BATCH: return
+	for turn 3:
+		wait notice::Note[>..] ~= []; now := notice::now_ms(); hush := notice::muted(now)
+		for one S.alerts:
+			n ~= copy(one); seen := FRONT && OPENED[..] == n.code[..] && n.root == 0; first := push::claim(BASE[..],n,hush || seen,!FRONT); if first == push::HOLDS: wait.push(n)
+			if first != 1 || hush || seen: continue
+			if !FRONT { notice::post(BASE[..],n) } else if notice::shown(n.kind) { SOUNDS.push(Shown{place:notice::address(BASE[..],n),text:copy(n.text),id:n.msg,..}) }
+		S.alerts = wait
+		for line notice::WAITING: lay(line[..])
+		notice::WAITING.clear(); for line notice::CLEARS: erase(line[..],false)
+		notice::CLEARS.clear(); if wait.len == 0: return
+		if turn == 0 { look() } else { notice::AHEAD += 2200; w.ahead = notice::AHEAD }
+live(w World&, id int):
+	m := copy(w.msgs[msg_at(w,id)]); name, args := event(w,m); if m.root > 0 && find(args[..],"\"followerIds\":[1]") > 0 && inbox::locate(S.feed,m.room[..],m.root) < 0: S.feed.rows.push(inbox::Entry{code:copy(m.room),id:m.root,following:true,..})
+	core::on_event(S,name[..],args[..]); step(w)
+said(w World&, name const byte[:], code const byte[:], id int, root int = 0): core::on_event(S,name,str("[{\"channelCode\":",push::jq(code)[..],",\"messageId\":",id,",\"parentId\":",root,"}]")[..]); step(w)
+wipe(): run_command(str("cd '",HERE,"' && rm -rf owed alerts-* push-home.txt push-bye.txt push-miss push-down* push-slow* log-*")[..]); SHADE.clear(); SOUNDS.clear(); WHOSE.clear(); S.alerts.clear()

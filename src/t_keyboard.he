@@ -11,6 +11,8 @@ ACTIVE ~= false
 SHOWS ~= 0
 HIDES ~= 0
 EYE ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
+PAGE byte[>..] ~= []
+CARD ~= false
 check(ok bool, name const byte[:]):
 	print(if ok { "PASS " } else { "FAIL " },name," shows ",SHOWS," hides ",HIDES," active ",ACTIVE)
 	if !ok: exit(1)
@@ -24,10 +26,10 @@ frame(c ui::Context):
 	if was && !ui::renderer.text_input: HIDES += 1
 	inset := int4{0,0,480,if UP { 684 } else { 1070 }}; area := entry::steady(inset,STILL && (gfx::mouse_down(1) || gfx::mouse_released(1)))
 	r := ui::rect(32.0,AWAY+438.0-(1070-area.w) as f32*0.37,416.0,52.0)
-	if ui::begin(c,"Login",ui::rect(0.0,0.0,480.0,1120.0),(ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
+	if ui::begin(c,PAGE[..],ui::rect(0.0,0.0,480.0,1120.0),(ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
 		ui::layout_space_begin(c,ui::STATIC as int,1120.0,4); ui::layout_space_push(c,r)
-		ev := entry::edit(c,(ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int,BUF[..],BL,ui::FILTER_DEFAULT as int,true)
-		if entry::wakes(ev,gfx::mouse_released(1) && ui::inbox(gfx::MX,gfx::MY,r)): SHOWS += 1; ui::renderer.text_input = true
+		entry::IDLE = CARD; ev := entry::edit(c,(ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int,BUF[..],BL,ui::FILTER_DEFAULT as int,true)
+		entry::IDLE = false; if !CARD && entry::wakes(ev,gfx::mouse_released(1) && ui::inbox(gfx::MX,gfx::MY,r)): SHOWS += 1; ui::renderer.text_input = true
 		ACTIVE = ev & ui::EDIT_ACTIVE as int != 0
 		if ACTIVE: entry::HOME = r; if EYE.w > 0.0 { entry::KEEP.push(EYE) }
 		ui::layout_space_end(c)
@@ -38,7 +40,7 @@ tap(c ui::Context, x f32, y f32, hold int):
 	if hold > 0: sleep_ms(hold); frame(c); frame(c)
 	finger(false,x,y); for _ 5: frame(c)
 fresh() ui::Context:
-	entry::KEEP.clear(); entry::HOME = ui::rect(0.0,0.0,0.0,0.0); BL = 0; UP = false; ACTIVE = false; SHOWS = 0; HIDES = 0; ui::renderer.text_input = false; ui::EDIT_SEEN = false; ui::TD = false; ui::TPEND = false; ui::HELD.clear(); gfx::BTN = 0; EYE = ui::rect(0.0,0.0,0.0,0.0)
+	PAGE = str("Login"); CARD = false; entry::KEEP.clear(); entry::HOME = ui::rect(0.0,0.0,0.0,0.0); BL = 0; UP = false; ACTIVE = false; SHOWS = 0; HIDES = 0; ui::renderer.text_input = false; ui::EDIT_SEEN = false; ui::TD = false; ui::TPEND = false; ui::HELD.clear(); gfx::BTN = 0; EYE = ui::rect(0.0,0.0,0.0,0.0)
 	c := ui::create(15.0); frame(c); c
 main():
 	gfx::TOUCHF = true; entry::TOUCH = true; gfx::SW = 480; gfx::SH = 1120
@@ -56,6 +58,13 @@ main():
 	check(!ACTIVE && HIDES == 1,"empty space closes the keyboard once"); ui::destroy(c)
 	c = fresh(); entry::VEIL = true; tap(c,240.0,464.0,0); check(!ACTIVE && SHOWS == 0,"tap on a header above a covered field leaves the field alone")
 	entry::VEIL = false; tap(c,240.0,464.0,0); entry::VEIL = true; tap(c,240.0,464.0,0); check(!ACTIVE && HIDES == 1,"tap on a header closes the keyboard of the field it covers"); entry::VEIL = false; ui::destroy(c)
+	for hold [0,300]:
+		for spot [464.0 as f32,700.0]:
+			c = fresh(); tap(c,240.0,464.0,0); PAGE = str("HavenMob"); CARD = true; for _ 7 { frame(c) }; tap(c,120.0,spot,hold); CARD = false; frame(c); SHOWS = 0
+			tap(c,240.0,464.0,0); check(ACTIVE && SHOWS > 0 && UP,str("one tap opens the keyboard after a card at ",spot as int," was closed, press ",hold)[..]); ui::destroy(c)
+	part byte[>..] ~= []; read_file("android/bridge/android.he",part); link := find(part[..],"method(\"onCreateInputConnection\""); asks := if link >= 0 { find(part[link..],"call(\"@\",\"take\")") } else { -1 }; joins := if link >= 0 { find(part[link..],"own(\"input_type\"") } else { -1 }
+	check(asks >= 0 && asks < joins && find(part[..],"call(\"@\",\"run\")") > 0,"a new keyboard link takes the waiting field settings before it opens")
+	taker := find(part[..],"method(\"take\")"); check(taker >= 0 && taker < link && find(part[taker..link],"put(kinds[i],\"I\")") > 0 && find(part[max(0,taker-77)..taker],"kinds := [\"input_type\",\"act\"]") >= 0,"it takes the kind of field along with the key")
 	live := ui::EDIT_ACTIVE as int
 	check(entry::wakes(live,true) && entry::wakes(live,true,true,true),"slow press on the active field brings the keyboard back")
 	check(!entry::wakes(live,true,true) && !entry::wakes(0,true,true,true),"scroll past the active field leaves the keyboard alone")

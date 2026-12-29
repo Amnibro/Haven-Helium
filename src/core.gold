@@ -2156,8 +2156,8 @@ tally(s Srv&) int:
 		if shy: continue
 		h.bell += 1; if s.inbox_data.items[i].kind == activity::MENTION || s.inbox_data.items[i].kind == activity::REPLY: h.ring += 1
 	s.heat = h; h.seq
-unalert(s Srv&, code const byte[:], root int = 0, msg int = 0, kind int = 0, read bool = false):
-	line := if msg > 0 { notice::gone(s.base[..],code,msg) } else { notice::clear(s.base[..],code,root,0,kind,read) }; k := s.alerts.len
+unalert(s Srv&, code const byte[:], root int = 0, msg int = 0, kind int = 0, top int = 0):
+	line := if msg > 0 { notice::gone(s.base[..],code,msg) } else { notice::clear(s.base[..],code,root,kind,top) }; k := s.alerts.len
 	for q k: if notice::covers(line[..],notice::address(s.base[..],s.alerts[k-1-q])[..]): remove_at(s.alerts,k-1-q)
 alert(s Srv&, k int, m Msg&, mention bool, mine bool = false, root int = 0):
 	if m.uid == s.uid || k < 0 || k >= s.chans.len || blocked_user(s,m.uid): return
@@ -2776,13 +2776,13 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "thread-read" || nm == "forum-read":
 		code := gs(d,n,"channelCode"); k := find_chan(s,code[..])
 		if k >= 0 && s.chans[k].forum: board_ask(s,k)
-		if nm == "thread-read": feed_read(s,code[..],gi(d,n,"parentId")); if gi(d,n,"parentId") > 0 { unalert(s,code[..],gi(d,n,"parentId")) }; return
+		if nm == "thread-read": feed_read(s,code[..],gi(d,n,"parentId")); if gi(d,n,"parentId") > 0 { s.sweep = clock()+0.7; unalert(s,code[..],gi(d,n,"parentId")); if k >= 0 && s.chans[k].forum { unalert(s,code[..],0,gi(d,n,"parentId")) } }; return
 	if nm == "channel-read" || nm == "forum-read":
 		code := gs(d,n,"channelCode"); s.see.nods = s.see.nods || nm == "channel-read"
 		k := find_chan(s,code[..]); id := gi(d,n,"messageId"); moved := k >= 0 && (id <= 0 || id > s.chans[k].mark); read_update(s,code[..],id,nm == "forum-read"); if nm == "forum-read": settled(s,code[..]); finder::seen(s.dues,str(code,"#0")[..])
 		if nm == "channel-read" && k >= 0: if s.chans[k].forum { board_ask(s,k) } else if moved && s.chans[k].unread > s.chans[k].news.len { probe(s,k,true) }
 		if nm == "channel-read": s.sweep = clock()+0.7
-		if nm == "forum-read" || k < 0 || id <= 0 || s.chans[k].latest <= id && (!s.chans[k].forum || s.chans[k].unread == 0): unalert(s,code[..],0,0,0,nm == "channel-read")
+		if nm == "forum-read" || k < 0 || id <= 0 || s.chans[k].latest <= id && (!s.chans[k].forum || s.chans[k].unread == 0): unalert(s,code[..],0,0,0,if nm == "forum-read" { 0 } else { id })
 		return
 	if s.watch.due > 0.0 && (nm == "online-users" || nm == "new-message"):
 		code := gs(d,n,"channelCode")
@@ -3067,7 +3067,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 	if nm == "message-deleted" || nm == "message-edited":
 		cc := gs(d, n, "channelCode")
 		mid := gi(d,n,"messageId")
-		if nm == "message-deleted" { if mid > 0 { mail_orphan(s,mid) }; vanish(s,cc[..],mid) } else if mid > 0 { activity::change(s.inbox_data,cc[..],mid,true,gs(d,n,"content")[..]) }
+		if nm == "message-deleted" { if mid > 0 { mail_orphan(s,mid); unalert(s,cc[..],0,mid); unalert(s,cc[..],mid) }; vanish(s,cc[..],mid) } else if mid > 0 { activity::change(s.inbox_data,cc[..],mid,true,gs(d,n,"content")[..]) }
 		flip := s.pip.len > 0 && cc[..] == s.pip[..]
 		if flip: swap_pip(s)
 		amend(s, d, n, nm)
