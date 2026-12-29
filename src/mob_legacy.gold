@@ -416,6 +416,21 @@ wipe(dir const byte[:]):
 	if !list_dir(at[..],ls): return
 	for f split(ls[..],'\n'): if ends_with(f,".xml"): delete_file(str(at,"/",f)[..])
 moved(dir const byte[:]) bool: dir.len > 0 && file_exists(str(dir,"/legacy-import")[..])
+PROOF ~= 0
+KEPT byte[>..][>..] ~= []
+signed(dir const byte[:]) bool:
+	raw byte[>..] ~= []; KEPT.clear(); PROOF = 0
+	if !read_file(str(dir,"/legacy-import")[..],raw): return false
+	for row, i split(trim(raw[..]),'\n'): if i > 0 { KEPT.push(str(row)) } else { PROOF = if row == "2" { 2 } else if row == "1" { 1 } else { 0 } }
+	PROOF == 2
+verdict(dir const byte[:], base const byte[:], live bool, shut bool, fresh bool):
+	if PROOF != 1 || !live && !shut && !fresh: return
+	at ~= -1; for i KEPT.len: if KEPT[i][..] == base { at = i }
+	if KEPT.len > 0 && at < 0 || KEPT.len == 0 && (shut || fresh): return
+	if shut || fresh: remove_at(KEPT,at); PROOF = if KEPT.len > 0 { 1 } else { 0 }
+	else: PROOF = 2
+	mark(dir)
+mark(dir const byte[:]): o := str(PROOF); if PROOF == 1 { for v KEPT { o.push('\n'); o.append(v[..]) } }; write_file_atomic(str(dir,"/legacy-import")[..],o[..])
 run(dir const byte[:]) bool:
 	done := str(dir,"/legacy-import"); apple := file_exists(where(dir,"haven_apple")[..])
 	if apple && dir.len > 0: if file_exists(done[..]) { wipe(dir) } else { swift(dir) }
@@ -426,6 +441,7 @@ run(dir const byte[:]) bool:
 	look(dir,p)
 	for i list.len: keys(dir,k,list[i]); own(dir,p,k,pals,inbox,list[i],list[i].base[..] == last[..])
 	door(dir,p,list); marks(dir,p); reach(dir,p); alerts(dir,p,up); odds(dir,p); servers(dir,p,list); sweep(dir)
-	write_file_atomic(done[..],"1"); if apple { wipe(dir) }
+	KEPT.clear(); for v list: if v.token.len > 0: KEPT.push(copy(v.base))
+	PROOF = if KEPT.len > 0 { 1 } else { 0 }; mark(dir); if apple { wipe(dir) }
 	true
 ```

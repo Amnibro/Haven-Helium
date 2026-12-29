@@ -84,14 +84,25 @@ emoji(t const byte[:], i int, b int) int:
 	if (t[i] as int) < 226 || !is_emoji(cpat(t, i, b)): return 0
 	if i + clen(t[i]) < b && cpat(t, i + clen(t[i]), b) == 0xFE0E: return 0
 	text::grapheme_end(t[..b],i) - i
-rtl(t const byte[:]) bool:
-	i ~= 0
+turns(v int) bool: v >= 0x590 && v < 0x900 || v >= 0xFB1D && v < 0xFE00 || v >= 0xFE70 && v < 0xFEFF
+latin(v int) bool: v >= 'a' as int && v <= 'z' as int || v >= 'A' as int && v <= 'Z' as int || v >= 0xC0 && !is_emoji(v) && v != 0x200D && v != 0xFE0F
+rtl(t const byte[:], mixed bool = false) bool:
+	i ~= 0; plain ~= true
 	while i < t.len:
 		v := cpat(t, i, t.len)
-		if v >= 0x590 && v < 0x900 || v >= 0xFB1D && v < 0xFE00 || v >= 0xFE70 && v < 0xFEFF: return true
-		if v >= 'a' as int && v <= 'z' as int || v >= 'A' as int && v <= 'Z' as int || v >= 0xC0 && !is_emoji(v) && v != 0x200D && v != 0xFE0F: return false
+		if turns(v): return true
+		if latin(v): plain = false; if !mixed { return false }
 		i += clen(t[i])
-	flow::FLIP > 0.0
+	flow::FLIP > 0.0 && plain
+ahead(t const byte[:]) int[2]:
+	i ~= 0; word ~= 0; a ~= -1; e ~= 0
+	while i < t.len:
+		v := cpat(t, i, t.len); n := clen(t[i])
+		if turns(v): break
+		if a < 0: word = if t[i] == ' ' { i+1 } else { word }; a = if latin(v) { word } else { a }
+		if a >= 0 && (latin(v) && !(v >= 0x2000 && v < 0x2C00) || v >= '0' as int && v <= '9' as int || v == ')' || v == '/' || v == '%'): e = i+n
+		i += n
+	[max(a,0),e]
 media(t const byte[:], s const byte[:]) int: if pline(s) { P } else if s.len > 10 && (core::card_line(s) || s.len == t.len && starts(s,"http") && find(s," ") < 0 && core::media_kind(s) == 2) { F } else { 0 }
 named(c byte) bool: word(c) || c == '-'
 token(s const byte[:], i int) int:

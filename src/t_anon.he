@@ -1,0 +1,32 @@
+use mob_main
+use os
+use json
+use crypto.ecc
+use net.httpd
+check(ok bool, name const byte[:]):
+	if !ok: print("FAIL ",name); exit(1)
+round(m Mob&, srv net::Httpd&, priv const byte[:], account bool, name const byte[:], story const byte[:]) byte[>..], byte[>..], byte[>..]:
+	report_open(m,""); for _ 777: { report_pump(m); if report::SECS.len > 0 { break }; sleep(0.007) }
+	report_flip(m,report::find_sec("account"),account); setbuf(REPT,REPTL,name); setbuf(REPX,REPXL,story); meta := report_ready(m); shown := report::text(meta,report::SECS[..]); title byte[>..] ~= []; told byte[>..] ~= []
+	report_send(m); if !report::SENDING: report_send(m)
+	end := clock()+17.0
+	while report::DONE.len == 0 && clock() < end:
+		net::httpd_tick(srv,7); ev := default<net::HttpdEv>()
+		while net::httpd_next(srv,ev):
+			if ev.kind != net::HD_REQUEST: continue
+			if ev.req.body.len > 0: raw, ok := report::open(priv,ev.req.body[..]); d json::Doc ~= json::Doc{}; r, e := json::parse(raw[..],d); title = core::gs(d,r,"title"); told = core::gs(d,r,"text")
+			net::httpd_respond(srv,ev.conn,201,"Content-Type: application/json\r\n","{\"id\":\"K7QM2XRP\"}")
+		report_pump(m)
+	check(report::DONE[..] == "K7QM2XRP","the report page sends to the receiver")
+	return title, told, shown
+main():
+	fonts byte[>..] ~= []; env("WORDS",fonts); priv := crypto::ec_generate(crypto::P256); pub, made := crypto::ec_public(crypto::P256,priv[..]); srv ~= net::httpd_start("127.0.0.1",0)
+	lang::begin(fonts[..],dir()[..],"de"); report::begin(dir()[..],"android"); report::BASE = str("http://127.0.0.1:",srv.port); report::PUB = copy(pub); m Mob ~= Mob{}
+	story := "Grigori Vantablack says calls drop after 30 seconds\non mobile data"; fixed := str(lang::t("Report a bug"))
+	check(made && srv.port > 0 && fixed[..] != "Report a bug","translated title loaded")
+	for k 3:
+		title, told, shown := round(m,srv,priv[..],k == 2,if k == 1 { "Calls drop" } else { "" },story)
+		want := if k == 0 { copy(fixed) } else if k == 1 { str("Calls drop") } else { str("Grigori Vantablack says calls drop after 30 seconds") }
+		check(title[..] == want[..] && told[..] == story,str("the title and words sent, case ",k)[..])
+		check(starts_with(shown[..],str(want[..],"\nHaven ")[..]),str("the preview shows the title sent, case ",k)[..])
+	net::httpd_stop(srv); print("anonymous title ok")

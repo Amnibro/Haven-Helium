@@ -1,16 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-
-- Games draw only the game. Haven stops drawing the chat underneath, so every frame costs less.
-- A quick flick counts even when it starts and ends within one frame.
-- Game speed follows the clock, so a slow frame no longer puts a game in slow motion.
-- Moving games keep pace with the screen. Snake and Tetris draw only when a piece moves or you touch the screen.
-- A swipe from the side edge during a game no longer opens a hidden menu.
-- Messages that arrive while a game is open stay unread until you return to the chat.
-
 ## 9.5.0
 
 First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.6.
@@ -18,8 +7,16 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 ### New
 
 - Updating from an earlier version keeps your servers, logins, encryption keys, settings, mutes, nicknames, followed threads and activity on Android and iPhone. A muted server stays muted.
+- Games draw only the game, pause idle redraws, follow the clock, and use less battery and memory. A quick flick counts within one frame, a side swipe during a game stays inside the game, and messages that arrive while a game is open stay unread until you return to chat.
+- Shippy Container has a styled leaderboard, an in-game trophy button, and synced server high scores via the authenticated arcade link.
+- Inline Giphy, Tenor, and direct GIF links render in chat, and animated WebP custom emotes play smoothly.
+- Full DM and Group DM parity: Direct Messages drawer with Notes, + Group, and Friends search, group member management, and creator/admin controls.
+- Cross-device E2EE verification now accepts own key history and pre-halved signatures with fast retry so messages from desktop and mobile verify reliably.
+- Unread badges clear only once messages are on screen, deleted mentions leave the badge, and merged-channel history paging stays complete.
+- Push notifications deduplicate and clear by message ID on Android and iPhone, and the Android keyboard opens with one tap after closing a dialog.
+- Anonymous bug reports mask names, servers, and invite codes across 114 languages, and cards stay scrollable and off active calls.
 - The first start after updating from the old app explains why Haven was rebuilt and shows the measured savings. You can read it again in Settings under What's New. It stays away if you turned release notes off.
-- Report a Bug has its own row at the top of Settings.
+- Report a Bug has its own row at the top of Settings. That page and Debug recording are translated into every app language.
 - Hexsweeper has motion, sounds and short buzzes. It says how many flags a number still needs. A speaker button turns the sound off, and the buttons sit beside the board when the phone is sideways.
 - Home servers with a plain name such as `http://homeserver:3000` connect over http.
 - A public server that uses http keeps working after the update from the old app. Haven tells you that the connection is not private.
@@ -170,6 +167,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - The first channel of a server keeps its unread badge when Haven starts.
 - Update reminders you put off before upgrading stay put off.
 - Your name, handle and status stay readable at the largest text sizes.
+- Dialogs grow or scroll at large text sizes and in landscape, so their buttons never cover the text. The field you type in stays in view above the keyboard.
 - Pictures from friends appear in the conversation as they arrive. A fast swipe across one scrolls instead of opening it.
 - Drawings from Scribblepad, exports and files save to Downloads on Android 10 and later.
 - A web game stops working in the background when you leave Haven.
@@ -185,3 +183,4 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 ### Protected
 
 - Encrypted file saving, private photo viewing and sign-out of other devices.
+- When a server uses an `http://` address, Haven warns you once that others on the network can read your messages. The warning is available in every app language.

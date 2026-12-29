@@ -122,15 +122,30 @@ carry_load(dir const byte[:]):
 	if read_file(CARRY[..], b): for r split(b[..], "\n"): if r.len > 1 { CARRIED.push(str(r)) }
 carry_save():
 	o byte[>..] ~= []
-	for r CARRIED: if o.len > 0 { o.push('\n') }; o.append(r[..])
+	for r CARRIED: if o.len > 0 { o.push('\n') }; o.push(if r[0] == '~' { '-' } else { r[0] }); o.append(r[1..])
 	write_file_atomic(CARRY[..], o[..])
 carry(url const byte[:]):
 	u, ok := net::url_parse(url)
 	if ok && !u.secure && find(u.host[..], "@") < 0 && !url_allowed(url): CARRIED.push(str("-", trust::origin(u.host[..], u.port))); carry_save()
 untold(url const byte[:]) bool: i := carried(url); i >= 0 && CARRIED[i][0] == '-'
-told(url const byte[:]):
+told(url const byte[:], mark byte = '+'):
 	i := carried(url)
-	if i >= 0: CARRIED[i][0] = '+'; carry_save()
+	if i >= 0: CARRIED[i][0] = mark; carry_save()
+UNSAFE := "Your connection is not private"
+OPENLY := "This server uses an http:// address. Other people on the network can read your password and your channel messages. Ask the server owner for an https:// address."
+WARN byte[>..] ~= []
+struct Sight { read real = 0.0, blind real = 0.0 }
+WARNED Sight ~= Sight{}
+dwell(s Sight&, seen bool, inked bool = true):
+	now := clock(); s.read = if !seen || !inked { 0.0 } else if s.read == 0.0 { now } else { s.read }; s.blind = if !seen || inked { 0.0 } else if s.blind == 0.0 { now } else { s.blind }
+dwelt(s const Sight&, at real) int: if s.read > 0.0 && at-s.read >= 0.7 { 1 } else if s.blind > 0.0 && at-s.blind >= 7.0 { 2 } else { 0 }
+warn(url const byte[:]): WARN = str(url); WARNED = Sight{}
+warning(url const byte[:], seen bool, inked bool = true) bool:
+	if WARN[..] != url || !untold(url): return false
+	dwell(WARNED,seen,inked); true
+warn_shut(at real) bool:
+	k := dwelt(WARNED,at); if k == 0: return false
+	told(WARN[..],if k == 1 { '+' } else { '~' }); WARN.clear(); WARNED = Sight{}; true
 numeric_name(h const byte[:]) bool:
 	t ~= h; while t.len > 0 && t[t.len - 1] == '.': t = t[..t.len - 1]
 	if t.len == 0: return true

@@ -20,7 +20,7 @@ struct Ask { gen int = 0, kind int = 0, url byte[>..] = [], pin byte[>..] = [], 
 struct Try { ip byte[>..] = [], local bool = false, ok bool = false, tcp bool = false, plain bool = false, line byte[>..] = [], untrusted bool = false, changed bool = false }
 struct Found { host byte[>..] = [], port int = 0, literal bool = false, bad bool = false, sys int = 0, doh int = -1, tries Try[>..] = [], good bool = false }
 struct Note { gen int = 0, row int = -1, st int = 0, text byte[>..] = [], trace byte[>..] = [], last bool = false, found Found = Found{}, cell int = -1 }
-struct Row { st int = 0, text byte[>..] = [] }
+struct Row { st int = 0, text byte[>..] = [], waxed byte[>..] = [] }
 ROWS Row[>..] ~= []
 WORKER ~= -1
 GEN ~= 0
@@ -29,6 +29,7 @@ URL byte[>..] ~= []
 FACTS Facts ~= Facts{}
 FOUND Found ~= Found{}
 VERDICT byte[>..] ~= []
+WAXED byte[>..] ~= []
 MARK ~= 0
 TRACE byte[>..] ~= []
 ASKS ~= true
@@ -38,6 +39,29 @@ WORK := 2
 PROMPT := 3
 MOBILE := 4
 DONE := 5
+ISSUERS := ["Let's Encrypt","ISRG","DigiCert","Sectigo","ZeroSSL","GlobalSign","Amazon","GoDaddy","Go Daddy","Google Trust","GTS ","Cloudflare Inc","Cloudflare TLS","Buypass","Entrust","Certum","Actalis","Microsoft","Starfield","COMODO","USERTrust","GeoTrust","RapidSSL","Thawte","HARICA","SwissSign","QuoVadis","TrustAsia","Gandi","cPanel"]
+KNOWNDNS := ["automatic","off","opportunistic","on","dns.google","one.one.one.one","1dot1dot1dot1.cloudflare-dns.com","dns.quad9.net","dns.adguard-dns.com","dns.adguard.com"]
+SERVES := ["nginx","apache","caddy","cloudflare","express","iis","lighttpd","openresty","traefik","litespeed","squid","envoy","haproxy","varnish","akamaighost","gws","tengine","cowboy","kestrel","uvicorn","gunicorn"]
+wax(kind byte, s const byte[:]) byte[>..]: if s.len == 0 { str("") } else { str("\x0e",[kind],bare(s),"\x0f") }
+bare(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []; i ~= 0
+	while i < s.len:
+		if s[i] != 14 && s[i] != 15: o.push(s[i])
+		i += if s[i] == 14 { 2 } else { 1 }
+	o
+waxen(s const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	for part split(s,"\x0e"): e := find(part,"\x0f"); if e > 1 && part[0] != 'T' { o.push(str(part[..e])) }
+	o
+waned(s const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for part, i split(s,"\x0e"): e := if i > 0 { find(part,"\x0f") } else { -1 }; o.append(if e < 0 { "" } else if part[0] == 'T' { "[redacted]" } else { "[server]" }); o.append(part[e+1..])
+	o
+learnt() byte[>..][>..]: s ~= copy(WAXED); for w ROWS { s.append(w.waxed[..]) }; waxen(s[..])
+certified(name const byte[:], issuer bool) byte[>..]:
+	known ~= name == "?" || (issuer && name.len < 5)
+	if issuer && find(name,".") < 0: for x ISSUERS { known = known || find(name,x) >= 0 }
+	if known { str(name) } else { wax(if find(name,".") > 0 && find(name," ") < 0 { 'H' } else { 'N' },if starts_with(name,"*.") { name[2..] } else { name }) }
 ip_text(a const byte[:]) byte[>..]:
 	if a.len < 24: return str("?")
 	if a.len < 36: return str(a[12] as int,".",a[13] as int,".",a[14] as int,".",a[15] as int)
@@ -119,9 +143,9 @@ answered(s const byte[:]) byte[>..]:
 	if !starts_with(s,"HTTP/"):
 		o ~= str("\""); n ~= 0
 		for ch s: if ch >= 32 && ch < 127 && n < 57 { o.push(ch); n += 1 }
-		o.push('"'); return o
+		o.push('"'); return wax('T',o[..])
 	lines := split(s,"\n"); o ~= str(trim(lines[0]))
-	for key ["location:","server:"]: for l lines { if starts_with(lower(l)[..],key) { o.append(" · "); o.append(trim(l)); break } }
+	for key ["location:","server:"]: for l lines { if starts_with(lower(l)[..],key) { v := trim(l[key.len..]); known ~= false; for x SERVES { known = known || starts_with(lower(v)[..],x) }; o.append(str(" · ",l[..key.len]," ",if known { str(v) } else { wax('T',v) })[..]); break } }
 	o
 attempt(addr const byte[:], local bool, host const byte[:], port int, tls bool, pin const byte[:], t0 real, trace byte[>..]&) Try:
 	r ~= Try{ip:ip_text(addr),local:local}; s0 := clock(); fd := net::tcp_open_at(addr); st ~= if fd < 0 { -1 } else { 0 }
@@ -135,10 +159,10 @@ attempt(addr const byte[:], local bool, host const byte[:], port int, tls bool, 
 	rc := net::tls_wait(t,7000)
 	for i t.certs.len: trace.append(stamp(t0,str("cert[",i,"] subject=",named(t.certs[i].subject[..])[..],"\nissuer=",named(t.certs[i].issuer[..])[..],"\nsha256=",sec_vault::to_hex(crypto::sha256(t.certs[i].raw[..])[..])[..])[..])[..])
 	if rc == net::TLS_OPEN:
-		r.ok = true; r.line = str("secure (",if t.v12 { "TLSv1.2" } else { "TLSv1.3" },"), certificate for ",named(t.certs[0].subject[..])[..]," from ",named(t.certs[0].issuer[..])[..],if pin.len > 0 && t.verify != crypto::X509_OK { ", trusted by you on this device" } else { "" }); net::tls_close(t); return r
+		r.ok = true; r.line = str("secure (",if t.v12 { "TLSv1.2" } else { "TLSv1.3" },"), certificate for ",certified(named(t.certs[0].subject[..])[..],false)," from ",certified(named(t.certs[0].issuer[..])[..],true),if pin.len > 0 && t.verify != crypto::X509_OK { ", trusted by you on this device" } else { "" }); net::tls_close(t); return r
 	why := if t.err.len > 0 { copy(t.err) } else { str("timed out") }; trace.append(stamp(t0,str("TLS ",r.ip[..],":",port," failed: ",why[..])[..])[..])
 	r.untrusted = find(why[..],"certificate rejected") >= 0; r.changed = r.untrusted && pin.len > 0; key := copy(t.pin); if t.fd >= 0 { net::tcp_close(t.fd) }
-	if r.untrusted: r.line = str(if r.changed { "certificate CHANGED since you trusted it (now SHA-256 " } else { "certificate not trusted by this device (SHA-256 " },grouped(key[..])[..],")"); return r
+	if r.untrusted: r.line = str(if r.changed { "certificate CHANGED since you trusted it (now SHA-256 " } else { "certificate not trusted by this device (SHA-256 " },wax('T',grouped(key[..])[..]),")"); return r
 	said := answered(peek(addr,host,t0,trace)[..]); r.plain = said.len > 0; r.line = if r.plain { str("NOT a secure server. It answered in plain text: ",said[..]) } else { str("secure handshake failed: ",why[..]) }; r
 listed(tries const Try[:], pick int) bool:
 	for i tries.len: if (pick == 0 && tries[i].ok) || (pick == 1 && !tries[i].ok) || (pick == 2 && tries[i].plain) || (pick == 3 && tries[i].tcp) || (pick == 4 && tries[i].untrusted) || (pick == 5 && tries[i].changed) || (pick == 7 && tries[i].local) || (pick == 8 && tries[i].local && tries[i].ok) || (pick == 9 && !tries[i].local && tries[i].ok) || (pick == 10 && tries[i].ok && !six(tries[i].ip[..])) || (pick == 11 && !tries[i].ok && !(six(tries[i].ip[..]) && !tries[i].tcp)) { return true }
@@ -155,8 +179,8 @@ diagnose(a Ask&):
 	f.host = str(u.host); f.port = u.port; f.literal = literal(u.host); trace.append(stamp(t0,str("Server ",a.url[..]," → host=",u.host," port=",u.port," https=",u.secure)[..])[..]); n := copy(a.facts); trace.append(stamp(t0,str("Active network: ",n.kind[..]," vpn=",n.vpn," validated=",n.valid," captive=",n.captive," proxy=",n.proxy[..]," privateDns=",n.secure[..],if n.more.len > 0 { "\n" } else { "" },n.more[..])[..])[..])
 	net_text ~= str("Connected via ",n.kind[..],if n.vpn { " through a VPN" } else { "" },"\nIPv4: ",if n.v4 { "yes" } else { "no" }," · IPv6: ",if n.v6 { "yes" } else { "no" })
 	if n.dns.len > 0: net_text.append("\nDNS servers: "); net_text.append(n.dns[..])
-	if n.secure.len > 0: net_text.append("\nPrivate DNS: "); net_text.append(n.secure[..])
-	if n.proxy.len > 0: net_text.append("\nProxy set on this network: "); net_text.append(n.proxy[..])
+	if n.secure.len > 0: known ~= false; for x KNOWNDNS { known = known || n.secure[..] == x }; net_text.append(str("\nPrivate DNS: ",if known { copy(n.secure) } else { wax('H',n.secure[..]) })[..])
+	if n.proxy.len > 0: net_text.append(str("\nProxy set on this network: ",wax('H',n.proxy[..]))[..])
 	if n.saver: net_text.append("\nLow Data Mode is on")
 	if n.metered: net_text.append("\nMetered connection (mobile data or a hotspot)")
 	if n.captive: net_text.append("\nThis network wants you to sign in first (captive portal)")
@@ -170,7 +194,7 @@ diagnose(a Ask&):
 		ip := ip_text(sys[i][..]); strange := !f.literal && bogon(ip[..]); odd = odd || strange
 		if text.len > 0: text.push('\n')
 		text.append(fam(ip[..])[..]); text.push(' '); text.append(ip[..]); text.append(if strange { " ← private or blocked address" } else { "" }); ips.push(ip)
-	f.sys = sys.len; trace.append(stamp(t0,str("System DNS ",u.host,":\n",text[..])[..])[..]); tell(g,1,if sys.len == 0 { FAIL } else if odd { WARN } else { OK },if sys.len == 0 { str("Couldn't look up ",u.host)[..] } else { text[..] },trace)
+	f.sys = sys.len; trace.append(stamp(t0,str("System DNS ",u.host,":\n",text[..])[..])[..]); tell(g,1,if sys.len == 0 { FAIL } else if odd { WARN } else { OK },if sys.len == 0 { str("Couldn't look up ",wax('H',u.host))[..] } else { text[..] },trace)
 	extra byte[>..][>..] ~= []
 	if f.literal: tell(g,2,INFO,"The server address is an IP, so no lookup is needed",trace)
 	else:
@@ -184,7 +208,7 @@ diagnose(a Ask&):
 			if seen.len > 0: seen.push('\n')
 			seen.append(fam(ip[..])[..]); seen.push(' '); seen.append(ip[..])
 		seen.append(if same { "\nMatches this network's DNS (" } else { "\nDoesn't match this network's DNS (" }); seen.append(by[..]); seen.append(if same { ")" } else { "). That's normal for servers behind a CDN, suspicious otherwise." })
-		tell(g,2,if by.len == 0 { WARN } else if far.len == 0 { FAIL } else if same { OK } else { WARN },if by.len == 0 { "Couldn't reach encrypted DNS (1.1.1.1 or 8.8.8.8). This network may block it." } else if far.len == 0 { str(by[..]," says ",u.host," doesn't exist. Check the server address.")[..] } else { seen[..] },trace)
+		tell(g,2,if by.len == 0 { WARN } else if far.len == 0 { FAIL } else if same { OK } else { WARN },if by.len == 0 { "Couldn't reach encrypted DNS (1.1.1.1 or 8.8.8.8). This network may block it." } else if far.len == 0 { str(by[..]," says ",wax('H',u.host)," doesn't exist. Check the server address.")[..] } else { seen[..] },trace)
 	for i sys.len+extra.len:
 		if f.tries.len >= 7: break
 		if i < sys.len: f.tries.push(attempt(sys[i][..],true,u.host,u.port,u.secure,a.pin[..],t0,trace))
@@ -199,12 +223,12 @@ diagnose(a Ask&):
 	h := health(a.url[..],a.pin[..],15000); d json::Doc ~= json::Doc{}; r, e := json::parse(h.body[..],d); f.good = h.st == 3 && h.status >= 200 && h.status < 300 && r >= 0 && json::kind(d,r) == json::K_OBJ; name := if f.good { core::gs(d,r,"name") } else { str("") }; away := net::http_header(h.head[..],"location"); w, went := net::url_parse(away[..])
 	trace.append(stamp(t0,str("GET /api/health → ",if h.st == 3 { str("HTTP ",h.status,"\n",h.head[..],"\nbody: ",raw(h.body[..min(h.body.len,2000)])[..]) } else { str("FAILED: ",h.err[..]) })[..])[..])
 	short := swapped(raw(h.body[..min(h.body.len,157)])[..],'\n'," ")
-	tell(g,4,if f.good { OK } else { FAIL },str(if f.good { str("Haven answered (HTTP ",h.status,")",if name.len > 0 { ": " } else { "" },name[..]) } else if h.st != 3 { str("Failed: ",reason(h.err[..])[..]) } else if h.status >= 300 && h.status < 400 && went && w.host != u.host { str("Failed: Your network or VPN redirected Haven to ",w.host,". It may need you to sign in or allow this site.") } else { str("Got HTTP ",h.status,", but not a Haven reply: ",short[..]) })[..],trace)
+	tell(g,4,if f.good { OK } else { FAIL },str(if f.good { str("Haven answered (HTTP ",h.status,")",if name.len > 0 { ": " } else { "" },wax('N',name[..])) } else if h.st != 3 { str("Failed: ",reason(h.err[..])[..]) } else if h.status >= 300 && h.status < 400 && went && w.host != u.host { str("Failed: Your network or VPN redirected Haven to ",wax('H',w.host),". It may need you to sign in or allow this site.") } else { str("Got HTTP ",h.status,", but not a Haven reply: ",wax('T',short[..])) })[..],trace)
 	if !u.secure: tell(g,5,INFO,"Skipped: the server already uses plain http://",trace)
 	else:
 		host := if six(u.host) { str("[",u.host,"]") } else { str(u.host) }; p := net::http_fetch("GET",str("http://",host[..],"/")[..],"","",8000); to := net::http_header(p.head[..],"location"); v, moved := net::url_parse(to[..]); other := moved && v.host != u.host; answered80 := p.head.len > 0
 		trace.append(stamp(t0,str("GET http://",u.host,"/ → ",if answered80 { str("HTTP ",p.status,"\n",p.head[..]) } else { str("FAILED: ",p.err[..]) })[..])[..])
-		tell(g,5,if !answered80 { INFO } else if other { WARN } else { OK },if !answered80 { "No answer on port 80. Many servers only use HTTPS, so this is fine on its own." } else if other { str("HTTP ",p.status,", sent to a different site: ",to[..],"\nThat is usually a block page or a Wi-Fi sign-in page.")[..] } else { str("HTTP ",p.status,if to.len > 0 { " → " } else { "" },to[..])[..] },trace)
+		tell(g,5,if !answered80 { INFO } else if other { WARN } else { OK },if !answered80 { "No answer on port 80. Many servers only use HTTPS, so this is fine on its own." } else if other { str("HTTP ",p.status,", sent to a different site: ",wax('T',to[..]),"\nThat is usually a block page or a Wi-Fi sign-in page.")[..] } else { str("HTTP ",p.status,if to.len > 0 { " → " } else { "" },wax('T',to[..]))[..] },trace)
 	qput(Note{gen:g,trace:trace,last:true,found:f})
 thread_fn work():
 	loop:
@@ -215,8 +239,8 @@ thread_fn work():
 judge(f Found&, n Facts&, cell int, url const byte[:]) int, byte[>..]:
 	if f.bad: return FAIL, str("No valid server address. Go back and enter the server URL, like https://example.com.")
 	if !n.live: return FAIL, str("You're offline. Turn on Wi-Fi or mobile data and run the check again.")
-	t := copy(f.tries); host := copy(f.host); st ~= FAIL
-	v ~= if listed(t[..],5) { str("The server's certificate changed since you trusted it, so Haven won't connect. Someone may be intercepting the connection. If the server's owner replaced the certificate, open the sign-in screen to review the new fingerprint.") } else if !f.good && listed(t[..],4) { st = WARN; str("The server's certificate isn't trusted by this device. That's normal for a self-hosted server with its own certificate: go back to the sign-in screen and compare the fingerprint with the server's owner before trusting it.") } else if n.captive { st = WARN; str("This Wi-Fi wants you to sign in first. Open any website in your browser, finish the sign-in page, then try again.") } else if f.good { st = OK; str("The Haven server is reachable from this network. If login still fails, check your username and password, or ask the server owner.") } else if n.proxy.len > 0 { str("A proxy is set on this network (",n.proxy[..],") and it's getting in the way. Open Wi-Fi settings, tap this network, and set Proxy to None.") } else if !f.literal && f.sys == 0 && f.doh > 0 { str("This network's DNS can't find ",host[..],", but public DNS can. Turn on Private DNS: open Settings, search \"Private DNS\", choose the provider hostname option and enter dns.google.") } else if !f.literal && f.sys == 0 && f.doh == 0 { str(host[..]," doesn't exist in DNS. Check the address for typos, or ask the server owner to check their domain.") } else if listed(t[..],7) && !listed(t[..],8) && listed(t[..],9) { str("This network's DNS sends ",host[..]," to the wrong place, usually a DNS filter or block page. Turn on Private DNS (Settings → search \"Private DNS\" → dns.google), or turn off the filter in your router or internet provider's app.") } else if listed(t[..],2) && cell == 0 { str("The server itself isn't speaking HTTPS on port ",f.port,": it fails the same way on Wi-Fi and mobile data. Share this report with the server owner. Their reverse proxy or TLS certificate setup needs fixing, or the address should use http:// or a different port.") } else if listed(t[..],2) { str("Something on this network answered in place of the Haven server, without encryption. Usually that's a router security or parental-control feature, an internet provider's safe-browsing filter, a school or work firewall, or antivirus web protection.\n\nTry: 1) Private DNS → dns.google, 2) turning off VPN or antivirus web protection, 3) allowlisting ",host[..]," in the router or provider app.") } else if t.len > 0 && !listed(t[..],3) { if cell == 1 { str("This network blocks connections to ",host[..]," on port ",f.port,".") } else { str("Can't reach ",host[..]," on port ",f.port,". The server may be down, or its firewall or port forwarding is off. Share this report with the server owner.") } } else if listed(t[..],0) { st = WARN; str("A secure connection works, but Haven didn't answer at ",url,"/api/health. The server may be misconfigured, or the address points at the wrong site. Share this report with the server owner.") } else { str("Couldn't connect securely to ",host[..],". Share this report with the server owner.") }
+	t := copy(f.tries); host := wax('H',f.host[..]); st ~= FAIL
+	v ~= if listed(t[..],5) { str("The server's certificate changed since you trusted it, so Haven won't connect. Someone may be intercepting the connection. If the server's owner replaced the certificate, open the sign-in screen to review the new fingerprint.") } else if !f.good && listed(t[..],4) { st = WARN; str("The server's certificate isn't trusted by this device. That's normal for a self-hosted server with its own certificate: go back to the sign-in screen and compare the fingerprint with the server's owner before trusting it.") } else if n.captive { st = WARN; str("This Wi-Fi wants you to sign in first. Open any website in your browser, finish the sign-in page, then try again.") } else if f.good { st = OK; str("The Haven server is reachable from this network. If login still fails, check your username and password, or ask the server owner.") } else if n.proxy.len > 0 { str("A proxy is set on this network (",wax('H',n.proxy[..]),") and it's getting in the way. Open Wi-Fi settings, tap this network, and set Proxy to None.") } else if !f.literal && f.sys == 0 && f.doh > 0 { str("This network's DNS can't find ",host[..],", but public DNS can. Turn on Private DNS: open Settings, search \"Private DNS\", choose the provider hostname option and enter dns.google.") } else if !f.literal && f.sys == 0 && f.doh == 0 { str(host[..]," doesn't exist in DNS. Check the address for typos, or ask the server owner to check their domain.") } else if listed(t[..],7) && !listed(t[..],8) && listed(t[..],9) { str("This network's DNS sends ",host[..]," to the wrong place, usually a DNS filter or block page. Turn on Private DNS (Settings → search \"Private DNS\" → dns.google), or turn off the filter in your router or internet provider's app.") } else if listed(t[..],2) && cell == 0 { str("The server itself isn't speaking HTTPS on port ",f.port,": it fails the same way on Wi-Fi and mobile data. Share this report with the server owner. Their reverse proxy or TLS certificate setup needs fixing, or the address should use http:// or a different port.") } else if listed(t[..],2) { str("Something on this network answered in place of the Haven server, without encryption. Usually that's a router security or parental-control feature, an internet provider's safe-browsing filter, a school or work firewall, or antivirus web protection.\n\nTry: 1) Private DNS → dns.google, 2) turning off VPN or antivirus web protection, 3) allowlisting ",host[..]," in the router or provider app.") } else if t.len > 0 && !listed(t[..],3) { if cell == 1 { str("This network blocks connections to ",host[..]," on port ",f.port,".") } else { str("Can't reach ",host[..]," on port ",f.port,". The server may be down, or its firewall or port forwarding is off. Share this report with the server owner.") } } else if listed(t[..],0) { st = WARN; str("A secure connection works, but Haven didn't answer at ",wax('H',url),"/api/health. The server may be misconfigured, or the address points at the wrong site. Share this report with the server owner.") } else { str("Couldn't connect securely to ",host[..],". Share this report with the server owner.") }
 	if !f.good && cell == 1: v.append("\n\nIt works over mobile data, so the problem is this "); v.append(n.kind[..]); v.append(" network, not the server or the app. Use mobile data for Haven until it's fixed.")
 	if !f.good && n.vpn: v.append("\n\nA VPN is on. Try turning it off and running the check again.")
 	if cell >= 0: v.append("\n\nRemember to turn Wi-Fi back on.")
@@ -247,10 +271,10 @@ ask(kind int):
 begin(url const byte[:], asks bool):
 	GEN += 1; URL = str(url); while URL.len > 0 && URL[URL.len-1] == '/' { URL.pop() }
 	ROWS.clear(); for i NAMES.len { ROWS.push(Row{text:str("Checking…")}) }
-	TRACE.clear(); VERDICT.clear(); MARK = RUN; FOUND = Found{}; ASKS = asks; PHASE = FACT
+	TRACE.clear(); VERDICT.clear(); WAXED.clear(); MARK = RUN; FOUND = Found{}; ASKS = asks; PHASE = FACT
 known(raw_lines const byte[:]): FACTS = facts(raw_lines); PHASE = WORK; ask(1)
-settle(cell int): st, v := judge(FOUND,FACTS,cell,URL[..]); MARK = st; VERDICT = v; PHASE = DONE; dbg::d(dbg::CONNECTION,str("netcheck ",TAGS[st],": ",split(VERDICT[..],"\n")[0])[..])
-put(row int, st int, text const byte[:]): ROWS[row].st = st; ROWS[row].text = str(text); dbg::d(dbg::CONNECTION,str("netcheck ",NAMES[row],": ",TAGS[st])[..])
+settle(cell int): st, v := judge(FOUND,FACTS,cell,URL[..]); MARK = st; VERDICT = bare(v[..]); WAXED = v; PHASE = DONE; dbg::d(dbg::CONNECTION,str("netcheck, ",TAGS[st],": ",split(waned(v[..])[..],"\n")[0])[..])
+put(row int, st int, text const byte[:]): ROWS[row].st = st; ROWS[row].text = bare(text); ROWS[row].waxed = str(text); dbg::d(dbg::CONNECTION,str("netcheck ",NAMES[row],": ",TAGS[st])[..])
 skip(): if PHASE == PROMPT { put(6,INFO,"Skipped. Run the check again to compare with mobile data."); settle(-1) }
 again(raw_lines const byte[:]) bool:
 	f := facts(raw_lines)
@@ -274,9 +298,9 @@ pump() bool:
 			else: PHASE = PROMPT; ROWS[6].text = str("To see if this is your Wi-Fi, turn Wi-Fi off so the phone uses mobile data, then tap Continue. Turn Wi-Fi back on afterwards.")
 	hit
 busy() bool: PHASE != IDLE && PHASE != DONE
-report(when const byte[:], device const byte[:]) byte[>..]:
-	o ~= str("Haven connection check · ",when,"\n",device,if device.len > 0 { "\n" } else { "" },"Server: ",URL[..],"\n\nVerdict [",TAGS[MARK],"]: ",VERDICT[..])
-	for i ROWS.len: o.append(str("\n\n[",TAGS[ROWS[i].st],"] ",NAMES[i],"\n    ",swapped(ROWS[i].text[..],'\n',"\n    ")[..])[..])
+report(when const byte[:], device const byte[:], waxed bool = false) byte[>..]:
+	o ~= str("Haven connection check · ",when,"\n",device,if device.len > 0 { "\n" } else { "" },"Server: ",if waxed { wax('H',URL[..]) } else { copy(URL) },"\n\nVerdict [",TAGS[MARK],"]: ",if waxed { WAXED[..] } else { VERDICT[..] })
+	for i ROWS.len: o.append(str("\n\n[",TAGS[ROWS[i].st],"] ",NAMES[i],"\n    ",swapped(if waxed && ROWS[i].waxed.len > 0 { ROWS[i].waxed[..] } else { ROWS[i].text[..] },'\n',"\n    ")[..])[..])
 	o
 stop():
 	if WORKER < 0: return

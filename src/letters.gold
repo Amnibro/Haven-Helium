@@ -3,9 +3,10 @@ lang he
 namespace letters
 use std, os, ui, ttf, text.fontscan
 ```he
-struct Desk { asked ui::Want[>..] = [], at real = 0.0, faces text::FontFace[>..] = [], inf ttf::Info[>..] = [], owner int[>..] = [], blocks int[>..] = [], found int[>..] = [] }
+struct Desk { asked ui::Want[>..] = [], lacks int[>..] = [], at real = 0.0, faces text::FontFace[>..] = [], inf ttf::Info[>..] = [], owner int[>..] = [], blocks int[>..] = [], found int[>..] = [] }
 struct Order { text byte[>..] = [], px int = 0, strong bool = false }
 struct Drawn { text byte[>..] = [], px int = 0, strong bool = false, w int = 0, h int = 0, ox f32 = 0.0, base f32 = 0.0, adv f32 = 0.0, pix byte[>..] = [] }
+struct Line { g int[>..] = [], cp int[>..] = [] }
 WORKER ~= -1
 LEAVE ~= false
 word(b const byte[:], i int) int:
@@ -23,9 +24,14 @@ deliver(ws const ui::Want[:], b const byte[:]) int:
 		if w < 0 || h < 0 || w > 2048 || h > 2048 || p+20+size > b.len: break
 		ui::lend(q.text[..], q.px, q.strong, w, h, word(b,p+8) as f32, word(b,p+12) as f32, word(b,p+16) as f32/64.0, b[p+20..p+20+size]); p += 20+size; n += 1
 	n
-font_for(d Desk&, cp int, strong bool) int:
-	key := (cp/64)*2 + (if strong { 1 } else { 0 })
-	for i d.blocks.len: if d.blocks[i] == key && (d.found[i] < 0 || ttf::glyph_index(d.inf[d.found[i]],cp) > 0): return d.found[i]
+holds(f ttf::Info&, lacks const int[>..]&, cps const int[>..]&) bool:
+	for cp cps:
+		spare ~= cp == 0x200C || cp == 0x200D || cp >= 0xFE00 && cp < 0xFE10; for l lacks { if l == cp { spare = true } }
+		if !spare && ttf::glyph_index(f,cp) == 0: return false
+	true
+font_for(d Desk&, cps const int[>..]&, strong bool) int:
+	key := (cps[0]/64)*2 + (if strong { 1 } else { 0 })
+	for i d.blocks.len: if d.blocks[i] == key && (d.found[i] < 0 || holds(d.inf[d.found[i]],d.lacks,cps)): return d.found[i]
 	if d.faces.len == 0: d.faces = text::scan_system_fonts()
 	hit ~= -1
 	for pass 4:
@@ -37,9 +43,13 @@ font_for(d Desk&, cp int, strong bool) int:
 			if at < 0:
 				raw byte[>..] ~= []; if !read_file(d.faces[k].path[..],raw): continue
 				fo := ttf::font_offset(raw[..],d.faces[k].index); if fo < 0 { continue }
-				one ~= ttf::Info{d: raw, fo: fo}; if !ttf::init(one) || ttf::glyph_index(one,cp) == 0 { continue }
+				one ~= ttf::Info{d: raw, fo: fo}; if !ttf::init(one) || !holds(one,d.lacks,cps) { continue }
 				d.inf.push(one); d.owner.push(k); at = d.inf.len-1
-			if ttf::glyph_index(d.inf[at],cp) > 0: hit = at
+			if holds(d.inf[at],d.lacks,cps): hit = at
+	if hit < 0 && cps.len > 1:
+		lone int[>..] ~= []; lone.push(cps[0]); hit = font_for(d,lone,strong)
+		if hit >= 0: for k cps.len-1 { if ttf::glyph_index(d.inf[hit],cps[k+1]) == 0 { d.lacks.push(cps[k+1]) } }
+		return hit
 	d.blocks.push(key); d.found.push(hit); hit
 FORMS := [0x621,0xFE80,1, 0x622,0xFE81,2, 0x623,0xFE83,2, 0x624,0xFE85,2, 0x625,0xFE87,2, 0x626,0xFE89,4, 0x627,0xFE8D,2, 0x628,0xFE8F,4, 0x629,0xFE93,2, 0x62A,0xFE95,4, 0x62B,0xFE99,4, 0x62C,0xFE9D,4, 0x62D,0xFEA1,4, 0x62E,0xFEA5,4, 0x62F,0xFEA9,2, 0x630,0xFEAB,2, 0x631,0xFEAD,2, 0x632,0xFEAF,2, 0x633,0xFEB1,4, 0x634,0xFEB5,4, 0x635,0xFEB9,4, 0x636,0xFEBD,4, 0x637,0xFEC1,4, 0x638,0xFEC5,4, 0x639,0xFEC9,4, 0x63A,0xFECD,4, 0x641,0xFED1,4, 0x642,0xFED5,4, 0x643,0xFED9,4, 0x644,0xFEDD,4, 0x645,0xFEE1,4, 0x646,0xFEE5,4, 0x647,0xFEE9,4, 0x648,0xFEED,2, 0x649,0xFEEF,2, 0x64A,0xFEF1,4, 0x679,0xFB66,4, 0x67E,0xFB56,4, 0x686,0xFB7A,4, 0x688,0xFB88,2, 0x691,0xFB8C,2, 0x698,0xFB8A,2, 0x6A9,0xFB8E,4, 0x6AF,0xFB92,4, 0x6BA,0xFB9E,2, 0x6C1,0xFBA6,4, 0x6CC,0xFBFC,4, 0x6D2,0xFBAE,2]
 form(cp int) int:
@@ -61,20 +71,99 @@ joined(cps const int[>..]&) int[>..]:
 		o.push(FORMS[f*3+1]+(if before { if after { 3 } else { 1 } } else if after { 2 } else { 0 }))
 	back int[>..] ~= []; for i o.len { back.push(o[o.len-1-i]) }
 	back
+STAGES := ["locl","ccmp","nukt","akhn","rphf","pref","rkrf","blwf","abvf","half","pstf","vatu","cfar","cjct","","pres","abvs","blws","psts","haln","calt","clig","liga"]
+LEADS := [0x93F,0x9BF,0x9C7,0x9C8,0xA3F,0xABF,0xB47,0xBC6,0xBC7,0xBC8,0xD46,0xD47,0xD48,0xDD9,0xDDB,0x1031,0x103C,0x17C1,0x17C2,0x17C3]
+PAIRS := [0x9CB,0x9C7,0x9BE,0, 0x9CC,0x9C7,0x9D7,0, 0xB48,0xB47,0xB56,0, 0xB4B,0xB47,0xB3E,0, 0xB4C,0xB47,0xB57,0, 0xBCA,0xBC6,0xBBE,0, 0xBCB,0xBC7,0xBBE,0, 0xBCC,0xBC6,0xBD7,0, 0xD4A,0xD46,0xD3E,0, 0xD4B,0xD47,0xD3E,0, 0xD4C,0xD46,0xD57,0, 0xDDA,0xDD9,0xDCA,0, 0xDDC,0xDD9,0xDCF,0, 0xDDD,0xDD9,0xDCF,0xDCA, 0xDDE,0xDD9,0xDDF,0, 0x17BE,0x17C1,0x17BE,0, 0x17BF,0x17C1,0x17BF,0, 0x17C0,0x17C1,0x17C0,0, 0x17C4,0x17C1,0x17C4,0, 0x17C5,0x17C1,0x17C5,0]
+SCRIPTS := ["dev2","bng2","gur2","gjr2","ory2","tml2","tel2","knd2","mlm2","sinh"]
+script_of(cp int) byte[>..]: if cp >= 0x900 && cp < 0xE00 { str(SCRIPTS[(cp-0x900)/128]) } else if cp >= 0x1000 && cp < 0x10A0 { str("mym2") } else if cp >= 0x1780 && cp < 0x1800 { str("khmr") } else { [] }
+stem(cp int) bool: cp >= 0x900 && cp < 0xE00 && (cp & 0x7F) >= 0x15 && (cp & 0x7F) < 0x3A || cp == 0xDC0 || cp >= 0xDC1 && cp < 0xDC7
+stop(cp int) bool: cp == 0xDCA || cp >= 0x900 && cp < 0xD80 && (cp & 0x7F) == 0x4D
+laws(d const byte[:], gs int, script const byte[:], tag const byte[:]) int[>..]:
+	o int[>..] ~= []; sl := gs+ttf::ru16(d,gs+4); fl := gs+ttf::ru16(d,gs+6); at ~= 0
+	for i ttf::ru16(d,sl): r := sl+2+6*i; if d[r..r+4] == script { at = sl+ttf::ru16(d,r+4) }
+	if at == 0 || ttf::ru16(d,at) == 0: return o
+	ls := at+ttf::ru16(d,at)
+	for i ttf::ru16(d,ls+4):
+		r := fl+2+6*ttf::ru16(d,ls+6+2*i)
+		if d[r..r+4] == tag: ft := fl+ttf::ru16(d,r+4); for k ttf::ru16(d,ft+2) { o.push(ttf::ru16(d,ft+4+2*k)) }
+	o
+bend(d const byte[:], gs int, w Line&, i int, law int, deep int) bool:
+	ll := gs+ttf::ru16(d,gs+8); lo := ll+ttf::ru16(d,ll+2+2*law)
+	for s ttf::ru16(d,lo+4):
+		t ~= ttf::ru16(d,lo); u ~= lo+ttf::ru16(d,lo+6+2*s)
+		if t == 7: t = ttf::ru16(d,u+2); u += ttf::ru32(d,u+4)
+		fm := ttf::ru16(d,u)
+		if (t == 5 || t == 6) && fm == 3 && deep < 3:
+			far := t == 6; bn := if far { ttf::ru16(d,u+2) } else { 0 }; p := if far { u+4+2*bn } else { u+2 }; pn := ttf::ru16(d,p); own := if far { p+2 } else { u+6 }
+			an := if far { ttf::ru16(d,own+2*pn) } else { 0 }; r := if far { own+4+2*pn+2*an } else { own+2*pn }; turns := ttf::ru16(d,if far { r-2 } else { u+4 })
+			fit ~= i >= bn && i+pn+an <= w.g.len
+			for k bn: if fit && ttf::cov(d,u+ttf::ru16(d,u+4+2*k),w.g[i-1-k]) < 0 { fit = false }
+			for k pn+an: e := own+2*k+(if k < pn { 0 } else { 2 }); if fit && ttf::cov(d,u+ttf::ru16(d,e),w.g[i+k]) < 0 { fit = false }
+			if !fit: continue
+			for k turns: j := i+ttf::ru16(d,r+4*k); if j < w.g.len { bend(d,gs,w,j,ttf::ru16(d,r+2+4*k),deep+1) }
+			return true
+		if t != 1 && t != 4: continue
+		c := ttf::cov(d,u+ttf::ru16(d,u+2),w.g[i]); if c < 0 { continue }
+		if t == 1: w.g[i] = if fm == 1 { (w.g[i]+ttf::ru16(d,u+4)) & 0xFFFF } else { ttf::ru16(d,u+6+2*c) }; return true
+		st := u+ttf::ru16(d,u+6+2*c)
+		for k ttf::ru16(d,st):
+			l := st+ttf::ru16(d,st+2+2*k); n := ttf::ru16(d,l+2); fit ~= i+n <= w.g.len
+			for j n-1: if fit && w.g[i+1+j] != ttf::ru16(d,l+4+2*j) { fit = false }
+			if !fit: continue
+			w.g[i] = ttf::ru16(d,l)
+			for j n-1: w.g.remove_at(i+1); w.cp.remove_at(i+1)
+			return true
+	false
+seated(w const Line&, front const Line&) Line:
+	o ~= Line{}; cut ~= 0; last ~= 0; halt ~= 0
+	for c, i w.cp: if stem(c) || c >= 0x1000 && c < 0x1022 { cut = halt; last = i+1 }; if stop(c) { halt = i+1; cut = if c == 0xDCA { cut } else { halt } }
+	for i cut: if w.cp[i] >= 0 { o.g.push(w.g[i]); o.cp.push(w.cp[i]) }
+	for i front.g.len: o.g.push(front.g[front.g.len-1-i]); o.cp.push(front.cp[front.g.len-1-i])
+	for c, i w.cp: if c == -1 { o.g.push(w.g[i]); o.cp.push(c) }
+	for i w.g.len: if i >= cut && w.cp[i] >= 0 { o.g.push(w.g[i]); o.cp.push(w.cp[i]) }; if i == last-1 && w.cp[0] == -2 { o.g.push(w.g[0]); o.cp.push(-2) }
+	o
+shaped(f ttf::Info&, cps const int[>..]&) Line:
+	w ~= Line{}; front ~= Line{}; script := script_of(cps[0]); o ~= Line{}; said int[>..] ~= []
+	for cp cps:
+		said.push(cp); j ~= said.len-1; low := cp & 0x7F; high := cp >= 0xC00 && cp < 0xD00 && low >= 0x3E && low < 0x4D && (low < 0x41 || low > 0x45)
+		while high && j > 1: said[j] = said[j-1]; j -= 1; said[j] = cp
+	for cp said:
+		row ~= -1; for i PAIRS.len/4 { if PAIRS[i*4] == cp { row = i*4 } }
+		for k 3:
+			v := if row >= 0 { PAIRS[row+1+k] } else if k == 0 { cp } else { 0 }
+			if v == 0 || v == 0x200C: continue
+			lead ~= false; for l LEADS { if l == v { lead = true } }
+			if lead { front.g.push(ttf::glyph_index(f,v)); front.cp.push(v) } else { w.g.push(ttf::glyph_index(f,v)); w.cp.push(v) }
+	if script.len == 0: return w
+	gs := ttf::find_table(f.d[..],f.fo,"GSUB")
+	for tag STAGES:
+		if tag.len == 0: w = seated(w,front); continue
+		if gs == 0: continue
+		for law laws(f.d[..],gs,script[..],tag):
+			i ~= 0
+			while i < w.g.len:
+				tied := i+2 < w.cp.len && stop(w.cp[i+1]) && stem(w.cp[i+2]); early := tag == "rphf" || tag == "half"
+				if (!early || tied) && (tag != "rphf" || i == 0) && bend(f.d[..],gs,w,i,law,0) && (tag == "pref" || tag == "rphf"): w.cp[i] = if tag == "pref" { -1 } else { -2 }
+				i += 1
+	for g, i w.g: if w.cp[i] != 0x200D { o.g.push(g); o.cp.push(w.cp[i]) }
+	o
+points(t const byte[:]) int[>..]:
+	cps int[>..] ~= []; i ~= 0
+	while i < t.len:
+		c := t[i] as int; n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
+		cp ~= if n == 1 { c } else { c & (127 >> n) }; for k n-1 { cp = cp << 6 | (t[i+1+k] as int) & 63 }
+		cps.push(cp); i += n
+	cps
 draw(d Desk&, q const Order&) Drawn:
 	o ~= Drawn{text:copy(q.text),px:q.px,strong:q.strong}
-	cps int[>..] ~= []; i ~= 0
-	while i < q.text.len:
-		c := q.text[i] as int; n := if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
-		cp ~= if n == 1 { c } else { c & (127 >> n) }; for k n-1 { cp = cp << 6 | (q.text[i+1+k] as int) & 63 }
-		cps.push(cp); i += n
+	cps ~= points(q.text[..])
 	if cps[0] >= 0x590 && cps[0] < 0x900: cps = joined(cps)
-	at := font_for(d,cps[0],q.strong)
+	at := font_for(d,cps,q.strong)
 	if at < 0: o.adv = q.px as f32*0.6; return o
-	sc := q.px as f32/ttf::ru16(d.inf[at].d[..],d.inf[at].head+18) as f32; wide := q.px*(cps.len+2); tall := q.px*3; base := q.px*2
+	run := shaped(d.inf[at],cps).g; sc := q.px as f32/ttf::ru16(d.inf[at].d[..],d.inf[at].head+18) as f32; wide := q.px*(cps.len+run.len+1); tall := q.px*3; base := q.px*2
 	px byte[>..] ~= []; px.resize(wide*tall,0); one byte[>..] ~= []; pen ~= q.px as f32
-	for cp cps:
-		g := ttf::glyph_index(d.inf[at],cp); if g == 0 { continue }
+	for g run:
+		if g == 0: continue
 		b := ttf::bbox(d.inf[at],g,sc,sc,0.0,0.0); w := b.x1-b.x0; h := b.y1-b.y0; x0 := (pen+0.5) as int+b.x0; y0 := base+b.y0; hm := ttf::hmetrics(d.inf[at],g)
 		pen += hm.x as f32*sc
 		if w < 1 || h < 1 || x0 < 0 || y0 < 0 || x0+w > wide || y0+h > tall: continue

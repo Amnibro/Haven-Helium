@@ -74,7 +74,7 @@ Under `Haven-Mobile/src/main/java/com/havenapp/mobile/`
 | `ProfileLooksUi.kt` | `0426eedab3cf` | Partial | `mob_settings` · name color role list, automatic choice, errors. No live profile change. Banner and links dialogs remain open |
 | `QuickReactions.kt` | `33db899f75ba` | Partial | `mob_actions` · usage rank, manual picks, reset and custom emoji. Favorite precedence and editor interactions still differ |
 | `ReplyReceiver.kt` | `98563b415c0e` | Partial | `mob_push`, `t_push`, `android/bridge/android` |
-| `ReportBugActivity.kt` | `cbff902fee6c` | Partial | `report_page`, `mob_report` · phone facts need a device check |
+| `ReportBugActivity.kt` | `cbff902fee6c` | Partial | `report_page`, `mob_report`, `mob_veil`, `t_veil` · phone facts need a device check |
 | `ReportClient.kt` | `9c9645d96648` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `ReportEnvelope.kt` | `14e8778da7c2` | Partial | `mob_report`, `t_report` · phone facts need a device check |
 | `SearchActivity.kt` | `bbe4d7592feb` | Partial | `lookup_page`, `core.search_response` · scopes, chips, sorting, paging, retry, jump and private search. Video stills and rich cards need review |

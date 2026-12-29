@@ -111,12 +111,14 @@ HCN=/path/to/hcn HRT=/path/to/hrt.h ./android/build.sh
 
 The Android build stages a private copy of the Helium library in `$HV_BUILD/arm64-95/input-lib`. The [input adapter](android/input_runtime.gold) decodes JNI surrogate pairs before SDL text reaches the editor. [The editor](src/mob_entry.gold) applies keyboard events in order and keeps cursor movement and deletion on grapheme boundaries.
 
-Run the editor regression test after an Android build with the same compiler and build directory.
+The iPhone build stages the same library in `$HV_BUILD/input-lib`, so both apps draw round corners alike.
+
+The [test runner](android/run_tests.gold) stages that library too, then builds and runs every `src/t_*.he`, or only the names given after the work folder. It waits while the computer is busy, gives each test an empty app folder, keeps a log per test and lists every failure. `t_check` needs a Haven server on `127.0.0.1:3988`.
 
 ```bash
-cd src
-HC_LIB="$HV_BUILD/arm64-95/input-lib" "$HCN" build t_entry.he -o "$HV_BUILD/t_entry"
-"$HV_BUILD/t_entry" android
+cd android
+"$HCN" build run_tests.he -o "$HV_BUILD/run-tests"
+"$HV_BUILD/run-tests" "$HCN" /path/to/helium/hc/lib "$(dirname "$PWD")" "$HV_BUILD/tests"
 ```
 
 Use the VP8 archive built by the Android project. A cached archive with optional ARM instructions enabled and runtime CPU detection disabled can crash when the camera starts. Run the Gold verifier on the packaged APK to check its embedded libvpx configuration.

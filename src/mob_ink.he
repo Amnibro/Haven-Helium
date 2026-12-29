@@ -35,6 +35,16 @@ wide(f ui::Font, s const byte[:]) f32:
 		else: i += md::clen(s[i])
 	if s.len > st: total += ui::text_width(f,s[st..s.len])
 	total
+inked(f ui::Font, s const byte[:]) bool:
+	i ~= 0; st ~= 0
+	while i <= s.len:
+		g := if i < s.len { md::emoji(s,i,s.len) } else { 1 }
+		if g > 0:
+			for p ui::layout(f,s[st..i]): if p.loan >= 0 && blank(ui::DESK.loans[p.loan]) { return false }
+			i += g; st = i
+		else: i += md::clen(s[i])
+	true
+blank(l const ui::Loan&) bool: l.state != 2 || l.w == 0 && l.text[0] >= 0xCD && l.text[0] != 0xE2 && !(l.text[0] == 0xE3 && l.text[1] == 0x80)
 unmiss_cp(cp int):
 	for i EM.miss.len:
 		if EM.miss[i] == cp: remove_at(EM.miss, i); return
@@ -54,7 +64,12 @@ glyph_of(e const byte[:]) int:
 		r := emo::get(EM, cp)
 		if r >= 0: return r
 	queue_os_emoji(cp,if group { e } else { "" }); -1
-say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui::Color, tall f32 = 0.0):
+say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui::Color, tall f32 = 0.0, turned bool = false):
+	cut := if turned { md::ahead(s) } else { [0,0] }
+	if cut[1] > 0 && (cut[0] > 0 || cut[1] < s.len):
+		pen ~= r.x
+		for part in [s[..cut[0]],s[cut[0]..cut[1]],s[cut[1]..]]: if part.len > 0 { say(c,ui::rect(pen,r.y,max(1.0,r.x+r.w-pen),r.h),part,f,bg,fg,tall); pen += wide(f,part)*(if tall > 0.0 { tall/ui::font_height(f) } else { 1.0 as f32 }) }
+		return
 	if !rich(s): ui::draw_text(c,r,s,f,bg,fg,tall); return
 	q := if tall > 0.0 { tall/ui::font_height(f) } else { 1.0 as f32 }; fh := ui::font_height(f)*q; em := fh*0.95; x ~= r.x; i ~= 0; st ~= 0; inner := flow::FLIP > 0.0 && !md::rtl(s); far ~= if inner { x+wide(f,s)*q } else { 0.0 as f32 }
 	while i <= s.len:

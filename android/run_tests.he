@@ -1,0 +1,27 @@
+use os
+use proc
+free_gb() int: raw byte[>..] ~= []; if !read_file("/proc/meminfo",raw) { return 99 }; at := find(raw[..],"MemAvailable:"); if at < 0 { return 99 }; n ~= 0; for b raw[at+13..] { if b == '\n' { break }; if b >= '0' && b <= '9' { n = n*10+(b-'0') as int } }; n/1048576
+busy() int: raw byte[>..] ~= []; if !read_file("/proc/loadavg",raw) { return 0 }; n ~= 0; for b raw { if b < '0' || b > '9' { break }; n = n*10+(b-'0') as int }; n
+did(what const byte[:][:], from const byte[:], add const byte[:][:], most int) proc::ProcOut: proc::capture(what,from,add,"",most)
+before(x const byte[:], y const byte[:]) bool: for i min(x.len,y.len) { if x[i] != y[i] { return x[i] < y[i] } }; x.len < y.len
+main():
+	a := args(); if a.len < 5: print("run_tests <hcn> <Helium library> <repository> <work folder> [names]"); exit(2)
+	hcn := str(a[1]); src := str(a[3],"/src"); work := str(a[4]); staged := str(work,"/input-lib"); fonts := str(a[3],"/app/fonts"); logs := str(work,"/logs"); bins := str(work,"/bin"); home := str(work,"/home-",time_ns())
+	for one [work[..],logs[..],bins[..],home[..]]: make_dir(one)
+	tool := str(work,"/input-runtime"); far := str(a[3],"/android")
+	if did([hcn[..],"build","input_runtime.he","-o",tool[..]],far[..],[],600000).code != 0 || did([tool[..],a[2][..],staged[..]],far[..],[],60000).code != 0: print("FAIL the app's drawing library did not build"); exit(1)
+	raw byte[>..] ~= []; names byte[>..][>..] ~= []; if a.len > 5 { for one a[5..] { names.push(str(one)) } } else { list_dir(src[..],raw); for one split(raw[..],'\n') { if starts_with(one,"t_") && ends_with(one,".he") { names.push(str(one[..one.len-3])); k ~= names.len-1; while k > 0 && before(names[k][..],names[k-1][..]) { swap(names[k],names[k-1]); k -= 1 } } } }
+	bad byte[>..][>..] ~= []
+	for one names:
+		while busy() > 23 || free_gb() < 12: sleep(7.0)
+		bin := str(bins,"/",one); log := str(logs,"/",one,".txt"); nest := str(home,"/",one); make_dir(nest[..]); file := str(one,".he")
+		made := did([hcn[..],"build",file[..],"-o",bin[..]],src[..],["HC_NOXA=1",str("HC_LIB=",staged)[..]],900000)
+		if made.code != 0: write_file(log[..],str(made.stdout,made.stderr)[..]); print("FAIL ",one," does not build, see ",log); bad.push(str(one)); continue
+		more := if one[..] == "t_entry" { "android" } else { "" }; line const byte[:][>..] ~= [bin[..]]; if more.len > 0 { line.push(more) }
+		got := did(line[..],src[..],[str("HN_DIR=",nest)[..],str("HN_FONTS=",fonts)[..],str("WORDS=",fonts)[..],"HN_REPORT_URL=http://127.0.0.1:9","SDL_VIDEODRIVER=dummy","SDL_AUDIODRIVER=dummy"],700000)
+		all := str(got.stdout,got.stderr); write_file(log[..],all[..]); fails ~= 0; first byte[>..] ~= []
+		for l split(all[..],'\n'): if starts_with(l,"FAIL"): fails += 1; if first.len == 0 { first = str(l) }
+		well := got.code == 0 && !got.timed_out && fails == 0; if !well: bad.push(str(one))
+		print(if well { "ok   " } else { "FAIL " },one,if well { "" } else { str(" exit ",got.code,if got.timed_out { " out of time" } else { "" },", ",fails," failed, ",if first.len > 0 { first[..] } else { "see the log" }) })
+	did(["rm","-r","--",home[..]],"",[],60000); print(names.len-bad.len," of ",names.len," passed"); for one bad: print("failed: ",one)
+	if bad.len > 0: exit(1)
