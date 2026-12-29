@@ -1150,7 +1150,8 @@ grab(m Mob&, u const byte[:], small bool, full bool = false, prior int = 0, shap
 	fu := if abs_u { str(rawu) } else if starts_with(rawu, "/") { str(SERVERS[m.at].base, rawu) } else { str(SERVERS[m.at].base, "/", rawu) }
 	if sec_vault::STRICT_HTTPS && !sec_vault::url_allowed(fu[..]): return -1
 	need_a := has_s && SERVERS[m.at].token.len > 0 && (starts_with(rawu, "/") || (SERVERS[m.at].base.len > 0 && starts_with(fu[..], str(SERVERS[m.at].base, "/")[..])))
-	head := if need_a { str("Authorization: Bearer ",SERVERS[m.at].token,"\r\n") } else { str("") }
+	ua := if core::CLIENT_AGENT.len > 0 { core::CLIENT_AGENT[..] } else { embeds::AGENT }
+	head := if need_a { str(ua,"Authorization: Bearer ",SERVERS[m.at].token,"\r\n") } else { str(ua) }
 	key := if has_s && sealed { core::media_key(SERVERS[m.at],u) } else { core::MediaKey{} }
 	dense := clamp(CUR_SC as real,420.0/max(50.0,CARD_W),1111.0/max(300.0,CARD_W)) as f32
 	box := if small || full || CARD_W < 50.0 { images::Box{} } else { images::Box{(CARD_W*dense) as int,(300.0*dense) as int,if shape == images::FLAT || find(u,"/uploads/stickers/") >= 0 { 0.0 } else { mob_look::rad(8.0)*dense }} }
@@ -1297,22 +1298,21 @@ pump_pics(m Mob&, now real = clock()) bool:
 			if ticket < 0: dbg::w(dbg::MEDIA,"image load failed"); m.pics[i].st = 3; changed = true
 			else if ticket > 0: m.pics[i].ticket = ticket; m.pics[i].st = 1
 	changed
+EMOJI_STAMP uint ~= 0
 pump_cust_emojis(m Mob&):
-	if SERVERS.len == 0 || m.at >= SERVERS.len: return
-	s := SERVERS[m.at]
-	if m.ch_req.len == 0 && (m.cfor == m.at || s.st != core::S_LIVE || s.base.len == 0): return
-	if m.ch_req.len == 0:
-		m.cfor = m.at; m.ch_req.push(sec_vault::http_open("GET", str(s.base, "/api/emojis")[..], str("Authorization: Bearer ", s.token, "\r\n")[..], "")); return
-	if sec_vault::pump(m.ch_req[0]) == net::HTTP_PENDING: return
-	b := str(m.ch_req[0].body[..]); m.ch_req.clear()
-	if m.cfor != m.at: return
-	m.cn.clear(); m.cu.clear(); md::names.clear()
-	d json::Doc ~= json::Doc{}; root, e := json::parse(b[..], d)
-	n ~= if root >= 0 { core::kids(d, json::member(d, root, "emojis")) } else { -1 }
+	if SERVERS.len == 0 || m.at < 0 || m.at >= SERVERS.len: return
+	let s .= SERVERS[m.at]
+	if s.st == core::S_LIVE && s.base.len > 0 && s.emj.len == 0 && s.emh.len == 0 && s.emj_due == 0.0 && s.emj_try < 3: s.emj_due = clock() + 2.0
+	stamp := hash(str(m.at,"\n",s.base,"\n",s.emj)[..])
+	if m.cfor == m.at && EMOJI_STAMP == stamp: return
+	m.cfor = m.at; EMOJI_STAMP = stamp; m.cn.clear(); m.cu.clear(); md::names.clear()
+	d json::Doc ~= json::Doc{}; root, e := json::parse(s.emj[..], d)
+	n ~= if root < 0 { -1 } else if json::kind(d, root) == json::K_ARR { core::kids(d, root) } else { core::kids(d, json::member(d, root, "emojis")) }
 	while n >= 0:
-		nm := core::gs(d, n, "name"); m.cn.push(nm); m.cu.push(core::gs(d, n, "url"))
-		md::names.append(str(":", nm, ":")[..]); n = d.nodes[n].next
-	actions::quick_load(s); clear_layout(m)
+		nm := core::gs(d, n, "name"); u := core::gs(d, n, "url")
+		if nm.len > 0 && u.len > 0: m.cn.push(nm); m.cu.push(u); md::names.append(str(":", nm, ":")[..])
+		n = d.nodes[n].next
+	actions::quick_load(s); clear_layout(m); ROWS.rev = -1
 faces_check(m Mob&, now real = clock()):
 	if m.at >= SERVERS.len: return
 	salt ~= SERVERS.len*131+m.at
@@ -1362,11 +1362,23 @@ link_face(m Mob&, g md::Tag&):
 	if SERVERS[at].alias.len > 0: g.shown = str(SERVERS[at].alias[..],tail)
 	else: host := links::parts(SERVERS[at].base[..]); g.shown = str(host.host[..],tail)
 emote_url(m Mob&, v const byte[:]) byte[>..]:
-	if starts_with(v,"<"):
-		z := split(v[1..v.len-1],':'); ci := cust_idx(m,z[1])
+	if starts_with(v,"<") && v.len > 4:
+		z := split(v[1..v.len-1],':')
+		if z.len < 3: return str("")
+		ci := cust_idx(m,z[1])
 		return if ci >= 0 { copy(m.cu[ci]) } else { str("/api/ferry/emote/",z[2],if z[0].len > 0 { ".gif" } else { ".png" }) }
+	if v.len < 3: return str("")
 	ci := cust_idx(m,v[1..v.len-1])
 	if ci >= 0 { copy(m.cu[ci]) } else { str("") }
+custom_span(m Mob&, s const byte[:], i int) int:
+	if i >= s.len: return 0
+	if s[i] == ':':
+		j := md::token(s,i)
+		return if j > 0 && (emojis::picture(s[i..j]) >= 0 || emote_url(m,s[i..j]).len > 0) { j-i } else { 0 }
+	if s[i] == '<':
+		j := md::emote(s,i)
+		return if j > 0 && emote_url(m,s[i..j]).len > 0 { j-i } else { 0 }
+	0
 md_tags(m Mob&, disp const byte[:], tw f32, ids uint[>..]&) md::Tag[>..]:
 	tags ~= md::scan(disp)
 	if m.at >= SERVERS.len: return tags
@@ -1404,23 +1416,28 @@ say(c ui::Context, r ui::Rect, s const byte[:], f ui::Font, bg ui::Color, fg ui:
 glyph_of(e const byte[:]) int: ink::glyph_of(e)
 draw_emoji_sprite(c ui::Context, m Mob&, e const byte[:], x f32, y f32, sz f32, bg u32, fg u32):
 	if reader::ON: reader::mark(c,ui::rect(x,y,sz,sz),reader::WORD,e)
-	if e.len > 2 && e[0] == ':' && e[e.len-1] == ':':
+	is_tok := e.len > 2 && e[0] == ':' && e[e.len-1] == ':'; is_em := e.len > 5 && e[0] == '<' && e[e.len-1] == '>'
+	if is_tok:
 		n := emojis::picture(e)
 		if n >= 0:
 			pk := pic_of(m,e,false)
 			if m.pics[pk].st == 0:
-				raw byte[>..] ~= []; pixels byte[>..] ~= []; sz int[>..] ~= []
-				if read_file(str(font_base(),"/emoji_",emojis::PICS[n].key,".png")[..],raw) && images::dec_pic(raw[..],pixels,sz) && sz.len == 2 && sz[0] > 0 && sz[1] > 0:
-					tex := gfx::texture2d(sz[0],sz[1]); gfx::update_texture(tex,pixels[..])
-					m.pics[pk].tex = tex; m.pics[pk].w = sz[0]; m.pics[pk].h = sz[1]; m.pics[pk].st = 2
+				raw byte[>..] ~= []; pixels byte[>..] ~= []; sz2 int[>..] ~= []
+				if read_file(str(font_base(),"/emoji_",emojis::PICS[n].key,".png")[..],raw) && images::dec_pic(raw[..],pixels,sz2) && sz2.len == 2 && sz2[0] > 0 && sz2[1] > 0:
+					tex := gfx::texture2d(sz2[0],sz2[1]); gfx::update_texture(tex,pixels[..])
+					m.pics[pk].tex = tex; m.pics[pk].w = sz2[0]; m.pics[pk].h = sz2[1]; m.pics[pk].st = 2
 				else: dbg::w(dbg::MEDIA,"image load failed"); m.pics[pk].st = 3
 			if m.pics[pk].st == 2:
 				ww := m.pics[pk].w as f32; hh := m.pics[pk].h as f32; f := sz/max(ww,hh)
 				ui::draw_image(c,ui::rect(x+(sz-ww*f)*0.5,y+(sz-hh*f)*0.5,ww*f,hh*f),picture(m,pk),ui::rgb(255,255,255)); return
-		ci := cust_idx(m,e[1..e.len-1])
-		if ci >= 0:
-			pk := pic_of(m,m.cu[ci][..],false)
-			if m.pics[pk].st == 2: ui::draw_image(c,ui::rect(x,y,sz,sz),picture(m,pk),ui::rgb(255,255,255)); return
+	if is_tok || is_em:
+		u := emote_url(m,e)
+		if u.len > 0:
+			pk := pic_of(m,u[..],false)
+			if m.pics[pk].st == 2 && m.pics[pk].w > 0 && m.pics[pk].h > 0:
+				ww := m.pics[pk].w as f32; hh := m.pics[pk].h as f32; f := sz/max(ww,hh)
+				ui::draw_image(c,ui::rect(x+(sz-ww*f)*0.5,y+(sz-hh*f)*0.5,ww*f,hh*f),picture(m,pk),ui::rgb(255,255,255)); return
+			if m.pics[pk].st < 2: ui::fill_circle(c,ui::rect(x+sz*0.215,y+sz*0.215,sz*0.57,sz*0.57),mob_look::cola(mob_look::theme().accent,45)); return
 	sl := glyph_of(e)
 	if sl >= 0: ui::draw_image(c, ui::rect(x, y, sz, sz), emo::image(ink::EM, sl), ui::rgb(255, 255, 255)); return
 	if IS_MOB: ui::fill_circle(c, ui::rect(x + sz * 0.2, y + sz * 0.2, sz * 0.6, sz * 0.6), mob_look::cola(mob_look::theme().accent, 70)); return
@@ -1469,7 +1486,7 @@ drag_scroll(m Mob&, id int, area ui::Rect, sc f32&, maxsc int, horizontal bool =
 draw_line_emoji(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, max_w f32, h f32, bg u32, fg u32, em f32 = 14.0):
 	cx ~= x; end_x := x + max_w; i ~= 0; st ~= 0; ink u32 := mob_look::status_ink(fg,bg)
 	while i < s.len && cx < end_x - 10.0:
-		g := md::emoji(s, i, s.len)
+		g := max(md::emoji(s, i, s.len), custom_span(m, s, i))
 		if g > 0:
 			if i > st:
 				seg := fit_text(f, s[st..i], max(4.0, end_x - cx)); sw := wide(f, seg[..])
@@ -2071,7 +2088,7 @@ thread_row(c ui::Context, m Mob&, s core::Srv&, msg core::Msg&, x f32, y f32, w 
 	t := mob_look::theme(); tx := x+(if pin { 32.0 } else { 82.0 }); tw := max(57.0,w-(if pin { if s.pin_access { 105.0 } else { 64.0 } } else { 101.0 }))
 	hidden := veil(m,msg) > 0
 	disp := if msg.burned || hidden { cover(m,msg) } else { mob_xlat::shown(msg.id,msg.text[..]) }
-	jumbo := !msg.burned && is_jumbo(disp) > 0
+	jumbo := !msg.burned && is_jumbo(m, disp) > 0
 	height := if jumbo { 42.0 } else { z := md_ensure(m,msg,disp,tw); m.lh[z]+body_slack() }
 	h := max(53.0,height+32.0)
 	if !paint: return h
@@ -3236,11 +3253,11 @@ official_button(c ui::Context, m Mob&, s core::Srv&, r ui::Rect):
 		ui::fill_polygon(c,pts[..],col)
 	reader::next("Official")
 	if tapped(r): toggle_official(m,s)
-is_jumbo(t const byte[:]) int:
+is_jumbo(m Mob&, t const byte[:]) int:
 	i ~= 0; cnt ~= 0
 	while i < t.len:
 		if t[i] == ' ' || t[i] == '\t': i += 1; continue
-		g := md::emoji(t, i, t.len)
+		g := max(md::emoji(t, i, t.len), custom_span(m, t, i))
 		if g <= 0: return 0
 		cnt += 1; i += g
 		if cnt > 3: return 0
@@ -3698,9 +3715,8 @@ embed_card(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, roo
 	if md::media(whole,whole) != 0 || starts_with(whole,"e2e-file:"): return 0.0
 	u := embeds::first_url(whole)
 	if u.len == 0 || embeds::is_shot(u[..]) && find(str("\n",whole,"\n")[..],str("\n",u,"\n")[..]) >= 0: return 0.0
-	if paint && embeds::seek(u[..]) < 0:
-		ci := core::find_chan(s,s.cur[..]); dm := ci >= 0 && s.chans[ci].dm; embeds::want(u[..],s.base[..],s.token[..],ms.raw.len == 0,!dm && !side)
-	k := embeds::seek(u[..])
+	ci := core::find_chan(s,s.cur[..]); dm := ci >= 0 && s.chans[ci].dm
+	k := embeds::want(u[..],s.base[..],s.token[..],ms.raw.len == 0,!dm && !side)
 	if k < 0 || embeds::CACHE[k].kind <= embeds::NONE: return 0.0
 	if paint: embeds::CLOCK += 1; embeds::CACHE[k].used = embeds::CLOCK
 	d := copy(embeds::CACHE[k]); t := mob_look::theme(); mode := size_at(); bg u32 := t.bg_card; tube := d.kind == embeds::TUBE; w := min(room,if tube && mode == 2 { 768.0 } else { 480.0 }); in_w := w-23.0; ix := x+13.0
@@ -3858,7 +3874,7 @@ msg_height(m Mob&, ms core::Msg&, room f32, head bool, fl int) f32:
 	if ms.tell > 0: none ~= false; return tale_row(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,room,0,false,none)+g.lead+g.top+g.low
 	roles := if ms.rm.len > 2 { core::role_text(ms,mob_xlat::shown(ms.id,ms.text[..])) } else { str("") }; hid := veil(m,ms); open := !ms.burned && hid == 0; none ~= false; nopick ~= -1
 	disp := if ms.burned { lang::t("🔥 Message burned") } else { if ms.rm.len > 2 { roles[..] } else { mob_xlat::shown(ms.id,ms.text[..]) } }
-	jb := if ms.burned { 0 } else { is_jumbo(disp) }
+	jb := if ms.burned { 0 } else { is_jumbo(m, disp) }
 	h ~= (if head { tbox(14.0)+(if APPLE { mob_look::space(4.0) } else { 0.0 }) } else { 0.0 })+(if hid > 0 { ui::font_height(m.f_r)+14.0 } else if disp.len == 0 && (ms.parts.len >= 12 || ms.mail > 0) { 0.0 } else if jb > 0 { 42.0 } else { md_high(m,ms,disp,tw)+body_slack() })
 	if ms.reply > 0 && fl & 128 == 0: h += reply_bar(ui::Context{0},m,SERVERS[m.at],ms,0.0,0.0,tw,0,false)
 	opts := poll_count(ms)
@@ -4263,12 +4279,12 @@ draw_grid(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte[:]
 	if was { push_clip(c,old) } else { pop_clip(c,ui::rect(0.0,0.0,7777.0,7777.0)) }
 	hit
 draw_md_body(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte[:], x f32, y f32, tw f32, bg u32) bool:
-	t := mob_look::theme(); jb := if ms.burned || INK.on { 0 } else { is_jumbo(disp) }
+	t := mob_look::theme(); jb := if ms.burned || INK.on { 0 } else { is_jumbo(m, disp) }
 	if jb > 0:
 		i ~= 0; ex ~= x
 		while i < disp.len:
 			if disp[i] == ' ' || disp[i] == '\t': i += 1; continue
-			g := md::emoji(disp, i, disp.len)
+			g := max(md::emoji(disp, i, disp.len), custom_span(m, disp, i))
 			if g <= 0: break
 			draw_emoji_sprite(c, m, disp[i..i + g], ex, y + 2.0, 38.0, bg, t.text_primary)
 			ex += 42.0; i += g
@@ -4708,7 +4724,7 @@ msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32,
 		if can && tapped(nr0): unveil(m,s,ms); hit_sub = true
 	else if (disp.len > 0 || ms.parts.len < 12 && ms.mail == 0) && draw_md_body(c, m, s, ms, disp, tx, ry+trise(14.0*msz()), tw, base): hit_sub = true
 	BODYINK = 0
-	jb := if ms.burned { 0 } else { is_jumbo(disp) }; lz := ms.fk
+	jb := if ms.burned { 0 } else { is_jumbo(m, disp) }; lz := ms.fk
 	ry += if ns_hid { ui::font_height(m.f_r)+14.0 } else if disp.len == 0 && (ms.parts.len >= 12 || ms.mail > 0) { 0.0 } else if jb > 0 { 42.0 } else if lz >= 0 && lz < m.lh.len { m.lh[lz]+body_slack() } else { 20.0 }
 	if poll_count(ms) > 0 && open: ry += draw_poll(c, m, s, ms, tx, ry + 3.0, min(tw, 300.0), hit_sub) + 2.0
 	else if ms.rm.len > 2 && open: ry += role_chips(c,m,s,ms,tx,ry,tw,true,base,can,hit_sub)
@@ -10123,7 +10139,7 @@ main():
 	FRONT.nb.resize(97,0); FRONT.ib.resize(1025,0); door::load(dir()[..]); FRONT.moved = legacy::moved(dir()[..]); notice::load(dir()[..]); push::load(dir()[..]); push::ask("facts\n"); widget::load(dir()[..]); widget::ASKS = true; widget::FEED = APPLE; m.stay = door::STAY
 	if envs("HN_DEMO")[..] == "1": init_demo(m)
 	else: load_srv(m); drafts_load(m)
-	if IS_MOB: for h ["SDL_JOYSTICK_HIDAPI","SDL_AUTO_UPDATE_JOYSTICKS","SDL_AUTO_UPDATE_SENSORS"]: gfx::hint(h,"0")
+	if IS_MOB: for h ["SDL_JOYSTICK_HIDAPI","SDL_AUTO_UPDATE_JOYSTICKS","SDL_AUTO_UPDATE_SENSORS","SDL_ACCELEROMETER_AS_JOYSTICK","SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"]: gfx::hint(h,"0")
 	if IS_MOB: gfx::hint("SDL_VIDEO_ALLOW_SCREENSAVER","1")
 	if !gfx::open("Haven", 412, 915, (gfx::WINDOW_RESIZABLE | gfx::PRESENT_ON_WORK) as int): print("no window: ", gfx::error()[..]); exit(1)
 	ANDROID = gfx::platform()[..] == "Android"; webgame::STRICT = ANDROID; APPLE = gfx::platform()[..] == "iOS"; mob_look::APPLE = APPLE; if APPLE { mob_look::LOOK.gutter = 12.0 }
@@ -10319,8 +10335,8 @@ main():
 			gfx::present(); gfx::submit()
 			if COVERED: COVERED = false; write_file_atomic(str(dir(),"/ready-req")[..],"1")
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
-		if ev.len > 0: awake = max(awake,clock()+0.1)
-		budget := if !foc { 40 } else if media || ev.len > 0 || swiping || gfx::mouse_down(1) || flow::alive(GLIDE) || now <= awake || games::GAME.len > 0 { 7 } else { 31 }
+		if ev.len > 0 && !(games::OPEN && games::PAGE.len > 0): awake = max(awake,clock()+0.1)
+		budget := if !foc { 40 } else if media { 7 } else if games::OPEN && games::PAGE.len > 0 { 40 } else if ev.len > 0 || swiping || gfx::mouse_down(1) || flow::alive(GLIDE) || now <= awake { if games::OPEN && games::GAME.len > 0 { max(17, games::pace_ms()) } else { 14 } } else if games::OPEN { games::pace_ms() } else { 31 }
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])

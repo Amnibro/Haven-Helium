@@ -24,6 +24,21 @@ main():
 			for k 3: seed = (seed*1103515245+12345)&0x7fffffff; bad[30+seed%(bad.len-30)] = ((seed>>8)&255) as! byte
 			vp8l::decode(bad[..],y)
 	check(same == 12,str("samples decode like the library: ",same," of 12")[..]); check(true,"damaged pictures never close the app")
+	raw0 byte[>..] ~= []; base64::decode(raw0,SAMPLES[10]); anim byte[>..] ~= []
+	sub := raw0[12..]; frame_sz := 16+sub.len
+	anim.append("RIFF"); vp8l::put32(anim,4+18+8+frame_sz+(frame_sz&1)); anim.append("WEBPVP8X"); vp8l::put32(anim,10); vp8l::put32(anim,18)
+	anim.push(12); anim.push(0); anim.push(0); anim.push(10); anim.push(0); anim.push(0)
+	anim.append("ANMF"); vp8l::put32(anim,frame_sz); for k 3 { anim.push(0) }; for k 3 { anim.push(0) }; anim.push(12); anim.push(0); anim.push(0); anim.push(10); anim.push(0); anim.push(0); anim.push(100); anim.push(0); anim.push(0); anim.push(0); anim.append(sub); if (frame_sz&1) == 1 { anim.push(0) }
+	aw,ah,aok := images::webp(anim[..],y)
+	check(aok && aw == 13 && ah == 11 && y.len == aw*ah*4,"animated webp alpha lossy extracts first frame")
+	raw1 byte[>..] ~= []; base64::decode(raw1,SAMPLES[11]); anim1 byte[>..] ~= []
+	sub1 := raw1[12..]; fsz1 := 16+sub1.len
+	anim1.append("RIFF"); vp8l::put32(anim1,4+18+8+fsz1+(fsz1&1)); anim1.append("WEBPVP8X"); vp8l::put32(anim1,10); vp8l::put32(anim1,2)
+	for k 6 { anim1.push(0) }
+	anim1.append("ANMF"); vp8l::put32(anim1,fsz1); for k 16 { anim1.push(0) }; anim1.append(sub1); if (fsz1&1) == 1 { anim1.push(0) }
+	aw1,ah1,aok1 := images::webp(anim1[..],y)
+	check(aok1 && aw1 == 1 && ah1 == 1 && y.len == 4,"animated webp lossless extracts first frame")
+	check(images::follow_url("https://a.test/dir/p","/img.png")[..] == "https://a.test/img.png" && images::follow_url("https://a.test/p","http://b.test/i.png").len == 0 && images::strip_auth("Authorization: Bearer tok\r\nUser-Agent: x\r\n")[..] == "User-Agent: x\r\n","image redirect url safety and auth stripping")
 	big := vast(8000,6000); images::given(big[..],false,0); v ~= take(); check(v.w > 200 && v.data.len == v.w*v.h*4 && !v.big,str("a 48 megapixel lossless picture shows ",v.w,"x",v.h)[..])
 	from := "/tmp/hv-webp-in.webp"; to := "/tmp/hv-webp-out.jpg"; write_file(from,big[..]); images::local(from,to); v = take(); check(v.w == 1920 && v.h == 1440 && v.source.len > 0,str("a 48 megapixel lossless picture is made smaller for sending ",v.w,"x",v.h)[..]); delete_file(from); delete_file(to); delete_file("/tmp/hv-webp-out.png")
 	wide := vast(16000,12000); images::given(wide[..],false,0); v = take(); check(v.w == 0 && v.big,"a 192 megapixel lossless picture says that it is too large"); images::stop()

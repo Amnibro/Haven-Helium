@@ -1,4 +1,5 @@
 namespace vp8l
+use std
 use gfx.codec_webp
 SPAN := 1048576
 struct Step { kind int = 0, bits int = 0, wide int = 0, tone u32[>..] = [] }
@@ -69,6 +70,26 @@ flow(j Flow&, h int, px byte[>..]&) bool:
 		else: return false
 		if codec_webp::lb_over: return false
 	true
+lo32(b const byte[:], p int) int: (b[p] as int) | ((b[p+1] as int) << 8) | ((b[p+2] as int) << 16) | ((b[p+3] as int) << 24)
+put32(o byte[>..]&, v int):
+	for k 4: o.push(((v >> (k*8)) & 255) as byte)
+first_frame(b const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	if b.len < 30 || b[0..4] != "RIFF" || b[8..16] != "WEBPVP8X" || ((b[20] as int) & 2) == 0: return o
+	p ~= 12
+	while p+8 <= b.len:
+		sz := lo32(b,p+4); at := p+8
+		if sz < 0 || at+sz > b.len: break
+		if b[p..p+4] == "ANMF" && sz > 16:
+			sub := b[at+16..at+sz]
+			if sub.len >= 8 && (sub[0..4] == "VP8 " || sub[0..4] == "VP8L"):
+				o.append("RIFF"); put32(o,4+sub.len); o.append("WEBP"); o.append(sub); return o
+			o.append("RIFF"); put32(o,22+sub.len); o.append("WEBPVP8X"); put32(o,10); put32(o,16)
+			for q 3: o.push(b[at+3+3+q])
+			for q 3: o.push(b[at+3+3+3+q])
+			o.append(sub); return o
+		p = at+sz+(sz & 1)
+	o
 decode(b const byte[:], px byte[>..]&) int, int, bool:
 	w,h,ok := codec_webp::size(b); at := codec_webp::alph_at; long := codec_webp::alph_len; veiled := !codec_webp::lossless && codec_webp::has_alpha; good ~= ok
 	if ok && codec_webp::lossless: px.clear(); px.resize(w*h*4,0); codec_webp::lreset(); codec_webp::lbegin(codec_webp::img_at+5,codec_webp::img_at+codec_webp::img_len); j ~= Flow{w:w}; good = flow(j,h,px)

@@ -1,4 +1,15 @@
 namespace images
+use std
+use os
+use ffi
+use math
+use binary
+use net.http
+use net.tls
+use gfx.codec_png
+use gfx.codec_jpeg
+use gfx.codec_jpeg_enc
+use gfx.codec_webp
 use emo
 use gif
 use mob_svg
@@ -11,16 +22,6 @@ use mob_widget
 use mob_jpeg
 use mob_webp
 use mob_lift
-use os
-use ffi
-use math
-use binary
-use net.http
-use net.tls
-use gfx.codec_png
-use gfx.codec_jpeg
-use gfx.codec_jpeg_enc
-use gfx.codec_webp
 extern "libpng16.so.16?" {
 	png_start(im uint, data uint, size uint) i32 = "png_image_begin_read_from_memory";
 	png_end(im uint, bg uint, out uint, stride i32, map uint) i32 = "png_image_finish_read";
@@ -49,9 +50,10 @@ plain(b const byte[:]) bool:
 spare():
 	codec_png::raw = []; codec_png::idat = []; codec_webp::src = []; codec_webp::argb = []; codec_webp::tmp2 = []; codec_webp::tr_px = []; codec_webp::pl = []; codec_webp::scr = []; codec_webp::ent = []; codec_webp::co = []; codec_webp::mr_sub = []; codec_webp::mr_ym = []; codec_webp::mr_cm = []
 webp(b const byte[:], px byte[>..]&) int, int, bool:
-	w,h,ok := codec_webp::size(b)
+	still := vp8l::first_frame(b); src := if still.len > 0 { still[..] } else { b }
+	w,h,ok := codec_webp::size(src)
 	if !ok || w < 1 || h < 1 || w*h > MUCH: spare(); return codec_webp::width,codec_webp::height,false
-	dw,dh,good := vp8l::decode(b,px); spare(); return dw,dh,good
+	dw,dh,good := vp8l::decode(src,px); spare(); return dw,dh,good
 png(b const byte[:], px byte[>..]&) int, int, bool:
 	info byte[112] ~= [0;112]; info[8] = 1; ptr := ffi::ptr(info[..])
 	begin := png_start(ptr,ffi::ptr(b),b.len as uint)
@@ -208,9 +210,30 @@ process(job Task&) Picture:
 	if job.small: mask_avatar(img.data,img.w,img.h,job.shape)
 	else if !job.full && job.box.r > 0.0 && (job.shape == COVER || img.h*job.box.w <= job.box.h*img.w): img.round = (job.box.r*img.w as f32/job.box.w as f32+0.5) as int; soften(img.data,img.w,img.h,img.round)
 	img
-struct Request { ticket int, small bool, deadline real, http net::Http, full bool, key core::MediaKey, shape int, box Box }
+struct Request { ticket int, small bool, deadline real, http net::Http, full bool, key core::MediaKey, shape int, box Box, url byte[>..], headers byte[>..], hops int }
 MAX_BYTES := 50331648
 CAP := 7
+IMG_AGENT := "User-Agent: Mozilla/5.0 (Linux; Android 14) HavenMobile\r\n"
+with_agent(h const byte[:]) byte[>..]: if find(h,"User-Agent:") >= 0 || find(h,"user-agent:") >= 0 { str(h) } else { str(IMG_AGENT,h) }
+strip_auth(h const byte[:]) byte[>..]:
+	o byte[>..] ~= []
+	for ln split(h,'\n'):
+		t := trim(ln)
+		if t.len == 0: continue
+		low := if t.len >= 14 { lower(t[..14]) } else { str("") }
+		if starts_with(low[..],"authorization:"): continue
+		o.append(t); o.append("\r\n")
+	o
+follow_url(from const byte[:], loc const byte[:]) byte[>..]:
+	t := trim(loc)
+	if t.len == 0 || find(t,"\r") >= 0 || find(t,"\n") >= 0: return str("")
+	u,ok := net::url_parse(from)
+	if !ok: return str("")
+	base_s := if u.secure { "https:" } else { "http:" }
+	to := if starts_with(t,"//") { str(base_s,t) } else if t[0] == '/' { p := find(from,"://")+3; q := find(from[p..],"/"); str(if q < 0 { from } else { from[..p+q] },t) } else if starts_with(t,"https://") || starts_with(t,"http://") { str(t) } else { str("") }
+	if to.len == 0 || !sec_vault::url_allowed(to[..]) || (starts_with(from,"https://") && !starts_with(to[..],"https://")): return str("")
+	to
+redir_code(st int) bool: st == 301 || st == 302 || st == 303 || st == 307 || st == 308
 close_request(list Request[>..]&, i int):
 	if list[i].http.c.fd >= 0: net::tls_close(list[i].http.c)
 	remove_at(list,i)
@@ -269,9 +292,9 @@ thread_fn run():
 					qput(Picture{ticket:list[i].ticket}); wake::knock(); close_request(list,i); break
 			else if job.url.len == 0: img := process(job); post(reels,img,job.shape)
 			else if !reuse(cache,job,reels):
-				h ~= net::http_start("GET",job.url[..],job.headers[..],"")
+				hd := with_agent(job.headers[..]); h ~= net::http_start("GET",job.url[..],hd[..],"")
 				if !h.c.plain: h.c.trust = copy(job.keys)
-				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key,job.shape,job.box})
+				list.push(Request{job.ticket,job.small,clock()+35.0,h,job.full,job.key,job.shape,job.box,copy(job.url),hd,0})
 		wait = if list.len == 0 { -1 } else { 5 }
 		i ~= list.len
 		while i > 0:
@@ -281,6 +304,15 @@ thread_fn run():
 			if rc == net::HTTP_PENDING && bytes <= MAX_BYTES && list[i].http.clen <= MAX_BYTES && clock() < list[i].deadline:
 				if bytes > prev: wait = 0; list[i].deadline = clock()+35.0
 				continue
+			if rc == net::HTTP_DONE && redir_code(list[i].http.status) && list[i].hops < 5:
+				to := follow_url(list[i].url[..],net::http_header(list[i].http.head[..],"location")[..])
+				if to.len > 0:
+					if list[i].http.c.fd >= 0: net::tls_close(list[i].http.c)
+					same := sec_vault::url_host(to[..])[..] == sec_vault::url_host(list[i].url[..])[..] && starts_with(to[..],"https://") == starts_with(list[i].url[..],"https://")
+					nh := if same { copy(list[i].headers) } else { strip_auth(list[i].headers[..]) }
+					h ~= net::http_start("GET",to[..],nh[..],"")
+					if !h.c.plain: h.c.trust = trust::keys_for(to[..])
+					list[i].http = h; list[i].url = to; list[i].headers = nh; list[i].hops += 1; list[i].deadline = clock()+35.0; wait = 0; continue
 			if rc == net::HTTP_DONE && list[i].http.status == 200 && bytes >= 12 && bytes <= MAX_BYTES:
 				work ~= Task{ticket:list[i].ticket,data:list[i].http.body,small:list[i].small,full:list[i].full,key:list[i].key,shape:list[i].shape,box:list[i].box}
 				close_request(list,i); keep(cache,work)
