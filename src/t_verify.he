@@ -1,0 +1,60 @@
+use core
+use dsa
+use e2e
+use grp
+use lang
+use mob_lift
+use mob_outbox
+use mob_wake
+use os
+use json
+use net.sio
+use crypto.ecc
+use crypto.hash
+use crypto.aead
+use crypto.rand
+use crypto.pqc
+FAIL ~= 0
+DIR byte[>..] ~= []
+WARN := "⚠️ This message could not be verified and was not shown"
+check(ok bool, what const byte[:]): FAIL += if ok { 0 } else { 1 }; print(if ok { "PASS " } else { "FAIL " },what)
+make() core::Srv:
+	s ~= core::Srv{uid:7,st:core::S_LIVE,remember:true}; s.base = str("http://127.0.0.1:9"); s.token = str("t"); s.kdir = str(DIR); s.retry = clock()+1000000.0; s.chans.push(core::Chan{id:77,code:str("mods"),latest:50,enc:true}); s.ss.push(net::sio_local()); s.cur = str("mods"); e2e::fresh(s.keys); grp::sign_new(s.sg); s
+event(s core::Srv&, name const byte[:], body const byte[:]): s.ss[0].evn.push(str(name)); s.ss[0].evid.push(-1); s.ss[0].evd.push(str("[",body,"]")); core::pump(s)
+told(s core::Srv&, name const byte[:]) int: n ~= 0; for pkt split(s.ss[0].outq[..],0x1e as byte) { n += if find(pkt,str("[\"",name,"\"")[..]) >= 0 { 1 } else { 0 } } n
+ready(s core::Srv&):
+	k byte[>..] ~= crypto::random_bytes(32); s.gr.push(grp::Grp{code:str("mods"),id:77,epoch:1}); s.gr[0].eps.push(1); s.gr[0].keys.push(k)
+second(s core::Srv&, on bool): s.keys.dseed = crypto::random_bytes(32); dsa::keygen(s.dk,s.keys.dseed[..]); s.dk.on = on
+known(s core::Srv&, sign const byte[:], pq const byte[:]):
+	s.sgk.clear(); s.sgk.push(core::SgK{id:s.uid,at:clock()}); if sign.len > 0 { s.sgk[0].pubs.push(str(sign)) }; if pq.len > 0 { s.sgk[0].pqs.push(str(pq)) }
+arrive(s core::Srv&, id int, env const byte[:], from int = 7): event(s,"new-message",str("{\"channelCode\":\"mods\",\"message\":{\"id\":",id,",\"user_id\":",from,",\"username\":\"me\",\"content\":",core::jq(env),"}}")[..])
+shown(s core::Srv&, id int) byte[>..]: k := core::find_msg(s,id); if k >= 0 { copy(s.msgs[k].text) } else { str("(gone)") }
+steady():
+	s ~= make(); second(s,true); bad ~= 0; bad2 ~= 0; bad3 ~= 0; key := crypto::random_bytes(32); pk := e2e::b64(s.dk.pub[..])
+	for i 700:
+		text := e2e::b64(crypto::random_bytes(1+i%97)[..]); env, ok := grp::seal_msg(key[..],1+i%3,77,s.uid,if i%2 == 0 { "" } else { "abcd" },s.sg,s.dk,text[..]); msg, sig, pq := grp::claim(env[..],77,s.uid); t, ok2 := grp::open_msg(key[..],env[..])
+		bad += if ok && crypto::ecdsa_verify(crypto::P256,crypto::SHA256,s.sg.pub[..],msg[..],e2e::unb(sig[..])[..]) { 0 } else { 1 }; bad2 += if dsa::verify(e2e::unb(pk[..])[..],msg[..],e2e::unb(pq[..])[..]) { 0 } else { 1 }; bad3 += if ok2 && t[..] == text[..] { 0 } else { 1 }
+	print("signatures refused ",bad," second ",bad2," unreadable ",bad3); check(bad+bad2+bad3 == 0,"1 every sealed message verifies and opens again")
+waiting():
+	s ~= make(); second(s,true); ready(s); known(s,s.sg.pub[..],e2e::b64(s.dk.pub[..])[..]); core::say_to(s,"hello mods",0,false,0); at := s.msgs.len-1; check(at >= 0 && s.msgs[at].mail > 0 && s.msgs[at].text[..] == "hello mods","2 the message shows while it waits")
+	core::unlock(s); check(at >= 0 && s.msgs[at].text[..] == "hello mods" && s.msgs[at].vs == 0,"2 a key check leaves a waiting message alone")
+	env := if outbox::MAILS.len > 0 && outbox::MAILS[0].wires.len > 0 { copy(outbox::MAILS[0].wires[0]) } else { str("") }; arrive(s,51,env[..]); check(shown(s,51)[..] == "hello mods" && outbox::MAILS.len == 0,"2 and it stays readable once it arrived"); core::mail_wipe(s)
+stale():
+	s ~= make(); second(s,true); ready(s); other ~= grp::Sign{}; grp::sign_new(other); known(s,other.pub[..],""); core::say_to(s,"from new keys",0,false,0); env := if outbox::MAILS.len > 0 && outbox::MAILS[0].wires.len > 0 { copy(outbox::MAILS[0].wires[0]) } else { str("") }; arrive(s,52,env[..]); t := shown(s,52); print("shown: ",t); check(t[..] == "from new keys","3 an own message is readable although the known keys of this account are older"); core::mail_wipe(s)
+	b ~= make(); second(b,true); ready(b); known(b,b.sg.pub[..],""); core::say_to(b,"second is new",0,false,0); env2 := if outbox::MAILS.len > 0 && outbox::MAILS[0].wires.len > 0 { copy(outbox::MAILS[0].wires[0]) } else { str("") }; arrive(b,53,env2[..]); t2 := shown(b,53); print("shown: ",t2); check(t2[..] == "second is new","3 also when only the second signing key is newer"); core::mail_wipe(b)
+	forged, ok := grp::seal_msg(b.gr[0].keys[0][..],1,77,b.uid,"",other,b.dk,"not me"); arrive(b,54,forged[..]); check(ok && shown(b,54)[..] == lang::t(WARN),"3 a message signed by a stranger stays hidden")
+half():
+	s ~= make(); second(s,false); ready(s); known(s,s.sg.pub[..],e2e::b64(s.dk.pub[..])[..]); core::say_to(s,"half signed",0,false,0); n := told(s,"send-message"); env := if outbox::MAILS.len > 0 && outbox::MAILS[0].wires.len > 0 { copy(outbox::MAILS[0].wires[0]) } else { str("") }
+	if n > 0: arrive(s,55,env[..]); print("shown: ",shown(s,55))
+	check(n == 0,"4 nothing leaves without the second signature every member asks for"); s.dk.on = true; if outbox::MAILS.len > 0 { outbox::MAILS[0].due = 0.0 }; core::pump(s); check(told(s,"send-message") == 1,"4 it leaves once the key is there"); core::mail_wipe(s)
+	b ~= make(); second(b,false); b.dk.on = false; ready(b); known(b,b.sg.pub[..],""); core::say_to(b,"no second key at all",0,false,0); check(told(b,"send-message") == 1,"4 an account without a second key still sends"); core::mail_wipe(b)
+torn():
+	s ~= make(); second(s,true); ready(s); known(s,s.sg.pub[..],""); s.pqst = 1; event(s,"pq-keys-conflict","{}"); check(!s.dk.on && told(s,"get-encrypted-key") == 1,"5 when another device already made the second key it is asked for at once"); core::say_to(s,"between keys",0,false,0); check(told(s,"send-message") == 0 && outbox::MAILS.len == 1 && outbox::MAILS[0].state == outbox::WAIT,"5 and a message waits for it"); s.klag = true; if outbox::MAILS.len > 0 { outbox::MAILS[0].due = 0.0 }; core::pump(s); check(told(s,"send-message") == 0 && outbox::MAILS.len == 1 && find(outbox::MAILS[0].err[..],"out of sync") > 0,"5 a device that cannot get it says how to fix that"); core::mail_wipe(s)
+rekey(half bool) int:
+	s ~= make(); second(s,!half); known(s,s.sg.pub[..],e2e::b64(s.dk.pub[..])[..]); core::gask(s,"mods"); event(s,"group-roster",str("{\"code\":\"mods\",\"id\":77,\"epoch\":0,\"members\":[{\"id\":7,\"username\":\"me\",\"publicKey\":",e2e::jwk(s.keys,false),",\"signingKey\":",grp::sign_jwk(s.sg,false),"}]}")[..]); event(s,"group-keys","{\"code\":\"mods\",\"currentEpoch\":0,\"keys\":[],\"needsRotation\":true}"); told(s,"publish-group-epoch")
+others():
+	s ~= make(); second(s,true); ready(s); w ~= make(); w.uid = 9; second(w,true); s.sgk.push(core::SgK{id:9,at:clock()}); s.sgk[0].pubs.push(copy(w.sg.pub)); s.sgk[0].pqs.push(e2e::b64(w.dk.pub[..])); full, ok := grp::seal_msg(s.gr[0].keys[0][..],1,77,9,"",w.sg,w.dk,"both signatures"); w.dk.on = false; part, ok2 := grp::seal_msg(s.gr[0].keys[0][..],1,77,9,"",w.sg,w.dk,"one signature"); arrive(s,61,full[..],9); arrive(s,62,part[..],9); arrive(s,63,"no seal at all",9)
+	check(ok && shown(s,61)[..] == "both signatures","7 a fully signed message of someone else is shown"); check(ok2 && shown(s,62)[..] == lang::t(WARN),"7 a half signed one stays hidden"); check(shown(s,63)[..] == lang::t(WARN),"7 and so does an unsealed one")
+main():
+	env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true
+	steady(); waiting(); stale(); half(); torn(); check(rekey(false) == 1 && rekey(true) == 0,"6 a half signed group key is never handed out"); others(); print("failures ",FAIL); if FAIL > 0: exit(1)
