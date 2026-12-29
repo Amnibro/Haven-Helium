@@ -103,7 +103,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | `copy-img-req` | Core → OS | Copies a picture to the clipboard | `UIPasteboard` |
 | `datetime-req` / `datetime-res` | Bidirectional | System date and time pickers. A `d` prefix asks for the date only, `t` for the time only | `UIDatePicker` page |
 | `dates-req` / `dates-res` | Bidirectional | Month and weekday names, AM and PM, first weekday and date patterns for a language tag from `DateFormatSymbols`. Kept in `dates.txt` for the next start | The same words from `NSDateFormatter` |
-| `note-act` / `note-act-res` | Bidirectional | Handled inside `Notices` | Reply, mark read and silence from a notification |
+| `note-act` / `note-act-res` | Bidirectional | Handled inside `Notices` | Reply, mark read and silence from a notification. The answer is `sent`, `failed` or `unsure` |
 | `shield-req` | Core → OS | Blocks screenshots with `FLAG_SECURE` | Not available |
 | `reader-on` | OS → Core | `1` while an accessibility service runs, from an `AccessibilityManager` listener | VoiceOver and Switch Control notices |
 | `reader-req` | Core → OS | Everything on screen for a screen reader, one line per item: kind, x, y, width and height in pixels, text. Kinds are 0 text, 1 button, 2 field, 3 message. Each item becomes a `ReaderSpot` view and unchanged ones stay, so focus holds | `HVSpot` accessibility elements on the root view |

@@ -20,6 +20,30 @@ feed(d json::Doc&, from int, n int, day int, words const byte[:]) int:
 	o byte[>..] ~= str("{\"channelCode\":\"a\",\"messages\":[")
 	for i n: o.append(str(if i > 0 { "," } else { "" },"{\"id\":",from+i,",\"content\":\"",if i == 0 { words } else { str("over ",i) },"\",\"created_at\":\"2025-12-",day,"T12:00:",i/10,i%10,"Z\"}")[..])
 	o.append("]}"); k, e := json::parse(o[..],d); k
+tell(line net::Sio&, name const byte[:], body const byte[:]): line.evn.push(str(name)); line.evid.push(-1); line.evd.push(str("[",body,"]")); line.last = clock()
+mail(id int, who int, text const byte[:], more const byte[:] = "") byte[>..]: str("{\"id\":",id,",\"user_id\":",who,",\"content\":",push::jq(text),more,"}")
+page(rows const byte[:], root int = 0) byte[>..]: str("{",if root > 0 { str("\"parentId\":",root) } else { str("\"channelCode\":\"room\"") },",\"messages\":[",rows,"]}")
+fresh(code const byte[:], row const byte[:], root int = 0) byte[>..]: str("{\"channelCode\":\"",code,"\",\"parentId\":",root,",\"message\":",row,"}")
+shown(line net::Sio&, what const byte[:]) int: n ~= 0; for p split(line.outq[..],0x1e as byte) { n += if find(p,what) >= 0 { 1 } else { 0 } }; n
+replying(text const byte[:], root int = 0, rows const byte[:] = "") push::Errand:
+	e ~= push::errand("http://127.0.0.1:9","t","room",text,root,false); push::hang(e.line); e.line.push(net::sio_local()); tell(e.line[0],"session-info","{\"id\":7}"); tell(e.line[0],"channels-list","[{\"id\":1,\"code\":\"room\"},{\"id\":2,\"code\":\"other\"}]"); d := push::errand_step(e)
+	early := shown(e.line[0],"\"send-"); tell(e.line[0],if root > 0 { "thread-messages" } else { "message-history" },page(rows,root)[..]); n := push::errand_step(e)
+	check(d == 0 && early == 0 && n == 0 && e.sent && shown(e.line[0],if root > 0 { "\"send-thread-message\"" } else { "\"send-message\"" }) == 1,str("a quick reply leaves once: ",text)[..]); e
+looked(e push::Errand&, rows const byte[:], root int = 0) int:
+	push::hang(e.look); e.due = 0.0; d ~= push::errand_step(e); if d != 0 || e.look.len == 0: return d
+	push::hang(e.look); e.look.push(net::sio_local()); e.look[0].last = clock(); e.sought = false; e.due = 0.0; d = push::errand_step(e); if d != 0: return d
+	check(shown(e.look[0],if root > 0 { "\"get-thread-messages\"" } else { str("\"after\":",e.floor)[..] }) == 1,"the reply is looked for in its own place"); tell(e.look[0],if root > 0 { "thread-messages" } else { "message-history" },page(rows,root)[..]); push::errand_step(e)
+quick():
+	old := mail(40,7,"on my way"); e ~= replying("on my way",0,old[..]); tell(e.line[0],"new-message",fresh("other",mail(41,7,"on my way")[..])[..]); check(push::errand_step(e) == 0,"my message in another channel is no proof for a quick reply"); tell(e.line[0],"new-message",fresh("room",mail(42,7,"something else")[..])[..]); check(push::errand_step(e) == 0,"nor is my other message in the same channel"); tell(e.line[0],"new-thread-message",fresh("room",mail(43,7,"on my way")[..],12)[..]); check(push::errand_step(e) == 0,"nor one in a thread"); tell(e.line[0],"new-message",fresh("room",mail(44,8,"on my way")[..])[..]); check(push::errand_step(e) == 0,"nor the same words from someone else"); tell(e.line[0],"new-message",fresh("room",mail(40,7,"on my way")[..])[..]); check(push::errand_step(e) == 0,"nor an older one with the same words"); tell(e.line[0],"new-message",fresh("room",mail(45,7,"on my way")[..])[..]); check(push::errand_step(e) == 1,"the reply itself is")
+	e = replying("deep words",12); tell(e.line[0],"new-message",fresh("room",mail(50,7,"deep words")[..])[..]); check(push::errand_step(e) == 0,"a thread reply is not proven by the channel"); tell(e.line[0],"new-thread-message",fresh("room",mail(51,7,"deep words")[..],13)[..]); check(push::errand_step(e) == 0,"nor by another thread"); tell(e.line[0],"new-thread-message",fresh("room",mail(52,7,"deep words")[..],12)[..]); check(push::errand_step(e) == 1,"but by its own")
+	e = replying("hi @here"); tell(e.line[0],"new-message",fresh("room",mail(60,7,"hi @\xe2\x80\x8bhere")[..])[..]); check(push::errand_step(e) == 1,"words the server cleaned still count"); e = replying("/shrug fine"); tell(e.line[0],"new-message",fresh("room",mail(61,7,"fine ¯\\_(ツ)_/¯")[..])[..]); check(push::errand_step(e) == 1,"and so does what a command wrote")
+	e = replying("::Milo ahoy"); tell(e.line[0],"new-message",fresh("room",mail(62,7,"ahoy",",\"persona_username\":\"Milo\"")[..])[..]); check(push::errand_step(e) == 1,"and words said under another name")
+	e = replying("no way"); tell(e.line[0],"error-msg","\"Slow mode: wait 5s before sending another message\""); check(push::errand_step(e) == -1,"a refused reply failed")
+	e = replying("lost one",0,old[..]); e.line[0].st = 4; check(push::errand_step(e) == 0 && e.line.len == 0,"a line that breaks after sending is no answer yet"); check(looked(e,mail(70,7,"lost one")[..]) == 1,"a stored reply is found over a new line")
+	e = replying("on my way",0,old[..]); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(71,8,"on my way")[..]) == -1,"a reply the server never got failed"); e = replying("lost two"); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(72,7,"written elsewhere")[..]) == -2,"my unknown message leaves it open")
+	e = replying("lost deep",12); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(73,7,"lost deep")[..],12) == 1,"a stored thread reply is found too")
+	e = replying("quiet one"); check(looked(e,"") == 0,"while the server still works on it nothing is decided"); tell(e.line[0],"pong-check",""); push::errand_step(e); check(looked(e,"") == -1,"once the server is done a missing reply failed")
+	e = replying("slow one"); e.born -= 9.0; check(push::errand_step(e) == -2 && push::verdict(-2)[..] == "unsure","without any answer in time it stays open"); e = push::errand("http://127.0.0.1:9","t","room","never left",0,false); e.born -= 9.0; check(push::errand_step(e) == -1 && push::verdict(-1)[..] == "failed" && push::verdict(1)[..] == "sent","a reply that never left failed")
 main() int:
 	base := "https://one.example"; other := "https://two.example"; now := notice::now_ms()
 	run_command(str("rm -rf ",HERE," && mkdir -p ",HERE)[..]); notice::load(HERE); push::load(HERE)
@@ -122,5 +146,5 @@ main() int:
 	for step [ahead,ahead,ahead+40]: twice.push(if push::arrive("{\"title\":\"milo in #general\",\"body\":\"ok\",\"channelCode\":\"ae7a47f7\"}","",bases,step,push::GOOGLE).len > 0 { '1' } else { '0' })
 	check(twice[..] == "101","the same Google push delivered twice is dropped, also when the phone clock is behind")
 	push::attend("https://one.example\n"); check(line(push::arrive("{\"title\":\"milo in #general\",\"body\":\"app hidden\",\"channelCode\":\"ae7a47f7\"}","",bases,now,push::GOOGLE)[..],13)[..] == "3","a hidden app is never silent")
-	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }
+	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); quick(); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }
 ```

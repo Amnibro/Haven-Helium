@@ -101,14 +101,15 @@ static void hv_next_errand(void) {
 	NSDictionary *mine = g_errand;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 21 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (g_errand == mine) hv_write_str(@"note-act-res", @"failed"); });
 }
-static void hv_errand_done(BOOL ok) {
+static void hv_errand_done(NSString *res) {
+	BOOL ok = [res hasPrefix:@"sent"];
 	NSDictionary *e = g_errand;
 	g_errand = nil;
 	if (!e) return;
 	NSString *said = e[@"plain"], *address = e[@"address"];
 	if ([e[@"verb"] isEqualToString:@"reply"]) {
 		NSString *open = ok ? address : [NSString stringWithFormat:@"%@&draft=%@", address, e[@"text"]];
-		NSString *body = ok ? [NSString stringWithFormat:@"%@: %@", hv_word(11, @"You"), said] : hv_word(15, @"Couldn't send. Tap to open and finish your reply.");
+		NSString *body = ok ? [NSString stringWithFormat:@"%@: %@", hv_word(11, @"You"), said] : [res hasPrefix:@"unsure"] ? hv_word(19, @"This message may already be there. Check before you try again.") : hv_word(15, @"Couldn't send. Tap to open and finish your reply.");
 		hv_put_up(e[@"key"], hv_content(e[@"title"], body, @{@"code": open}));
 	}
 	((void (^)(void))e[@"done"])();
@@ -214,7 +215,7 @@ void hv_alerts_poll(void) {
 	NSString *seen = hv_take(@"seen-req");
 	for (NSString *room in [seen componentsSeparatedByString:@"\n"]) if (room.length > 0) hv_drop_room(room);
 	NSString *res = hv_take(@"note-act-res");
-	if (res) hv_ui(^{ hv_errand_done([res hasPrefix:@"sent"]); });
+	if (res) hv_ui(^{ hv_errand_done(res); });
 	static NSDate *stamp = nil;
 	NSString *path = [g_bdir stringByAppendingPathComponent:@"notice-words.txt"];
 	NSDate *now = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileModificationDate;
