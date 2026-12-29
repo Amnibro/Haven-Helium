@@ -521,7 +521,7 @@ errand_seek(e Errand&) int:
 		return 0
 	st := net::sio_pump(e.look[0]); name byte[>..] ~= []; args byte[>..] ~= []
 	if st == net::SIO_ERR || st == net::SIO_CLOSED: hang(e.look); e.due = now+0.7; return 0
-	if st == net::SIO_OPEN && !e.sought && now >= e.due: e.sought = true; e.firm = e.calm || e.line.len == 0; errand_ask(e,e.look[0])
+	if st == net::SIO_OPEN && now >= e.due: e.firm = !e.sought && (e.calm || e.line.len == 0); e.sought = true; e.due = now+2.0; errand_ask(e,e.look[0])
 	while net::sio_event(e.look[0],name,args) > -2:
 		if name[..] != (if e.root > 0 { "thread-messages" } else { "message-history" }): continue
 		d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }; list := json::member(d,first,"messages"); c ~= core::kids(d,list)
@@ -551,7 +551,7 @@ errand_look(e Errand&) int:
 			e.sent = net::sio_emit(e.line[0],if e.root > 0 { "send-thread-message" } else { "send-message" },str("{\"code\":",jq(e.code[..])[..],",\"content\":",jq(e.text[..])[..],tail[..],"}")[..]) && net::sio_emit(e.line[0],"ping-check",""); e.sought = false; e.due = clock()+3.0
 		else if e.sent && name[..] == (if e.root > 0 { "new-thread-message" } else { "new-message" }) && errand_here(e,d,first):
 			if errand_mine(e,d,json::member(d,first,"message")): return 1
-		else if e.sent && name[..] == "pong-check": e.calm = true; e.due = min(e.due,clock()+0.7)
+		else if e.sent && (name[..] == "pong-check" || name[..] == "error-msg" && find(args[..],"Slow down: ") >= 0): e.calm = true; e.due = min(e.due,clock()+0.7)
 		else if (e.sent || e.sought) && name[..] == "error-msg": return -1
 	if st != net::SIO_ERR && st != net::SIO_CLOSED: return 0
 	if !e.sent || e.read: return -1
