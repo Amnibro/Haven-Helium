@@ -10,8 +10,11 @@ use mob_outbox
 use mob_wake
 use sec_vault
 struct Row { id int = 0, uid int = 0, root int = 0, code byte[>..] = [], text byte[>..] = [], src byte[>..] = [], mask byte[>..] = [], gone bool = false }
-struct Said { code byte[>..] = [], root int = 0, text byte[>..] = [], n int = 0 }
+struct Said { code byte[>..] = [], root int = 0, text byte[>..] = [], n int = 0, open int = 0 }
 struct Shot { n int = 0, code byte[>..] = [], root int = 0 }
+struct Aide { said int = 0, floor int = 0, own bool = false }
+AIDES Aide[>..] ~= []
+REPLIES ~= 0
 DIR byte[>..] ~= []
 SEED ~= 1
 MODE ~= 0
@@ -143,16 +146,26 @@ say(s core::Srv&):
 	for f count: p := if ALBUM { str(DIR,"/p",SHOTS.len,"_",f,".png") } else { str(DIR,"/cat.png") }; if !file_exists(p[..]) { write_file(p[..],"not a real picture") }; core::stage_att(s,p[..],if root > 0 { 1 } else { 0 })
 	if ALBUM && pic: SHOTS.push(Shot{n:count,code:copy(home),root:root})
 	ok := if root > 0 { core::thread_say(s,text,0,if pic { 1 } else { -1 }) } else { core::say_to(s,text,0,false,if where == 2 && dice(3) == 0 { 3 } else { 0 },"",if pic { 0 } else { -1 }) }; if !ok { tell("REFUSED BY THE APP") }
+aide(s core::Srv&):
+	k := dice(max(SAID.len,1)); if k >= SAID.len || SAID[k].root > 0 || SAID[k].code[..] == "dm" || SAID[k].code[..] == "forum" || !known(SAID[k].code[..]): return
+	text := copy(SAID[k].text); code := copy(SAID[k].code); for p ["/","::","@","look","a <","please"]: if text.len == 0 || starts_with(text[..],p): return
+	floor := NEXT; outbox::helped(DIR,true); tell(str("quick reply ",code," ",text)[..]); store(s,7,code[..],0,text[..],text[..]); SAID[k].n += 1; REPLIES += 1; AIDES.push(Aide{said:k,floor:floor,own:dice(2) == 0 && outbox::took(DIR,s.base[..],NEXT,str("aide",AIDES.len)[..])})
+settled(s core::Srv&):
+	for a AIDES.len:
+		said := AIDES[a].said
+		for r ROWS.len: if !AIDES[a].own && ROWS[r].uid == 7 && ROWS[r].id > AIDES[a].floor && ROWS[r].root == 0 && ROWS[r].code[..] == SAID[said].code[..] && ROWS[r].src[..] == SAID[said].text[..]: AIDES[a].own = outbox::took(DIR,s.base[..],ROWS[r].id,str("aide",a)[..])
+		if !AIDES[a].own: SAID[said].open += 1; tell(str("the quick reply is not sure about ",SAID[said].text)[..])
 dead() int: n ~= 0; for i outbox::MAILS.len { if outbox::MAILS[i].state == outbox::DEAD { n += 1 } } n
 session(seed int) bool:
-	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; TAKEN = 0; OLD.clear(); HELD.clear(); ROWS.clear(); SHOTS.clear(); LONE = 0; SAID.clear(); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
+	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; TAKEN = 0; OLD.clear(); HELD.clear(); ROWS.clear(); SHOTS.clear(); LONE = 0; SAID.clear(); AIDES.clear(); delete_file(str(DIR,outbox::TOOK)[..]); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
 	for turn 37:
 		act := dice(20)
 		if act < 7: say(s)
 		else if act < 9: MODE = dice(3); tell(str("network ",MODE)[..])
 		else if act == 9: tell("reconnects"); relink(s)
 		else if act == 10: tell("restarts"); MODE = 2; if dice(2) == 0 { serve(s,true) }; OLD.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s = make(); relink(s)
-		else if act < 13: store(s,if dice(3) == 0 && MODE != 1 { 7 } else { 9 },if dice(2) == 0 { ROOM[..] } else { "dm" },0,"from the desk","elsewhere")
+		else if act == 12: store(s,if dice(3) == 0 && MODE != 1 { 7 } else { 9 },if dice(2) == 0 { ROOM[..] } else { "dm" },0,"from the desk","elsewhere")
+		else if act == 11: for k 2: aide(s)
 		else if act == 13 && dice(2) == 0: rotate(s)
 		else if act == 13 && dice(3) == 0: tell("120 new topics"); for k 120: NEXT += 1; ROWS.push(Row{id:NEXT,uid:9,code:str("forum"),text:str("another topic")})
 		else if act < 15: k := dice(max(outbox::MAILS.len,1)); if k < outbox::MAILS.len && outbox::MAILS[k].state == outbox::DEAD { person(s,k) }
@@ -164,7 +177,7 @@ session(seed int) bool:
 		if dead() == outbox::MAILS.len && outbox::MAILS.len > 0: person(s,0)
 	good ~= outbox::MAILS.len == 0
 	if !good: tell(str("STUCK ",outbox::MAILS.len," state ",outbox::MAILS[0].state," ",outbox::MAILS[0].err)[..])
-	for i SAID.len: n := stored(SAID[i].code[..],SAID[i].root,SAID[i].text[..]); if n != SAID[i].n { good = false; tell(str("WRONG ",SAID[i].code,"/",SAID[i].root," ",SAID[i].text,": said ",SAID[i].n,", stored ",n)[..]) }
+	settled(s); for i SAID.len: n := stored(SAID[i].code[..],SAID[i].root,SAID[i].text[..]); if n > SAID[i].n || n < SAID[i].n-SAID[i].open { good = false; tell(str("WRONG ",SAID[i].code,"/",SAID[i].root," ",SAID[i].text,": said ",SAID[i].n,", stored ",n)[..]) }
 	for k SHOTS.len: for f SHOTS[k].n: n := holds(k,f); if n != 1 { good = false; tell(str("WRONG picture ",k,"_",f," stored ",n)[..]) }
 	if LONE > 0: good = false
 	lone ~= 0; for i ROWS.len: if ROWS[i].root == 0 && ROWS[i].code[..] == "forum" && starts_with(ROWS[i].src[..],"/uploads/"): lone += 1
@@ -174,12 +187,13 @@ session(seed int) bool:
 main():
 	key ~= str(""); for i 64: key.push("0123456789abcdef"[(i*7)%16])
 	sec_vault::set_key_hex(key[..]); env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true; write_file_atomic(str(DIR,"/cat.png")[..],"not a real picture"); many byte[>..] ~= []; first byte[>..] ~= []
-	n,ok := parse_int(if env("STORMS",many) { many[..] } else { "137" }); a,given := parse_int(if env("STORM",first) { first[..] } else { "1" }); bad ~= 0; from := a as int; to := from+n as int
+	n,ok := parse_int(if env("STORMS",many) { many[..] } else { "274" }); a,given := parse_int(if env("STORM",first) { first[..] } else { "1" }); bad ~= 0; from := a as int; to := from+n as int
 	for album 2:
 		ALBUM = album == 1
 		for i from..to:
 			if session(i): continue
 			bad += 1; if bad <= 3: print(if ALBUM { "album session " } else { "session " },i,"\n",TALE)
 	if n >= 70 && SPLITS == 0: bad += 1; print("no message was ever split")
-	print("second parts stored: ",SPLITS); print(if bad == 0 { "PASS " } else { "FAIL " },2*n," random sessions, ",bad," with a message lost or posted twice"); if bad > 0: exit(1)
+	if n >= 70 && REPLIES == 0: bad += 1; print("no quick reply was ever sent")
+	print("second parts stored: ",SPLITS,", quick replies: ",REPLIES); print(if bad == 0 { "PASS " } else { "FAIL " },2*n," random sessions, ",bad," with a message lost or posted twice"); if bad > 0: exit(1)
 ```
