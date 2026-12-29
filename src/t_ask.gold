@@ -11,6 +11,12 @@ check(ok bool, name const byte[:]):
 row(key const byte[:]) int:
 	for i board::ROWS.len: if board::ROWS[i].key[..] == key: return i
 	return -1
+past():
+	w ~= core::Srv{}; w.base = str("http://127.0.0.1:1"); w.token = str("t"); w.uid = 5; w.ss.push(net::sio_local()); w.st = core::S_LINK; w.retry = clock()+77.0; core::pump(w)
+	at := find(w.ss[0].outq[..],"[\"get-pending-warnings\",{}]"); check(w.st == core::S_LIVE && at > 0,"warnings from the time away are asked for after connecting"); id ~= 0; for i 7 { j := at-i-1; if j >= 0 && w.ss[0].outq[j] == '2' && j > 0 && w.ss[0].outq[j-1] == '4' { v,ok := parse_int(w.ss[0].outq[j+1..at]); id = v; break } }
+	w.ss[0].ackid.push(id); w.ss[0].ackd.push(str("[{\"ok\":true,\"warnings\":[{\"id\":51,\"reason\":\"Be on time\",\"createdAt\":\"2026-12-28 10:00:00\"},{\"id\":52,\"reason\":\"Slow down\"}]}]"))
+	w.ss[0].last = clock(); core::pump(w); check(w.mwarn.len == 2 && find(w.mwarn[0][..],"Be on time") > 0 && find(w.mwarn[1][..],"Slow down") > 0,"both warnings wait to be shown")
+	core::on_event(w,"mod-warning","[{\"id\":52,\"reason\":\"Slow down\"}]"); check(w.mwarn.len == 2,"a warning is shown once"); core::on_event(w,"mod-warning","[{\"id\":53,\"reason\":\"New\"}]"); check(w.mwarn.len == 3,"a live warning still arrives")
 main():
 	v,ok := ask::types(" *.EXE, bat;dll  .exe\n"); check(ok && v[..] == "exe,bat,dll","types are cleaned")
 	e,fine := ask::types(""); check(fine && e.len == 0,"an empty list is allowed")
@@ -48,5 +54,6 @@ main():
 	ask::warn(other,true); check(ask::KIND == 0,"a warning of another server is put away")
 	ask::warn(s,true); check(ask::KIND == 0 && ask::SLIP == 0 && s.mwarn.len == 1,"an unreadable warning is skipped")
 	ask::warn(s,true); check(ask::KIND == ask::WARNED && ask::SLIP == 43 && s.mwarn.len == 0,"the last warning is shown")
+	past()
 	print("ask ok")
 ```
