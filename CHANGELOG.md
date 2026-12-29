@@ -138,6 +138,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Picture and font working copies are released as soon as they are used. Pictures off screen are released shortly after the app goes to the background.
 - Short texts share memory instead of taking a full page each.
 - The app rests between frames when nothing moves and stops the motion sensor when no effect needs it.
+- The Android app takes less storage. Only the languages you use are read from a packed file.
 
 ### Fixed
 
@@ -150,6 +151,11 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Update reminders you put off before upgrading stay put off.
 - Your name, handle and status stay readable at the largest text sizes.
 - Pictures from friends appear in the conversation as they arrive. A fast swipe across one scrolls instead of opening it.
+- Drawings from Scribblepad, exports and files save to Downloads on Android 10 and later.
+- A web game stops working in the background when you leave Haven.
+- Birch opens in its light 2D view every time. 3D is one tap away.
+- Old messages you selected can still be copied or quoted after you jump back to the newest ones.
+- EasyBot Studio opens from Settings.
 - Leftover files from the earlier app are cleared after the upgrade.
 - Role pickers no longer repeat their buttons as reactions.
 - Changing your password keeps you signed in on that phone.
