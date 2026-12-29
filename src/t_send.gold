@@ -10,6 +10,7 @@ use mob_lift
 use mob_outbox
 use mob_wake
 use sec_vault
+use rtc
 FAIL ~= 0
 DIR byte[>..] ~= []
 PORT ~= 0
@@ -413,8 +414,14 @@ captioned():
 	core::say_to(s,"all of them",0,false,0,",\"title\":\"Many\"",0); for k 71: t := flying(s); if t > 0 { fine(t,str("many",k,".png")[..]) }; step(s)
 	check(posts(s) == 1 && outbox::MAILS.len == 2 && outbox::MAILS[1].files.len == 21,"41 a topic takes fifty pictures"); echo(s,306,body(0)[..]); check(outbox::MAILS.len == 1 && outbox::MAILS[0].root == 306,"41 the others belong under it"); opened(s,306); check(posts(s,"\"send-message\"") == 1 && posts(s,"\"parentId\":306") == 1 && outbox::MAILS.len == 2 && outbox::MAILS[0].files.len == 10 && outbox::MAILS[1].root == 306 && !outbox::rest(1),"41 ten to a reply"); clean(s); s.chans[0].forum = false
 body(i int) byte[>..]: if i < outbox::MAILS.len && outbox::MAILS[i].wires.len > 0 { copy(outbox::MAILS[i].wires[0]) } else { str("") }
+talking(code const byte[:]) core::Srv: s ~= make(); s.chans[0].id = 71; s.chans[1].id = 72; s.call.push(rtc::Call{uid:7,code:str(code),on:true,mute:true,quiet:true,listen:true}); s
+spoken():
+	s ~= talking("test"); event(s,"channel-code-rotated","{\"channelId\":71,\"oldCode\":\"test\",\"newCode\":\"fresh\"}"); check(core::in_call(s) && s.call[0].code[..] == "fresh","42 a voice call goes on under the new code of its channel")
+	event(s,"voice-users-update","{\"channelCode\":\"fresh\",\"users\":[{\"id\":7,\"username\":\"me\"},{\"id\":8,\"username\":\"kim\"}]}"); check(s.vu.len == 2,"42 and still hears who comes and goes"); core::vstate(s,"voice-mute-state","muted",true); check(told(s,"voice-mute-state","\"code\":\"fresh\"") == 1,"42 and tells the server about itself under that code"); clean(s)
+	s = talking("other"); event(s,"channel-code-rotated","{\"channelId\":71,\"oldCode\":\"test\",\"newCode\":\"fresh\"}"); check(s.call[0].code[..] == "other","42 a call in another channel keeps its code"); clean(s)
+	s = talking("other"); drop_line(s); back(s); s.fresh = true; event(s,"channels-list",str("[",room(71,"test"),",",room(72,"moved"),"]")[..]); check(s.call[0].code[..] == "moved" && told(s,"voice-rejoin","\"code\":\"moved\"") == 1,"42 a code that changed while the line was down is found by the channel"); clean(s)
 main():
 	env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true
-	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); patience(); kept(); flood(); timed(); unlocked(); spaces(); meanwhile(); edited(); expired(); rehomed(); repeated(); ordered(); canceled(); proven(); hungup(); tardy(); topics(); burned(); recoded(); impossible(); slashed(); slowed(); crammed(); renamed(); restarted(); hourglass(); captioned(); reasons(); saved(); keyless()
+	cutoff(); silent(); thread_picture(); whole(); moved(); twice(); changed(); tags(); prompt(); clash(); prefix(); reopened(); refusal(); patience(); kept(); flood(); timed(); unlocked(); spaces(); meanwhile(); edited(); expired(); rehomed(); repeated(); ordered(); canceled(); proven(); hungup(); spoken(); tardy(); topics(); burned(); recoded(); impossible(); slashed(); slowed(); crammed(); renamed(); restarted(); hourglass(); captioned(); reasons(); saved(); keyless()
 	print("failures ",FAIL); if FAIL > 0: exit(1)
 ```
