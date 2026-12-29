@@ -1161,6 +1161,10 @@ mail_gone(s Srv&, i int, id int = 0):
 mail_landed(s Srv&, i int, id int = 0):
 	topic := if mail_board(s,i) { id } else { 0 }; outbox::paced(i,clock(),mail_pace(s,i)); if topic > 0: outbox::nest(i,topic)
 	if outbox::apart(i): outbox::follow(i,id,topic); s.rev += 1 else: mail_gone(s,i,id)
+mail_free(s Srv&, i int, id int) bool:
+	if !outbox::helped(s.kdir[..]) || outbox::took(s.kdir[..],s.base[..],id,"app"): return true
+	for j outbox::MAILS.len: if outbox::beside(j,i): outbox::MAILS[j].skip.push(id)
+	false
 mail_board(s Srv&, i int) bool: k := find_chan(s,outbox::MAILS[i].code[..]); k >= 0 && s.chans[k].forum && outbox::MAILS[i].root == 0
 mail_pace(s Srv&, i int) int: k := find_chan(s,outbox::MAILS[i].code[..]); if k < 0 { -1 } else { s.chans[k].slow }
 mail_pong(s Srv&):
@@ -1353,7 +1357,7 @@ mail_seen(s Srv&, key const byte[:], d json::Doc&, list int, code const byte[:],
 	c ~= if outbox::MAILS.len > 0 { kids(d,list) } else { -1 }
 	while c >= 0:
 		i := if ours(s,d,c) { outbox::echo(key,code,gs(d,c,"content")[..],gi(d,c,"id"),root,cutoff(d,c,"persona_username",root)[..],cutoff(d,c,"ferry_target",root)[..]) } else { -1 }
-		if i >= 0: mail_landed(s,i,gi(d,c,"id"))
+		if i >= 0 && mail_free(s,i,gi(d,c,"id")): mail_landed(s,i,gi(d,c,"id"))
 		c = d.nodes[c].next
 spy_read(s Srv&, key const byte[:], raw const byte[:], now real) bool:
 	d json::Doc ~= json::Doc{}; root, e := json::parse(raw,d)
@@ -1369,7 +1373,7 @@ spy_read(s Srv&, key const byte[:], raw const byte[:], now real) bool:
 	for i outbox::MAILS.len:
 		if outbox::MAILS[i].state != outbox::DOUBT || !outbox::lane(i,key,code[..],top) || outbox::MAILS[i].at >= s.spy[0].at || top == 0 && outbox::MAILS[i].line < s.spy[0].line: continue
 		c = if outbox::bare(i) { kids(d,list) } else { -1 }
-		while c >= 0: id := gi(d,c,"id"); if ours(s,d,c) && !outbox::known(i,id) { outbox::MAILS[i].kin = id }; c = d.nodes[c].next
+		while c >= 0: id := gi(d,c,"id"); if ours(s,d,c) && !outbox::known(i,id) && !outbox::foreign(i,gs(d,c,"content")[..],gs(d,c,"edited_at").len > 0) { outbox::MAILS[i].kin = id }; c = d.nodes[c].next
 		if outbox::MAILS[i].kin == 0 && !outbox::MAILS[i].bold && (packed && (!rising || bare && !forum || forum && low > outbox::MAILS[i].line) || forum && outbox::MAILS[i].until > 0): outbox::MAILS[i].kin = max(last,1)
 		if outbox::MAILS[i].kin > 0: outbox::settle(i,now); outbox::MAILS[i].past = max(outbox::MAILS[i].past,last); mail_note(s,i); continue
 		outbox::MAILS[i].line = max(outbox::MAILS[i].line,last); more = more || full
@@ -1398,7 +1402,7 @@ mail_step(s Srv&):
 mail_echo(s Srv&, code const byte[:], body const byte[:], nw Msg&, root int = 0, mask const byte[:] = "", via const byte[:] = ""):
 	if nw.uid != s.uid || s.uid <= 0 || nw.hook: return
 	key := mail_key(s); i := outbox::echo(key[..],code,body,nw.id,root,mask,via); outbox::top(key[..],nw.id)
-	if i >= 0: mail_landed(s,i,nw.id)
+	if i >= 0 && mail_free(s,i,nw.id): mail_landed(s,i,nw.id)
 	else if root == 0: outbox::heard(key[..],code,nw.id)
 rebuff(s Srv&, why const byte[:], back bool) bool:
 	key := mail_key(s); now := clock(); i ~= outbox::fresh(key[..],now); wait := outbox::named(why); lost := starts_with(why,"Channel not found. Try")

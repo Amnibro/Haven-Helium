@@ -3,6 +3,8 @@ lang he
 use std, os, json, net.sio
 ```he
 use mob_push
+use mob_outbox
+use proc
 use mob_notice
 use sec_vault
 use mob_tape
@@ -41,12 +43,24 @@ quick():
 	e = replying("no way"); tell(e.line[0],"error-msg","\"Slow mode: wait 5s before sending another message\""); check(push::errand_step(e) == -1,"a refused reply failed")
 	e = replying("no rush"); tell(e.line[0],"error-msg","\"Slow down, you're sending messages too fast\""); check(push::errand_step(e) == -1,"so did one sent too fast"); e = replying("in the rush"); tell(e.line[0],"error-msg","\"Slow down: too many requests\""); check(push::errand_step(e) == 0,"too many requests says nothing about the reply"); check(looked(e,mail(74,7,"in the rush")[..]) == 1,"a stored reply is found after that"); e = replying("in the crush"); tell(e.line[0],"error-msg","\"Slow down: too many requests\""); push::errand_step(e); check(looked(e,"") == -1,"and a dropped one failed")
 	e = replying("lost one",0,old[..]); e.line[0].st = 4; check(push::errand_step(e) == 0 && e.line.len == 0,"a line that breaks after sending is no answer yet"); check(looked(e,mail(70,7,"lost one")[..]) == 1,"a stored reply is found over a new line")
-	e = replying("on my way",0,old[..]); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(71,8,"on my way")[..]) == -1,"a reply the server never got failed"); e = replying("lost two"); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(72,7,"written elsewhere")[..]) == -2,"my unknown message leaves it open")
+	e = replying("on my way",0,old[..]); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(71,8,"on my way")[..]) == -1,"a reply the server never got failed"); e = replying("lost two"); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(72,7,"lost two, changed on the way")[..]) == -2,"my message in another form leaves it open"); e = replying("lost two"); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(72,7,"written elsewhere")[..]) == -1,"my other message says nothing about it"); e = replying("lost two"); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(72,7,"written elsewhere",",\"edited_at\":\"2026-12-28 10:00:00\"")[..]) == -2,"an edited one leaves it open")
 	e = replying("lost deep",12); e.line[0].st = 4; push::errand_step(e); check(looked(e,mail(73,7,"lost deep")[..],12) == 1,"a stored thread reply is found too")
 	e = replying("not heard"); e.line[0].st = 4; push::errand_step(e); push::hang(e.look); e.look.push(net::sio_local()); e.look[0].last = clock(); e.due = 0.0; push::errand_step(e); e.due = 0.0; push::errand_step(e); check(shown(e.look[0],"\"after\"") == 2 && !e.firm,"a look without an answer asks again"); push::hang(e.look)
 	e = replying("quiet one"); check(looked(e,"") == 0,"while the server still works on it nothing is decided"); tell(e.line[0],"pong-check",""); push::errand_step(e); check(looked(e,"") == -1,"once the server is done a missing reply failed")
 	e = replying("slow one"); e.born -= 9.0; check(push::errand_step(e) == -2 && push::verdict(-2)[..] == "unsure","without any answer in time it stays open"); e = push::errand("http://127.0.0.1:9","t","room","never left",0,false); e.born -= 9.0; check(push::errand_step(e) == -1 && push::verdict(-1)[..] == "failed" && push::verdict(1)[..] == "sent","a reply that never left failed")
+twins():
+	a ~= replying("same words"); b ~= replying("same words"); one := mail(80,7,"same words"); two := str(one,",",mail(81,7,"same words")); tell(a.line[0],"new-message",fresh("room",one[..])[..]); tell(b.line[0],"new-message",fresh("room",one[..])[..])
+	check(push::errand_step(a) == 1 && push::errand_step(b) == 0,"one stored message answers for one of two equal quick replies"); b.line[0].st = 4; push::errand_step(b); check(looked(b,one[..]) == -2,"the lost one is not called sent")
+	a = replying("same words",0,two[..]); b = replying("same words",0,two[..]); for id 82..84: row := mail(id,7,"same words"); tell(a.line[0],"new-message",fresh("room",row[..])[..]); tell(b.line[0],"new-message",fresh("room",row[..])[..])
+	check(push::errand_step(a) == 1 && push::errand_step(b) == 1,"two stored messages answer for both")
+	a = replying("deep echo",12); b = replying("deep echo",12); a.line[0].st = 4; b.line[0].st = 4; push::errand_step(a); push::errand_step(b); one = mail(90,7,"deep echo"); check(looked(a,one[..],12) == 1 && looked(b,one[..],12) == -2,"the same in a thread, found over new lines")
+	a = replying("/shrug fine"); b = replying("/shrug fine"); one = mail(91,7,"fine ¯\\_(ツ)_/¯"); a.line[0].st = 4; b.line[0].st = 4; push::errand_step(a); push::errand_step(b); check(looked(a,one[..]) == 1 && looked(b,one[..]) == -2,"and for a command")
+claims():
+	e ~= replying("from two sides"); check(outbox::helped(HERE) && outbox::took(HERE,"http://127.0.0.1:9",95,"app"),"the app takes its own message first"); tell(e.line[0],"new-message",fresh("room",mail(95,7,"from two sides")[..])[..]); check(push::errand_step(e) == 0,"the quick reply then waits for another"); tell(e.line[0],"new-message",fresh("room",mail(96,7,"from two sides")[..])[..]); check(push::errand_step(e) == 1 && !outbox::took(HERE,"http://127.0.0.1:9",96,"app"),"and takes that one")
+	lanes := ["one","two","three","four","five","seven","eight"]; pids int[>..] ~= []; for who lanes { pids.push(proc::spawn([args()[0][..],"took",HERE,who],"")) }; fine ~= true; for p pids { code, ok := proc::wait(p); fine = fine && ok && code == 0 }
+	raw byte[>..] ~= []; read_file(str(HERE,"/won.txt")[..],raw); won int[>..] ~= []; won.resize(700,0); for one split(raw[..],'\n') { id, ok := parse_int(one); if ok { won[id as! int] += 1 } }; once ~= 0; for n won { once += if n == 1 { 1 } else if n > 1 { 700 } else { 0 } }; check(fine && once == 700,str("seven programs at the same time: every message has one owner, ",once)[..])
 main():
+	if args().len > 3 && args()[1][..] == "took": mine byte[>..] ~= []; for id 700 { if outbox::took(args()[2][..],"http://127.0.0.1:19",id,args()[3][..]) { mine.append(str(id,"\n")[..]) } }; append_file(str(args()[2],"/won.txt")[..],mine[..]); return
 	base := "https://one.example"; other := "https://two.example"; now := notice::now_ms()
 	run_command(str("rm -rf ",HERE," && mkdir -p ",HERE)[..]); notice::load(HERE); push::load(HERE)
 	check(push::keys() && push::unb64u(push::PUB[..]).len == 65 && push::unb64u(push::AUTH[..]).len == 16,"keys are made")
@@ -148,5 +162,5 @@ main():
 	for step [ahead,ahead,ahead+40]: twice.push(if push::arrive("{\"title\":\"milo in #general\",\"body\":\"ok\",\"channelCode\":\"ae7a47f7\"}","",bases,step,push::GOOGLE).len > 0 { '1' } else { '0' })
 	check(twice[..] == "101","the same Google push delivered twice is dropped, also when the phone clock is behind")
 	push::attend("https://one.example\n"); check(line(push::arrive("{\"title\":\"milo in #general\",\"body\":\"app hidden\",\"channelCode\":\"ae7a47f7\"}","",bases,now,push::GOOGLE)[..],13)[..] == "3","a hidden app is never silent")
-	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); quick(); print(BAD," failed\n"); if BAD > 0 { exit(1) }
+	push::forget(base); check(push::POSTS.len == 0,"signing out forgets the server"); quick(); twins(); claims(); print(BAD," failed\n"); if BAD > 0 { exit(1) }
 ```

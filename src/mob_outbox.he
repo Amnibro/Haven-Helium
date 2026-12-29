@@ -4,11 +4,14 @@ use e2e
 use grp
 use host_clean
 use lang
+use os
+use text
 WAIT := 0
 FLY := 1
 DOUBT := 2
 DEAD := 3
 REST := ",\"bundled\":true"
+TOOK := "/note-took.txt"
 VERBS := " SHRUG TABLEFLIP UNFLIP LENNY DISAPPROVE BBS BOOBS BUTT BRB AFK ME SPOILER TTS FLIP ROLL HUG WAVE "
 struct Piece { path byte[>..] = [], tags byte[>..] = [], line byte[>..] = [], url byte[>..] = [], kind byte[>..] = [], fk byte[>..] = [], spoiler bool = false, ticket int = 0, pct int = 0, tries int = 0, due real = 0.0 }
 struct Mail { id int = 0, after int = 0, root int = 0, cid int = 0, key byte[>..] = [], code byte[>..] = [], text byte[>..] = [], more byte[>..] = [], err byte[>..] = [], wires byte[>..][>..] = [], files Piece[>..] = [], skip int[>..] = [], mode int = 0, reply int = 0, burn int = 0, until int = 0, made int = 0, born real = 0.0, silent bool = false, loud bool = false, bold bool = false, state int = 0, tries int = 0, checks int = 0, line int = 0, past int = 0, kin int = 0, mark int = 0, at real = 0.0, due real = 0.0, gated real = 0.0, slow real = 0.0, pace int = 0, holds int = 0 }
@@ -139,6 +142,36 @@ stands(text const byte[:], body const byte[:], root int, mask const byte[:], via
 wrote(i int, body const byte[:], mask const byte[:] = "", via const byte[:] = "") bool:
 	for w MAILS[i].wires: if likened(w[..],body,mask,via): return true
 	false
+words(t const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []; up := lang::caps(plain(t)[..]); i ~= 0; open ~= false
+	while i < up.len:
+		cp, n := text::utf8_next(up[..],i); if n <= 0: break
+		v := cp as int; lone := lang::spaceless(v); part := lone || v > 47 && v < 58 || v > 64 && v < 91 || v > 127 && (v < 0x2010 || v > 0x205F) && gap(up[i..]) == 0
+		if part && open && !lone: o[o.len-1].append(up[i..i+n]) else if part: o.push(str(up[i..i+n]))
+		open = part && !lone; i += n
+	o
+stray(text const byte[:], body const byte[:], root int = 0, edited bool = false) bool:
+	k ~= find(text,"/uploads/"); linked := k >= 0; if edited || root == 0 && slash(text): return false
+	while k >= 0:
+		n ~= k+9; while n < text.len && text[n] != ')' && gap(text[n..]) == 0: n += 1
+		if find(body,text[k..n]) >= 0: return false
+		on := find(text[n..],"/uploads/"); k = if on < 0 { -1 } else { n+on }
+	mine := words(text); theirs ~= words(body); all := theirs.len; both ~= 0
+	for w mine: for j theirs.len: if theirs[j][..] == w[..]: both += 1; remove_at(theirs,j); break
+	linked || mine.len > 0 && all > 0 && both*2 < min(mine.len,all)
+foreign(i int, body const byte[:], edited bool) bool:
+	for w MAILS[i].wires: if command(i) || !stray(w[..],body,MAILS[i].root,edited): return false
+	true
+helped(dir const byte[:], start bool = false) bool:
+	path := str(dir,TOOK); recent := dir.len > 0 && abs(time() as int-file_mtime(path[..])) < 420
+	if start && dir.len > 0: if !recent { delete_file(path[..]) }; append_file(path[..],"\n")
+	recent
+took(dir const byte[:], base const byte[:], id int, who const byte[:]) bool:
+	path := str(dir,TOOK); now := time() as int; spot := str(" ",id," ",base," "); raw byte[>..] ~= []
+	if dir.len == 0 || !append_file(path[..],str(now,spot,who,"\n")[..]) || !read_file(path[..],raw): return true
+	for line split(raw[..],'\n'):
+		cut := max(find(line," "),0); at, ok := parse_int(line[..cut]); if ok && abs(now-at) < 420 && starts_with(line[cut..],spot[..]): return line[cut+spot.len..] == who
+	true
 known(i int, id int) bool:
 	for k MAILS[i].skip.len: if MAILS[i].skip[k] == id: return true
 	id <= MAILS[i].line
