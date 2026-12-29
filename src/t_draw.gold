@@ -1,0 +1,97 @@
+into t_draw.he
+lang he
+use std, os, ui, net.tcp, net.sio
+```he
+use core
+use mob_main
+use mob_look
+use mob_profile
+use mob_inbox
+use mob_push
+use sec_vault
+use lang
+FAILS ~= 0
+verify(ok bool, what const byte[:]): print(if ok { "ok   " } else { "FAIL " },what); if !ok { FAILS += 1 }
+person(id int, login const byte[:], display const byte[:]) core::User: u ~= core::User{}; u.id = id; u.login = str(login); u.name = str(login); u.display = str(display); u
+note(id int, text const byte[:]) core::Msg: ms ~= core::Msg{}; ms.id = id; ms.uid = 2; ms.text = str(text); ms
+tall(m Mob&, k int, w f32) f32, f32: kept := md_high(m,SERVERS[0].msgs[k],SERVERS[0].msgs[k].text[..],w); page := md_ensure(m,SERVERS[0].msgs[k],SERVERS[0].msgs[k].text[..],w); return kept,m.pg[page].h
+rows(m Mob&):
+	SERVERS.clear(); SERVERS.push(core::Srv{}); m.at = 0; SERVERS[0].me = str("ann"); SERVERS[0].uid = 1; room ~= core::Chan{}; room.id = 3; room.name = str("food"); room.code = str("abcd1234"); SERVERS[0].base = str("https://a.test"); SERVERS[0].chans.push(room)
+	for i 7: SERVERS[0].msgs.push(note(i+1,"Ask @kim and @lee to bring plates."))
+	SERVERS[0].msgs.push(note(8,"Say it in https://a.test/app?channel=abcd1234 now.")); SERVERS[0].msgs.push(note(9,"Plain words stay as they are."))
+	faces_check(m,1000.0); first f32[>..] ~= []
+	for i 9: kept,page := tall(m,i,260.0); first.push(kept); verify(kept == page,"a message is as high as its text")
+	SERVERS[0].mem.push(person(4,"kim","Kimberly Alexandra Montgomery")); SERVERS[0].mem.push(person(5,"lee","Leander Christopher Hollingsworth")); SERVERS[0].rev += 1; before := SERVERS[0].rev; hold := SERVERS[0].msgs[8].hk
+	faces_check(m,1001.0); verify(SERVERS[0].rev != before && ROWS.rev == -1,"names that arrive late have the rows measured again")
+	for i 7: kept,page := tall(m,i,260.0); verify(kept > first[i]+7.0 && kept == page,"a mention that grew makes its message higher")
+	calm,page8 := tall(m,8,260.0); verify(SERVERS[0].msgs[8].hk == hold && calm == first[8] && page8 == calm,"a message without names keeps its height")
+	seven,page7 := tall(m,0,260.0); SERVERS[0].mem[0].display = str("K"); SERVERS[0].mem[1].display = str("L"); faces_check(m,1009.0); kept,page := tall(m,0,260.0); verify(kept < seven && kept == page,"a shorter display name makes the message lower again")
+	SERVERS[0].mem[0].display = str("i"); faces_check(m,1017.0); tall(m,0,260.0); was := m.pg[SERVERS[0].msgs[0].fk].text.len; SERVERS[0].mem[0].display = str("W"); stamp := NAMED; faces_check(m,1025.0); verify(NAMED == stamp+1 && was > 0,"a new name of the same length is noticed")
+	SERVERS[0].chans[0].name = str("food and drinks for the summer party by the lake"); SERVERS[0].rev += 1; faces_check(m,1026.0); kept,page = tall(m,7,260.0); verify(kept > first[7]+7.0 && kept == page,"a renamed channel makes its message higher")
+	card::KEYS.push(card::Nick{4,str("My oldest friend from the climbing club")}); faces_check(m,1034.0); kept,page = tall(m,0,260.0); verify(kept > first[0]+7.0 && kept == page,"a nickname I gave makes the message higher")
+	stamp = NAMED; card::KEYS[0].value = str("My eldest friend from the climbing club"); faces_check(m,1042.0); verify(NAMED == stamp+1,"a changed nickname is noticed")
+	stamp = NAMED; SERVERS[0].rev += 1; faces_check(m,1050.0); verify(NAMED == stamp,"nothing is measured again when no name changed"); card::KEYS.clear(); SERVERS.clear()
+serve(fd int, word const byte[:]) bool:
+	c ~= -1; till := clock()+7.0
+	while c < 0 && clock() < till { c = net::accept(fd); sleep_ms(1) }
+	if c < 0: return false
+	ask byte[>..] ~= []; while find(ask[..],"\r\n\r\n") < 0 && clock() < till { net::recv(c,ask,7000); sleep_ms(1) }
+	net::send_all(c,str("HTTP/1.1 ",word,"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")[..]); net::close(c); true
+settled(m Mob&, k int, now real) bool: till := clock()+7.0; while m.pics[k].st != 3 && clock() < till { pump_pics(m,now); sleep_ms(1) } m.pics[k].st == 3
+pictures(m Mob&):
+	IS_MOB = true; ARG_DIR = envs("HN_DIR"); SERVERS.clear(); SERVERS.push(core::Srv{}); m.at = 0; m.pics.clear(); REELS.clear(); m.fno = 7
+	fd ~= net::listen(net::addr("127.0.0.1",0),7); port := net::local_port(fd); net::close(fd); SERVERS[0].base = str("http://127.0.0.1:",port)
+	for i 3: k := pic_of(m,str("/uploads/",i,".png")[..],false); m.pics[k].st = 2; m.pics[k].used = if i == 0 { 3 } else { m.fno }
+	write_file(str(dir(),"/trim")[..],"60"); tidy(m,clock(),true); verify(m.pics.len == 2 && m.pics[0].url[..] == "/uploads/1.png" && m.pics[0].st == 2,"the pictures on the screen stay when Android asks for memory"); verify(!file_exists(str(dir(),"/trim")[..]),"the memory request is used up")
+	m.pics.clear(); REELS.clear(); k := pic_of(m,"/uploads/a.png",false); now := clock(); SERVERS[0].st = core::S_LINK; verify(settled(m,k,now) && m.pics[k].lost,"a picture without a network fails for now")
+	for i 7: pump_pics(m,now+777.0)
+	verify(m.pics[k].st == 3,"nothing is fetched while the server is away"); fd = net::listen(net::addr("127.0.0.1",port),7); SERVERS[0].st = core::S_LIVE
+	pump_pics(m,now); verify(m.pics[k].st == 1,"a failed picture is fetched again when the server is back"); verify(serve(fd,"503 Busy") && settled(m,k,now) && m.pics[k].lost,"a busy server is asked again later")
+	pump_pics(m,now); verify(m.pics[k].st == 3,"not at once"); m.pics[k].used = 0; pump_pics(m,now+77.0); verify(m.pics[k].st == 3,"not when nobody sees it"); m.pics[k].used = m.fno; pump_pics(m,now+77.0); verify(m.pics[k].st == 1 && serve(fd,"404 Not Found") && settled(m,k,now) && !m.pics[k].lost,"a visible picture is tried again after a rest")
+	SERVERS[0].st = core::S_LINK; pump_pics(m,now+777.0); SERVERS[0].st = core::S_LIVE; pump_pics(m,now+777.0); verify(m.pics[k].st == 3,"a picture the server does not have stays gone"); net::close(fd); m.pics.clear(); REELS.clear(); SERVERS.clear()
+bare(m Mob&):
+	SERVERS.clear(); SERVERS.push(core::Srv{}); m.at = 0; room ~= core::Chan{}; room.id = 3; room.code = str("abcd1234"); room.latest = 900; SERVERS[0].cur = str("abcd1234"); SERVERS[0].st = core::S_LIVE; SERVERS[0].chans.push(room); SERVERS[0].msgs.push(note(4,"old")); SERVERS[0].mid = true; SERVERS[0].asked = -10.0
+	core::present(SERVERS[0]); verify(core::loading(SERVERS[0]) && core::awaited(SERVERS[0]),"jumping to the newest messages shows that they are loading"); verify(!SERVERS[0].mid,"a message sent meanwhile is shown at once")
+	SERVERS[0].asked = clock()-77.0; verify(!core::loading(SERVERS[0]) && core::awaited(SERVERS[0]),"a slow answer never looks like an empty channel"); core::on_event(SERVERS[0],"message-history","[{\"channelCode\":\"abcd1234\",\"messages\":[]}]"); verify(!core::awaited(SERVERS[0]),"an answer without messages does")
+	SERVERS[0].chans[0].latest = 0; SERVERS[0].asked = clock()-77.0; verify(!core::awaited(SERVERS[0]),"a channel that never had messages is not waited for"); SERVERS.clear()
+words():
+	home byte[>..] ~= []; env("WORDS",home); data byte[>..] ~= []; read_file(str(home,"/words.txt")[..],data); lang::load(data[..],"de"); p ~= Pic{}; verify(pic_note(p) == lang::t("Loading…"),"a picture on its way says so"); p.st = 3; verify(pic_note(p) == "Bild nicht verfügbar","a failed picture says so in German"); p.big = true; verify(pic_note(p) == "Zu groß zum Anzeigen","a picture that is too large says so in German"); lang::load(data[..],"")
+seat(m Mob&, live bool):
+	SERVERS.clear(); s ~= core::Srv{}; s.uid = 7; s.base = str("http://127.0.0.1:9"); s.token = str("t"); s.cur = str("test"); s.retry = clock()+77777.0; for i 2: s.chans.push(core::Chan{id:71+i,name:str(["first","second"][i]),code:str(["test","other"][i])})
+	SERVERS.push(s); SERVERS[0].st = core::S_OFF; if live { online() }
+	m.at = 0; m.mode = 2; m.goto_server = -1; m.edit = 0; m.ex.locked = false; mob_inbox::drop(); delete_file(str(dir(),"/drafts")[..]); KEPTDRAFTS.clear(); fresh(m); chatdraft(m)
+online(): SERVERS[0].ss.push(net::sio_local()); SERVERS[0].st = core::S_LIVE
+fresh(m Mob&): m.drafts.clear(); m.draftkeys.clear(); m.draftkey.clear(); ROOMS.clear(); m.dl = 0; m.tdl = 0; THREADKEY.clear(); GOING = Visit{}; m.note.clear()
+tap(m Mob&, spot const byte[:], said const byte[:] = "see you at seven", root int = 0): write_file(str(dir(),"/incoming-link.txt")[..],str("haven://channel/",spot,"?server=http://127.0.0.1:9&thread=",root,"&draft=",push::b64u(said))[..]); poll_links(m)
+turns(m Mob&, n int): for i n { visit_tick(m); chatdraft(m) }
+late(m Mob&): GOING.until = clock()-0.1; turns(m,3)
+quick(m Mob&):
+	IS_MOB = true; ARG_DIR = envs("HN_DIR"); sec_vault::set_key_hex("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"); m.draft.resize(2048,0); m.tdraft.resize(2048,0)
+	seat(m,true); tap(m,"other"); turns(m,3); verify(SERVERS[0].cur[..] == "other" && m.draft[..m.dl] == "see you at seven","a failed quick reply waits in the message box of its channel")
+	setbuf(m.draft[..],m.dl,"hello"); tap(m,"other"); tap(m,"other"); turns(m,3); verify(m.draft[..m.dl] == "hello\nsee you at seven","it goes below words already there, once"); verify(!file_exists(str(dir(),"/incoming-link.txt")[..]),"a link that was taken over is removed")
+	seat(m,false); tap(m,"other"); turns(m,3); late(m); online(); turns(m,3); core::enter(SERVERS[0],"other"); chatdraft(m); verify(m.draft[..m.dl] == "see you at seven","without a connection the words are still kept after the wait")
+	seat(m,false); tap(m,"other"); fresh(m); drafts_load(m); online(); chatdraft(m); core::enter(SERVERS[0],"other"); chatdraft(m); verify(m.draft[..m.dl] == "see you at seven","closing the app right after the tap keeps them too")
+	seat(m,true); tap(m,"other"); m.ex.locked = true; late(m); m.ex.locked = false; turns(m,3); verify(SERVERS[0].cur[..] == "other" && m.draft[..m.dl] == "see you at seven","a locked app does not use up the wait")
+	seat(m,false); room := copy(SERVERS[0].chans); SERVERS[0].chans.clear(); SERVERS[0].cur.clear(); tap(m,"other"); turns(m,3); late(m); SERVERS[0].chans = copy(room); SERVERS[0].cur = str("test"); online(); turns(m,3); verify(SERVERS[0].cur[..] == "other" && m.draft[..m.dl] == "see you at seven","an app started without a connection opens the channel once it is back")
+	seat(m,true); tap(m,"other","see you at seven",55); turns(m,3); verify(SERVERS[0].cur[..] == "other" && SERVERS[0].sparent == 55 && m.dl == 0 && m.tdraft[..m.tdl] == "see you at seven","a thread reply waits in the thread")
+	seat(m,true); tap(m,"gone"); turns(m,3); late(m); verify(mob_inbox::HELD.text[..] == "see you at seven","words for a channel that is gone can go to another one")
+	seat(m,false); s ~= core::Srv{}; s.uid = 8; s.base = str("http://127.0.0.1:7"); s.token = str("u"); SERVERS.push(s); tap(m,"other"); turns(m,2); m.at = 1; visit_tick(m); verify(m.goto_server < 0,"choosing another server ends the wait")
+	big byte[>..] ~= []; for i 700 { big.append("word ") }; big.append("end"); seat(m,false); tap(m,"other",big[..]); online(); turns(m,3); verify(m.draft[..m.dl] == big[..],"a long reply is kept in full")
+	seat(m,true); m.edit = 5; STASH = str("hello"); setbuf(m.draft[..],m.dl,"changed words"); tap(m,"test"); turns(m,3); verify(m.edit == 0 && m.draft[..m.dl] == "hello\nsee you at seven","a message being edited is not mixed with the reply")
+	seat(m,false); SERVERS[0].token.clear(); tap(m,"other"); verify(mob_inbox::HELD.text[..] == "see you at seven","words for a server I left are offered to another channel"); mob_inbox::drop(); GOING = Visit{}; SERVERS.clear()
+kept(m Mob&, code const byte[:]) byte[>..]: core::enter(SERVERS[0],code); chatdraft(m); str(m.draft[..m.dl])
+listed(first const byte[:], second const byte[:]): core::on_event(SERVERS[0],"channels-list",str("[[{\"id\":71,\"name\":\"first\",\"code\":\"",first,"\"},{\"id\":72,\"name\":\"second\",\"code\":\"",second,"\"}]]")[..])
+moving(m Mob&):
+	seat(m,true); kept(m,"other"); setbuf(m.draft[..],m.dl,"for later"); kept(m,"test"); setbuf(m.draft[..],m.dl,"right now"); core::on_event(SERVERS[0],"channel-code-rotated","[{\"channelId\":72,\"oldCode\":\"other\",\"newCode\":\"newer\"}]"); turns(m,2)
+	verify(m.draft[..m.dl] == "right now" && kept(m,"newer")[..] == "for later","words typed in another channel stay with it when its code changes"); verify(kept(m,"test")[..] == "right now","and the open one keeps its own")
+	seat(m,true); kept(m,"test"); tuck(m,0,"other",0,"see you at seven"); tuck(m,0,"other",55,"deep words"); SERVERS[0].st = core::S_OFF; turns(m,2); SERVERS[0].st = core::S_LIVE; listed("test","away1"); turns(m,2); verify(SERVERS[0].cur[..] == "test" && kept(m,"away1")[..] == "see you at seven","a returned quick reply follows a change made while the phone was offline")
+	SERVERS[0].sparent = 55; SERVERS[0].smode = 3; chatdraft(m); verify(m.tdraft[..m.tdl] == "deep words","so does one for a thread"); SERVERS[0].sparent = 0; SERVERS[0].smode = 0; listed("away1","test"); turns(m,2); verify(kept(m,"test")[..] == "see you at seven" && kept(m,"away1").len == 0,"two channels that trade codes keep their own words")
+	seat(m,true); tuck(m,0,"other",0,"one"); listed("test","later"); tuck(m,0,"later",0,"two"); chatdraft(m); verify(kept(m,"later")[..] == "two\none","words kept under both codes come together"); core::stage_att(SERVERS[0],str(dir(),"/drafts")[..]); verify(SERVERS[0].att.len == 1 && SERVERS[0].att[0].channel[..] == "later","a picture is added"); kept(m,"test"); listed("test","final"); chatdraft(m); verify(SERVERS[0].att.len == 1 && SERVERS[0].att[0].channel[..] == "final","a picture that was not sent yet moves along"); SERVERS[0].att.clear()
+	seat(m,false); tap(m,"other"); fresh(m); SERVERS[0].chans.clear(); drafts_load(m); online(); listed("test","moved"); turns(m,3); verify(kept(m,"moved")[..] == "see you at seven","closing the app right after the tap and a new code before the next start lose nothing")
+	fresh(m); SERVERS[0].chans.clear(); drafts_load(m); SERVERS[0].cur = str("test"); tap(m,"other","an old notification"); listed("test","moved"); turns(m,3); verify(SERVERS[0].cur[..] == "moved" && find(m.draft[..m.dl],"an old notification") >= 0 && !mob_inbox::waiting(),"a notification from before the change opens the channel with its words")
+	verify(ROOMS.len == 1,"one list for one account"); depart(m,0,true); verify(ROOMS.len == 0 && m.drafts.len == 0,"signing out forgets the list too"); SERVERS.clear(); GOING = Visit{}
+main():
+	m ~= Mob{}; build_fonts(m,ui::Context{0})
+	rows(m); pictures(m); bare(m); words(); quick(m); moving(m)
+	print(if FAILS == 0 { "PASS drawing and keeping" } else { "FAILED" }); exit(if FAILS == 0 { 0 } else { 1 })
+```

@@ -118,7 +118,7 @@ extern "libSDL3.so.0" {
 }
 struct Reel { on bool = false, busy bool = false, due real = 0.0 }
 REELS Reel[>..] ~= []
-struct Pic { round int = 0, big bool = false, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
+struct Pic { round int = 0, big bool = false, lost bool = false, tries int = 0, due real = 0.0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
 TAP_OK ~= true
 DID_DRAG ~= false
 CLIP_ON ~= false
@@ -358,6 +358,7 @@ setbuf(buf byte[:], len int&, s const byte[:]):
 	for i n: buf[i] = s[i]
 	if n < buf.len: buf[n] = 0
 	len = n
+refill(buf byte[>..]&, len int&, s const byte[:]): if s.len >= buf.len { buf.resize(s.len+777,0) }; setbuf(buf[..],len,s)
 bstr(buf const byte[:], len int) const byte[:]: buf[0..clamp(len, 0, buf.len)]
 toast(m Mob&, words const byte[:]): txt := lang::t(words); reader::tell(txt); m.note = str(txt); m.noted = clock() + max(3.0,min(7.0,txt.len as real*0.055))
 toast_now(m Mob&) const byte[:]: if m.note.len > 0 && clock() < m.noted { m.note[..] } else if SERVERS.len > 0 && m.at < SERVERS.len && SERVERS[m.at].note.len > 0 { SERVERS[m.at].note[..] } else { "" }
@@ -445,6 +446,35 @@ KEPTDRAFTS byte[>..] ~= []
 KEPTAT real ~= 0.0
 draft_line(all byte[>..]&, key const byte[:], text const byte[:]):
 	if key.len > 0 && trim(text).len > 0: all.append(key); all.push(31); all.append(text); all.push(30)
+struct Rooms { key byte[>..] = [], codes byte[>..][>..] = [], ids int[>..] = [], line byte[>..] = [] }
+ROOMS Rooms[>..] ~= []
+rooms(i int) int:
+	key := str(SERVERS[i].base,"\n",core::account(SERVERS[i]),"\n"); for z ROOMS.len: if ROOMS[z].key[..] == key[..]: return z
+	ROOMS.push(Rooms{key:key}); ROOMS.len-1
+roomed(v Rooms&, code const byte[:], id int = 0) int:
+	for k v.codes.len: if (if id > 0 { v.ids[k] == id } else { v.codes[k][..] == code }): return k
+	-1
+coded(from Rooms&, to Rooms&, code const byte[:]) byte[>..]: k := roomed(from,code); j := if k < 0 || from.ids[k] <= 0 { -1 } else { roomed(to,"",from.ids[k]) }; if j < 0 { str(code) } else { copy(to.codes[j]) }
+rekey(from Rooms&, to Rooms&, key const byte[:]) byte[>..]:
+	if !starts_with(key,from.key[..]): return str(key)
+	cut := find(key[from.key.len..],"\n"); n := if cut < 0 { key.len } else { from.key.len+cut }; str(from.key,coded(from,to,key[from.key.len..n]),key[n..])
+resettle(m Mob&, i int):
+	n := SERVERS[i].chans.len; if SERVERS[i].token.len == 0 || n == 0: return
+	z := rooms(i); same ~= ROOMS[z].codes.len >= n; for c n: same = same && ROOMS[z].ids[c] == SERVERS[i].chans[c].id && ROOMS[z].codes[c][..] == SERVERS[i].chans[c].code[..]
+	if same: return
+	past ~= copy(ROOMS[z]); news ~= false; for c n: k := roomed(past,SERVERS[i].chans[c].code[..]); news = news || SERVERS[i].chans[c].id > 0 && (k < 0 || k != roomed(past,"",SERVERS[i].chans[c].id))
+	ROOMS[z].codes.clear(); ROOMS[z].ids.clear(); for c n: ROOMS[z].codes.push(copy(SERVERS[i].chans[c].code)); ROOMS[z].ids.push(SERVERS[i].chans[c].id)
+	for j past.codes.len: if past.ids[j] > 0 && ROOMS[z].codes.len < n+77 && core::find_chan(SERVERS[i],past.codes[j][..]) < 0: ROOMS[z].codes.push(copy(past.codes[j])); ROOMS[z].ids.push(past.ids[j])
+	if !news: return
+	ROOMS[z].line.clear(); for j ROOMS[z].codes.len: ROOMS[z].line.append(str(ROOMS[z].codes[j],"=",ROOMS[z].ids[j],",")[..])
+	now ~= copy(ROOMS[z]); m.draftkey = rekey(past,now,m.draftkey[..]); THREADKEY = rekey(past,now,THREADKEY[..]); for j SERVERS[i].att.len: SERVERS[i].att[j].channel = coded(past,now,SERVERS[i].att[j].channel[..])
+	if (if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }) == i: GOING.code = coded(past,now,GOING.code[..])
+	keys byte[>..][>..] ~= []; words byte[>..][>..] ~= []; j ~= m.draftkeys.len-1
+	while j >= 0:
+		key := rekey(past,now,m.draftkeys[j][..]); if key[..] != m.draftkeys[j][..] || key[..] == m.draftkey[..] || key[..] == THREADKEY[..]: keys.push(key); words.push(copy(m.drafts[j])); remove_at(m.draftkeys,j); remove_at(m.drafts,j)
+		j -= 1
+	for k keys.len: q := keys.len-1-k; place(m,keys[q][..],words[q][..])
+	drafts_keep(m,true)
 drafts_load(m Mob&):
 	raw byte[>..] ~= []; cut byte[>..] ~= []; end byte[>..] ~= []; cut.push(31); end.push(30)
 	if !IS_MOB || !sec_vault::has_key() || !read_file(str(dir(),"/drafts")[..],raw): return
@@ -455,6 +485,9 @@ drafts_load(m Mob&):
 		for i SERVERS.len:
 			if SERVERS[i].token.len == 0 || !starts_with(all[from..from+a],str(SERVERS[i].base,"\n")[..]): continue
 			if all[from..from+a] == str(SERVERS[i].base,"\n",core::account(SERVERS[i]),"\n\npictures")[..]: core::art_back(SERVERS[i],all[from+a+1..from+b])
+			else if ends_with(all[from..from+a],"\n\nrooms"):
+				v ~= Rooms{key:str(all[from..from+a-6]),line:str(all[from+a+1..from+b])}; for one split(v.line[..],','): eq := max(rfind(one,"="),0); id, ok := parse_int(one[min(eq+1,one.len)..]); if eq > 0 && ok { v.codes.push(str(one[..eq])); v.ids.push(id as! int) }
+				ROOMS.push(v)
 			else if !ends_with(all[from..from+a],"\n\npictures"): m.draftkeys.push(str(all[from..from+a])); m.drafts.push(str(all[from+a+1..from+b]))
 			break
 		from += b+1
@@ -464,33 +497,43 @@ drafts_keep(m Mob&, soon bool = false):
 	for i m.drafts.len: draft_line(all,m.draftkeys[i][..],m.drafts[i][..])
 	draft_line(all,m.draftkey[..],if m.edit == 0 { m.draft[..m.dl] } else { STASH[..] }); draft_line(all,THREADKEY[..],m.tdraft[..m.tdl])
 	for i SERVERS.len: if SERVERS[i].token.len > 0: for j SERVERS[i].att.len: draft_line(all,str(SERVERS[i].base,"\n",core::account(SERVERS[i]),"\n\npictures")[..],core::art_line(SERVERS[i],j)[..])
+	for z ROOMS.len: draft_line(all,str(ROOMS[z].key,"\nrooms")[..],ROOMS[z].line[..])
 	if all[..] == KEPTDRAFTS[..]: KEPTAT = 0.0; return
 	if KEPTAT <= 0.0: KEPTAT = clock()+1.0
 	if !soon && clock() < KEPTAT && gfx::focused(): return
 	KEPTAT = 0.0; write_file_atomic(str(dir(),"/drafts")[..],sec_vault::seal_token(all[..],"drafts")[..]); KEPTDRAFTS = all
-depart(m Mob&, i int):
-	key := str(SERVERS[i].base,"\n"); j ~= m.draftkeys.len-1; core::leave(SERVERS[i])
+depart(m Mob&, i int, gone bool = false):
+	key := str(SERVERS[i].base,"\n"); j ~= m.draftkeys.len-1; core::leave(SERVERS[i],gone)
 	while j >= 0:
 		if starts_with(m.draftkeys[j][..],key[..]): remove_at(m.draftkeys,j); remove_at(m.drafts,j)
 		j -= 1
+	j = ROOMS.len-1; while j >= 0: if starts_with(ROOMS[j].key[..],key[..]) { remove_at(ROOMS,j) }; j -= 1
 	if starts_with(m.draftkey[..],key[..]): edit_end(m); m.dl = 0; m.draftkey.clear()
 	if starts_with(THREADKEY[..],key[..]): m.tdl = 0; THREADKEY.clear()
 	drafts_keep(m,true)
+nook(s core::Srv&, code const byte[:], root int = 0) byte[>..]: str(s.base,"\n",core::account(s),"\n",code,if root > 0 { str("\nthread/",root) } else { str("") })
+place(m Mob&, key const byte[:], text const byte[:]):
+	if key == m.draftkey[..] && m.edit != 0: STASH = mob_inbox::joined(STASH[..],text)
+	else if key == m.draftkey[..]: words := mob_inbox::joined(m.draft[..m.dl],text); refill(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl
+	else if key == THREADKEY[..]: words := mob_inbox::joined(m.tdraft[..m.tdl],text); refill(m.tdraft,m.tdl,words[..]); THREADCARET = m.tdl
+	else: old := exchange(m,"",key,""); words := mob_inbox::joined(old[..],text); exchange(m,key,"",words[..])
+tuck(m Mob&, i int, code const byte[:], root int, text const byte[:]): place(m,nook(SERVERS[i],code,root)[..],text); drafts_keep(m,true)
 chatdraft(m Mob&):
-	key := str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid, "\n", SERVERS[m.at].cur)
+	for i SERVERS.len: resettle(m,i)
+	key := nook(SERVERS[m.at],SERVERS[m.at].cur[..])
 	parent := SERVERS[m.at].sparent
-	thread := if parent > 0 && SERVERS[m.at].smode == 3 { str(key, "\nthread/", parent) } else { str("") }
+	thread := if parent > 0 && SERVERS[m.at].smode == 3 { nook(SERVERS[m.at],SERVERS[m.at].cur[..],parent) } else { str("") }
 	if thread[..] != THREADKEY[..]:
 		if NESTED: m.shkind = 0
 		THREADCARET = -1; NESTED = false; THREADBURN = false; LASTTHREAD = -1
 		out := str(bstr(m.tdraft[..], m.tdl))
-		draft := exchange(m, THREADKEY[..], thread[..], out[..]); setbuf(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
-	if key[..] == m.draftkey[..]: owed(m); return
+		draft := exchange(m, THREADKEY[..], thread[..], out[..]); refill(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
+	if key[..] == m.draftkey[..]: return
 	if m.draftkey.len > 0:
 		old := copy(m.draftkey); out := if m.edit == 0 { str(bstr(m.draft[..], m.dl)) } else { copy(STASH) }
-		draft := exchange(m, old[..], key[..], out[..]); setbuf(m.draft, m.dl, draft[..])
+		draft := exchange(m, old[..], key[..], out[..]); refill(m.draft, m.dl, draft[..])
 		m.quote = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false; m.rsc = 0; m.msl = 0; m.seen_id = 0
-	else if m.dl == 0: first := exchange(m,"",key[..],""); setbuf(m.draft,m.dl,first[..])
+	else if m.dl == 0: first := exchange(m,"",key[..],""); refill(m.draft,m.dl,first[..])
 	m.prev_dl = m.dl; m.draftkey = key; CARET = -1; ACEND = -1; HINTS = suggest::Menu{}; m.burn_s = 0; m.silent = false
 HEALTHBASE byte[>..] ~= []
 HEALTHSET byte[>..] ~= []
@@ -727,15 +770,15 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
 stage_files(m Mob&, raw const byte[:], panel int, spoiler bool) bool:
-	added ~= 0; heavy ~= 0
+	added ~= 0; heavy ~= 0; own ~= false
 	for file split(raw,'\n'):
 		if file.len == 0: continue
 		most := core::stage_most(SERVERS[m.at],file)
-		if lift::oversize(file,most): core::release_copy(file); heavy = most; continue
+		if lift::oversize(file,most): core::release_copy(file); heavy = most; own = most != core::server_most(SERVERS[m.at]); continue
 		if !core::stage_att(SERVERS[m.at],file,panel,spoiler): continue
 		added += 1; ready_photo(m,file)
 	if added > 0: m.at_chat = true
-	if heavy > 0: toast(m,lift::too_big(heavy)[..])
+	if heavy > 0: toast(m,lift::too_big(heavy,own)[..])
 	else if added == 0: toast(m,"Choose a chat before attaching a file")
 	heavy == 0 && added > 0
 LOOKING ~= true
@@ -779,7 +822,7 @@ poll_pick(m Mob&):
 		toast(m,"Selection canceled after switching chats"); return
 	pt := trim(b[..])
 	if pt.len == 0: return
-	if m.pickfor >= 1 && m.pickfor <= 3 && lift::oversize(pt,lift::SHARE_MB*1048576): core::release_copy(pt); toast(m,lift::too_big(lift::SHARE_MB*1048576)[..]); return
+	if m.pickfor >= 1 && m.pickfor <= 3 && lift::oversize(pt,lift::PIC_MB*1048576): core::release_copy(pt); toast(m,lift::too_big(lift::PIC_MB*1048576,true)[..]); return
 	if m.pickfor >= 1 && m.pickfor <= 3 && crop_open(m,pt,m.pickfor): return
 	if m.pickfor == 1 || m.pickfor == 2: ready_photo(m,pt)
 	if m.pickfor == 1: core::upload_as(SERVERS[m.at], pt, "/api/upload-avatar"); toast(m,lang::t("Uploading…"))
@@ -800,11 +843,9 @@ poll_links(m Mob&):
 	if read_file(bpp[..], bp): delete_file(bpp[..]); back_press(m)
 	lk byte[>..] ~= []; lkp := str(dir(), "/incoming-link.txt")
 	if read_file(lkp[..], lk):
-		delete_file(lkp[..]); raw := trim(lk[..]); FRONT.link = clock()
+		raw := trim(lk[..]); FRONT.link = clock(); if starts_with(raw,"haven://channel/") && raw.len > 16 { arrive(m,raw[16..raw.len]) }; delete_file(lkp[..])
 		if raw == "haven://channel/": return
-		if starts_with(raw, "haven://channel/"):
-			spot := raw[16..raw.len]; room := notice::room(spot); visit(notice::part(spot,"server")[..],room[..],notice::number(spot,"thread"),notice::number(spot,"message"),notice::number(spot,"call") > 0); said := push::unb64u(notice::part(spot,"draft")[..]); GOING.words = str(trim(said[..]))
-		else:
+		if !starts_with(raw, "haven://channel/"):
 			u := norm_url(raw)
 			if u.len > 0:
 				at := origin(u[..]); k := saved_index(at[..])
@@ -817,7 +858,7 @@ poll_links(m Mob&):
 	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
 	if read_file(shp[..], sh):
 		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; mob_inbox::lighten(); lost := mob_inbox::HELD.skipped
-		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 100 MB).",str(lost)[..])[..])
+		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 2047 MB).",str(lost)[..])[..])
 		signed := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0
 		if mob_inbox::waiting() && !signed: toast(m,lang::t("Sign in to Haven, then share again"))
 INBOX := 67
@@ -845,7 +886,7 @@ inbox_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	if pick < 0: return
 	code := copy(s.chans[pick].code); m.shkind = 0; land(m,s,activity::CHANNEL,code[..],0,0,"",false); chatdraft(m)
 	if s.cur[..] != code[..]: return
-	words := mob_inbox::joined(m.draft[..m.dl],mob_inbox::HELD.text[..]); setbuf(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; list byte[>..] ~= []
+	words := mob_inbox::joined(m.draft[..m.dl],mob_inbox::HELD.text[..]); refill(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; list byte[>..] ~= []
 	for one mob_inbox::HELD.files: list.append(one[..]); list.push('\n')
 	mob_inbox::drop(); m.at_chat = true
 	if list.len == 0 || stage_files(m,list[..],0,false): toast(m,lang::t("Shared content ready to send"))
@@ -886,7 +927,7 @@ poster_pump(m Mob&) bool:
 		if !ok && said[..] != str("!",POSTER.dest)[..] && clock()-POSTER.at < 47.0: return false
 		if POSTER.near && PLAYED.len == 0: reel::stop()
 		POSTER.step = if ok && i >= 0 { 2 } else { 3 }
-		if i >= 0 && !ok: m.pics[i].st = 3
+		if i >= 0 && !ok: m.pics[i].st = 3; m.pics[i].lost = true; m.pics[i].tries = 7
 	if POSTER.step == 2 && i >= 0 && m.pics[i].st == 1:
 		if m.pics[i].ticket == 0: m.pics[i].ticket = images::local(POSTER.dest[..],"",images::COVER,images::Box{(POSTER.wide as f32*CUR_SC) as int,(200.0*CUR_SC) as int,mob_look::rad(8.0)*CUR_SC})
 		return false
@@ -1045,7 +1086,7 @@ tidy(m Mob&, now real, away bool):
 	pressed := delete_file(str(dir(),"/trim")[..])
 	if !pressed && (GONE == 0.0 || now-GONE < 7.0): return
 	GONE = 0.0; TIDY = -1.0; i ~= m.pics.len
-	while i > 0: i -= 1; if pressed || m.pics[i].used < m.fno-1 { forget_pic(m,i) }
+	while i > 0: i -= 1; if m.pics[i].used < m.fno-1 { forget_pic(m,i) }
 	c_trim(); c_mallopt(-101 as i32,0 as i32)
 forget_pic(m Mob&, i int):
 	if m.pics[i].tex.id != 0: gfx::release(m.pics[i].tex)
@@ -1218,7 +1259,7 @@ deliver_pic(m Mob&) bool:
 			REELS[i].busy = false; REELS[i].on = v.ms > 0; REELS[i].due = max(REELS[i].due+v.ms as real/1000.0,clock()+0.017)
 			if v.ms > 0 && v.w == m.pics[i].w && v.h == m.pics[i].h && v.data.len == v.w*v.h*4: STEPPED = true; gfx::update_texture(m.pics[i].tex,v.data[..])
 			return deliver_pic(m)
-		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].big = v.big; img_dirty(m,hash(m.pics[i].url[..])); return true
+		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].big = v.big; m.pics[i].lost = v.lost; m.pics[i].due = clock()+min(77.0,7.0*(1<<min(m.pics[i].tries,7)) as real); img_dirty(m,hash(m.pics[i].url[..])); return true
 		if m.pics[i].full: m.pics[i].source = v.source
 		REELS[i] = Reel{on:v.reel,due:clock()+v.ms as real/1000.0}
 		if m.pics[i].small && m.pics[i].shape == images::fitted(0.5,1.0,false):
@@ -1231,8 +1272,16 @@ deliver_pic(m Mob&) bool:
 preparing(path const byte[:]) bool:
 	for i core::HOLD.len: if core::HOLD[i].path[..] == path: return true
 	false
-pump_pics(m Mob&) bool:
-	changed ~= deliver_pic(m); pump_photos(); pump_file(m); pump_video(m); changed = poster_pump(m) || changed
+REACHED ~= false
+regain(m Mob&, now real) bool:
+	up := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].st == core::S_LIVE; back := up && !REACHED; REACHED = up; any ~= false
+	if !up: return false
+	for i m.pics.len:
+		if m.pics[i].st != 3 || !m.pics[i].lost || !back && (m.pics[i].tries >= 7 || now < m.pics[i].due || m.pics[i].used < m.fno-1): continue
+		m.pics[i].tries = if back { 0 } else { m.pics[i].tries+1 }; m.pics[i].st = 0; m.pics[i].lost = false; any = true; img_dirty(m,hash(m.pics[i].url[..]))
+	any
+pump_pics(m Mob&, now real = clock()) bool:
+	changed ~= deliver_pic(m); changed = regain(m,now) || changed; pump_photos(); pump_file(m); pump_video(m); changed = poster_pump(m) || changed
 	for i m.pics.len:
 		if m.pics[i].st == 0:
 			if images::ACTIVE >= images::CAP: break
@@ -1262,9 +1311,13 @@ pump_cust_emojis(m Mob&):
 		nm := core::gs(d, n, "name"); m.cn.push(nm); m.cu.push(core::gs(d, n, "url"))
 		md::names.append(str(":", nm, ":")[..]); n = d.nodes[n].next
 	actions::quick_load(s); clear_layout(m)
-faces_check(m Mob&):
-	if m.at >= SERVERS.len || !core::renamed(SERVERS[m.at],SERVERS.len*131+m.at+card::KEYS.len*17,clock()): return
-	ROWS.rev = -1; SERVERS[m.at].rev += 1
+faces_check(m Mob&, now real = clock()):
+	if m.at >= SERVERS.len: return
+	salt ~= SERVERS.len*131+m.at
+	for i card::KEYS.len: salt = core::blend(salt+card::KEYS[i].id*7,card::KEYS[i].value[..])
+	for i SERVERS.len: salt = core::blend(salt,SERVERS[i].alias[..])
+	if !core::renamed(SERVERS[m.at],salt,now): return
+	NAMED += 1; ROWS.rev = -1; SERVERS[m.at].rev += 1
 	for k m.pg.len: if m.pg[k].live: m.lw[k] = -1.0
 who_is(s core::Srv&, name const byte[:]) int, byte[>..]:
 	q := lower_ascii(name)
@@ -1856,8 +1909,8 @@ mail_lost(s core::Srv&) int:
 mail_panel(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	i := outbox::where(MAILAT); home := if i < 0 { -1 } else { mail_home(i) }
 	if home < 0: m.shkind = 0; return
-	dead := outbox::MAILS[i].state == outbox::DEAD; live := live_io(SERVERS[home]); here := mail_here(s,i,true)
-	why := str(if dead && outbox::MAILS[i].err.len > 0 { outbox::MAILS[i].err[..] } else if dead { lang::t("Haven couldn't deliver this message.") } else if live { "" } else { lang::t("This message will be sent when Haven reconnects.") },if here { str("") } else { str("\n\n",chan_title(SERVERS[home],outbox::MAILS[i].code[..]),if outbox::MAILS[i].root > 0 { str(" · ",lang::t("Thread")) } else { str("") },"\n",fit_text(m.f_r,outbox::MAILS[i].text[..],min(f.w-84.0,417.0))) })
+	dead := outbox::MAILS[i].state == outbox::DEAD; slow := outbox::MAILS[i].state == outbox::WAIT && outbox::held(i,clock()); live := live_io(SERVERS[home]) && !slow; here := mail_here(s,i,true)
+	why := str(if dead && outbox::MAILS[i].err.len > 0 { outbox::MAILS[i].err[..] } else if dead { lang::t("Haven couldn't deliver this message.") } else if live { "" } else if slow { lang::t("Slow mode") } else { lang::t("This message will be sent when Haven reconnects.") },if here { str("") } else { str("\n\n",chan_title(SERVERS[home],outbox::MAILS[i].code[..]),if outbox::MAILS[i].root > 0 { str(" · ",lang::t("Thread")) } else { str("") },"\n",fit_text(m.f_r,outbox::MAILS[i].text[..],min(f.w-84.0,417.0))) })
 	got := ask_box(c,m,f,lang::t(if dead { "Message not sent" } else if live { "Sending…" } else { "Waiting to send" }),why[..],[lang::t(if dead { "Retry" } else { "OK" }),lang::t("Delete"),lang::t("Copy text")],false)
 	if got == 0: return
 	m.shkind = 0; s.rev += 1
@@ -1868,9 +1921,9 @@ mail_panel(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	else if got == 3: gfx::set_clipboard(outbox::MAILS[i].text[..]); toast(m,lang::t("Copied"))
 mail_line(c ui::Context, m Mob&, ms core::Msg&, x f32, y f32, w f32, base u32, paint bool) f32:
 	if ms.mail < 2: return 0.0
-	t := mob_look::theme(); bad := ms.mail == 3; live := live_io(SERVERS[m.at]); i := outbox::where(-ms.id); files := if i < 0 { 0 } else { outbox::MAILS[i].files.len }; cols := max(1,((w+7.0)/71.0) as int); high := ((files+cols-1)/cols) as f32*71.0
+	t := mob_look::theme(); bad := ms.mail == 3; live := live_io(SERVERS[m.at]); i := outbox::where(-ms.id); slow := i >= 0 && outbox::MAILS[i].state == outbox::WAIT && outbox::held(i,clock()); files := if i < 0 { 0 } else { outbox::MAILS[i].files.len }; cols := max(1,((w+7.0)/71.0) as int); high := ((files+cols-1)/cols) as f32*71.0
 	if paint: for f files: tile(c,m,ui::rect(x+(f%cols) as f32*71.0,y+3.0+(f/cols) as f32*71.0,64.0,64.0),outbox::MAILS[i].files[f].path[..],outbox::MAILS[i].files[f].spoiler)
-	v := if bad { str(lang::t("Not sent · tap to retry"),if ms.mailerr.len > 0 { "\n" } else { "" },ms.mailerr) } else if !live { str(lang::t("Waiting to send")) } else { str(lang::t("Sending…"),if files > 0 && outbox::missing(i) >= 0 { str(" ",outbox::share(i),"%") } else { str("") }) }
+	v := if bad { str(lang::t("Not sent · tap to retry"),if ms.mailerr.len > 0 { "\n" } else { "" },ms.mailerr) } else if !live || slow { str(lang::t("Waiting to send"),if live { " · " } else { "" },if live { lang::t("Slow mode") } else { "" }) } else { str(lang::t("Sending…"),if files > 0 && outbox::missing(i) >= 0 { str(" ",outbox::share(i),"%") } else { str("") }) }
 	high+draw_wrap(c,F_SN,v[..],x,y+high+3.0,w,ui::font_height(F_SN)+3.0,base,if bad { mob_look::readable(t.danger,base) } else { t.text_muted },paint)+5.0
 post_bar(c ui::Context, m Mob&, s core::Srv&, x f32, bottom f32, w f32, bg u32) f32:
 	left,pct := core::up_left(s)
@@ -2124,7 +2177,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 		if ibtn_clear(c,ui::rect(x+w-51.0,bottom,36.0,36.0),0xE009,22.0,t.text_secondary): haptic(); tape::begin(spoken[..])
 		return
 	if ev & ui::EDIT_COMMITTED != 0 || ibtn(c,ui::rect(x+w-51.0,bottom,36.0,36.0),11,20.0,t.accent,mob_look::on_accent(t),7.0):
-		line := trim(m.tdraft[..m.tdl])
+		line := outbox::tidy(m.tdraft[..m.tdl])
 		if line.len > 0 || count > 0:
 			body := mob_extra::apply_emote_words(line,m.cn[..])
 			send_body(m,s,body[..],1)
@@ -2396,7 +2449,8 @@ saved_index(base const byte[:]) int:
 remove_saved(m Mob&, si int, manual bool):
 	if si < 0 || si >= SERVERS.len || si == m.at || !manual && SERVERS[si].token.len > 0: return
 	sync_smeta(m)
-	if manual: serversync::changed(m.listing,dir()[..],SERVERS[si].base[..],false); depart(m,si)
+	if manual: serversync::changed(m.listing,dir()[..],SERVERS[si].base[..],false); depart(m,si,true)
+	else: core::mail_wipe(SERVERS[si],true)
 	remove_at(SERVERS,si); remove_at(m.s_icon,si); remove_at(m.s_htry,si)
 	if m.at > si: m.at -= 1
 	if m.h_for >= si: m.h_for = if m.h_for == si { -1 } else { m.h_for-1 }
@@ -2442,8 +2496,9 @@ rehome(m Mob&, k int):
 	old := copy(SERVERS[k].base); next := copy(hosting::JOIN); token := copy(SERVERS[k].token); vols := copy(SERVERS[k].vols); wrap := copy(SERVERS[k].wrap); alias := copy(hosting::PARTY)
 	if m.at == k: hangup(m, SERVERS[k])
 	if (SERVERS[k].st == core::S_LINK || SERVERS[k].st == core::S_LIVE) && SERVERS[k].ss.len > 0: net::sio_close(SERVERS[k].ss[0])
+	core::mail_move(SERVERS[k],next[..]); files := copy(SERVERS[k].pastefiles); keep := SERVERS[k].remember
 	m.at = -1; hosting::moved(old[..], next[..]); hosting::leave()
-	SERVERS[k] = core::Srv{alias: alias, base: next, token: token, kdir: dir(), vols: vols, wrap: wrap}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
+	SERVERS[k] = core::Srv{pastefiles: files, alias: alias, base: next, token: token, kdir: dir(), vols: vols, wrap: wrap, remember: keep}; m.srv_sig.clear(); switch_srv(m, k); m.mode = 2; m.shkind = 0; save_srv(m)
 host_tick(m Mob&, now real) bool:
 	woke ~= hosting::step(now)
 	if hosting::FRESH: hosting::FRESH = false; toast(m, lang::t("Friends can join from anywhere now")); woke = true
@@ -2797,7 +2852,7 @@ front_dialog(c ui::Context, m Mob&, f ui::Rect):
 		if hbtn(c,m,ui::rect(r.x+7.0,r.y+r.h-56.0,wide(m.f_sb,lang::t("Remove"))+28.0,44.0),lang::t("Remove"),t.bg_tertiary,t.danger,7.0,true):
 			gone := copy(SERVERS[FRONT.who].base); FRONT.ask = 0; door::forget(gone[..])
 			if FRONT.who == m.at && SERVERS.len > 1: m.at = if FRONT.who == 0 { 1 } else { 0 }
-			if FRONT.who == m.at: depart(m,m.at); serversync::changed(m.listing,dir()[..],gone[..],false); SERVERS.clear(); m.at = 0; sync_smeta(m); save_srv(m)
+			if FRONT.who == m.at: depart(m,m.at,true); serversync::changed(m.listing,dir()[..],gone[..],false); SERVERS.clear(); m.at = 0; sync_smeta(m); save_srv(m)
 			else: remove_saved(m,FRONT.who,true)
 			return
 	away := hit == 1 || (k == EDITSRV || k == PICTURE || k == LEAVESRV || k == SIGNOUT) && shut(f,r)
@@ -3275,10 +3330,12 @@ img_dirty(m Mob&, h uint):
 		for id m.limg[k]:
 			if id == h: m.lw[k] = -1.0; ROWS.rev = -1; break
 AGE ~= 0
+NAMED ~= 0
+pic_note(p const Pic&) const byte[:]: lang::t(if p.big { "Too large to show" } else if p.st == 3 { "Image unavailable" } else { "Loading…" })
 md_high(m Mob&, ms core::Msg&, disp const byte[:], tw f32) f32:
-	mul := lsp_mul()*INK.mul; key := ((hash(disp) as! int)^AGE)|1
-	if ms.hk == key && ms.hw == tw && ms.th == mul: return ms.h
-	k := md_ensure(m,ms,disp,tw); if m.limg[k].len == 0 { ms.hk = key; ms.hw = tw; ms.th = mul; ms.h = m.lh[k] }
+	mul := lsp_mul()*INK.mul; base := (hash(disp) as! int)^AGE; named := ((base^(NAMED<<20))|3)^1
+	if (ms.hk == base|1 || ms.hk == named) && ms.hw == tw && ms.th == mul: return ms.h
+	k := md_ensure(m,ms,disp,tw); if m.limg[k].len == 0 { ms.hk = if m.pg[k].live { named } else { base|1 }; ms.hw = tw; ms.th = mul; ms.h = m.lh[k] }
 	m.lh[k]
 md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	k ~= ms.fk; h := hash(disp) as! int
@@ -3680,7 +3737,7 @@ embed_card(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, roo
 		ui::fill_rect(c,q,mob_look::rad(8.0),if rolling { ui::rgb(0,0,0) } else { mob_look::col_opaque(t.bg_tertiary) })
 		if ok: embeds::measured(k,m.pics[pk].w,m.pics[pk].h)
 		if ok && !rolling: ui::draw_image(c,ui::rect(q.x+(span-pw)*0.5,q.y,pw,tall),picture(m,pk),ui::rgb(255,255,255))
-		else if m.pics[pk].st == 3: embeds::broken(k)
+		else if m.pics[pk].st == 3 && !m.pics[pk].lost: embeds::broken(k)
 		if d.clip.len > 0 && !rolling: ui::fill_rect(c,ui::rect(q.x+span*0.5-26.0,q.y+deep*0.5-26.0,52.0,52.0),8.0,ui::rgba(0,0,0,150)); mob_icons::draw(c,0xE07A,q.x+span*0.5+1.0,q.y+deep*0.5,27.0,0xFFFFFFFF as u32)
 		if rolling:
 			whole_in := !CLIP_ON || q.y >= CLIP_Y && q.y+q.h <= CLIP_Y+CLIP_H
@@ -4033,7 +4090,7 @@ photo_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 		ui::push_scissor(c,r)
 		ui::draw_image(c,ui::rect(r.x+(r.w-dw)*0.5+ALBUM.x,r.y+(r.h-dh)*0.5+ALBUM.y,dw,dh),picture(m,pk),ui::rgb(255,255,255))
 		ui::push_scissor(c,f)
-	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") },0,0xffffff,1)
+	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),pic_note(m.pics[pk]),0,0xffffff,1)
 	if ALBUM.toolbar: photo_bar(c,m,f)
 	if m.shkind == 19: export_photo(m,full)
 draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x f32, y f32, tw f32) bool:
@@ -4053,7 +4110,7 @@ draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x 
 		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), lang::t("👁 SPOILER"), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	else:
 		ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(t.bg_tertiary))
-		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") }, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
+		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), pic_note(m.pics[pk]), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	if tapped(r):
 		if sp || hm: m.pics[pk].show = true; img_dirty(m,hash(u))
 		else: view_photo(m,s,id,u)
@@ -4977,18 +5034,18 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		if s.st != core::S_LIVE && s.streak > 1 && s.base != hosting::base() && !demo::mine(s.base[..]):
 			if down_card(c,m,s,ui::rect(x,y,w,h)): core::resume(s); toast(m,lang::t("Connecting…"))
 			pop_clip(c, ui::rect(wx, wy, ww, wh)); return
-		msg := if s.st != core::S_LIVE && !hosting::ON && s.base == hosting::base() { lang::t("Your server is off") } else if s.st != core::S_LIVE { lang::t("Connecting…") } else if (s.cur.len == 0 && s.list_due > 0.0 || clock()-s.asked < 10.0) { lang::t("Loading...") } else { lang::t("No messages yet. Say hi!") }; tw0 := wide(m.f_r, msg)
+		msg := if s.st != core::S_LIVE && !hosting::ON && s.base == hosting::base() { lang::t("Your server is off") } else if s.st != core::S_LIVE { lang::t("Connecting…") } else if (s.cur.len == 0 && s.list_due > 0.0 || core::awaited(s)) { lang::t("Loading...") } else { lang::t("No messages yet. Say hi!") }; tw0 := wide(m.f_r, msg)
 		say(c, ui::rect(x + (w - tw0) * 0.5, y + h * 0.45, tw0 + 16.0, 22.0), msg, m.f_r, bg, mob_look::col_opaque(t.text_muted))
 		pop_clip(c, ui::rect(wx, wy, ww, wh)); return
 	top_p := if mob_fx::has(mob_look::active_fx(),"christmas") { 20.0 as f32 } else { 17.0 as f32 }
 	room := max(w-text_in()-left_in()-(if actions::selecting(s) { 24.0 } else { 0.0 }), 120.0)
 	gap := mob_look::space(8.0)+(if mob_look::LOOK.braid_form { 0.5 } else { 0.0 })+(if mob_look::LOOK.layout[..] == "amniview" { 0.25 } else { 0.0 })+(if neon() { 0.125 } else { 0.0 }); spacing := lsp_mul()
-	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0; tip ~= s.rev-s.idle
+	same := ROWS.channel[..] == s.cur[..] && ROWS.ids.len > 0; tip ~= s.rev-s.roll.idle
 	held := m.quote > 0 || m.reply > 0 || m.edit > 0 || actions::selecting(s); actions::settle(s,max(m.quote,m.reply))
 	if !held && same && ROWS.rev == tip && ROWS.ids.len == s.msgs.len && m.mdrag != 1 && !m.mvel.on && s.jump == 0:
 		low := m.msc >= ROWS.lastmax as f32-20.0 && !s.mid
-		if core::shed(s,flow::first(ROWS,m.msc as f32-top_p),low): tip = s.rev-s.idle; m.stick = m.stick || low
-	steady := same && ROWS.width == room && ROWS.spacing == spacing && ROWS.gap == gap && ROWS.hidden == mob_look::LOOK.hide_nsfw; grew := steady && s.grown == tip && ROWS.rev == tip-1 && ROWS.ids.len+1 == s.msgs.len && ROWS.ids[0] == s.msgs[0].id && ROWS.ids[ROWS.ids.len-1] == s.msgs[s.msgs.len-2].id
+		if core::shed(s,flow::first(ROWS,m.msc as f32-top_p),low): tip = s.rev-s.roll.idle; m.stick = m.stick || low
+	steady := same && ROWS.width == room && ROWS.spacing == spacing && ROWS.gap == gap && ROWS.hidden == mob_look::LOOK.hide_nsfw; grew := steady && s.roll.grown == tip && ROWS.rev == tip-1 && ROWS.ids.len+1 == s.msgs.len && ROWS.ids[0] == s.msgs[0].id && ROWS.ids[ROWS.ids.len-1] == s.msgs[s.msgs.len-2].id
 	changed := !same || ROWS.rev != tip || ROWS.width != room || ROWS.spacing != spacing || ROWS.gap != gap || ROWS.hidden != mob_look::LOOK.hide_nsfw || ROWS.ids.len != s.msgs.len || ROWS.ids[0] != s.msgs[0].id || ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id
 	appended := same && ROWS.ids[ROWS.ids.len - 1] != s.msgs[s.msgs.len - 1].id && !s.mid
 	pinned := m.msc >= ROWS.lastmax as f32 - 0.5
@@ -5023,7 +5080,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if !same && !calm(): ENTER = flow::NOW; AGAIN = true
 	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
-	s.low = !held && !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
+	s.roll.low = !held && !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
 	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
 		lid := core::last_id(s)
 		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
@@ -5778,7 +5835,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if send_now && WRITING: HINTS.pending = true
 	if send_now && (m.dl > 0 || files):
 		if s.cur.len == 0: toast(m, "Connect to a chat first"); return th
-		raw := trim(bstr(m.draft[..],m.dl)); cmd := lower_ascii(raw)
+		raw := outbox::tidy(bstr(m.draft[..],m.dl)); cmd := lower_ascii(raw)
 		if cmd[..] == "/clear": m.dl = 0; m.prev_dl = 0; CARET = -1; return th
 		if starts_with(cmd[..],"/poll"): m.dl = 0; m.prev_dl = 0; open_sheet(m,13); return th
 		if cmd[..] == "/time" || starts_with(cmd[..],"/time ") || starts_with(cmd[..],"/time\n"):
@@ -6512,24 +6569,26 @@ focus_read(m Mob&, s core::Srv&, i int, jump bool, ring bool):
 		else if kind == activity::CHANNEL || notice::direct(kind): channel_pick(m,s,k,0)
 		return
 	land(m,s,kind,code[..],id,root,name[..],ring)
-struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0, words byte[>..] = [] }
+struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0, words byte[>..] = [], here bool = false, held bool = false }
 GOING Visit ~= Visit{}
-OWED Visit ~= Visit{}
-owed(m Mob&):
-	if OWED.words.len == 0: return
-	if clock() > OWED.until: OWED = Visit{}; return
-	if SERVERS[m.at].cur[..] != OWED.code[..]: return
-	if OWED.root > 0:
-		if SERVERS[m.at].sparent != OWED.root || SERVERS[m.at].smode != 3: return
-		words := mob_inbox::joined(m.tdraft[..m.tdl],OWED.words[..]); setbuf(m.tdraft,m.tdl,words[..]); THREADCARET = m.tdl
-	else: words := mob_inbox::joined(m.draft[..m.dl],OWED.words[..]); setbuf(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; m.at_chat = true
-	OWED = Visit{}
 visit(base const byte[:], code const byte[:], root int, id int, ring bool): GOING = Visit{base:str(base),code:str(code),root:root,id:id,ring:ring,until:clock()+47.0}
+arrive(m Mob&, spot const byte[:]):
+	base := notice::part(spot,"server"); room ~= notice::room(spot); root := notice::number(spot,"thread"); said := push::unb64u(notice::part(spot,"draft")[..]); words := trim(said[..])
+	i := if base.len == 0 { m.at } else { saved_index(base[..]) }; good := i >= 0 && i < SERVERS.len; if good && room.len > 0: k := rooms(i); room = coded(ROOMS[k],ROOMS[k],room[..])
+	visit(base[..],room[..],root,notice::number(spot,"message"),notice::number(spot,"call") > 0); GOING.words = str(words)
+	if words.len > 0: if good && SERVERS[i].token.len > 0 && room.len > 0 { tuck(m,i,room[..],root,words) } else { spare(words) }
+spare(words const byte[:]): mob_inbox::HELD = mob_inbox::Parcel{text:str(words),until:clock()+597.0}; mob_inbox::SEEN = -1
 visit_tick(m Mob&):
 	if GOING.code.len == 0 && GOING.base.len == 0: return
-	i := if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }
-	if clock() > GOING.until || i < 0 || i >= SERVERS.len || SERVERS[i].token.len == 0: GOING = Visit{}; return
-	if i != m.at || m.mode != 2:
+	i := if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }; now := clock()
+	if i < 0 || i >= SERVERS.len || SERVERS[i].token.len == 0 || GOING.here && i != m.at: GOING = Visit{}; return
+	resettle(m,i); there := i == m.at && m.mode == 2; GOING.here = GOING.here || there && m.goto_server < 0
+	if m.ex.locked || there && SERVERS[i].chans.len == 0 && !live_io(SERVERS[i]): GOING.held = true
+	else if GOING.held: GOING.held = false; GOING.until = now+47.0
+	if !GOING.held && now > GOING.until:
+		if GOING.words.len > 0: if live_io(SERVERS[i]) && SERVERS[i].chans.len > 0 && core::find_chan(SERVERS[i],GOING.code[..]) < 0 { spare(GOING.words[..]) } else { toast(m,"No response from the server. Check your connection and try again.") }
+		GOING = Visit{}; return
+	if !there:
 		if WARP.on: return
 		if m.mode == 2: m.goto_server = i
 		else: hosting::leave(); switch_srv(m,i); m.mode = 2
@@ -6538,7 +6597,6 @@ visit_tick(m Mob&):
 	if m.ex.locked || !live_io(SERVERS[i]) || core::find_chan(SERVERS[i],GOING.code[..]) < 0: return
 	settings::OPEN = false; m.shkind = 0; if games::OPEN { games::close() }; way := copy(GOING); GOING = Visit{}
 	land(m,SERVERS[i],if way.root > 0 { activity::THREAD } else if way.ring { activity::CALL } else { activity::CHANNEL },way.code[..],way.id,way.root,"",way.ring)
-	if way.words.len > 0: OWED = way; OWED.until = clock()+17.0
 struct Pop { on bool = false, base byte[>..] = [], note notice::Note = notice::Note{}, born real = 0.0, gone real = 0.0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, grab f32 = -1.0 }
 POP Pop ~= Pop{}
 over_pop() bool: POP.on && POP.gone == 0.0 && inside(mpos(),ui::rect(POP.x,POP.y,POP.w,POP.h))
@@ -6572,7 +6630,7 @@ push_step(m Mob&):
 	mum := push::silenced(notice::now_ms())
 	if mum > 0: toast(m,if APPLE { "Notifications are off for Haven. Turn them on in Settings › Notifications." } else if mum == 1 { "Haven notifications are disabled in Android settings." } else if mum == 2 { "Haven message notifications are disabled for the Android channel." } else { "Android notification permission was denied, so Haven cannot show message alerts." })
 	for i SERVERS.len:
-		if i != m.at: SERVERS[i].low = true
+		if i != m.at: SERVERS[i].roll.low = true
 		if SERVERS[i].uid <= 0 || SERVERS[i].token.len == 0 || !live_io(SERVERS[i]) || SERVERS[i].chans.len == 0 || demo::mine(SERVERS[i].base[..]): continue
 		wide := core::level(prefs::get(SERVERS[i],"global_notify_mode","all")[..]); dnd := (if i == m.at { m.mystat[..] } else { SERVERS[i].presence[..] }) == "dnd"; level := core::server_level(SERVERS[i])
 		line := str(SERVERS[i].base[..],"|",SERVERS[i].uid,"|",SERVERS[i].me[..],"|",core::tally(SERVERS[i]),"|",dnd as int,"|",level,"|",wide,"|",SERVERS[i].info.len)
@@ -9987,7 +10045,7 @@ QUEUED ~= 0.0
 astir(m Mob&, now real, foc bool, stuck bool) byte[>..]:
 	queued := wake::lasting(QUEUED,notice::WAITING.len > 0 || notice::CLEARS.len > 0 || notice::SWEEP || push::JOBS.len > 0,now,77.0)
 	for i SERVERS.len: why := core::astir(SERVERS[i]); if why.len > 0 { return why }
-	str(if now < (if foc { HOT } else { HOT-14.0 }) { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || foc && (games::OPEN && games::due() <= play::NOW || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
+	str(if now < (if foc { HOT } else { HOT-14.0 }) { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if now < GOING.until || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || foc && (games::OPEN && games::due() <= play::NOW || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
 ease(m Mob&, now real, foc bool, stuck bool) bool:
 	if !ANDROID: return false
 	BECAUSE = astir(m,now,foc,stuck); EASED = if BECAUSE.len > 0 { 0.0 } else if EASED > 0.0 { EASED } else { now }
@@ -10052,7 +10110,7 @@ main():
 			else if ak[..] == "--haven-emoji": ARG_EMOJI = av; ai += 1
 			else if ak[..] == "--haven-vfd": fv, fok := parse_int(av[..]); if fok { vfd = fv }; ai += 1
 		ai += 1
-	svg::HOME = font_base(); images::start(); cam::MOBILE = IS_MOB
+	svg::HOME = font_base(); images::start(); e2e::muster(); sec_vault::muster(); utils::muster(); cam::MOBILE = IS_MOB
 	sec_vault::STRICT_HTTPS = true; if vfd >= 0 { sec_vault::init_fd(vfd) }; sec_vault::init(); legacy::run(dir()[..]); sec_vault::carry_load(dir()[..]); trust::load(dir()[..])
 	prepare()
 	m.url.resize(256, 0); m.user.resize(64, 0); m.pass.resize(128, 0); m.mask.resize(128, 0); m.regtok.resize(128, 0); m.totp.resize(16, 0)
@@ -10195,7 +10253,7 @@ main():
 		beat := if !foc || m.ex.locked { games::NEVER } else if webgame::fresh(dir()[..]) { now } else { min(if over { games::due() } else { games::NEVER },if lamps { drawn+0.07 } else { games::NEVER }) }
 		animate := foc && !m.ex.locked && (FRONT.born < 0.0 || splash_up() || now >= beat || m.busy != 0 || m.ex.g_ld || m.ex.g_due > 0.0 || tape::alive() && now-drawn >= 0.05 || (!mob_look::LOOK.reduce_motion && !mob_look::LOOK.lite && (mob_fx::VISIBLE && now-drawn >= (if CALM { 4.0 } else { 0.031 }) || CLOCKS && now-drawn >= 0.25)))
 		if live && SERVERS[m.at].token.len > 0 && (now >= NEXTSAVE || SERVERS[m.at].tv != KEPT): NEXTSAVE = now+2.0; KEPT = SERVERS[m.at].tv; save_srv(m)
-		asleep := (ANDROID && (!foc || !surface())) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"); if attention { TIDY = now+2.0 }; tidy(m,now,asleep && !media)
+		asleep := (ANDROID && (!surface() || !foc)) || (APPLE && !foc && envs("HN_AWAY")[..] == "1"); if attention { TIDY = now+2.0 }; tidy(m,now,asleep && !media)
 		if asleep: if WARP.on { warp_tick(m,0.0,true) }; rest(if media { 7 } else if tape::alive() || m.busy != 0 { 31 } else if ease(m,now,foc,foc) { span(m,now,280,foc) } else { 280 },35,280); continue
 		if maxf == 0 && !foc && ev.len == 0 && now - drawn < 1.0: sleep_ms(if media { 7 } else { 70 }); continue
 		MOVING = false; reels := !m.ex.locked && !(over && play::LIVE); if reels { play_pics(m,last_frame,now) }; movie := reels && STEPPED
@@ -10203,7 +10261,7 @@ main():
 		easy := maxf == 0 && foc && quiet && !shows && now > awake+2.1 && ease(m,now,true,false); if easy { REDRAW = if drawn < EASED { drawn+3.7 } else if still { min(drawn+28.0,max(drawn+3.7,now+tstamp::TURN-time())) } else { drawn+7.0 } }
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || flow::alive(GLIDE) || now <= awake,media,!foc,still,if easy { REDRAW-drawn } else { 0.0 }):
 			calm := if media { 7 } else if easy { span(m,now,if still { 217 } else { 70 },true) } else if !foc || quiet && !still { 70 } else if quiet { if now > awake+2.1 { 217 } else { 140 } } else { 14 }
-			rest(clamp(((min(beat,now+77.0)-clock())*1000.0+0.7) as int,1,calm),14,if still { 217 } else { 70 }); continue
+			rest(flow::nap(min(beat,now+77.0),drawn,clock(),calm,media),14,if still { 217 } else { 70 }); continue
 		tstamp::dawn()
 		if ANDROID || APPLE: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
@@ -10264,6 +10322,6 @@ main():
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
 	drafts_keep(m,true); for i SERVERS.len: activity::save(SERVERS[i],true)
-	clear_feeds(m, 0); images::stop(); lift::stop(); reel::stop(); trust::stop(); letters::stop(); serversync::stop(m.listing)
+	clear_feeds(m, 0); images::stop(); lift::stop(); reel::stop(true); trust::stop(); letters::stop(); e2e::stop(); sec_vault::stop(); utils::stop(); serversync::stop(m.listing)
 	gfx::close()
 	if NATIVE != 0: win_drop(NATIVE); NATIVE = 0

@@ -3,6 +3,8 @@ use mob_hop
 use mob_host
 use mob_wake
 use tstamp
+use mob_threads
+use rtc
 use os
 use net.sio
 use net.tcp
@@ -48,6 +50,24 @@ reasons():
 	s.st = core::S_LINK; check(core::astir(s).len == 0,"so does a server that is still connecting"); s.st = core::S_LOGIN; check(core::astir(s)[..] == "joining","signing in keeps the old pace"); s.st = core::S_LIVE
 	was := core::stirs(s); net::sio_call(s.ss[0],"probe",""); check(core::stirs(s) != was,"a question to the server shows")
 	heard := core::HEARD; core::on_event(s,"no-such-event","[]"); check(core::HEARD == heard,"only events from the line count as news")
+begun(kind int) core::Srv:
+	s ~= core::Srv{token:str("t"),uid:5}; s.st = core::S_LIVE; s.ss.push(net::sio_local()); s.base = str("http://127.0.0.1:9"); s.chans.push(core::Chan{code:str("test")}); now := clock()
+	if kind == 0: s.feed.queue.push(inbox::Load{code:str("test")})
+	else if kind == 1: s.pager.waiting = true; s.pager.due = now+7.0
+	else if kind == 2: s.inbox_data.q = 2; s.inbox_data.until = now+7.0
+	else if kind == 3: s.rings.push(core::Ring{code:str("test"),until:now+0.3})
+	else if kind == 4: s.pw = 1; s.pwt = now
+	else if kind == 5: s.pw = 3; s.link_tv = s.tv
+	else if kind == 6: s.kact = 1; s.kat = now
+	else: s.pw = 5; s.link_tv = s.tv-1; s.pwt = now
+	s
+dropped():
+	for what, i ["a thread list","a message search","a mention search","a ringing call","a password change that waits for the keys","a password change that saves the keys","a key backup","a new sign-in after a password change"]:
+		s ~= begun(i); busy := core::astir(s).len > 0; core::connection_end(s,true); s.retry = clock()+777.0; r := core::pump(s); why := core::astir(s); check(busy && why.len == 0,str("without a line ",what," is no work",if busy { "" } else { ", but it was none before" },if why.len > 0 { ": " } else { "" },why)[..])
+	s ~= begun(3); core::connection_end(s,true); s.retry = clock()+777.0; check(has(due(s,clock())[..],clock()+0.3),"the end of the ringing is a deadline"); sleep_ms(320); r ~= core::pump(s); check(s.rings.len == 0,"and it ends on time")
+	s = begun(4); s.st = core::S_OFF; s.retry = clock()+777.0; check(has(due(s,clock())[..],s.pwt+15.0),"so is the end of a password change without an answer"); s.pwt = clock()-16.0; r = core::pump(s); check(s.pw == 0 && s.note.len > 0,"which is told")
+	s = begun(6); s.st = core::S_OFF; s.retry = clock()+777.0; check(has(due(s,clock())[..],s.kat+15.0),"and the end of a key backup"); s.kat = clock()-16.0; r = core::pump(s); check(s.kact == 0,"which is over then")
+	s = begun(0); core::connection_end(s,true); s.st = core::S_LIVE; s.ss.clear(); s.ss.push(net::sio_local()); check(core::astir(s)[..] == "a search","the thread list goes on when the line is back"); s.pw = 2; s.feed.queue.clear(); s.st = core::S_OFF; check(core::astir(s)[..] == "account keys","a password on its way over its own request is still work"); s.pw = 0; s.st = core::S_LIVE; s.call.push(rtc::Call{uid:7,code:str("test"),on:true,mute:true,quiet:true,listen:true}); busy := core::astir(s)[..] == "a call"; s.st = core::S_OFF; check(busy && core::astir(s).len == 0,"a call is work only while the server is there")
 labels():
 	now := time() as int
 	for one [[5,55],[59,1],[60,60],[119,1],[3599,1],[3600,3600],[7000,200]]: tstamp::TURN = 0.0; tstamp::ticks(one[0]); check(abs(tstamp::TURN-time()-one[1] as real) < 1.5,str("a label ",one[0]," seconds old turns in ",one[1])[..])
@@ -124,5 +144,5 @@ polled():
 	get := if starts_with(heard(a)[..],"GET ") { a } else { b }; post := if get == a { b } else { a }; if get == a { heard(b) }; reply(post,"ok"); reply(get,"40{\"sid\":\"b\"}"); n := spin(s,2.8,3)
 	check(s.ss[0].st == 3 && n <= 4,str("the connection stands after few passes: ",n)[..]); s.st = core::S_LIVE; net::sio_emit(s.ss[0],"probe","{}"); now := clock(); check(s.ss[0].outq.len > 0 && wake::next(now,now,280,14000,due(s,now)[..]) == 1,"words for the server leave at once"); net::sio_pump(s.ss[0]); check(s.ss[0].posting && s.ss[0].outq.len == 0,"in the next pass")
 	net::sio_close(s.ss[0]); net::close(door)
-main() int:
-	deadlines(); sockets(); reasons(); labels(); searches(); names(); moved(); silence(); queue(); wander(); silent(); polled(); print("TOTAL FAIL ",FAIL); if FAIL == 0 { 0 } else { 1 }
+main():
+	deadlines(); sockets(); reasons(); dropped(); labels(); searches(); names(); moved(); silence(); queue(); wander(); silent(); polled(); print("TOTAL FAIL ",FAIL); if FAIL > 0 { exit(1) }

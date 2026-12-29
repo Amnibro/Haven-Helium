@@ -32,6 +32,10 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Servers hosted on a phone support topic co-hosts, warn when two people edit the same topic, and can sign people out after a set time away.
 - Voice messages: tap the microphone when the message box is empty, watch the level while you talk, then send or throw it away. They work in threads too. Audio plays inside the message with seeking and three speeds.
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
+- Files of up to 2 GB go to servers that allow them, and shared files can be as large.
+- Photos of up to 268 megapixels open and are made smaller before they are sent.
+- Pictures that could not load without a connection load by themselves once it is back.
+- Warnings from moderators that you missed while you were away are shown when you return.
 - Dialogs, sheets and drawers reach the top and bottom edges of the screen.
 - The keyboard's Next key moves to the following box in every form, and closes the keyboard on the last one.
 - Damaged or oversized pictures are refused safely. A bad JPEG or PNG in a message can no longer close the app.
@@ -75,6 +79,9 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Messages written without a connection wait in the conversation and send themselves in order once you are back. A message that fails says why, and a tap retries, deletes or copies it. A reply lost on the way never causes a double post.
 - Messages that are still waiting are kept with their pictures when you close the app and go out once after the next start. They are stored sealed like your sign-in and removed when you sign out.
 - A message that gets no answer no longer holds up your other channels, direct messages and threads.
+- If the server may already have a message, Haven asks you to check before it goes out again, so nothing is posted twice.
+- Messages waiting for an encrypted channel or a group send themselves after a restart, and every waiting message stays with its channel when the channel gets a new code.
+- Waiting messages follow a server to its new address.
 - A self-destructing message whose time ends before it could be sent is marked not sent. Retry starts its time over.
 - The keyboard stays with the message box after you tap Send.
 - Group conversations show the group's name, or its members when it has none.

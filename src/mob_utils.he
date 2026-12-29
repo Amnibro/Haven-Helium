@@ -32,7 +32,7 @@ DONE ~= 0
 POINT ~= 0
 WET ~= 0
 AWAY ~= false
-CREW int[>..] ~= []
+CREW ~= 0
 PRINTS ~= 0
 INK ~= 0
 WIDE ~= 1
@@ -184,7 +184,7 @@ tick() bool:
 	if AWAY: AWAY = false; if SHEET.id != 0 { gfx::release(SHEET); SHEET = gfx::Texture{0} }; PAPER = []; blank()
 	while PRINTS > 0:
 		p, ok := qpoll<Printed>(); if !ok: break
-		play::ask(p.kind, p.name[..], "Share scribble", p.png[..]); PRINTS -= 1; if PRINTS == 0: for id CREW { thread_wait(id) }; CREW.clear()
+		play::ask(p.kind, p.name[..], "Share scribble", p.png[..]); PRINTS -= 1
 	if TM_ON && clock() >= TM_END: TM_ON = false; TM_LEFT = 0.0; return true
 	false
 running() bool: SW_ON || TM_ON
@@ -239,8 +239,14 @@ picture(lines Stroke[>..]&, wide f32, high f32) byte[>..]:
 	k := 2.0 as f32; w := max(1, (wide * k) as int); h := max(1, (high * k) as int); px byte[>..] ~= []; px.resize(w * h * 4, 255)
 	for i lines.len: stain(px, w, h, k, lines[i], 0, lines[i].xs.len)
 	out byte[>..] ~= []; codec_png::encode(w, h, 4, px[..], out); out
-thread_fn develop(): j ~= qget<Print>(); wake::BELL = j.bell; qput(Printed{kind:j.kind, name:copy(j.name), png:picture(j.lines, j.w, j.h)}); wake::knock()
-hand_in(kind int, name const byte[:], w f32, h f32): qput(Print{bell:wake::BELL, w:w, h:h, kind:kind, name:str(name), lines:copy(LINES)}); CREW.push(thread_spawn(develop)); PRINTS += 1
+thread_fn develop():
+	while true:
+		j ~= qget<Print>()
+		if j.w <= 0.0: return
+		wake::BELL = j.bell; qput(Printed{kind:j.kind, name:copy(j.name), png:picture(j.lines, j.w, j.h)}); wake::knock()
+muster(): while CREW < 1 { thread_spawn(develop); CREW += 1 }
+stop(): while CREW > 0 { qput(Print{}); CREW -= 1 }
+hand_in(kind int, name const byte[:], w f32, h f32): muster(); qput(Print{bell:wake::BELL, w:w, h:h, kind:kind, name:str(name), lines:copy(LINES)}); PRINTS += 1
 blank(): DONE = 0; POINT = 0; PAPER.clear()
 rest(): BUSY = false; AWAY = true
 soak(w int, h int, k f32, span real) Patch:

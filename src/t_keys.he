@@ -1,4 +1,5 @@
 use core
+use dsa
 use e2e
 use json
 use net.sio
@@ -25,12 +26,16 @@ main():
 	d ~= device(""); feed(d, saved[..]); verify(!d.keys.on && core::key_view(d) == 1 && !core::key_ask(d, 2, "") && !core::key_ask(d, 3, ""), "no unlock key needs a passphrase")
 	verify(core::key_ask(d, 1, "not this one") && said(d, "get-encrypted-key"), "unlock asks the server"); feed(d, saved[..]); verify(d.kres == -1 && !d.keys.on && d.wrap.len == 0, "wrong passphrase changes nothing")
 	verify(core::key_ask(d, 1, "first pass phrase"), "retry"); feed(d, saved[..]); verify(d.kres == 1 && d.wrap[..] == sec[..] && core::key_view(d) == 6 && !said(d, "\"force\":true"), "right passphrase unlocks")
-	verify(core::key_ask(b, 3, "") && b.kact == 3 && b.kgo && b.keys.on, "a reset keeps the old key until the new one can be saved")
-	while b.kgo: sleep_ms(3); if e2e::spare(b.wrap[..], 2) { core::key_reset(b) }
+	verify(core::key_ask(b, 3, "") && b.kact == 3 && b.turn.kgo && b.keys.on, "a reset keeps the old key until the new one can be saved")
+	while b.turn.kgo: sleep_ms(3); if e2e::spare(b.wrap[..], 2) { core::key_reset(b) }
 	verify(b.kact == 3 && b.keys.pub[..] != a.keys.pub[..] && said(b, "\"force\":true"), "reset replaces the key")
 	fresh := backup(b, b.pwk[..], b.pwks[..]); feed(a, fresh[..]); verify(a.keys.on, "busy device waits")
 	a.knew = 3; a.pwk.clear(); a.pwks.clear(); feed(a, fresh[..]); verify(a.keys.pub[..] == b.keys.pub[..] && core::key_view(a) == 6, "device with the unlock key follows a reset")
 	d.wrap.clear(); feed(d, fresh[..]); verify(!d.keys.on && core::key_view(d) == 3, "device without it reports a different key")
 	verify(core::key_ask(a, 2, ""), "sync"); feed(a, "{\"state\":\"error\"}"); verify(a.kres == -2 && a.keys.on, "failed sync keeps the key")
 	e ~= device(""); lagging ~= str(fresh); lagging.pop(); lagging.append(",\"pqPublicKey\":\"AAAA\"}"); e2e::set_priv(e.keys, b.keys.priv[..]); feed(e, lagging[..]); verify(e.keys.on && e.klag && core::key_view(e) == 1, "missing post-quantum half asks for the passphrase")
+	h ~= device(sec[..]); e2e::fresh(h.keys); seed := e2e::rnd(64); twin := e2e::rnd(32); e2e::set_seed(h.keys, seed[..]); second dsa::Key ~= dsa::Key{}; dsa::keygen(second, twin[..]); hk, hs, good := e2e::wrap(sec[..], e2e::jwk(h.keys, true)[..], ""); hq, hqs, good2 := e2e::wrap(sec[..], str("{\"v\":1,\"kemSeed\":\"", e2e::b64(seed[..]), "\",\"dsaSeed\":\"", e2e::b64(twin[..]), "\"}")[..], "haven-pq-key-backup-v1")
+	whole ~= backup(h, hk[..], hs[..]); whole.pop(); whole.append(str(",\"pqPublicKey\":\"", e2e::b64(h.keys.ek[..]), "\",\"pqSigningKey\":\"", e2e::b64(second.pub[..]), "\",\"pqEncryptedKey\":\"", hq, "\",\"pqKeySalt\":\"", hqs, "\"}")[..])
+	g ~= device(sec[..]); e2e::set_priv(g.keys, h.keys.priv[..]); e2e::set_seed(g.keys, seed[..]); feed(g, whole[..]); verify(good && good2 && g.dk.on && !g.klag && g.keys.dseed[..] == twin[..] && core::key_view(g) == 6, "a device without the second signing key takes it from the backup")
+	i ~= device(""); e2e::set_priv(i.keys, h.keys.priv[..]); e2e::set_seed(i.keys, seed[..]); feed(i, whole[..]); verify(i.keys.on && !i.dk.on && i.klag && core::key_view(i) == 1 && core::halved(i), "and one that cannot open the backup asks for the passphrase")
 	print("keys PASS\n")

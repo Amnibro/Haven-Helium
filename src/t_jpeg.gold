@@ -66,6 +66,14 @@ main():
 	while at+9 < big.len && (big[at+1] as int) != 0xC0: at += 2+((big[at+2] as int)<<8)+(big[at+3] as int)
 	big[at+5] = (6048>>8) as! byte; big[at+6] = (6048&255) as! byte; bw,bh,sized := codec_jpeg::size(big[..]); check(sized && bw == 8064 && bh == 6048,"a 48 megapixel photo")
 	path := "/tmp/hv-jpeg.jpg"; write_file(path,big[..]); images::local(path,"",images::TILE,images::Box{}); v := take(); check(v.ticket > 0 && v.w > 200 && v.h > 150 && v.data.len == v.w*v.h*4,str("a 48 megapixel photo shows as a tile ",v.w,"x",v.h)[..])
+	vast ~= photo(16320,16); at = 2
+	while at+9 < vast.len && (vast[at+1] as int) != 0xC0: at += 2+((vast[at+2] as int)<<8)+(vast[at+3] as int)
+	vast[at+5] = (12240>>8) as! byte; vast[at+6] = (12240&255) as! byte; write_file(path,vast[..]); images::local(path,"",images::TILE,images::Box{}); v = take(); check(v.ticket > 0 && v.w > 200 && v.h > 150 && v.data.len == v.w*v.h*4 && !v.big,str("a 200 megapixel photo shows as a tile ",v.w,"x",v.h)[..])
+	images::given(vast[..],false,0); v = take(); check(v.w > 200 && v.data.len == v.w*v.h*4 && !v.big,str("a 200 megapixel photo shows in a message ",v.w,"x",v.h)[..])
+	slim := "/tmp/hv-jpeg-slim.jpg"; images::local(path,slim); v = take(); raw byte[>..] ~= []; read_file(slim,raw); bw,bh,sized = codec_jpeg::size(raw[..]); check(sized && bw == 1920 && bh == 1440 && v.source[..] == slim,"a 200 megapixel photo is made smaller for sending"); delete_file(slim)
+	vast[at+5] = 255; vast[at+6] = 255; vast[at+7] = 255; vast[at+8] = 255; check(!jpg::decode(vast[..],224,224,raw),"a photo of 4 billion pixels is refused")
+	torn byte[>..] ~= []; torn.append(vast[..at+19]); torn.append([0xFF,0xC4,1,0]); torn[at+5] = 0x2F; torn[at+6] = 0xD0; torn[at+7] = 0x3F; torn[at+8] = 0xC0; check(!images::process(images::Task{data:copy(torn)}).big,"a damaged 200 megapixel photo is not called too large"); for i 4: torn[at+5+i] = 255 as byte
+	check(images::process(images::Task{data:torn}).big,"a photo past the limit is called too large")
 	images::given(big[..],false,0); images::stop(); delete_file(path)
 	if FAIL > 0: exit(1)
 ```

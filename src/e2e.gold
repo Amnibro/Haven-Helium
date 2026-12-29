@@ -6,7 +6,7 @@ use std, json, crypto.ecc, crypto.hash, crypto.aead, crypto.rand, crypto.pqc
 use mob_wake
 struct Keys { priv byte[>..] = [], pub byte[>..] = [], seed byte[>..] = [], ek byte[>..] = [], dk byte[>..] = [], own byte[>..] = [], on bool = false, pq bool = false, dseed byte[>..] = [] }
 struct Peer { id int = 0, pub byte[>..] = [], ek byte[>..] = [], sign byte[>..] = [], again bool = false }
-struct Warm { no int = 0, thread int = -1, done bool = false, key byte[>..] = [], who byte[>..] = [], out byte[>..] = [] }
+struct Warm { no int = 0, done bool = false, key byte[>..] = [], who byte[>..] = [], out byte[>..] = [] }
 struct Spare { who byte[>..] = [], salt byte[>..] = [] }
 struct Dig { no int = 0, bell int = -1, rounds int = 0, sec byte[>..] = [], salt byte[>..] = [] }
 struct Dug { no int = 0, out byte[>..] = [] }
@@ -15,6 +15,8 @@ SEALING := 600000
 WARM Warm[>..] ~= []
 SPARES Spare[>..] ~= []
 SEQ ~= 0
+HANDS := 3
+CREW ~= 0
 TURN ~= 0
 bval(c byte) int: if c >= 'A' && c <= 'Z' { (c as int) - 65 } else if c >= 'a' && c <= 'z' { (c as int) - 71 } else if c >= '0' && c <= '9' { (c as int) + 4 } else if c == '+' || c == '-' { 62 } else if c == '/' || c == '_' { 63 } else { -1 }
 unb(s const byte[:]) byte[>..]:
@@ -45,26 +47,29 @@ scrub(b byte[>..]&):
 	b.clear()
 place(sec const byte[:], salt const byte[:], rounds int) byte[>..]: raw ~= str(rounds,"\n",sec.len,"\n",sec,salt); o := crypto::sha256(raw[..]); scrub(raw); o
 thread_fn dig():
-	job ~= qget<Dig>(); wake::BELL = job.bell; k, ok := crypto::pbkdf2(crypto::SHA256, job.sec[..], job.salt[..], job.rounds, 32); scrub(job.sec)
-	qput(Dug{no:job.no,out:if ok { k } else { str("") }}); wake::knock()
+	while true:
+		job ~= qget<Dig>()
+		if job.no <= 0: return
+		wake::BELL = job.bell; k, ok := crypto::pbkdf2(crypto::SHA256, job.sec[..], job.salt[..], job.rounds, 32); scrub(job.sec)
+		qput(Dug{no:job.no,out:if ok { k } else { str("") }}); wake::knock()
+muster(): while CREW < HANDS { thread_spawn(dig); CREW += 1 }
+stop(): while CREW > 0 { qput(Dig{}); CREW -= 1 }
 settle():
 	while true:
 		got, ok := qpoll<Dug>()
 		if !ok: return
 		for i WARM.len:
 			if WARM[i].no != got.no: continue
-			thread_wait(WARM[i].thread); TURN += 1; WARM[i].done = true
+			TURN += 1; WARM[i].done = true
 			if WARM[i].key.len == 0 { scrub(got.out); remove_at(WARM,i) } else { WARM[i].out = got.out }
 			break
 warm(sec const byte[:], salt const byte[:], rounds int) bool:
 	settle(); key := place(sec,salt,rounds)
 	if sec.len == 0 || salt.len == 0: return true
 	for i WARM.len: if WARM[i].key[..] == key[..] { return WARM[i].done }
-	SEQ += 1
+	muster(); SEQ += 1
 	if !qput(Dig{no:SEQ,bell:wake::BELL,rounds:rounds,sec:str(sec),salt:str(salt)}): return true
-	t := thread_spawn(dig)
-	if t < 0: qpoll<Dig>(); return true
-	WARM.push(Warm{no:SEQ,thread:t,key:key,who:crypto::sha256(sec)}); false
+	WARM.push(Warm{no:SEQ,key:key,who:crypto::sha256(sec)}); false
 derive(sec const byte[:], salt const byte[:], rounds int) byte[>..], bool:
 	key := if WARM.len > 0 { place(sec,salt,rounds) } else { str("") }
 	for i WARM.len: if WARM[i].done && WARM[i].out.len == 32 && WARM[i].key[..] == key[..] { return copy(WARM[i].out), true }

@@ -10,6 +10,8 @@ use mob_widget
 use mob_compose
 use mob_flat
 use tstamp
+use core
+use mob_outbox
 struct Post { base byte[>..] = [], tag byte[>..] = [], place byte[>..] = [], sent byte[>..] = [], asked real = -100.0, at int = 0 }
 struct Word { base byte[>..] = [], name byte[>..] = [], data byte[>..] = [] }
 struct Room { me byte[>..] = [], uid int = 0, quiet bool = false, level int = 0, scope int = 0, roles byte[>..][>..] = [], codes byte[>..][>..] = [], sorts int[>..] = [], modes int[>..] = [], untils int[>..] = [] }
@@ -378,8 +380,8 @@ serve() bool:
 	if lines[1] == "sweep": write_stdout(sweep(unb64u(lines[3])[..])); return true
 	body := unb64u(lines[3]); hint byte[>..] ~= []; bases byte[>..][>..] ~= []
 	if lines[1] == "reply":
-		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); ok := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
-		write_stdout(if ok { "sent" } else { "failed" }); if ok { widget::load(dir[..]); widget::read(base[..],code[..]); widget::settle() }; return ok
+		base := notice::part(lines[2],"server"); code := notice::room(lines[2]); did := answer(base[..],pass(base[..])[..],code[..],trim(body[..]),notice::number(lines[2],"thread"))
+		write_stdout(verdict(did)[..]); if did > 0 { widget::load(dir[..]); widget::read(base[..],code[..]); widget::settle() }; return did > 0
 	google := lines[2].len == 0 || starts_with(lines[2],"at="); sent, timed := parse_int(if google && lines[2].len > 3 { lines[2][3..] } else { "0" })
 	for i POSTS.len: bases.push(copy(POSTS[i].base)); if !google && POSTS[i].tag[..] == lines[2]: hint = copy(POSTS[i].base)
 	if !google && hint.len == 0: return false
@@ -494,37 +496,68 @@ report(live bool, apple bool = false) byte[>..]:
 	quiet := if notice::MUTE <= 0 { str("Off") } else if left <= 0 { str("Off (expired)") } else { str(age(left)[..]," remaining") }
 	o.append(str("\nmute_until: ",quiet[..],if apple { "" } else { "\n\nAlso under Push delivery › Diagnostics." })[..])
 	o
-struct Errand { base byte[>..] = [], token byte[>..] = [], code byte[>..] = [], text byte[>..] = [], root int = 0, read bool = false, born real = 0.0, me int = 0, asked bool = false, sent bool = false, line net::Sio[>..] = [] }
+struct Errand { base byte[>..] = [], token byte[>..] = [], code byte[>..] = [], text byte[>..] = [], who byte[>..] = [], root int = 0, read bool = false, born real = 0.0, me int = 0, at real = 0.0, due real = 0.0, floor int = -1, asked bool = false, sent bool = false, calm bool = false, kin bool = false, sought bool = false, firm bool = false, line net::Sio[>..] = [], look net::Sio[>..] = [] }
 RUNNING Errand[>..] ~= []
 errand(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int, read bool) Errand:
-	e ~= Errand{base:str(base),token:str(token),code:str(code),text:str(text),root:root,read:read,born:clock(),..}
+	e ~= Errand{base:str(base),token:str(token),code:str(code),text:str(text),who:sec_vault::to_hex(crypto::random_bytes(7)[..]),root:root,read:read,born:clock(),..}; if !read: outbox::helped(HOME[..],true)
 	if base.len > 0 && token.len > 0 && code.len > 0 && (read || text.len > 0): e.line.push(sec_vault::sio_open(base,str("{\"token\":",jq(token)[..],"}")[..],"",false))
 	e
 errand_step(e Errand&) int:
-	if e.line.len == 0: return -1
-	did := errand_look(e); late := clock()-e.born > 8.0
-	if did != 0 || late: net::sio_close(e.line[0]); e.line.clear()
-	if did == 0 && late { -1 } else { did }
+	if e.line.len == 0 && !e.sent: return -1
+	did ~= if e.line.len > 0 { errand_look(e) } else { 0 }; late := clock()-e.born > 8.0
+	if did == 0 && e.sent && !e.read: did = errand_seek(e)
+	if did != 0 || late: hang(e.line); hang(e.look)
+	if did == 0 && late { if e.sent && !e.read { -2 } else { -1 } } else { did }
+hang(line net::Sio[>..]&): for i line.len { net::sio_close(line[i]) }; line.clear()
+errand_ask(e Errand&, line net::Sio&): net::sio_emit(line,if e.root > 0 { "get-thread-messages" } else { "get-messages" },str("{",if e.root > 0 { str("\"parentId\":",e.root) } else { str("\"code\":",jq(e.code[..]),if e.floor >= 0 { str(",\"after\":",e.floor,",\"limit\":100") } else { str(",\"limit\":1") },",\"sort\":\"created\"") },"}")[..])
+errand_here(e Errand&, d json::Doc&, n int) bool: room := gs(d,n,"channelCode"); (e.root > 0 && room.len == 0 || room[..] == e.code[..]) && (e.root == 0 || gi(d,n,"parentId") == e.root)
+errand_mine(e Errand&, d json::Doc&, n int) bool:
+	if e.me <= 0 || gi(d,n,"user_id") != e.me || gi(d,n,"is_webhook") != 0 || gi(d,n,"id") <= e.floor: return false
+	body := gs(d,n,"content"); mine := outbox::stands(e.text[..],body[..],e.root,core::cutoff(d,n,"persona_username",e.root)[..],core::cutoff(d,n,"ferry_target",e.root)[..])
+	e.kin = e.kin || mine || !outbox::stray(e.text[..],body[..],e.root,gs(d,n,"edited_at").len > 0); mine && outbox::took(HOME[..],e.base[..],gi(d,n,"id"),e.who[..])
+errand_seek(e Errand&) int:
+	now := clock()
+	if e.look.len == 0:
+		if now >= e.due: e.look.push(sec_vault::sio_open(e.base[..],str("{\"token\":",jq(e.token[..]),"}")[..],"",false)); e.sought = false
+		return 0
+	st := net::sio_pump(e.look[0]); name byte[>..] ~= []; args byte[>..] ~= []
+	if st == net::SIO_ERR || st == net::SIO_CLOSED: hang(e.look); e.due = now+0.7; return 0
+	if st == net::SIO_OPEN && now >= e.due: e.firm = !e.sought && (e.calm || e.line.len == 0); e.sought = true; e.due = now+2.0; errand_ask(e,e.look[0])
+	while net::sio_event(e.look[0],name,args) > -2:
+		if name[..] != (if e.root > 0 { "thread-messages" } else { "message-history" }): continue
+		d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }; list := json::member(d,first,"messages"); c ~= core::kids(d,list)
+		if !errand_here(e,d,first): continue
+		while c >= 0: if errand_mine(e,d,c) { return 1 }; c = d.nodes[c].next
+		last := core::newest(d,list); more := e.root == 0 && json::count(d,list) >= 100
+		if more && last > e.floor: e.floor = last; e.due = now
+		else if e.firm: return if e.kin || more { -2 } else { -1 }
+		else: e.due = now+0.7
+		e.sought = false
+	0
 errand_look(e Errand&) int:
 	st := net::sio_pump(e.line[0]); name byte[>..] ~= []; args byte[>..] ~= []
-	if st == net::SIO_ERR || st == net::SIO_CLOSED: return -1
 	if st == net::SIO_OPEN && !e.asked: e.asked = true; net::sio_emit(e.line[0],"get-channels","")
 	while net::sio_event(e.line[0],name,args) > -2:
 		d json::Doc ~= json::Doc{}; n, bad := json::parse(args[..],d); first := if n >= 0 && json::kind(d,n) == json::K_ARR { d.nodes[n].first } else { n }
 		if name[..] == "session-info": e.me = gi(d,first,"id")
-		else if name[..] == "channels-list" && !e.sent:
+		else if name[..] == "channels-list" && !e.sent && !e.sought:
 			k ~= if first >= 0 && json::kind(d,first) == json::K_ARR { d.nodes[first].first } else { -1 }; open ~= false
 			while k >= 0: if gs(d,k,"code")[..] == e.code[..] { open = e.read || (gi(d,k,"is_dm") == 0 && gi(d,k,"is_group") == 0 && gi(d,k,"encrypted") == 0) }; k = d.nodes[k].next
 			if !open: return -1
 			if e.read: e.sent = net::sio_emit(e.line[0],"mark-read-channel",str("{\"code\":",jq(e.code[..])[..],"}")[..]) && net::sio_emit(e.line[0],"get-channels",""); if e.sent && widget::OPENED { widget::read(e.base[..],e.code[..]); widget::settle() }; continue
-			tail := if e.root > 0 { str(",\"parentId\":",e.root) } else { str("") }
-			e.sent = net::sio_emit(e.line[0],if e.root > 0 { "send-thread-message" } else { "send-message" },str("{\"code\":",jq(e.code[..])[..],",\"content\":",jq(e.text[..])[..],tail[..],"}")[..])
+			e.sought = true; errand_ask(e,e.line[0])
 		else if name[..] == "channels-list" && e.read: return 1
-		else if e.sent && (name[..] == "new-message" || name[..] == "new-thread-message"):
-			inner := json::member(d,first,"message"); at := if inner >= 0 { inner } else { first }
-			if e.me > 0 && gi(d,at,"user_id") == e.me: return 1
-		else if e.sent && name[..] == "error-msg": return -1
-	0
+		else if e.sought && !e.sent && name[..] == (if e.root > 0 { "thread-messages" } else { "message-history" }) && errand_here(e,d,first):
+			e.floor = core::newest(d,json::member(d,first,"messages")); tail := if e.root > 0 { str(",\"parentId\":",e.root) } else { str("") }
+			e.sent = net::sio_emit(e.line[0],if e.root > 0 { "send-thread-message" } else { "send-message" },str("{\"code\":",jq(e.code[..])[..],",\"content\":",jq(e.text[..])[..],tail[..],"}")[..]) && net::sio_emit(e.line[0],"ping-check",""); e.sought = false; e.due = clock()+3.0
+		else if e.sent && name[..] == (if e.root > 0 { "new-thread-message" } else { "new-message" }) && errand_here(e,d,first):
+			if errand_mine(e,d,json::member(d,first,"message")): return 1
+		else if e.sent && (name[..] == "pong-check" || name[..] == "error-msg" && find(args[..],"Slow down: ") >= 0): e.calm = true; e.due = min(e.due,clock()+0.7)
+		else if (e.sent || e.sought) && name[..] == "error-msg": return -1
+	if st != net::SIO_ERR && st != net::SIO_CLOSED: return 0
+	if !e.sent || e.read: return -1
+	hang(e.line); hang(e.look); e.due = clock(); 0
+verdict(did int) byte[>..]: str(if did > 0 { "sent" } else if did == -2 { "unsure" } else { "failed" })
 errand_tick(dir const byte[:]) bool:
 	if RUNNING.len == 0:
 		raw byte[>..] ~= []; from := str(dir,"/note-act")
@@ -533,10 +566,10 @@ errand_tick(dir const byte[:]) bool:
 		base := notice::part(lines[1],"server"); code := notice::room(lines[1]); text := unb64u(if lines.len > 2 { trim(lines[2]) } else { "" })
 		RUNNING.push(errand(base[..],pass(base[..])[..],code[..],trim(text[..]),notice::number(lines[1],"thread"),lines[0] == "read"))
 	did := errand_step(RUNNING[0])
-	if did != 0: RUNNING.clear(); write_file_atomic(str(dir,"/note-act-res")[..],if did > 0 { "sent" } else { "failed" })
+	if did != 0: RUNNING.clear(); write_file_atomic(str(dir,"/note-act-res")[..],verdict(did)[..])
 	did == 0
-answer(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int) bool:
+answer(base const byte[:], token const byte[:], code const byte[:], text const byte[:], root int) int:
 	e ~= errand(base,token,code,text,root,false); did ~= errand_step(e)
 	while did == 0: sleep(0.02); did = errand_step(e)
-	did > 0
+	did
 ```
