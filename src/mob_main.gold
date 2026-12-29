@@ -644,7 +644,7 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 	p := str(dir(), "/pick"); delete_file(p[..]); delete_file(str(p, ".ok")[..])
 	m.pickdest = core::destination(SERVERS[m.at]); m.pickfor = if thread { 4 } else { kind }; m.pick = true
 	if IS_MOB && paste: write_file_atomic(str(dir(),"/clip-img-req")[..],"1"); return
-	if IS_MOB: write_file_atomic(str(dir(),"/pick-req")[..],if kind == 9 { "camera" } else if kind == 8 { "video" } else if kind == 5 || kind == 7 { "photo" } else if kind == 0 || kind == 4 { "many" } else { "one" }); return
+	if IS_MOB: write_file_atomic(str(dir(),"/pick-req")[..],if kind == 9 { "camera" } else if kind == 5 { "photo" } else if kind == 0 || kind == 4 { "many" } else { "one" }); return
 	proc::spawn(["sh", "-c", "zenity --file-selection > \"$1\" 2>/dev/null; touch \"$1.ok\"", "_", p[..]], "")
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
@@ -702,7 +702,7 @@ poll_pick(m Mob&):
 	else if m.pickfor == 3: mob_look::LOOK.chat_bg = str(pt); if SERVERS[m.at].uid > 0 { mob_look::save_pref(SERVERS[m.at]) }; toast(m, "Chat wallpaper updated")
 	else:
 		if m.pickfor == 4 && m.shkind != 4: toast(m,"Thread changed. Attachment canceled."); return
-		stage_files(m,pt,if m.pickfor == 4 { 1 } else { 0 },m.pickfor == 7 || m.pickfor == 8)
+		stage_files(m,pt,if m.pickfor == 4 { 1 } else { 0 },false)
 poll_links(m Mob&):
 	if !IS_MOB: return
 	sb byte[>..] ~= []; sbp := str(dir(), "/scale.txt")
@@ -1517,11 +1517,8 @@ media_choice(m Mob&, s core::Srv&, id int):
 		m.ex.g_urls.clear(); m.ex.g_ql = 0; m.ex.g_seen.clear(); mob_extra::gif_fetch(m.ex,s,""); open_sheet(m,38)
 	else if id == 1: m.ex.g_ql = 0; m.ex.g_seen.clear(); m.ex.g_due = 0.0; mob_extra::sticker_fetch(m.ex,s); open_sheet(m,39)
 	else if id == 2: pick_file(m,5)
-	else if id == 3: pick_file(m,7)
-	else if id == 4: pick_file(m,8)
 	else if id == 5: pick_file(m,9)
 	else if id == 6: pick_file(m,0)
-	else if id == 7: ask_call(m,s,1)
 	else if id == 8:
 		if !share::allowed(s): toast(m,"Send later is not available in direct messages or encrypted chats"); return
 		LATER = share::Draft{owner:core::destination(s),date:(time() as int/60+60)*60}
@@ -1532,8 +1529,8 @@ present_share(m Mob&, s core::Srv&, thread bool = false):
 	k := core::find_chan(s,s.cur[..])
 	if k < 0: return
 	SHAREDEST = core::destination(s)
-	SHAREMENU = share::options(s.chans[k].dm,!s.gif_off || s.can_manage,m.ex.s_nm.len > 0,core::in_call(s),thread)
-	open_sheet(m,20)
+	SHAREMENU = share::options(s.chans[k].dm,!s.gif_off || s.can_manage,m.ex.s_nm.len > 0,thread)
+	m.ssc = 0; open_sheet(m,20)
 insert_token(m Mob&, token const byte[:]):
 	start := if CARET < 0 || CARET > m.dl { m.dl } else { CARET }
 	stop := if ACEND < 0 || ACEND > m.dl { start } else { ACEND }
@@ -1946,7 +1943,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	else: label_at(c,m.f_r,ui::rect(x+16.0,y+65.0,w-32.0,21.0),s.stitle[..],t.bg_tertiary,t.text_secondary)
 	count,item := core::staged(s,1); channel := core::find_chan(s,s.cur[..]); enabled := core::can_post(s,channel) && (!s.closed || s.can_manage || s.is_admin)
 	inputH := max(36.0 as f32,ui::font_height(m.mdf.r)+12.0)+entry::spread(m.mdf.r,m.tdraft[..m.tdl],max(39.0,w-71.0-40.0*(1.0+(if core::can_attach(s,channel) { 1.0 } else { 0.0 })+(if s.destruct { 1.0 } else { 0.0 })+(if s.highlight && s.official_api { 1.0 } else { 0.0 })))-8.0,7); bottom := y+h-16.0-inputH
-	area := ui::rect(x,y+111.0,w,max(1.0,bottom-y-119.0-(if count > 0 { 79.0 } else { 0.0 })))
+	area := ui::rect(x,y+111.0,w,max(1.0,bottom-y-119.0-(if count > 0 { tray_high(m)+3.0 } else { 0.0 })))
 	room := max(w-88.0,57.0); order int[>..] ~= []; sizes f32[>..] ~= []; total ~= 0.0 as f32
 	if root: order.push(-1)
 	for i s.side.len: if s.side[i].id != s.sparent { order.push(i) }
@@ -1980,7 +1977,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if down && ibtn(c,arrow,12,18.0,t.accent,mob_look::on_accent(t),19.0) && TAP_OK: THREADSCROLL = maxsc; GLIDE = flow::Motion{}
 	pop_clip(c,frame)
 	if !enabled: draw_wrap(c,m.f_sm,lang::t("This channel is read-only. Only members allowed to post here can reply or start a thread."),x+12.0,bottom,w-24.0,17.0,t.bg_tertiary,t.text_muted); return
-	if count > 0: draw_tray(c,m,s,1,x,bottom-84.0,w,frame)
+	if count > 0: draw_tray(c,m,s,1,x,bottom-tray_high(m)-4.0,w,frame)
 	spoken := tape_key(s,s.sparent)
 	if tape::REC >= tape::OPENING && count == 0 && tape::WHERE[..] == spoken[..]: tape_bar(c,m,x,bottom+inputH*0.5-29.0,w,true); return
 	ox ~= x+14.0
@@ -4797,57 +4794,66 @@ toggle_official(m Mob&, s core::Srv&):
 focus_choice(m Mob&, s core::Srv&, k int, id int):
 	m.shkind = 0
 	if id < 11: media_choice(m,s,id)
-	else if id == 11: toggle_burn(m,s.chans[k].dm)
-	else if id == 12: toggle_official(m,s)
 	else if id == 13:
 		if m.dl == 0: setbuf(m.draft,m.dl,"/")
 		CARET = m.dl; ACEND = CARET; HINTS.pending = true; start_ime(m,0)
-	else if id == 14: core::pins(s); open_sheet(m,3)
 	else if id == 15: thread_list(m,s)
 	else if id == 16 && mob_look::LOOK.layout[..] == "amniview" && live_io(s): crew::begin(s); open_sheet(m,87)
 	else if id == 16: m.dtab = 0; m.dright = true; m.dleft = false; m.rsc = 0
 	else if id == 17 || id == 18:
 		lookup_start(m,s)
 		if id == 18: setbuf(m.search,m.sl,"has:image"); core::search(s,m.search[0..m.sl])
-	else if id == 19 || id == 21: m.ch_act = copy(s.cur); open_sheet(m,if id == 19 { 34 } else { 21 })
 	else if id == 20: toggle_voice(m,s)
-focus_grid(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, info bool):
+struct Opt { id int = 0, icon int = 0, title byte[>..] = [], value byte[>..] = [], kind int = 0 }
+opt_h(m Mob&) f32: max(47.0 as f32,ui::font_height(m.f_tb)+21.0)
+opt_high(m Mob&, list const Opt[:]) f32:
+	h ~= 0.0 as f32
+	for i list.len: h += if list[i].id < 0 { rule_h() } else { opt_h(m) }
+	h
+opt_list(c ui::Context, m Mob&, area ui::Rect, back ui::Rect, list const Opt[:], slot int, bg u32) int:
+	t := mob_look::theme(); got ~= -1; rh := opt_h(m); fh := ui::font_height(m.f_tb); sh := ui::font_height(m.f_sm)
+	drag_scroll(m,slot,area,m.ssc,max(0,ceil(opt_high(m,list)-area.h) as int)); push_clip(c,area); y ~= area.y-m.ssc as f32
+	for i list.len:
+		r := ui::rect(area.x,y,area.w,if list[i].id < 0 { rule_h() } else { rh }); y += r.h
+		if y <= area.y || r.y >= area.y+area.h: continue
+		if list[i].id < 0: rule_head(c,m,ui::rect(r.x+18.0,r.y,r.w-36.0,r.h),list[i].title[..],0,0,0,bg); continue
+		press := TAP_OK && gfx::mouse_down(1) && !m.tdrag && inside(mpos(),r) && inside(mpos(),area); fill u32 := if press { t.bg_hover } else { bg }; mid := r.y+r.h*0.5; edge ~= r.x+r.w-18.0
+		if press: ui::fill_rect(c,ui::rect(r.x+8.0,r.y,r.w-16.0,r.h),mob_look::rad(11.0),mob_look::col_opaque(fill))
+		mob_icons::draw(c,list[i].icon,r.x+30.0,mid,19.0,t.accent)
+		if list[i].kind >= 2: toggle_mark(c,edge-34.0,mid,list[i].kind == 3,t.bg_secondary); edge -= 47.0
+		else if list[i].kind == 1: mob_icons::draw(c,35,edge-7.0,mid,16.0,t.text_secondary); edge -= 21.0
+		word := if list[i].kind >= 2 { str(lang::t(if list[i].kind == 3 { "On" } else { "Off" })) } else { fit_text(m.f_sm,list[i].value[..],r.w*0.35) }
+		if word.len > 0: vw := wide(m.f_sm,word[..]); edge -= vw+4.0; label_at(c,m.f_sm,ui::rect(edge,mid-sh*0.5,vw+2.0,sh+2.0),word[..],fill,t.text_secondary); edge -= 7.0
+		label_at(c,m.f_tb,ui::rect(r.x+55.0,mid-fh*0.5,max(20.0,edge-r.x-55.0),fh+2.0),list[i].title[..],fill,t.text_primary)
+		if inside(mpos(),area) && tapped(r): got = list[i].id
+	pop_clip(c,back); got
+tile_h(m Mob&) f32: max(68.0 as f32,49.0+ui::font_height(m.f_sm))
+opt_tiles(c ui::Context, m Mob&, x f32, y f32, w f32, cols int, list const Opt[:], alarm int = -1) int:
+	t := mob_look::theme(); bg u32 := t.bg_secondary; cw := (w-8.0*(cols-1) as f32)/cols as f32; h := tile_h(m); got ~= -1
+	for i list.len:
+		r := ui::rect(x+(cw+8.0)*(i%cols) as f32,y+(h+8.0)*(i/cols) as f32,cw,h)
+		ui::fill_rect(c,r,mob_look::rad(12.0),mob_look::col_opaque(bg)); ui::stroke_rect(c,r,mob_look::rad(12.0),1.0,mob_look::col_opaque(t.border))
+		mob_icons::draw(c,list[i].icon,r.x+r.w*0.5,r.y+23.0,20.0,if list[i].id == alarm { t.danger } else { t.accent })
+		label_at(c,m.f_sm,ui::rect(r.x+3.0,r.y+40.0,r.w-6.0,ui::font_height(m.f_sm)+2.0),list[i].title[..],bg,if list[i].id == alarm { t.danger } else { t.text_primary },1)
+		if tapped(r): got = list[i].id
+	got
+attach_sheet(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	k := core::find_chan(s,s.cur[..])
 	if k < 0 || SHAREDEST[..] != core::destination(s)[..]: m.shkind = 0; return
-	t := mob_look::theme(); dm := s.chans[k].dm; normal := !s.chans[k].forum
-	items := share::focus_items(info,dm,core::can_attach(s,k),SHAREMENU[..],normal && (dm || s.destruct),normal && s.highlight)
-	w := min(f.w,552.0); span := (w-21.0)/4.0; topic := copy(s.chans[k].topic)
-	head := if !info { 27.0 } else if topic.len == 0 { 70.0 } else { 88.0 }
-	need := ((items.len+3)/4) as f32*82.0
-	h := min(f.h-14.0,need+head+11.0)
-	x := f.x+(f.w-w)*0.5; y := f.y+f.h-h
-	bg u32 := t.bg_tertiary
-	ui::fill_rect(c,f,0.0,ui::rgba(0,0,0,155))
-	if !inside(mpos(),ui::rect(x,y,w,h)) && tapped(f): m.shkind = 0; return
-	ui::fill_rect(c,ui::rect(x,y,w,h),29.0,mob_look::col_opaque(bg))
-	ui::fill_rect(c,ui::rect(x,y+h-33.0,w,33.0),0.0,mob_look::col_opaque(bg))
-	ui::fill_rect(c,ui::rect(x+w*0.5-19.0,y+10.0,38.0,4.5),2.3,mob_look::col_opaque(t.border))
-	if info:
-		draw_line_emoji(c,m,m.f_hd,chan_title(s)[..],x+21.0,y+29.0,w-42.0,25.0,bg,t.text_primary,17.0)
-		if topic.len > 0: label_at(c,m.f_sm,ui::rect(x+21.0,y+54.0,w-42.0,19.0),topic[..],bg,t.text_muted)
-	area := ui::rect(x+10.5,y+head,w-21.0,max(1.0,h-head-11.0))
-	drag_scroll(m,121,area,m.ssc,max(0,(need-area.h) as int)); push_clip(c,area)
-	pick ~= -1
-	for i items.len:
-		id := items[i]; r := ui::rect(area.x+(i%4) as f32*span+3.5,area.y+(i/4) as f32*82.0-m.ssc as f32,span-7.0,75.0)
-		active := id == 11 && m.burn_s != 0 || id == 12 && s.official
-		danger := id == 20 && core::in_call(s) && s.call[0].code[..] == s.cur[..]
-		fill u32 := if active { t.bg_active } else { t.bg_hover }
-		ui::fill_rect(c,r,17.0,mob_look::col_opaque(fill))
-		mob_icons::draw(c,share::glyph(id),r.x+r.w*0.5,r.y+25.0,23.0,if danger { t.danger } else { t.accent })
-		fg u32 := if active { t.accent } else if danger { t.danger } else { t.text_primary }
-		if id == 4:
-			label_at(c,m.f_xs,ui::rect(r.x,r.y+42.0,r.w,15.0),"Video (mark",fill,fg,1)
-			label_at(c,m.f_xs,ui::rect(r.x,r.y+57.0,r.w,15.0),"as spoiler)",fill,fg,1)
-		else: label_at(c,m.f_sb,ui::rect(r.x,r.y+46.0,r.w,21.0),share::tile(id),fill,fg,1)
-		if tapped(r): pick = id
-	pop_clip(c,f)
-	if pick >= 0: focus_choice(m,s,k,pick)
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; dm := s.chans[k].dm; normal := !s.chans[k].forum; tiles Opt[>..] ~= []; rows Opt[>..] ~= []
+	for id share::focus_items(false,dm,core::can_attach(s,k),SHAREMENU[..],normal && (dm || s.destruct),normal && s.highlight):
+		one := Opt{id:id,icon:share::glyph(id),title:str(if id == 12 { lang::t("Speak officially") } else { share::tile(id) }),kind:if id == 11 { if m.burn_s != 0 { 3 } else { 2 } } else if id == 12 { if s.official { 3 } else { 2 } } else { 1 }}
+		if id < 8 || id == 10: tiles.push(one)
+		else: rows.push(one)
+	w := min(f.w,552.0); lines := (tiles.len+2)/3; grid := if lines > 0 { rule_h()+lines as f32*(tile_h(m)+8.0) } else { 0.0 as f32 }; high := opt_high(m,rows[..]); h := min(f.h-14.0,22.0+grid+rule_h()+high+13.0); r := low_sheet(c,f,w,h,bg)
+	if tapped(f) && !inside(mpos(),r): m.shkind = 0; return
+	y ~= r.y+18.0; pick ~= -1
+	if lines > 0: rule_head(c,m,ui::rect(r.x+18.0,y,w-36.0,rule_h()),lang::t("Attach"),0,0,0,bg); pick = opt_tiles(c,m,r.x+18.0,y+rule_h()+1.0,w-36.0,3,tiles[..]); y += grid+2.0
+	rule_head(c,m,ui::rect(r.x+18.0,y,w-36.0,rule_h()),lang::t("Message"),0,0,0,bg); y += rule_h()
+	row := opt_list(c,m,ui::rect(r.x,y,w,max(1.0,r.y+h-y-9.0)),f,rows[..],121,bg)
+	if row == 11: toggle_burn(m,dm)
+	else if row == 12: toggle_official(m,s)
+	else if row >= 0 || pick >= 0: focus_choice(m,s,k,max(row,pick))
 ONLINE_REV ~= -1
 ONLINE_CNT ~= 0
 ONLINE_BASE byte[>..] ~= []
@@ -4902,7 +4908,7 @@ focus_header(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool
 		title_text(c,m,m.f_tb,title[..],x0,y+max(7.0,25.0-10.0*FS),space,21.0*FS,bg)
 		msg := if s.users.len == 0 { str(lang::t("tap for info")) } else { str(online_count(s)," ",lower_ascii(lang::t("Online"))," · ",lang::t("tap for info")) }
 		label_at(c,m.f_xs,ui::rect(x0,y+max(41.0,10.0+20.0*FS),space,14.0*FS),msg[..],bg,t.text_muted)
-	if n >= 0 && tapped(ui::rect(x0,y+4.0,space,57.0)): SHAREDEST = core::destination(s); open_sheet(m,48)
+	if n >= 0 && tapped(ui::rect(x0,y+4.0,space,57.0)): m.ch_act = copy(s.cur); m.ssc = 0; open_sheet(m,48)
 	for j 2:
 		r := ui::rect(x+w-105.0+50.0*j as f32,y+12.0,43.0,43.0)
 		here := core::in_call(s) && s.call[0].code[..] == s.cur[..]; active := if j == 0 { s.pin_dot } else { here }
@@ -5372,8 +5378,22 @@ call_layers(c ui::Context, m Mob&, f ui::Rect):
 	if ring >= 0: TAP_OK = true; ring_box(c, m, ring, f)
 	TAP_OK = was
 TRAY int[2] ~= [0;2]
+TRAYAT int[3] ~= [-1;3]
+chip_h(m Mob&) f32: max(36.0 as f32,ui::font_height(m.f_sb)+15.0)
+tray_high(m Mob&) f32: 84.0+chip_h(m)
+tray_pick(s core::Srv&, panel int) int:
+	if core::attachment_here(s,TRAYAT[panel],panel): return TRAYAT[panel]
+	for i s.att.len: if core::attachment_here(s,i,panel): return i
+	-1
+chip(c ui::Context, m Mob&, r ui::Rect, icon int, name const byte[:], state int) bool:
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; fh := ui::font_height(m.f_sb); sh := ui::font_height(m.f_sm); mid := r.y+r.h*0.5; edge ~= r.x+r.w-9.0
+	ui::fill_rect(c,r,mob_look::rad(11.0),mob_look::col_opaque(bg)); ui::stroke_rect(c,r,mob_look::rad(11.0),1.0,mob_look::col_opaque(t.border)); mob_icons::draw(c,icon,r.x+19.0,mid,16.0,t.text_secondary)
+	if state > 0:
+		word := lang::t(if state > 1 { "On" } else { "Off" }); toggle_mark(c,edge-33.0,mid,state > 1,t.bg_secondary); edge -= 43.0+wide(m.f_sm,word)
+		label_at(c,m.f_sm,ui::rect(edge,mid-sh*0.5,wide(m.f_sm,word)+2.0,sh+2.0),word,bg,t.text_secondary); edge -= 5.0
+	label_at(c,m.f_sb,ui::rect(r.x+33.0,mid-fh*0.5,max(10.0,edge-r.x-33.0),fh+2.0),name,bg,t.text_primary); tapped(r)
 draw_tray(c ui::Context, m Mob&, s core::Srv&, panel int, x f32, y f32, w f32, frame ui::Rect):
-	t := mob_look::theme(); count,last := core::staged(s,panel); gone ~= -1; tagging ~= -1; k0 := core::find_chan(s,s.cur[..]); able := panel == 0 && count > 0 && chan::taggable(s,k0); if able { chan::probe(s) }; offer := able && chan::offers(s); xx ~= x+14.0-TRAY[panel] as f32; area := ui::rect(x,y,w,76.0)
+	t := mob_look::theme(); count,last := core::staged(s,panel); gone ~= -1; tagging ~= -1; k0 := core::find_chan(s,s.cur[..]); able := panel == 0 && count > 0 && chan::taggable(s,k0); if able { chan::probe(s) }; offer := able && chan::offers(s); xx ~= x+14.0-TRAY[panel] as f32; area := ui::rect(x,y,w,76.0); mark := tray_pick(s,panel)
 	drag_scroll(m,127+panel,area,TRAY[panel],max(0,ceil(count as f32*74.0+18.0-w) as int),true); push_clip(c,area)
 	for i s.att.len:
 		if !core::attachment_here(s,i,panel): continue
@@ -5392,17 +5412,23 @@ draw_tray(c ui::Context, m Mob&, s core::Srv&, panel int, x f32, y f32, w f32, f
 			top := r.y+(48.0-13.0*n as f32)*0.5; p = 0
 			mob_icons::draw(c,8,r.x+32.0,top+7.0,15.0,t.text_secondary)
 			for j n: label_at(c,m.f_xs,ui::rect(r.x+4.0,top+17.0+13.0*j as f32,56.0,14.0),name[p..ends[j]],t.bg_card,t.text_secondary,1); p = ends[j]
-		ui::stroke_rect(c,r,mob_look::rad(10.0),1.0,mob_look::col_opaque(t.border))
+		ui::stroke_rect(c,r,mob_look::rad(10.0),if count > 1 && i == mark { 2.0 } else { 1.0 },mob_look::col_opaque(if count > 1 && i == mark { t.accent } else { t.border }))
 		b := ui::rect(r.x+39.0,r.y+3.0,22.0,22.0); ui::fill_rect(c,b,11.0,mob_look::cola(0,179)); mob_icons::draw(c,20,b.x+11.0,b.y+11.0,11.0,0xFFFFFFFF)
 		if tapped(ui::rect(b.x-8.0,b.y-7.0,33.0,34.0)): gone = i
-		if offer:
-			n ~= 0
-			for v split(s.att[i].tags[..],'\n'): if v.len > 0: n += 1
-			g := ui::rect(r.x+3.0,r.y+39.0,if n > 0 { 35.0 } else { 22.0 },22.0); face u32 := if n > 0 { t.accent } else { 0 }
-			ui::fill_rect(c,g,11.0,if n > 0 { mob_look::col_opaque(face) } else { mob_look::cola(0,179) }); mob_icons::draw(c,0xE04F,g.x+11.0,g.y+11.0,13.0,if n > 0 { mob_look::on_accent(t) } else { 0xFFFFFFFF as u32 })
-			if n > 0: label_at(c,m.f_xs,ui::rect(g.x+20.0,g.y+4.0,14.0,15.0),str(n)[..],face,mob_look::on_accent(t))
-			if tapped(ui::rect(r.x,r.y+33.0,37.0,31.0)): tagging = i
+		if count > 1 && tapped(r) && gone < 0: TRAYAT[panel] = i
 	pop_clip(c,frame)
+	if mark >= 0:
+		cy := y+80.0; ch := chip_h(m); left ~= x+14.0
+		if offer:
+			tags byte[>..] ~= []
+			for v split(s.att[mark].tags[..],'\n'): if v.len > 0: tags.append(str(if tags.len > 0 { ", " } else { "" },v)[..])
+			name := fit_text(m.f_sb,if tags.len > 0 { str(lang::t("Tags"),": ",tags)[..] } else { lang::t("Tags") },w*0.5); cw := wide(m.f_sb,name[..])+45.0
+			if chip(c,m,ui::rect(left,cy,cw,ch),0xE04F,name[..],0): tagging = mark
+			left += cw+8.0
+		kind := core::media_kind(lower_ascii(s.att[mark].path[..])[..])
+		if kind == 1 || kind == 2:
+			on := s.att[mark].spoiler; cw := min(x+w-14.0-left,wide(m.f_sb,lang::t("Spoiler"))+99.0+max(wide(m.f_sm,lang::t("On")),wide(m.f_sm,lang::t("Off"))))
+			if chip(c,m,ui::rect(left,cy,cw,ch),0xE049,lang::t("Spoiler"),if on { 2 } else { 1 }): s.att[mark].spoiler = !on; s.rev += 1
 	if gone >= 0: core::drop_att(s,gone,panel)
 	else if tagging >= 0: chan::tag_edit(s,0,s.att[tagging].path[..],s.att[tagging].tags[..])
 tape_bar(c ui::Context, m Mob&, x f32, y f32, w f32, sheet bool = false):
@@ -5421,11 +5447,11 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	ck := core::find_chan(s,s.cur[..])
 	if ck >= 0 && (s.chans[ck].mode == 2 || !core::can_post(s,ck)): ACSHOW = false; return 0.0
 	count, k := core::staged(s); files := count > 0
-	t := mob_look::theme(); respond := m.edit == 0 && m.quote == 0 && m.reply > 0; extra := if respond { 44.0 } else if m.quote > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; focus := mob_look::LOOK.layout[..] == "amniview"; normal := ck >= 0 && !s.chans[ck].forum; dm := ck >= 0 && s.chans[ck].dm; lead := if focus { 63.0 } else { 48.0+(if core::can_attach(s,ck) { 36.0 } else { 0.0 })+(if normal && (dm || s.destruct) { 36.0 } else { 0.0 })+(if normal && !dm && s.highlight { 36.0 } else { 0.0 }) }; pw := max(w-(if focus { 101.0 } else { 52.0 })-lead,40.0); grow := max(0.0 as f32,ui::font_height(m.mdf.r)+12.0-38.0)+entry::spread(m.mdf.r,m.draft[..m.dl],pw-8.0,7); th := grow + mob_look::tap(if focus { 59.0 } else { 56.0 }) + extra + (if files { 76.0 } else { 0.0 }); yy := y - th
+	t := mob_look::theme(); respond := m.edit == 0 && m.quote == 0 && m.reply > 0; extra := if respond { 44.0 } else if m.quote > 0 || m.edit > 0 || m.burn_s > 0 || m.silent { 34.0 } else { 0.0 }; focus := mob_look::LOOK.layout[..] == "amniview"; normal := ck >= 0 && !s.chans[ck].forum; dm := ck >= 0 && s.chans[ck].dm; lead := if focus { 63.0 } else { 48.0+(if core::can_attach(s,ck) { 36.0 } else { 0.0 })+(if normal && (dm || s.destruct) { 36.0 } else { 0.0 })+(if normal && !dm && s.highlight { 36.0 } else { 0.0 }) }; pw := max(w-(if focus { 101.0 } else { 52.0 })-lead,40.0); grow := max(0.0 as f32,ui::font_height(m.mdf.r)+12.0-38.0)+entry::spread(m.mdf.r,m.draft[..m.dl],pw-8.0,7); th := grow + mob_look::tap(if focus { 59.0 } else { 56.0 }) + extra + (if files { tray_high(m) } else { 0.0 }); yy := y - th
 	if gfx::mouse_pressed(1) && inside(mpos(), ui::rect(x, yy, w, th)): m.ime_hit = true
 	ui::fill_rect(c, ui::rect(x, yy, w, th), 0.0, mob_look::col_opaque(t.bg_primary))
 	if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x, yy, w, 1.0), 0.0, mob_look::col_opaque(t.border))
-	if files: draw_tray(c,m,s,0,x,yy,w,ui::rect(x,yy,w,th)); yy += 76.0
+	if files: draw_tray(c,m,s,0,x,yy,w,ui::rect(x,yy,w,th)); yy += tray_high(m)
 	if extra > 0.0:
 		ui::fill_rect(c,ui::rect(x,yy,w,extra),0.0,mob_look::col_opaque(t.bg_secondary))
 		ui::fill_rect(c,ui::rect(x+20.0,yy+8.0,3.0,extra-12.0),1.5,mob_look::col_opaque(if m.burn_s > 0 && !respond { t.danger } else { t.accent }))
@@ -6461,7 +6487,7 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 			col := (j-at)%4; off := j == 13 && !m.admin_mode
 			if tool_tile(c,m,ui::rect(x+(cw+8.0)*col as f32,yy,cw,74.0),icons[j],labels[j],if off { t.text_muted } else { t.accent },j != 13):
 				if j == 3: open_sheet(m,15)
-				else if j == 6: open_sheet(m,58)
+				else if j == 6: jump_settings(m,7)
 				else if j < 8: jump_settings(m,sections[j])
 				else if j < 13: amni_tool(m,j-4)
 				else if j == 13: flip_admin(m,s)
@@ -6470,18 +6496,6 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 				else: open_sheet(m,8)
 			if col == 3 || j+1 == ends[g]: yy += 82.0
 		at = ends[g]
-support_sheet(c ui::Context, m Mob&, f ui::Rect):
-	t := mob_look::theme(); w := min(640.0,f.w); h := 194.0; x := f.x+(f.w-w)*0.5; y := f.y+f.h-h*ease_out(m.sh_p); box := ui::rect(x,y,w,h+28.0); bg u32 := t.bg_tertiary
-	if m.shkind != 0 && tapped(f) && !inside(mpos(),box): m.shkind = 0; return
-	ui::fill_rect(c,f,0.0,mob_look::cola(0,(147.0*m.sh_p) as int)); ui::fill_rect(c,box,28.0,mob_look::col_opaque(bg)); ui::stroke_rect(c,box,28.0,1.0,mob_look::col_opaque(t.border_light))
-	ui::fill_rect(c,ui::rect(x+w*0.5-19.0,y+10.0,38.0,5.0),2.5,mob_look::col_opaque(t.border_light)); label_at(c,m.f_hd,ui::rect(x+21.0,y+30.0,w-42.0,27.0),lang::t("Support"),bg,t.text_primary)
-	labels := [lang::t("Report a bug"),lang::t("Donate"),lang::t("More apps"),lang::t("About")]; icons := [0xE087,0xE082,0xE056,0xE02A]; cw := (w-52.0)*0.25
-	for i 4:
-		if !tool_tile(c,m,ui::rect(x+14.0+(cw+8.0)*i as f32,y+73.0,cw,74.0),icons[i],labels[i],t.accent,true) || m.shkind == 0: continue
-		m.shkind = 0
-		if i == 0: jump_settings(m,7); settings_do(c,m,70)
-		else if i == 3: jump_settings(m,7)
-		else: open_url_now(m,if i == 1 { "https://ko-fi.com/amnibro" } else { "https://amni-scient.com" })
 set_status(m Mob&, s core::Srv&, state const byte[:], line const byte[:]):
 	if !live_io(s): toast(m,lang::t("You're offline. Reconnect and try again.")); return
 	body := str("{\"status\":",core::jq(state),",\"statusText\":",core::jq(line),"}"); m.mystat = str(state); setbuf(m.pstat,m.psl,line); net::sio_emit(s.ss[0],"set-status",body[..])
@@ -7012,9 +7026,9 @@ setting_picker(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		else: fit_line(c,m,ui::rect(dx+55.0,ry+13.0,dw-71.0,22.0),settings::long(i,k),t.bg_secondary,if i == 81 && k == 1 { t.danger } else if on { t.accent } else { t.text_primary })
 		if tapped(r): settings_select(c,m,i,k); break
 	pop_clip(c,ui::rect(x,y,w,h))
-toggle_mark(c ui::Context,bx f32,cy f32,on bool):
+toggle_mark(c ui::Context,bx f32,cy f32,on bool,track u32 = 0):
 	reader::switch_at(ui::rect(bx,cy-10.0,31.0,20.0),on); t := mob_look::theme(); bg u32 := t.bg_secondary
-	ui::fill_rect(c,ui::rect(bx,cy-7.0,31.0,14.0),7.0,mob_look::col_opaque(if on { mob_look::mix(bg,t.accent,0.44) } else { t.bg_tertiary }))
+	ui::fill_rect(c,ui::rect(bx,cy-7.0,31.0,14.0),7.0,mob_look::col_opaque(if on { mob_look::mix(bg,t.accent,0.44) } else if track != 0 { track } else { t.bg_tertiary }))
 	ui::fill_circle(c,ui::rect(bx+(if on { 14.0 } else { -3.0 }),cy-10.0,20.0,20.0),mob_look::col_opaque(if on { t.accent } else { t.text_muted }))
 a11y_save(c ui::Context,m Mob&):
 	mob_look::HAS_ACTIVE = false; settings::WIDTH = 0.0; access::DUE = 0.0
@@ -8342,16 +8356,51 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 		return
 	if i == 16 || i == 17: chan::send(s,"move-channel",core::arg(code[..],if i == 16 { ",\"direction\":\"up\"" } else { ",\"direction\":\"down\"" })[..]); return
 	CHANX = 0; chan::start(s,k,i)
+channel_sheet(c ui::Context, m Mob&, s core::Srv&, k int, f ui::Rect, here bool):
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; w := min(f.w,505.0); have ~= actions::CHANNELS[..]; dm := s.chans[k].dm; tiles Opt[>..] ~= []; quick int[>..] ~= []; last int[>..] ~= []
+	if here: for i share::focus_items(true,dm,false,[],false,false): tiles.push(Opt{id:100+i,icon:share::glyph(i),title:str(share::tile(i))})
+	for i [0,1,3,2,23,24,26]: if find(have,i) >= 0 && !(here && i == 0): quick.push(i)
+	for i quick: tiles.push(Opt{id:i,icon:actions::ch_icon(i),title:str(actions::ch_label(i,true))})
+	for i [7,19,20,9]: if find(have,i) >= 0: last.push(i)
+	rows ~= options_of(actions::sift(actions::CHANNEL_ROWS[..],have)[..],true); off := lang::t("Off"); js json::Doc ~= json::Doc{}; root,err := json::parse(s.chans[k].js[..],js)
+	for i rows.len:
+		id := rows[i].id; rows[i].kind = if id == 16 || id == 17 { 0 } else { 1 }
+		if id == 11: rows[i].value = copy(s.chans[k].cat)
+		else if id == 22: rows[i].value = str(actions::category(s.chans[k].code[..]))
+		else if id == 15: rows[i].value = str(if actions::hidden(s,k) { lang::t("On") } else { off })
+		else if id == 12: wait := core::gi(js,root,"slow_mode_interval"); rows[i].value = if wait > 0 { str(wait,"s") } else { str(off) }
+		else if id == 21: at := chan::type_at(s.chans[k].tid); if at >= 0 { rows[i].value = copy(chan::KINDS[at].name) }
+	cols := if tiles.len <= 4 { max(1,tiles.len) } else if tiles.len <= 6 { 3 } else { 4 }; grid := ((tiles.len+cols-1)/cols) as f32*(tile_h(m)+8.0)
+	hh := ui::font_height(m.f_hd); sh := ui::font_height(m.f_sm); head := 38.0+hh+sh; foot := if last.len > 0 { 71.0 as f32 } else { 11.0 }; h := min(f.h*0.92,head+13.0+grid+opt_high(m,rows[..])+foot); r := low_sheet(c,f,w,h,bg); x := r.x
+	if tapped(f) && !inside(mpos(),r): m.shkind = 0; return
+	face := ui::rect(x+18.0,r.y+21.0,41.0,41.0); u := if dm && !s.chans[k].group { core::find_user(s,s.chans[k].peer) } else { -1 }
+	if dm && !s.chans[k].group: draw_avatar(c,m,face.x,face.y,41.0,s.chans[k].peer,s.chans[k].name[..],if u >= 0 { s.users[u].avatar[..] } else { "" })
+	else:
+		ui::fill_rect(c,face,mob_look::rad(11.0),mob_look::col_opaque(t.bg_secondary))
+		if core::kind_mark(s.chans[k]) == "#" && !s.chans[k].priv && !s.chans[k].enc && !s.chans[k].mature: label_at(c,m.f_hd,ui::rect(face.x,face.y+(41.0-hh)*0.5,41.0,hh+2.0),"#",t.bg_secondary,t.accent,1)
+		else: mob_icons::draw(c,chan_glyph(s.chans[k]),face.x+20.5,face.y+20.5,20.0,t.accent)
+	under := if s.chans[k].topic.len > 0 { s.chans[k].topic[..] } else if dm { lang::t("Private") } else { s.chans[k].cat[..] }; top := if under.len > 0 { r.y+20.0 } else { r.y+41.0-hh*0.5 }
+	label_at(c,m.f_hd,ui::rect(x+71.0,top,w-125.0,hh+2.0),s.chans[k].name[..],bg,t.text_primary); if under.len > 0: label_at(c,m.f_sm,ui::rect(x+71.0,top+hh+2.0,w-125.0,sh+2.0),under,bg,t.text_secondary)
+	if ibtn_clear(c,ui::rect(x+w-54.0,r.y+19.0,44.0,44.0),20,20.0,t.text_secondary): m.shkind = 0; return
+	ui::fill_rect(c,ui::rect(x,r.y+head,w,1.0),0.0,mob_look::col_opaque(edge_on(bg)))
+	calling := here && core::in_call(s) && s.call[0].code[..] == s.cur[..]; pick ~= opt_tiles(c,m,x+18.0,r.y+head+13.0,w-36.0,cols,tiles[..],if calling { 120 } else { -1 })
+	start := r.y+head+13.0+grid; row := opt_list(c,m,ui::rect(x,start,w,max(1.0,r.y+h-foot-start)),f,rows[..],95,bg); if row >= 0 { pick = row }
+	if last.len > 0:
+		ui::fill_rect(c,ui::rect(x,r.y+h-65.0,w,1.0),0.0,mob_look::col_opaque(edge_on(bg))); cw := (w-36.0-8.0*(last.len-1) as f32)/last.len as f32
+		for j last.len: if alarm_btn(c,m,ui::rect(x+18.0+(cw+8.0)*j as f32,r.y+h-56.0,cw,45.0),actions::ch_icon(last[j]),actions::ch_label(last[j],true),bg): pick = last[j]
+	if pick >= 100: focus_choice(m,s,k,pick-100)
+	else if pick >= 0: channel_pick(m,s,k,pick)
 channel_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 	k := core::find_chan(s,m.ch_act[..])
 	if k < 0: m.shkind = 0; return
-	actions::channel(s,k)
+	actions::channel(s,k); here := kind == 48
+	if here || kind == 21 && mob_look::LOOK.layout[..] == "amniview": channel_sheet(c,m,s,k,frame,here); return
 	t := mob_look::theme(); notify := kind == 34; defaults := kind == 44
 	admin := s.is_admin && !s.chans[k].dm
 	if defaults && !admin: m.shkind = 0; return
-	grid := mob_look::LOOK.layout[..] == "amniview" && (kind == 21 || notify)
+	grid := mob_look::LOOK.layout[..] == "amniview" && notify
 	n := if defaults { 3 } else if notify { if admin { 7 } else { 6 } } else { actions::CHANNELS.len }
-	ncol := if grid { if notify { 3 } else { 4 } } else { 1 }
+	ncol := if grid { 3 } else { 1 }
 	rh := if grid { 81.0 as f32 } else { 64.0 as f32 }
 	need := ((n+ncol-1)/ncol) as f32*rh
 	w := if grid { min(frame.w,505.0) } else { min(frame.w-22.0,578.0) }; h := min(frame.h*0.91,need+68.0)
@@ -8375,21 +8424,18 @@ channel_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 		i := if kind == 21 { actions::CHANNELS[j] } else { 1 }
 		r := ui::rect(area.x+(j%ncol) as f32*cw,area.y+(j/ncol) as f32*rh-m.ssc as f32,cw-4.0,rh-4.0)
 		fg u32 := if actions::danger(i) { t.danger } else { t.text_primary }
-		option := if defaults { str(actions::level_text(j)) } else if notify { if j >= tiles.len { lang::f("Default for members: %1$s",actions::level_text(def)) } else { str(if grid { tiles[j] } else { notifications[j] }) } } else { str(actions::ch_label(i,true)) }
+		option := if defaults { str(actions::level_text(j)) } else if notify { if j >= tiles.len { lang::f("Default for members: %1$s",actions::level_text(def)) } else { str(if grid { tiles[j] } else { notifications[j] }) } } else { str(actions::ch_label(i)) }
 		if grid:
 			ui::fill_rect(c,r,13.0,mob_look::col_opaque(t.bg_secondary))
-			mob_icons::draw(c,if notify { glyph[j] } else { actions::ch_icon(i) },r.x+r.w*0.5,r.y+23.0,22.0,fg)
-			if notify && j == tiles.len:
-				draw_wrap(c,m.f_sm,option[..],r.x+2.0,r.y+39.0,r.w-4.0,15.0,t.bg_secondary,fg,true,true)
-			else if !notify && wide(m.f_sm,option[..]) > r.w-4.0 && find(option[..]," ") > 0:
+			mob_icons::draw(c,glyph[j],r.x+r.w*0.5,r.y+23.0,22.0,fg)
+			if j == tiles.len:
 				draw_wrap(c,m.f_sm,option[..],r.x+2.0,r.y+39.0,r.w-4.0,15.0,t.bg_secondary,fg,true,true)
 			else: label_at(c,m.f_sm,ui::rect(r.x+2.0,r.y+48.0,r.w-4.0,18.0),option[..],t.bg_secondary,fg,1)
 		else:
-			line := if notify || defaults { option[..] } else { actions::ch_label(i) }
 			if j > 0: ui::fill_rect(c,ui::rect(x,r.y-0.7,w,0.7),0.0,mob_look::col_opaque(t.border))
 			left := if defaults && def == j { 29.0 } else { 3.0 }
 			if defaults && def == j: mob_icons::draw(c,0xE025,r.x+13.0,r.y+29.0,22.0,fg)
-			label_at(c,m.f_menu,ui::rect(r.x+left,r.y+17.0,r.w-left-3.0,29.0),line,bg,fg)
+			label_at(c,m.f_menu,ui::rect(r.x+left,r.y+17.0,r.w-left-3.0,29.0),option[..],bg,fg)
 		if !inside(mpos(),area) || !tapped(r): continue
 		if defaults:
 			payload := actions::default_request(s,k,j)
@@ -8453,22 +8499,56 @@ action_modal(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 		if tapped(r): m.msgid = 0; open_sheet(m,6); actions::SLOT = j
 	if hbtn(c,m,ui::rect(x+12.0,y+151.0,161.0,47.0),lang::t("Reset to automatic"),t.bg_tertiary,t.accent,8.0,false): prefs::set(s,"qr_manual",""); actions::quick_load(s)
 	if hbtn(c,m,ui::rect(x+w-97.0,y+151.0,82.0,47.0),lang::t("Done"),t.bg_tertiary,t.text_primary,8.0,true): m.shkind = 0
+options_of(ids const int[:], channel bool) Opt[>..]:
+	out Opt[>..] ~= []
+	for i ids: out.push(Opt{id:i,icon:if i < 0 { 0 } else if channel { actions::ch_icon(i) } else { actions::icon(i) },title:str(if i < 0 { actions::heading(i) } else if channel { actions::ch_label(i,i == 11 || i == 12 || i == 14 || i == 15 || i == 21 || i == 22) } else { actions::label(i) })})
+	out
+alarm_btn(c ui::Context, m Mob&, r ui::Rect, icon int, name const byte[:], bg u32) bool:
+	t := mob_look::theme(); hit := hbtn(c,m,r,name,bg,t.danger,12.0,true,icon); ui::stroke_rect(c,r,mob_look::rad(12.0),1.0,mob_look::col_opaque(t.danger)); hit
+message_sheet(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; w := min(510.0,f.w); have ~= actions::ITEMS[..]
+	said := if ACT.marked { core::office(ACT.js[..]) } else { str("") }; more := if said.len > 0 { 19.0 as f32 } else { 0.0 }
+	quick int[>..] ~= []
+	for i [2,4,5,3,0]: if find(have,i) >= 0: quick.push(i)
+	tiles := options_of(quick[..],false); rows ~= options_of(actions::sift(actions::MESSAGE_ROWS[..],have)[..],false)
+	for i rows.len:
+		id := rows[i].id
+		if id >= 18 && id <= 21: rows[i].title = str(if id < 20 { lang::t("Speak officially") } else { "NSFW" }); rows[i].kind = if id == 19 || id == 21 { 3 } else { 2 }
+		else if id == 10 || id == 12 || id == 14 || id == 17 || id == 22 || id == 24 || id == 26: rows[i].kind = 1
+	gone := find(have,11) >= 0; foot := if gone { 71.0 as f32 } else { 11.0 }; head := 144.0+more+tile_h(m); h := min(f.h*0.9,head+opt_high(m,rows[..])+foot); r := low_sheet(c,f,w,h,bg)
+	if !inside(mpos(),r) && tapped(f): m.shkind = 0; return
+	x := r.x; y := r.y+10.0; qn := min(actions::QUICK.len,if f.w >= 600.0 { 8 } else { 5 }); qstep := min(49.0,(w-32.0)/(qn+2) as f32); qx ~= x+(w-qstep*(qn+2) as f32)*0.5
+	for j qn:
+		qr := ui::rect(qx,y+9.0,qstep,44.0)
+		draw_emoji_sprite(c,m,actions::QUICK[j][..],qx+(qstep-24.0)*0.5,y+19.0,24.0,bg,t.text_primary)
+		if held(m,qr): open_sheet(m,33)
+		else if tapped(qr): actions::reaction(s,m.msgid,actions::QUICK[j][..],true); m.shkind = 0
+		qx += qstep
+	if ibtn_clear(c,ui::rect(qx,y+9.0,qstep,44.0),47,20.0,t.text_muted): open_sheet(m,6)
+	if ibtn_clear(c,ui::rect(qx+qstep,y+9.0,qstep,44.0),23,20.0,t.text_secondary): open_sheet(m,33)
+	ui::fill_rect(c,ui::rect(x+18.0,y+59.0,w-36.0,1.0),0.0,mob_look::col_opaque(edge_on(bg)))
+	draw_avatar(c,m,x+19.0,y+74.0,37.0,ACT.uid,ACT.user[..],ACT.avatar[..])
+	label_at(c,m.f_sb,ui::rect(x+68.0,y+71.0,w-90.0,19.0),ACT.user[..],bg,t.text_primary)
+	label_at(c,m.f_sm,ui::rect(x+68.0,y+93.0,w-90.0,19.0),notice::flat(ACT.text[..],177)[..],bg,t.text_secondary)
+	if said.len > 0: label_at(c,m.f_sm,ui::rect(x+68.0,y+112.0,w-90.0,17.0),said[..],bg,t.text_secondary)
+	pick ~= opt_tiles(c,m,x+18.0,y+123.0+more,w-36.0,max(1,tiles.len),tiles[..])
+	row := opt_list(c,m,ui::rect(x,r.y+head,w,max(1.0,h-head-foot)),f,rows[..],5,bg); if row >= 0 && !m.tdrag { pick = row }
+	if gone:
+		ui::fill_rect(c,ui::rect(x,r.y+h-65.0,w,1.0),0.0,mob_look::col_opaque(edge_on(bg)))
+		if alarm_btn(c,m,ui::rect(x+18.0,r.y+h-56.0,w-36.0,45.0),actions::icon(11),actions::label(11),bg): pick = 11
+	if pick >= 0 && m.shkind == 1: menu_choice(m,s,pick)
 message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	if !pull(m,s): m.shkind = 0; return
 	actions::refresh(s,ACT,NESTED,mob_xlat::badge(m.msgid,ACT.text[..]).len > 0)
-	focus := mob_look::LOOK.layout[..] == "amniview"; tiles int[>..] ~= []
-	if focus:
-		for i [2,4,5,3,1]:
-			for j actions::ITEMS.len:
-				if actions::ITEMS[j] == i: tiles.push(i)
-	t := mob_look::theme(); nr := actions::ITEMS.len-tiles.len; rh := if focus { 51.0 as f32 } else { 44.0 as f32 }
-	said := if ACT.marked { core::office(ACT.js[..]) } else { str("") }; more := if said.len > 0 { 19.0 as f32 } else { 0.0 }; head := (if focus { 207.0 as f32 } else { 63.0 as f32 })+more
-	w := if focus { min(510.0,frame.w) } else { min(frame.w-22.0,578.0) }
-	h := min(frame.h*0.88,head+nr as f32*rh+11.0); x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*(if focus { 1.0 } else { 0.5 })
+	if mob_look::LOOK.layout[..] == "amniview": message_sheet(c,m,s,frame); return
+	t := mob_look::theme(); nr := actions::ITEMS.len; rh := 44.0
+	said := if ACT.marked { core::office(ACT.js[..]) } else { str("") }; more := if said.len > 0 { 19.0 as f32 } else { 0.0 }; head := 63.0+more
+	w := min(frame.w-22.0,578.0)
+	h := min(frame.h*0.88,head+nr as f32*rh+11.0); x := frame.x+(frame.w-w)*0.5; y := frame.y+(frame.h-h)*0.5
 	box := ui::rect(x,y,w,h); bg u32 := t.bg_tertiary
 	ui::fill_rect(c,frame,0.0,ui::rgba(0,0,0,155))
 	if !inside(mpos(),box) && tapped(frame): m.shkind = 0; return
-	ui::fill_rect(c,box,if focus { 21.0 } else { 0.0 },mob_look::col_opaque(bg))
+	ui::fill_rect(c,box,0.0,mob_look::col_opaque(bg))
 	qn := min(actions::QUICK.len,if frame.w >= 600.0 { 8 } else { 5 }); qstep := min(49.0,(w-32.0)/(qn+2) as f32)
 	qx ~= x+(w-qstep*(qn+2) as f32)*0.5
 	for j qn:
@@ -8480,30 +8560,19 @@ message_menu(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	if ibtn_clear(c,ui::rect(qx,y+9.0,qstep,44.0),47,20.0,t.text_muted): open_sheet(m,6)
 	if ibtn_clear(c,ui::rect(qx+qstep,y+9.0,qstep,44.0),23,20.0,t.text_secondary): open_sheet(m,33)
 	ui::fill_rect(c,ui::rect(x+16.0,y+59.0,w-32.0,1.0),0.0,mob_look::col_opaque(t.border))
-	if focus:
-		draw_avatar(c,m,x+19.0,y+75.0,37.0,ACT.uid,ACT.user[..],ACT.avatar[..])
-		label_at(c,m.f_sb,ui::rect(x+68.0,y+72.0,w-90.0,19.0),ACT.user[..],bg,t.text_primary)
-		label_at(c,m.f_sm,ui::rect(x+68.0,y+94.0,w-90.0,19.0),notice::flat(ACT.text[..],177)[..],bg,t.text_muted)
-		for j tiles.len:
-			i := tiles[j]; cw := (w-28.0)/tiles.len as f32; r := ui::rect(x+14.0+cw*j as f32,y+127.0+more,cw-4.0,67.0)
-			ui::fill_rect(c,r,12.0,mob_look::col_opaque(t.bg_secondary))
-			mob_icons::draw(c,actions::icon(i),r.x+r.w*0.5,r.y+21.0,20.0,t.accent)
-			label_at(c,m.f_sm,ui::rect(r.x+1.0,r.y+40.0,r.w-2.0,19.0),actions::label(i),t.bg_secondary,t.text_primary,1)
-			if tapped(r): menu_choice(m,s,i)
-	if said.len > 0: label_at(c,m.f_sm,ui::rect(x+(if focus { 68.0 } else { 22.0 }),y+(if focus { 113.0 } else { 64.0 }),w-90.0,17.0),said[..],bg,t.text_muted)
+	if said.len > 0: label_at(c,m.f_sm,ui::rect(x+22.0,y+64.0,w-90.0,17.0),said[..],bg,t.text_muted)
 	area := ui::rect(x,y+head,w,h-head-10.0)
 	drag_scroll(m,5,area,m.ssc,max(0,(nr as f32*rh-area.h) as int)); push_clip(c,area)
 	yy ~= area.y-m.ssc as f32
 	for j actions::ITEMS.len:
 		i := actions::ITEMS[j]
-		if focus && i >= 1 && i <= 5: continue
 		r := ui::rect(x+8.0,yy,w-16.0,rh); yy += rh
 		if yy < area.y || r.y > area.y+area.h: continue
 		fg u32 := if i == 11 { t.danger } else { t.text_primary }
-		glyph := focus || mob_look::LOOK.icon_pack[..] != "emoji"
+		glyph := mob_look::LOOK.icon_pack[..] != "emoji"
 		if glyph: mob_icons::draw(c,actions::icon(i),x+35.0,r.y+rh*0.5,18.0,fg)
 		inset := if glyph { 57.0 as f32 } else { 20.0 as f32 }
-		label_at(c,if focus { m.f_tb } else { m.f_r },ui::rect(x+inset,r.y+rh*0.5-10.0,w-inset-19.0,21.0),actions::label(i),bg,fg)
+		label_at(c,m.f_r,ui::rect(x+inset,r.y+rh*0.5-10.0,w-inset-19.0,21.0),actions::label(i),bg,fg)
 		if !m.tdrag && tapped(r): menu_choice(m,s,i); break
 	pop_clip(c,frame)
 emoji_rows(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, top f32, items const emojis::Group&, selected byte[>..]&) int:
@@ -9350,7 +9419,6 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 57 || kind == 59: line_dialog(c,m,SERVERS[active],frame,wx,wy,kind == 59); return
 	if kind >= 60 && kind <= 62: playing_dialog(c,m,SERVERS[active],frame,wx,wy,kind); return
 	if kind >= 63 && kind <= 65: push_dialog(c,m,frame,kind); return
-	if kind == 58: support_sheet(c,m,frame); return
 	if kind == 38 || kind == 39: media_sheet(c,m,SERVERS[active],frame,wx,wy,kind == 39); return
 	if kind == 13: poll_dialog(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 85:
@@ -9362,7 +9430,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 10: hold_panel(c,m,SERVERS[active],frame); return
 	if kind == 86: mail_panel(c,m,SERVERS[active],frame); return
 	if kind == 42: expiry_panel(c,m,SERVERS[active],frame,wx,wy,TIMER); return
-	if kind == 48 || kind == 20 && !NESTED && mob_look::LOOK.layout[..] == "amniview": focus_grid(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 48); return
+	if kind == 20 && !NESTED && mob_look::LOOK.layout[..] == "amniview": attach_sheet(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 20 || kind == 40: share_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind == 40); return
 	if kind == 41: schedule_window(c,m,SERVERS[active],ui::rect(x,y,w,h),wx,wy,LATER); return
 	if kind == 6:
@@ -9376,7 +9444,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == 19: photo_view(c,m,ui::rect(x,y,w,h),ep); return
 	if kind >= 45 && kind <= 47: dm_dialog(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 	if kind == 37: group_picker(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
-	if kind == 21 || kind == 34 || kind == 44: channel_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
+	if kind == 21 || kind == 34 || kind == 44 || kind == 48: channel_menu(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 	if kind == 1: message_menu(c,m,SERVERS[active],ui::rect(x,y,w,h)); return
 	if kind == 32 || kind == 33: action_modal(c,m,SERVERS[active],ui::rect(x,y,w,h),kind); return
 last_channel(s core::Srv&):
