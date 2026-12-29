@@ -25,7 +25,7 @@ log(name const byte[:], n int) byte[>..]:
 fill(n int, ch byte) byte[>..]: o byte[>..] ~= []; o.resize(n,ch); o
 sec(id const byte[:], name const byte[:], body byte[>..], on bool = true) report::Section: report::Section{id:str(id),title:str(name),body:body,on:on}
 main() int:
-	report::PLATFORM = str("android"); words byte[>..] ~= []; env("WORDS",words); base := str(words,"/../../src/report-vectors/")
+	report::PLATFORM = str("android"); words byte[>..] ~= []; env("WORDS",words); base := if file_exists("report-vectors/v1.txt") { str("report-vectors/") } else if file_exists("src/report-vectors/v1.txt") { str("src/report-vectors/") } else { str(words,"/../../src/report-vectors/") }
 	for n ["v1.txt","v2.txt","v3.txt"]:
 		raw byte[>..] ~= []; read_file(str(base,n)[..],raw); pt := raw_of(raw[..],"plaintext"); want := raw_of(raw[..],"envelope"); priv := raw_of(raw[..],"test_private_key"); pub := raw_of(raw[..],"test_public_key"); eph := raw_of(raw[..],"ephemeral_private_key"); nonce := raw_of(raw[..],"nonce")
 		env, ok := report::seal(pub[..],pt[..],eph[..],nonce[..]); check(ok && want.len > 100 && env[..] == want[..],n); back, read := report::open(priv[..],want[..]); check(read && back[..] == pt[..],"opens")
@@ -63,10 +63,11 @@ main() int:
 	report::SERVERS.push(str("chat.example.org")); report::USER = str("bob"); report::gather("Maker: X","Haven","Theme","Server: chat.example.org\nUsername: bob","at chat.example.org token=abc"); last_sec := report::SECS.len-1
 	check(report::SECS[last_sec].body[..] == "Server: [server]\nUsername: [user]" && report::SECS[last_sec-1].body[..] == "at [server] token=[redacted]","hidden until chosen"); report::flip(last_sec,true); check(find(report::SECS[last_sec].body[..],"bob") > 0 && find(report::SECS[last_sec-1].body[..],"chat.example") > 0,"shown when chosen")
 	report::edit(0,"Maker: Y"); report::flip(last_sec,false); check(report::SECS[0].body[..] == "Maker: Y" && report::SECS[0].edited,"edit stays"); report::reset(0); check(report::SECS[0].body[..] == "Maker: X","reset")
-	home := "/tmp/hvn-home/tt"; p := str(home,"/reports.json"); if file_exists(p[..]) { delete_file(p[..]) }
-	report::begin(home,"android"); report::SECRET = copy(secret); report::NAMED = str("T"); report::finish(report::POST,"",201,"{\"id\":\"K7QM2XRP\"}"); check(report::LIST.len == 1 && report::DONE[..] == "K7QM2XRP","sent"); report::finish(report::LOOK,"K7QM2XRP",200,"{\"state\":\"needs-logs\",\"note\":\"hi\",\"updated\":5}")
-	report::begin(home,"android"); check(report::LIST.len == 1 && report::LIST[0].secret.len == 64 && report::LIST[0].state[..] == "needs-logs" && report::LIST[0].note[..] == "hi","list kept"); report::finish(report::LOOK,"K7QM2XRP",500,""); check(report::LIST[0].stale && report::LIST[0].state[..] == "needs-logs","unknown status")
+	home := str("/tmp/t-report-",(clock()*1000.0) as int); make_dir(home[..])
+	report::begin(home[..],"android"); report::SECRET = copy(secret); report::NAMED = str("T"); report::finish(report::POST,"",201,"{\"id\":\"K7QM2XRP\"}"); check(report::LIST.len == 1 && report::DONE[..] == "K7QM2XRP","sent"); report::finish(report::LOOK,"K7QM2XRP",200,"{\"state\":\"needs-logs\",\"note\":\"hi\",\"updated\":5}")
+	report::begin(home[..],"android"); check(report::LIST.len == 1 && report::LIST[0].secret.len == 64 && report::LIST[0].state[..] == "needs-logs" && report::LIST[0].note[..] == "hi","list kept"); report::finish(report::LOOK,"K7QM2XRP",500,""); check(report::LIST[0].stale && report::LIST[0].state[..] == "needs-logs","unknown status")
 	report::finish(report::LOOK,"K7QM2XRP",404,""); check(report::LIST[0].state[..] == "gone" && !report::LIST[0].stale,"gone"); report::finish(report::POST,"",429,"{}"); check(report::FAIL.len > 0,"refused"); report::finish(report::DROP,"K7QM2XRP",204,""); check(report::LIST.len == 0,"deleted")
+	left byte[>..] ~= []; list_dir(home[..],left); for one split(left[..],0x0a as byte) { if one.len > 0 { delete_file(str(home,"/",one)[..]) } }; delete_dir(home[..]); check(!file_exists(home[..]),"nothing is left behind")
 	print(if FAILED == 0 { "report ok" } else { "report failed" })
 	if FAILED > 0: exit(1)
 	0
