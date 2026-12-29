@@ -1270,9 +1270,13 @@ pump_cust_emojis(m Mob&):
 		nm := core::gs(d, n, "name"); m.cn.push(nm); m.cu.push(core::gs(d, n, "url"))
 		md::names.append(str(":", nm, ":")[..]); n = d.nodes[n].next
 	actions::quick_load(s); clear_layout(m)
-faces_check(m Mob&):
-	if m.at >= SERVERS.len || !core::renamed(SERVERS[m.at],SERVERS.len*131+m.at+card::KEYS.len*17,clock()): return
-	ROWS.rev = -1; SERVERS[m.at].rev += 1
+faces_check(m Mob&, now real = clock()):
+	if m.at >= SERVERS.len: return
+	salt ~= SERVERS.len*131+m.at
+	for i card::KEYS.len: salt = core::blend(salt+card::KEYS[i].id*7,card::KEYS[i].value[..])
+	for i SERVERS.len: salt = core::blend(salt,SERVERS[i].alias[..])
+	if !core::renamed(SERVERS[m.at],salt,now): return
+	NAMED += 1; ROWS.rev = -1; SERVERS[m.at].rev += 1
 	for k m.pg.len: if m.pg[k].live: m.lw[k] = -1.0
 who_is(s core::Srv&, name const byte[:]) int, byte[>..]:
 	q := lower_ascii(name)
@@ -3285,10 +3289,11 @@ img_dirty(m Mob&, h uint):
 		for id m.limg[k]:
 			if id == h: m.lw[k] = -1.0; ROWS.rev = -1; break
 AGE ~= 0
+NAMED ~= 0
 md_high(m Mob&, ms core::Msg&, disp const byte[:], tw f32) f32:
-	mul := lsp_mul()*INK.mul; key := ((hash(disp) as! int)^AGE)|1
-	if ms.hk == key && ms.hw == tw && ms.th == mul: return ms.h
-	k := md_ensure(m,ms,disp,tw); if m.limg[k].len == 0 { ms.hk = key; ms.hw = tw; ms.th = mul; ms.h = m.lh[k] }
+	mul := lsp_mul()*INK.mul; base := (hash(disp) as! int)^AGE; named := ((base^(NAMED<<20))|3)^1
+	if (ms.hk == base|1 || ms.hk == named) && ms.hw == tw && ms.th == mul: return ms.h
+	k := md_ensure(m,ms,disp,tw); if m.limg[k].len == 0 { ms.hk = if m.pg[k].live { named } else { base|1 }; ms.hw = tw; ms.th = mul; ms.h = m.lh[k] }
 	m.lh[k]
 md_ensure(m Mob&, ms core::Msg&, disp const byte[:], tw f32) int:
 	k ~= ms.fk; h := hash(disp) as! int
