@@ -55,7 +55,7 @@ films():
 	check(shut && reel::PORT == 0,"stopping closes the door")
 main():
 	films()
-	dir := str("/tmp/hvn-home/t_trust-",time() as! int); make_dir(dir[..]); make_dir(str(dir,"/certs")[..]); trust::load(dir[..]); net::tls_clear_roots(); net::tls_add_roots(ROOT)
+	dir := str("/tmp/t-trust-",(clock()*1000.0) as int); check(make_dir(dir[..]) && make_dir(str(dir,"/certs")[..]),"a folder of its own"); trust::load(dir[..]); net::tls_clear_roots(); net::tls_add_roots(ROOT)
 	for n ["haven.example.com","HAVEN.Example.com."]: check(trust::public_name(n),n)
 	for n ["localhost","nas.local","10.0.0.4","my.home.arpa","box","::1","server.LAN"]: check(!trust::public_name(n),n)
 	check(trust::origin_of("https://Haven.Example.com/app")[..] == "haven.example.com:443","origin"); check(trust::origin_of("http://x.y").len == 0,"plain origin"); check(trust::host_of("a.b:8443")[..] == "a.b","host")
@@ -70,4 +70,5 @@ main():
 	trust::KEYS[0][3] = trust::KEYS[0][3] ^ 1; check(!dial(port),"changed key refused"); check(trust::LINE[0].had,"knows it changed"); check(find(trust::body(trust::LINE[0])[..],"different from the certificate") > 0,"says it changed")
 	trust::drop(); trust::SOUND.push(str("localhost:",port,"|",crypto::sha256(crypto::x509_pem(LEAF)[0].spki)[..])); check(dial(port),"completed chain opens")
 	check(trust::astray("https://a.example",302,"https://login.wifi.example/go?x=1"),"redirect"); check(trust::judge(trust::LINE[0],false,false) == trust::FOREIGN && trust::judge(trust::LINE[0],true,false) == trust::CAPTIVE,"redirect kinds"); check(!trust::astray("https://a.example",302,"https://A.example/x") && !trust::astray("https://a.example",200,"https://b.example"),"same place")
-	print(if FAILED == 0 { "ALL PASS" } else { "FAILED" })
+	for sub ["/certs",""]: left byte[>..] ~= []; list_dir(str(dir,sub)[..],left); for one split(left[..],'\n') { if one.len > 0 { delete_file(str(dir,sub,"/",one)[..]) } }; delete_dir(str(dir,sub)[..])
+	check(!file_exists(dir[..]),"nothing is left behind"); print(if FAILED == 0 { "ALL PASS" } else { "FAILED" }); if FAILED > 0 { exit(1) }
