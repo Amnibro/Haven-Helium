@@ -42,6 +42,12 @@ post(w Back&, c int, red bool = false, root int = 0) int:
 	w.tip
 drop(w Back&, id int):
 	i ~= w.posts.len; while i > 0: i -= 1; if w.posts[i].id == id || w.posts[i].root == id { c := w.posts[i].c; w.gone.push(w.posts[i].id); top := w.posts[i].root == 0; remove_at(w.posts,i); if top { cast(w,"message-deleted",str("\"channelCode\":\"",room(c),"\",\"messageId\":",id)[..]) } }
+fold(w Back&, id int, root int):
+	j := slot(w,id); if j < 0 || w.posts[j].root > 0 && root > 0: return
+	from := w.posts[j].root; w.posts[j].root = root; cast(w,if root > 0 { "messages-threaded" } else { "messages-unthreaded" },str("\"channelCode\":\"",room(w.posts[j].c),"\",\"fromChannel\":\"",room(w.posts[j].c),"\",\"parentId\":",if root > 0 { root } else { from },",\"messageIds\":[",id,"]")[..])
+shift(w Back&, id int, c int):
+	j := slot(w,id); from := w.posts[j].c; if from == c: return
+	w.posts[j].c = c; cast(w,"messages-moved",str("\"channelCode\":\"",room(from),"\",\"messageIds\":[",id,"],\"toChannel\":\"",room(c),"\"")[..]); cast(w,"messages-received",str("\"channelCode\":\"",room(c),"\",\"fromChannel\":\"",room(from),"\",\"messageIds\":[",id,"]")[..])
 newest(w Back&, c int) int:
 	top ~= 0; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0: top = w.posts[i].id
 	top
@@ -81,8 +87,9 @@ hand(w Back&, s core::Srv&):
 flow(w Back&, s core::Srv&): n ~= 0; while !w.hold && w.up && n < 99 && (w.lines.len > 0 || s.ss[0].outq.len > 0): n += 1; take(w,s); while w.lines.len > 0 { hand(w,s) }
 tick(w Back&, s core::Srv&, by real):
 	for i s.see.asks.len: s.see.asks[i].at -= by
-	for i s.chans.len: if s.chans[i].asked > 0.0: s.chans[i].asked -= by
+	for i s.chans.len: s.chans[i].polled -= by; if s.chans[i].asked > 0.0: s.chans[i].asked -= by
 	s.asked -= by; s.see.sent -= by; s.see.begun -= by; s.see.kept -= by; for i s.see.bill.len { s.see.bill[i] -= by }; if s.see.wake > 0.0: s.see.wake -= by
+	s.see.aired -= by; s.see.mended -= by; s.see.moved -= by; if s.see.again > 0.0: s.see.again -= by
 	core::check_delivery(s,clock())
 draw(w Back&, s core::Srv&):
 	core::settle(s,true,true); if s.see.open > 0 && s.st == core::S_LIVE && core::find_msg(s,s.see.open) >= 0: root := s.see.open; s.see.open = 0; core::thread(s,root)
@@ -158,11 +165,31 @@ patient():
 		if kind%2 == 0: sever(w,s); draw(w,s); rejoin(w,s); tick(w,s,3.5); sever(w,s); draw(w,s); rejoin(w,s)
 		w.hold = false; rest(w,s,4); o := faults(w,s,false); if o.len > 0: print("left ",o[..min(o.len,300)])
 		check(w.hit && w.notes == 0 && o.len == 0,str("a link is still followed when the server answers after half a minute",if kind%2 == 0 { " and two dropped lines, " } else { ", " },KINDS[kind])[..])
-wander(first int, last int) int:
+mute():
+	for v 15:
+		kind := v%5; mode := v/5; w,s := start(kind,false,[30,230,30]); want := kin(w,1,if mode == 1 { 220 } else { 7 }); if mode < 2 { core::jump_to(s,"bb",kin(w,1,130)); rest(w,s,3) } else { w.hold = true; core::jump_to(s,"bb",want) }
+		had := s.msgs.len; first := if had > 0 { s.msgs[0].id } else { 0 }; mid := s.mid; if mode < 2: core::jump(s,want)
+		n ~= 0; notes ~= 0; for i 20: s.note.clear(); draw(w,s); at ~= 0; raw := copy(s.ss[0].outq); s.ss[0].outq.clear(); while find(raw[at..],"get-messages") >= 0 { at += find(raw[at..],"get-messages")+7; n += 1 }; tick(w,s,7.0); if s.note.len > 0: notes += 1
+		if n > (if mode < 2 { 4 } else { 10 }) || notes != (if mode < 2 { 1 } else { 0 }): print("asked ",n," notes ",notes," mid ",mid," rows ",had)
+		if mode < 2: check(mid && n <= 4 && notes == 1 && s.see.want == 0 && s.mid && s.msgs.len == had && s.msgs[0].id == first,str("a link that never gets an answer is given up with one note while older messages are open, ",if mode == 1 { "newer target, " } else { "" },KINDS[kind])[..]) else: check(n <= 10,str("with nothing loaded it is asked less and less often, ",KINDS[kind])[..])
+returned():
+	for v 15:
+		kind := v%5; mode := v/5; w,s := start(kind,false,[30,230,30]); root := kin(w,1,2); ids int[>..] ~= []; for i 7: ids.push(kin(w,1,if mode == 0 { 110+i } else { 20+i*30 }))
+		for id ids: fold(w,id,root)
+		w.lines.clear(); if mode < 2 { core::jump_to(s,"bb",kin(w,1,130)); rest(w,s,3) } else { core::enter(s,"bb"); rest(w,s,2); core::older(s); rest(w,s,2) }
+		had := copy(s.msgs); mid := s.mid; o ~= faults(w,s,false); for id ids: fold(w,id,0); flow(w,s); draw(w,s); flow(w,s)
+		for i 21: tick(w,s,1.0); flow(w,s); draw(w,s)
+		gone ~= 0; for i had.len: gone += if held(s,had[i].id) { 0 } else { 1 }
+		o.append(faults(w,s,false)); if gone > 0: o.append(str(" lost ",gone," of ",had.len)[..])
+		if mode == 0: for id ids: if !held(s,id) { o.append(str(" not back ",id)[..]) }
+		turn(w,s); o.append(faults(w,s,true)); if o.len > 0: print("left ",o[..min(o.len,300)])
+		check((mode == 2 || mid) && had.len > 60 && o.len == 0,str(if mode == 0 { "messages returned from a thread fall into the older messages being read, " } else if mode == 1 { "also when they are spread over the channel, " } else { "and into a long list at the end of the chat, " },KINDS[kind])[..])
+wander(first int, last int, mixed bool = false) int:
 	bad ~= 0; run ~= first
 	while run < last:
 		SEED = run*7919+17; kind := run%5; w,s := start(kind,run%3 == 0,[SIZES[roll(5)],SIZES[roll(5)],SIZES[roll(5)]]); story ~= str("")
 		for step 40:
+			if mixed && roll(5) == 0: stir(w,s)
 			n := roll(40); c := roll(3); here := place(str("\"",s.cur,"\"")[..]); id := w.posts[roll(w.posts.len)].id; j := slot(w,id); live := w.up; story.append(str(" ",n)[..])
 			if n < 4 { if live { w.aim = 0; core::enter(s,room(c)) } }
 			else if n < 10 { core::older(s) }
@@ -182,17 +209,24 @@ wander(first int, last int) int:
 			else if n == 33 { w.hold = w.up && !w.hold }
 			else if w.up { if n < 36 { take(w,s) } else if n < 38 { take(w,s); hand(w,s) } else { flow(w,s) } }
 			draw(w,s)
+		if w.hold && s.see.reps > 3: w.aim = 0
 		w.hold = false; w.lost = max(0,w.lost); if !w.up: rejoin(w,s)
-		rest(w,s,14); o ~= faults(w,s,false); if w.wrong > 0: o.append(str(" called missing ",w.wrong)[..])
+		rest(w,s,14); if s.smode == 3: s.smode = 0; s.sparent = 0; rest(w,s,5)
+		o ~= faults(w,s,false); if w.wrong > 0: o.append(str(" called missing ",w.wrong)[..])
 		if w.aim > 0 && slot(w,w.aim) >= 0 && !w.hit && !(w.board && s.cur[..] == "bb" && s.fpick.len > 0): o.append(str(" link ",w.aim," not reached")[..])
 		if o.len == 0: turn(w,s); o = faults(w,s,true); if s.mid || s.more { o.append(str(" stops, newer ",s.mid," older ",s.more)[..]) }; if o.len > 0 { o.append(" after paging") }
 		if o.len > 0: bad += 1; if SHOWN < 14: SHOWN += 1; print("run ",run," ",KINDS[kind],if w.board { " forum " } else { " " },s.cur,o[..min(o.len,300)],story)
 		run += 1
 	bad
+stir(w Back&, s core::Srv&):
+	id := w.posts[roll(w.posts.len)].id; j := slot(w,id); root := w.posts[roll(w.posts.len)].id; r := slot(w,root); way := roll(3); c := w.posts[j].c; n,top := replies(w,id); if w.board && c == 1 || n > 0 && way < 2: return
+	if way == 0 { if w.posts[j].root == 0 && w.posts[r].root == 0 && w.posts[r].c == c && root < id && newest(w,c) != id { if w.aim == id { w.aim = 0 }; fold(w,id,root) } }
+	else if way == 1 { for i 7 { k := (j+i*13)%w.posts.len; if w.posts[k].root > 0 && !(w.board && w.posts[k].c == 1) { fold(w,w.posts[k].id,0) } } }
+	else if n == 0 && w.posts[j].root == 0 && newest(w,c) != id { to := if w.board { 2-c } else { (c+1)%3 }; if w.aim == id { w.aim = 0 }; shift(w,id,to) }
 figured(name const byte[:], other int) int: more byte[>..] ~= []; env(name,more); n,ok := parse_int(more[..]); if ok { n } else { other }
 main():
 	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
 	RUNS = figured("HN_RUNS",RUNS); first := figured("HN_FROM",0)
-	late(); crossed(); broken(); patient(); absent(); bad := wander(first,first+RUNS)
+	late(); crossed(); broken(); patient(); absent(); mute(); returned(); bad ~= wander(first,first+RUNS)
 	for k [3843, 8988, 10934, 12528, 13458, 16323, 22473, 25521, 30948, 36558]: bad += wander(k,k+1)
-	print("runs ",RUNS," wrong ",bad); check(bad == 0,"in random order every page lands where it belongs"); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
+	stirred := wander(first,first+RUNS,true)+wander(24498,24499,true)+wander(74741,74742,true); check(stirred == 0,"the same while messages move between threads and channels"); print("runs ",RUNS," wrong ",bad," and ",stirred); check(bad == 0,"in random order every page lands where it belongs"); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)

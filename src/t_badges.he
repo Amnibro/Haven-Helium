@@ -136,11 +136,11 @@ drive(s core::Srv&, what const byte[:], body const byte[:]): core::on_event(s,wh
 tell(s core::Srv&, what const byte[:], rest const byte[:]): drive(s,what,str("[{\"channelCode\":\"",rest,"}]")[..])
 reply(s core::Srv&, root int, count int): tell(s,"thread-updated",str("aa\",\"parentId\":",root,",\"thread\":{\"count\":",count,",\"senderId\":9,\"lastReplyAt\":\"2026-12-28T10:00:00.000Z\"}")[..])
 struct Post { id int = 0, c int = 0, uid int = 9, root int = 0, seen int = -1, shut bool = false, shown bool = false, here bool = false, moved bool = false, tag int = 0, peek int[>..] = [], trip bool = false, text byte[>..] = [] }
-struct Desk { posts Post[>..] = [], mark int[>..] = [], far int[>..] = [], board bool[>..] = [], tip int = 1000, up bool = true, hold bool = false, echo bool = true, only byte[>..] = [], skip int = 0, room int = 0, spent int = 0, over int = 0, age real = 0.0, raced int = 0, tap int = 0, gone int = -1, deaf int = -1, most int = 80, shun int = 0, lose byte[>..] = [], log byte[>..] = [], e byte[>..][>..] = [], q byte[>..][>..] = [] }
+struct Desk { posts Post[>..] = [], mark int[>..] = [], far int[>..] = [], board bool[>..] = [], tip int = 1000, up bool = true, hold bool = false, echo bool = true, only byte[>..] = [], skip int = 0, room int = 0, paid real[>..] = [], over int = 0, warned real = -100.0, sheets int = 0, raced int = 0, tap int = 0, gone int = -1, deaf int = -1, most int = 80, shun int = 0, lose byte[>..] = [], log byte[>..] = [], e byte[>..][>..] = [], q byte[>..][>..] = [] }
 room(c int) const byte[:]: ["aa","bb","cc"][c]
 place(t const byte[:]) int: if find(t,"\"aa\"") >= 0 || find(t,"aa\\") >= 0 { 0 } else if find(t,"\"bb\"") >= 0 || find(t,"bb\\") >= 0 { 1 } else { 2 }
 desk(base const byte[:], board bool = false) Desk, core::Srv:
-	x ~= core::Srv{uid:7}; x.kdir = copy(DIR); x.base = str(base); b ~= prefs::Batch{}; for k ["mentions.list","mentions.upto","read.dues","read.blank"] { prefs::put(b,k,"") }; prefs::commit(x,b)
+	x ~= core::Srv{uid:7}; x.kdir = copy(DIR); x.base = str(base); b ~= prefs::Batch{}; for k ["mentions.list","mentions.upto","read.dues","read.blank","read.bill"] { prefs::put(b,k,"") }; prefs::commit(x,b)
 	w ~= Desk{}; for i 3: w.far.push(0); w.mark.push(0); w.board.push(board && i == 1)
 	for i 7: w.tip += 1; w.posts.push(Post{id:w.tip,c:i%3,seen:0,text:str("old")}); w.mark[i%3] = w.tip
 	s ~= boot(w,base); core::settle(s,true,true); draw(w,s); return w,s
@@ -204,11 +204,11 @@ serve(w Desk&, name const byte[:], part const byte[:]):
 		o.append("]"); if name == "get-thread-messages": cast(w,"thread-messages",o[..])
 		return
 	if name != "get-messages": return
-	after := figure(part,"after"); before := figure(part,"before"); around := figure(part,"around"); lim := figure(part,"limit"); limit := if lim > 0 { lim } else if w.board[c] { w.most } else { 80 }; red := find(part,"tags") >= 0; got int[>..] ~= []; w.log.append("page ")
+	after := figure(part,"after"); before := figure(part,"before"); around := figure(part,"around"); lim := figure(part,"limit"); limit := if lim > 0 { lim } else if w.board[c] { w.most } else { 80 }; red := find(part,"tags") >= 0; got int[>..] ~= []; w.log.append("page "); if w.board[c] && lim == 0: w.sheets += 1
 	mid := around > 0 && w.echo && after == 0 && before == 0 && lim != 1; if mid: at ~= 0; for i w.posts.len { if w.posts[i].c == c && w.posts[i].root == 0 && w.posts[i].id < around { at += 1 } }; n ~= 0; for i w.posts.len { if w.posts[i].c == c && w.posts[i].root == 0 { if n >= at-limit/2 && n < at+limit/2 { got.push(i) }; n += 1 } }
 	else: for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && (!red || w.posts[i].tag > 0) && (if after != 0 { w.posts[i].id > after } else if before > 0 { w.posts[i].id < before } else { !w.echo || lim != 1 || w.posts[i].id == around }): got.push(i)
 	while got.len > limit:
-		cut ~= if after != 0 { got.len-1 } else { 0 }; least ~= 0; if w.board[c] && after == 0 && before == 0 && around <= 0: for i got.len { a,n := newest(w,c,w.posts[got[i]].id); b := max(a,w.posts[got[i]].id); if i == 0 || b < least { least = b; cut = i } }
+		cut ~= if after != 0 { got.len-1 } else { 0 }; least ~= 0; if w.board[c] && find(part,"\"created\"") < 0 && after == 0 && before == 0 && around <= 0: for i got.len { a,n := newest(w,c,w.posts[got[i]].id); b := max(a,w.posts[got[i]].id); if i == 0 || b < least { least = b; cut = i } }
 		remove_at(got,cut)
 	o ~= str("\"channelCode\":\"",room(c),"\",\"messages\":["); for i got.len: o.append(str(if i > 0 { "," } else { "" },row(w,got[i]))[..])
 	o.append(str("],\"lastReadMessageId\":",w.mark[c],if w.echo && around > 0 { str(",\"around\":",around) } else { str("") })[..]); cast(w,"message-history",o[..])
@@ -220,9 +220,9 @@ take(w Desk&, s core::Srv&):
 		if w.lose.len > 0 && name[..] == w.lose[..] && find(part[..],w.only[..]) >= 0:
 			if w.skip > 0 { w.skip -= 1 } else { w.lose.clear(); w.only.clear() }; if name[..] == "mark-thread-read": for i w.posts.len: if w.posts[i].id == figure(part[..],"parentId") && w.posts[i].peek.len > 0 { remove_at(w.posts[i].peek,0) }
 			continue
-		slow := name[..] == "get-messages" || name[..] == "mark-read" || name[..] == "get-channels" || name[..] == "enter-channel" || name[..] == "get-channel-members" || name[..] == "request-voice-users" || name[..] == "get-voice-counts"; w.spent += if slow { 0 } else { 1 }
-		if w.room > 0 && w.spent > w.room && !slow: w.over += 1; if w.spent == w.room+1 { w.e.push(str("error-msg")); w.q.push(str("[\"Slow down: too many requests\"]")) }
-		else: serve(w,name[..],part[..])
+		slow := name[..] == "get-messages" || name[..] == "mark-read" || name[..] == "get-channels" || name[..] == "enter-channel" || name[..] == "get-channel-members" || name[..] == "request-voice-users" || name[..] == "get-voice-counts"; while w.paid.len > 0 && clock()-w.paid[0] > 10.0: remove_at(w.paid,0)
+		if w.room > 0 && w.paid.len >= w.room && !slow: w.over += 1; if clock()-w.warned > 3.0 { w.warned = clock(); w.e.push(str("error-msg")); w.q.push(str("[\"Slow down: too many requests\"]")) }
+		else: if !slow { w.paid.push(clock()) }; serve(w,name[..],part[..])
 hand(w Desk&, s core::Srv&):
 	if w.q.len == 0: return
 	e := copy(w.e[0]); q := copy(w.q[0]); remove_at(w.e,0); remove_at(w.q,0); k := core::find_chan(s,room(place(q[..]))); fog := k >= 0 && s.chans[k].unread > s.chans[k].news.len; news int[>..] ~= []; if k >= 0 { for i s.chans[k].news.len { news.push(s.chans[k].news[i].id) } }; had := s.ss[0].outq.len
@@ -237,11 +237,12 @@ flow(w Desk&, s core::Srv&):
 sever(w Desk&, s core::Srv&): for i w.posts.len { w.posts[i].peek.clear() }; w.up = false; w.hold = false; w.e.clear(); w.q.clear(); w.lose.clear(); core::connection_end(s,false)
 rejoin(w Desk&, s core::Srv&): core::link(s); s.demo.clear(); s.ss.clear(); s.ss.push(net::sio_local()); s.st = core::S_LIVE; w.up = true; greet(w); net::sio_emit(s.ss[0],"get-channels","")
 tick(w Desk&, s core::Srv&, by real):
-	w.age += by; if w.age > 10.0: w.age = 0.0; w.spent = 0
+	w.warned -= by; for i w.paid.len: w.paid[i] -= by
 	for i s.see.asks.len: s.see.asks[i].at -= by
 	for i s.dues.entries.len: if s.dues.entries[i].told > 0.0: s.dues.entries[i].told -= by
-	for i s.chans.len: if s.chans[i].asked > 0.0: s.chans[i].asked -= by
+	for i s.chans.len: s.chans[i].polled -= by; if s.chans[i].asked > 0.0: s.chans[i].asked -= by
 	s.see.sent -= by; s.see.begun -= by; s.see.kept -= by; for i s.see.bill.len { s.see.bill[i] -= by }; if s.see.wake > 0.0: s.see.wake -= by
+	s.see.aired -= by; s.see.mended -= by; s.see.moved -= by; if s.see.again > 0.0: s.see.again -= by
 	core::check_delivery(s,clock()); flow(w,s)
 draw(w Desk&, s core::Srv&, want bool = true) bool:
 	low ~= want; core::settle(s,!s.away,!s.away); if s.away: return low
@@ -462,9 +463,57 @@ revived():
 		check(quiet && both(w,s,1,0,0),if again { "the same holds for a topic of a forum" } else { "a read report that was given up is sent when the channel is opened again" })
 roomy():
 	w,s := desk("http://127.0.0.1:979",true); visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); tick(w,s,14.0); post(w,1,"topic"); flow(w,s); draw(w,s); flow(w,s); visit(w,s,0); flow(w,s); for i 75: post(w,1,"topic")
-	flow(w,s); tick(w,s,9.8); w.age = 0.0; w.spent = 0; w.room = 35; visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); for i 7: tick(w,s,1.4); draw(w,s); flow(w,s)
+	flow(w,s); tick(w,s,9.8); w.paid.clear(); w.room = 35; visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); for i 7: tick(w,s,1.4); draw(w,s); flow(w,s)
 	calm := w.over == 0; for i 21: tick(w,s,3.5); draw(w,s); flow(w,s)
 	check(calm && w.over == 0 && both(w,s,1,0,0),"the reports of 75 topics leave the person 25 of the 60 requests the server allows in 10 seconds"); if w.over > 0: print("over ",w.over)
+full(w Desk&, n int, red int): for i n: w.tip += 1; w.posts.push(Post{id:w.tip,c:1,seen:w.tip,shown:true,here:true,tag:if i%7 < red { 1 } else { 0 },text:str("topic")})
+pages(w Desk&) int:
+	n := w.sheets; w.sheets = 0; w.log.clear(); n
+idle():
+	w,s := desk("http://127.0.0.1:1009",true); for i 77: post(w,1,"topic")
+	flow(w,s); was := both(w,s,1,77,0); core::enter(s,"bb"); flow(w,s); core::settle(s,true,true); view(s,true,true,1); flow(w,s); tick(w,s,1.7); core::pay(s,true); sever(w,s); kept ~= s.see.kept; n ~= 0
+	for i 70: core::settle(s,true,true); view(s,true,true,2+i); if s.see.kept != kept: n += 1; kept = s.see.kept
+	if n > 2: print("saves ",n)
+	check(was && n < 3 && s.dues.dirty,"scrolling through 70 new topics without a connection does not save on every frame"); tick(w,s,1.7); core::settle(s,true,true); check(s.see.kept > kept && !s.dues.dirty,"they are saved together after the pause, also without a connection")
+	kept = s.see.kept; view(s,true,true); late := s.dues.dirty; hide(s); check(late && s.see.kept > kept && !s.dues.dirty,"and at once when the app is left")
+	last ~= boot(w,"http://127.0.0.1:1009"); for i 7: tick(w,last,7.7)
+	check(both(w,last,1,0,0),"topics read without a connection stay read when the app dies")
+unlisted():
+	for v 4:
+		base := str("http://127.0.0.1:",1100+v); w,q := desk(base[..],true); full(w,if v == 3 { 170 } else { 140 },if v == 3 { 4 } else { 0 }); s ~= boot(w,base[..]); s.fnew = v == 0
+		core::settle(s,true,true); visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); if v == 3: s.fpick.push(str("red")); core::present(s)
+		flow(w,s); draw(w,s); flow(w,s); tick(w,s,14.0); draw(w,s); flow(w,s); start := both(w,s,1,0,0) && s.msgs.len == 80 && s.more; n := pages(w); if v == 2: hide(s)
+		roots int[>..] ~= []; for i w.posts.len: if roots.len < 7 && w.posts[i].c == 1 && w.posts[i].root == 0 && core::find_msg(s,w.posts[i].id) < 0 && (v != 3 || w.posts[i].tag == 0): roots.push(w.posts[i].id)
+		for i 60: post(w,1,"re",9,roots[i%7]); flow(w,s); draw(w,s); flow(w,s); tick(w,s,1.0)
+		cost := pages(w); fine := both(w,s,1,if v == 1 { 0 } else { 7 },0); listed ~= 0; for r roots: listed += if core::find_msg(s,r) >= 0 { 1 } else { 0 }
+		if v != 1 && cost > 3 || v == 1 && cost > 9 || !fine: print("pages ",cost," listed ",listed)
+		if v == 0: check(start && roots.len == 7 && cost == 0 && listed == 0 && fine,"60 replies to topics that are not in a list sorted by newest load no page")
+		if v == 1:
+			check(start && cost <= 9 && listed == 7 && fine,"sorted by activity the topics with new replies show up and are read, with few pages"); tick(w,s,14.0); two int[>..] ~= []; for i w.posts.len: if two.len < 2 && w.posts[i].c == 1 && w.posts[i].root == 0 && core::find_msg(s,w.posts[i].id) < 0: two.push(w.posts[i].id)
+			for r two: post(w,1,"re",9,r); flow(w,s); draw(w,s); flow(w,s)
+			wait := two.len == 2 && core::find_msg(s,two[1]) < 0; for i 3: core::older(s); flow(w,s); draw(w,s); flow(w,s)
+			end := !s.more && core::find_msg(s,two[1]) < 0; for i 9: tick(w,s,1.0); draw(w,s); flow(w,s)
+			check(wait && end && core::find_msg(s,two[1]) >= 0 && both(w,s,1,0,0),"a reply that came while the person paged to the end is not forgotten")
+		if v == 2: check(start && cost == 0 && fine,"in the background no page is loaded for them"); look(w,s); flow(w,s); draw(w,s); flow(w,s); check(pages(w) == 1 && both(w,s,1,0,0),"back in front one page shows them all")
+		if v == 3:
+			check(start && cost <= 2 && listed == 0 && fine,"with a tag filter replies to other topics load almost no page"); red ~= 0; for i w.posts.len: if red == 0 && w.posts[i].c == 1 && w.posts[i].root == 0 && w.posts[i].tag > 0 && core::find_msg(s,w.posts[i].id) < 0: red = w.posts[i].id
+			post(w,1,"re",9,red); for i 28: flow(w,s); draw(w,s); flow(w,s); tick(w,s,1.0)
+			check(red > 0 && core::find_msg(s,red) >= 0 && both(w,s,1,7,0),"and one with the picked tag still shows up")
+stream():
+	for v 3:
+		gap := [1.0,0.5,0.35][v]; n := [40,80,114][v]; w,s := desk(str("http://127.0.0.1:",1110+v)[..],true); w.room = 60; visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); tick(w,s,14.0); most ~= 0
+		for i n: post(w,1,"topic"); flow(w,s); draw(w,s); flow(w,s); tick(w,s,gap); k := core::find_chan(s,"bb"); most = max(most,s.chans[k].unread)
+		left := owing(w,1); wait ~= 0; while owing(w,1) > 0 && wait < 200: tick(w,s,0.5); draw(w,s); flow(w,s); wait += 1
+		for i 3: tick(w,s,7.7); draw(w,s); flow(w,s)
+		print("gap ",gap," left ",left," for ",wait/2," s, over ",w.over," badge ",most); check(left <= [2,7,30][v] && wait <= [7,14,23][v] && w.over == 0 && both(w,s,1,0,0),str(n," new topics, one every ",gap," s, are reported as read while they come in")[..])
+rested():
+	for v 4:
+		base := str("http://127.0.0.1:",1120+v); stop := [1,4,8,15][v]; w,s := desk(base[..],true); w.room = 46; tick(w,s,14.0); for i 45: post(w,1,"topic")
+		flow(w,s); visit(w,s,1); flow(w,s); draw(w,s); flow(w,s); for i stop: tick(w,s,0.5); draw(w,s); flow(w,s)
+		spent := w.paid.len; before := w.over; next ~= boot(w,base[..]); core::settle(next,true,true); visit(w,next,1); for i 70: flow(w,next); draw(w,next); flow(w,next); tick(w,next,0.5)
+		if w.over > 0: print("spent ",spent," over ",w.over)
+		check(spent > 7 && before == 0 && w.over == 0 && both(w,next,1,0,0),str("starting again ",stop," half seconds after reading 45 topics stays below the limit of the server")[..])
+	for v 2: q ~= core::Srv{uid:7}; q.kdir = copy(DIR); q.base = str("http://127.0.0.1:1139"); b ~= prefs::Batch{}; line := str("21 ",((time()-[3.0,20.0][v])*1000.0) as int); prefs::put(b,"read.bill",line[..]); prefs::commit(q,b); core::unseen_init(q); check(core::spare(q) && q.see.bill.len == [21,0][v],if v == 0 { "requests of the last moments before the start count" } else { "older ones do not" })
 partial():
 	w,s := desk("http://127.0.0.1:989",true); for i 20: post(w,1,"topic")
 	flow(w,s); was := both(w,s,1,20,0); core::enter(s,"bb"); flow(w,s); core::settle(s,true,true); view(s,true,true,7); flow(w,s); check(was && both(w,s,1,13,0),"only the topics that were on screen count as seen"); tick(w,s,7.7); view(s,true,true,7); flow(w,s)
@@ -473,9 +522,9 @@ partial():
 	check(core::find_msg(q,v.tip) < 0 && both(v,q,1,1,0),"a new topic with another tag is not shown while a filter is on and keeps counting"); post(v,1,"red",9,0,1); flow(v,q); draw(v,q); flow(v,q)
 	check(core::find_msg(q,v.tip) >= 0 && both(v,q,1,1,0),"one with the picked tag shows up and is read"); q.fpick.clear(); core::present(q); flow(v,q); draw(v,q); flow(v,q); check(both(v,q,1,0,0),"without the filter the other one is read too")
 wander():
-	bad ~= 0
-	for run RUNS:
-		SEED = run*7919+17; w,s := desk(if run%2 == 0 { "http://127.0.0.1:379" } else { "http://127.0.0.1:389" },run%3 == 0); w.echo = run%7 != 5; w.room = if run%5 == 0 { 21 } else { 0 }; w.most = if run%4 == 1 { 4 } else { 80 }; low ~= true; story ~= str(""); shy ~= false; w.far = copy(w.mark)
+	bad ~= 0; tight ~= 0
+	for turn RUNS+1:
+		run := if turn < RUNS { turn } else { 2560 }; SEED = run*7919+(if turn < RUNS { 17 } else { 13000017 }); w,s := desk(if run%2 == 0 { "http://127.0.0.1:379" } else { "http://127.0.0.1:389" },run%3 == 0); w.echo = run%7 != 5; w.room = if run%5 == 0 { 35 } else { 0 }; w.most = if run%4 == 1 { 4 } else { 80 }; low ~= true; story ~= str(""); shy ~= false; w.far = copy(w.mark)
 		for step 40:
 			if w.posts.len == 0: post(w,0,"hi")
 			n := roll(37); c := roll(3); id := w.posts[roll(w.posts.len)].id; on := !s.away; story.append(str(" ",n,room(c))[..])
@@ -504,6 +553,7 @@ wander():
 			else if w.up && !w.hold { if n == 20 { take(w,s) } else if n == 21 { take(w,s); hand(w,s) } else { flow(w,s) } }
 			if s.smode == 3 && s.sparent > 0: if s.see.lag < 2 { told(w,1,s.sparent) }; s.smode = 0; s.sparent = 0
 			low = draw(w,s,low)
+		tight += w.over
 		w.hold = false; w.lose.clear(); if !w.up: rejoin(w,s)
 		if shy && w.shun > 0: shun(w,0)
 		flow(w,s); for i s.see.asks.len: s.see.asks[i].at -= 100.0
@@ -524,6 +574,7 @@ wander():
 				hot += if fresh && w.posts[i].seen < 0 && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }; stale += if w.posts[i].seen >= 0 && !w.posts[i].here && w.posts[i].id > w.mark[c] && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }; sunk += if fresh && w.posts[i].seen < 0 && (w.posts[i].here || w.posts[i].id <= w.mark[c]) && find(w.posts[i].text[..],"@milo") >= 0 { 1 } else { 0 }; stuck += if (w.echo || w.room == 0) && fresh && w.posts[i].shown && w.posts[tip].shown { 1 } else { 0 }; lost += if w.echo && !fresh && tip != i && !w.posts[tip].shown && w.posts[tip].uid != 7 { 1 } else { 0 }
 			all,ping := due(w,c); if stuck > 0 || w.board[c] && w.echo && !shy && (s.chans[k].ment > hot+stale || s.chans[k].ment < hot-sunk) || s.chans[k].unread > (if w.echo { n } else { all }) || s.chans[k].unread < (if w.echo { n-soft } else { min(1,n-soft) }) || w.echo && !w.board[c] && (s.chans[k].ment > at || s.chans[k].ment < at-dim) || lost > 0:
 				bad += 1; if bad < 8: print("run ",run," channel ",room(c),if w.board[c] { " forum" } else { "" },if room(c) == s.cur[..] { " open" } else { "" }," phone ",s.chans[k].unread," ",s.chans[k].ment," want ",n," ",at," server ",all," ",ping," soft ",soft," stuck ",stuck," hot ",hot," lost ",lost," mail ",s.dues.entries.len," news ",s.chans[k].news.len," mark ",w.mark[c]," on ",!s.away," echo ",w.echo,story)
+	print("refused ",tight); check(tight == 0,"in random order the person never meets the request limit")
 	check(bad == 0,"in random order every badge matches what was shown and what the server holds"); print("runs ",RUNS," wrong ",bad)
 topic_of(w Desk&, id int) int:
 	for i w.posts.len: if w.posts[i].id == id && w.board[w.posts[i].c]: return if w.posts[i].root > 0 { w.posts[i].root } else { id }
@@ -587,5 +638,5 @@ colors():
 main() int:
 	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
 	left byte[>..] ~= []; list_dir(DIR[..],left); for e split(left[..],'\n') { if starts_with(e,"prefs-") || starts_with(e,"mute-") { delete_file(str(DIR,"/",e)[..]) } }
-	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); forums(); removed(); topics(); receipts(); emptied(); pages(); scrolled(); resting(); cleared(); wiped(); offline(); tapped(); outage(); partly(); landed(); crowd(); silence(); lost_room(); seeded(); shifted(); barred(); strayed(); crossing(); browsed(); refused(); swept(); killed(); revived(); roomy(); partial(); wander(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
+	settings(); counts(); calls(); quiet(); lists(); early(); shunned(); elsewhere(); forums(); removed(); topics(); receipts(); emptied(); pages(); scrolled(); resting(); cleared(); wiped(); offline(); tapped(); outage(); partly(); landed(); crowd(); silence(); lost_room(); seeded(); shifted(); barred(); strayed(); crossing(); browsed(); refused(); swept(); killed(); revived(); roomy(); idle(); unlisted(); stream(); rested(); partial(); wander(); switch(); colors(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
 	0
