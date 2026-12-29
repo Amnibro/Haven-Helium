@@ -2346,7 +2346,7 @@ games_clear(m Mob&) bool: m.shkind == 0 && !call_busy() && !front_up(m) && !trus
 games_tick(m Mob&, foc bool):
 	if m.at >= SERVERS.len || m.at < 0: return
 	let s .= SERVERS[m.at]
-	if games::OPEN: webgame::probe(s.base[..],s.token[..])
+	if games::OPEN: webgame::probe(s.base[..],if demo_run() { "" } else { s.token[..] })
 	if games::PAGE.len > 0 && webgame::BASE[..] != s.base[..]: games::stop()
 	if webgame::gone(dir()[..]) == 1:
 		if games::PAGE[..] == webgame::SHOWN[..]: games::stop(); toast(m,"Game closed. Tap it to try again.")
@@ -2363,7 +2363,7 @@ games_tick(m Mob&, foc bool):
 games_draw(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, r ui::Rect):
 	clear := games_clear(m); asked := cookie::B.ask == 1; was := TAP_OK; live := clear && !asked
 	if HIGHS != s.rev: HIGHS = s.rev; games_tops(s)
-	play::frame(c,play::Fonts{F_PLAY,F_PLAYB,F_NUM,FS},mpos(),m.dt_ms,live); games::frame(r); TAP_OK = live
+	play::SPOT = PRESSED; play::frame(c,play::Fonts{F_PLAY,F_PLAYB,F_NUM,FS},mpos(),0.0,live); games::frame(r); TAP_OK = live
 	for box utils::BOXES:
 		if box.slot == 0: field_box(c,m,wx,wy,box.r.x,box.r.y,box.r.w,box.r.h,utils::NOTE,utils::NOTEL,lang::t("Jot ideas, links, lists…"),0,false,8.0,true)
 		else if box.slot == 1: field_box(c,m,wx,wy,box.r.x,box.r.y,box.r.w,box.r.h,utils::MINS,utils::MINSL,lang::t("min"),6,false,8.0)
@@ -9917,7 +9917,8 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	amni := mob_look::LOOK.layout[..] == "amniview"; wide := w >= 600.0
 	if !ui::begin(c, "HavenMob", ui::rect(x, y, w, h), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int): ui::end(c); return
 	ui::layout_space_begin(c, ui::STATIC as int, h, 28)
-	if settings::OPEN:
+	if games::OPEN: m.ac_h = 0.0; SLAB.side = 0
+	elif settings::OPEN:
 		if m.shkind != 9: settings_page(c,m,SERVERS[active],x,y,w,h)
 	else if amni && !wide && !m.at_chat:
 		lift := if core::in_call(SERVERS[active]) { 67.0 } else { 0.0 }; draw_amni_home(c, m, SERVERS[active],x,y,w,h-64.0-lift,x,y,w,h)
@@ -9948,9 +9949,9 @@ draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		draw_msgs(c, m, SERVERS[active], x, top, w, max(60.0, y + h - ch - bh - 21.0 - top), x, y, w, h)
 		draw_typing_bar(c,m,SERVERS[active],x,y+h-ch-bh,w)
 		TAP_OK = hits; m.ac_h = draw_autocomplete(c,m,x,top,w)
-	if SLAB.side != 0 || !settings::OPEN && !amni && !call_busy() && m.shkind == 0: drawer_pull(m,x,w)
-	if m.dleft_p > 0.01: TAP_OK = m.dleft && m.shkind == 0 && m.sh_p <= 0.01; draw_left_drawer(c, m, SERVERS[active], x, y, w, h)
-	if m.dright_p > 0.01: TAP_OK = m.dright && m.shkind == 0 && m.sh_p <= 0.01; draw_right_drawer(c, m, SERVERS[active], x, y, x, y, w, h)
+	if !games::OPEN && (SLAB.side != 0 || !settings::OPEN && !amni && !call_busy() && m.shkind == 0): drawer_pull(m,x,w)
+	if !games::OPEN && m.dleft_p > 0.01: TAP_OK = m.dleft && m.shkind == 0 && m.sh_p <= 0.01; draw_left_drawer(c, m, SERVERS[active], x, y, w, h)
+	if !games::OPEN && m.dright_p > 0.01: TAP_OK = m.dright && m.shkind == 0 && m.sh_p <= 0.01; draw_right_drawer(c, m, SERVERS[active], x, y, x, y, w, h)
 	if transfer::P.request >= 0:
 		ack := transfer::poll(SERVERS[active],transfer::P)
 		if ack.len > 0: toast(m,ack[..])
@@ -10197,7 +10198,7 @@ main():
 			trust_tick(m)
 			if m.at >= 0 && m.at < SERVERS.len: tint::removed(SERVERS[m.at]); warden_tick(m,SERVERS[m.at])
 			for i SERVERS.len:
-				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
+				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && !games::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
 				core::settle(SERVERS[i],i == m.at && m.mode == 2 && foc && !m.ex.locked,SERVERS[i].inbox_data.viewed)
 				core::pump(SERVERS[i])
 				if i == m.at && !m.restored && envs("HN_DEMO")[..] != "1": last_channel(SERVERS[i])
@@ -10317,7 +10318,7 @@ main():
 			if COVERED: COVERED = false; write_file_atomic(str(dir(),"/ready-req")[..],"1")
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		if ev.len > 0: awake = max(awake,clock()+0.1)
-		budget := if !foc { 40 } else if media || ev.len > 0 || swiping || gfx::mouse_down(1) || flow::alive(GLIDE) || now <= awake { 7 } else if games::GAME.len > 0 { 14 } else { 31 }
+		budget := if !foc { 40 } else if media || ev.len > 0 || swiping || gfx::mouse_down(1) || flow::alive(GLIDE) || now <= awake || games::GAME.len > 0 { 7 } else { 31 }
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Games draw only the game. Haven stops drawing the chat underneath, so every frame costs less.
+- A quick flick counts even when it starts and ends within one frame.
+- Game speed follows the clock, so a slow frame no longer puts a game in slow motion.
+- Moving games keep pace with the screen. Snake and Tetris draw only when a piece moves or you touch the screen.
+- A swipe from the side edge during a game no longer opens a hidden menu.
+- Messages that arrive while a game is open stay unread until you return to the chat.
+
 ## 9.5.0
 
 First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.6.
