@@ -1,0 +1,166 @@
+into t_storm.he
+lang he
+use std, os, net.sio, json
+```he
+use core
+use host_clean
+use lang
+use mob_lift
+use mob_outbox
+use mob_wake
+use sec_vault
+struct Row { id int = 0, uid int = 0, root int = 0, code byte[>..] = [], text byte[>..] = [], src byte[>..] = [], mask byte[>..] = [], gone bool = false }
+struct Said { code byte[>..] = [], root int = 0, text byte[>..] = [], n int = 0 }
+DIR byte[>..] ~= []
+SEED ~= 1
+MODE ~= 0
+NEXT ~= 100
+ROWS Row[>..] ~= []
+SAID Said[>..] ~= []
+TALE byte[>..] ~= []
+OLD byte[>..] ~= []
+HELD byte[>..][>..] ~= []
+ROOM byte[>..] ~= []
+TURN ~= 0
+PACE ~= 0
+POSTED ~= 0.0
+TAKEN ~= 0
+dice(n int) int: SEED = (SEED*1103515245+12345)%2147483648; (SEED/65536)%n
+tell(what const byte[:]): TALE.append(what); TALE.push('\n')
+make() core::Srv:
+	s ~= core::Srv{uid:7,st:core::S_LIVE,remember:true}; s.base = str("http://127.0.0.1:9"); s.token = str("t"); s.cur = str("test"); s.kdir = str(DIR); s.retry = clock()+1000000.0
+	s.cur = copy(ROOM); s.chans.push(core::Chan{id:71,code:copy(ROOM),latest:NEXT}); s.chans.push(core::Chan{id:72,code:str("other"),latest:NEXT}); s.chans.push(core::Chan{id:74,code:str("forum"),latest:NEXT,forum:true})
+	s.chans.push(core::Chan{id:73,code:str("dm"),latest:NEXT,dm:true,peer:11}); core::plain_ok(s,"dm"); s.ss.push(net::sio_local()); s
+list() byte[>..]: str("[[{\"id\":71,\"name\":\"first\",\"code\":",core::jq(ROOM[..]),"},{\"id\":72,\"name\":\"second\",\"code\":\"other\",\"slow_mode_interval\":",PACE,"},{\"id\":74,\"name\":\"third\",\"code\":\"forum\",\"is_forum\":1},{\"id\":73,\"name\":\"\",\"code\":\"dm\",\"is_dm\":1,\"dm_target\":{\"id\":11,\"username\":\"ann\"}}]]")
+known(code const byte[:]) bool: code == ROOM[..] || code == "other" || code == "dm" || code == "forum"
+rotate(s core::Srv&):
+	old := copy(ROOM); TURN += 1; ROOM = str("test",TURN); tell(str("the code ",old," becomes ",ROOM)[..])
+	for i ROWS.len: if ROWS[i].code[..] == old[..]: ROWS[i].code = copy(ROOM)
+	for i SAID.len: if SAID[i].code[..] == old[..]: SAID[i].code = copy(ROOM)
+	push(s,"channel-code-rotated",str("[{\"channelId\":71,\"oldCode\":",core::jq(old[..]),",\"newCode\":",core::jq(ROOM[..]),"}]")[..])
+push(s core::Srv&, name const byte[:], body const byte[:]):
+	if MODE > 0: HELD.push(str(name)); HELD.push(str(body)); return
+	if HELD.len > 0: late := copy(HELD); HELD.clear(); for i late.len/2 { push(s,late[2*i][..],late[2*i+1][..]) }
+	s.ss[0].evn.push(str(name)); s.ss[0].evid.push(-1); s.ss[0].evd.push(str(body)); s.ss[0].last = clock()
+line(r const Row&) byte[>..]: str("{\"id\":",r.id,",\"user_id\":",r.uid,",\"username\":\"me\",\"persona_username\":",if r.mask.len > 0 { core::jq(r.mask) } else { str("null") },",\"content\":",core::jq(r.text),"}")
+place(root int) byte[>..]: for i ROWS.len { if ROWS[i].id == root { return copy(ROWS[i].code) } } copy(ROOM)
+page(code const byte[:], root int, after int) byte[>..]:
+	o ~= str("[{",if root > 0 { str("\"parentId\":",root) } else { str("\"channelCode\":",core::jq(code)) },",\"messages\":["); n ~= 0
+	for i ROWS.len: if ROWS[i].root == root && ROWS[i].code[..] == code && ROWS[i].id > after && !ROWS[i].gone && n < 100: o.append(str(if n > 0 { "," } else { "" },line(ROWS[i]))[..]); n += 1
+	o.append("]}]"); o
+topics(asked const byte[:]) byte[>..]:
+	o ~= str("[{\"channelCode\":\"forum\",\"messages\":["); skip ~= -100; if find(asked,"\"after\"") >= 0: return str(o,"]}]")
+	for i ROWS.len: if ROWS[i].root == 0 && ROWS[i].code[..] == "forum" && !ROWS[i].gone: skip += 1
+	for i ROWS.len: if ROWS[i].root == 0 && ROWS[i].code[..] == "forum" && !ROWS[i].gone: skip -= 1; if skip < 0 { o.append(str(line(ROWS[i]),",")[..]) }
+	o.append("{\"id\":7,\"user_id\":9,\"content\":\"the rules\",\"pinned\":true}]}]"); o
+store(s core::Srv&, uid int, code const byte[:], root int, text const byte[:], src const byte[:], mask const byte[:] = ""):
+	NEXT += 1; ROWS.push(Row{id:NEXT,uid:uid,root:root,code:str(code),text:str(text),src:str(src),mask:str(mask)}); r := ROWS.len-1
+	tell(str("  stored ",NEXT," ",code,"/",root," by ",uid," ",text)[..])
+	push(s,if root > 0 { "new-thread-message" } else { "new-message" },str("[{\"channelCode\":",core::jq(code),",",if root > 0 { str("\"parentId\":",root,",") } else { str("") },"\"message\":",line(ROWS[r]),"}]")[..])
+take(s core::Srv&, code const byte[:], root int, raw const byte[:]):
+	if dice(15) == 0: tell(str("  the server refuses ",raw)[..]); push(s,"error-msg",if dice(2) == 0 { "[\"You have been muted\"]" } else { "[\"Slow down - you're sending messages too fast\"]" }); return
+	if !known(code): tell("  the server does not know this code"); push(s,"error-msg","[\"Channel not found. Try switching channels and back\"]"); return
+	left := POSTED+PACE as real-clock(); if code == "other" && left > 0.0: tell("  the server asks for a wait"); push(s,"error-msg",str("[\"Slow mode: wait ",(left as int)+1,"s before sending another message\"]")[..]); return
+	if code == "other": POSTED = clock()
+	text ~= str(outbox::tidy(raw)); mask ~= str("")
+	if root == 0 && starts_with(text[..],"/play"): NEXT += 1; TAKEN += if code == "forum" && find(text[..],"/uploads/") >= 0 { 1 } else { 0 }; ROWS.push(Row{id:NEXT,code:str(code),src:copy(text),gone:true}); tell("  a bot takes it"); return
+	if root == 0 && text[..] == "/roll": store(s,7,code,0,str("rolled ",dice(7)+1)[..],"/roll"); return
+	if root == 0 && starts_with(text[..],"::Bob "): mask = str("Bob"); text = str(text[6..])
+	if starts_with(text[..],"@here"): text = str("@\xe2\x80\x8b",text[1..])
+	clean := host::clean(text[..]); store(s,7,code,root,str(clean,if find(clean[..],"edit") >= 0 { " [edited by the server]" } else { "" })[..],outbox::tidy(raw),mask[..])
+serve(s core::Srv&, late bool = false):
+	if s.ss.len == 0: return
+	OLD.append(s.ss[0].outq[..]); OLD.push(0x1e); s.ss[0].outq.clear(); if MODE == 1 && !late: return
+	wire := copy(OLD); OLD.clear()
+	for pkt split(wire[..],0x1e as byte):
+		at := find(pkt,"["); if at < 0: continue
+		d json::Doc ~= json::Doc{}; root,e := json::parse(pkt[at..],d); if root < 0: continue
+		n := json::element(d,root,1)
+		if starts_with(pkt[at..],"[\"send-message\""): had := ROWS.len; take(s,core::gs(d,n,"code")[..],0,core::gs(d,n,"content")[..]); if core::gi(d,n,"burnSeconds") > 0 && ROWS.len > had && dice(2) == 0: ROWS[ROWS.len-1].gone = true; tell("  and it is read and gone")
+		else if starts_with(pkt[at..],"[\"send-thread-message\""): take(s,core::gs(d,n,"code")[..],core::gi(d,n,"parentId"),core::gs(d,n,"content")[..])
+		else if starts_with(pkt[at..],"[\"ping-check\""): push(s,"pong-check","[]")
+		else if starts_with(pkt[at..],"[\"get-channels\""): push(s,"channels-list",list()[..])
+		else if starts_with(pkt[at..],"[\"get-thread-messages\""): push(s,"thread-messages",page(place(core::gi(d,n,"parentId"))[..],core::gi(d,n,"parentId"),0)[..])
+	for i outbox::MAILS.len:
+		for f outbox::MAILS[i].files.len:
+			t := outbox::MAILS[i].files[f].ticket; if t <= 0: continue
+			bad := MODE == 1 || dice(5) == 0; lift::MAIL.push(lift::Word{ticket:t,pct:100,over:true,status:if bad { 502 } else { 200 },body:if bad { str("") } else { str("{\"url\":\"/uploads/",t,".png\"}") }})
+relink(s core::Srv&):
+	MODE = 2; if dice(2) == 0 { serve(s,true) }; OLD.clear(); HELD.clear(); MODE = 0
+	core::link(s); s.ss.clear(); s.ss.push(net::sio_local()); s.err.clear(); core::pump(s); s.st = core::S_LIVE; s.fresh = true; s.ss[0].last = clock(); s.retry = clock()+1000000.0; push(s,"channels-list",list()[..]); core::pump(s)
+tick(s core::Srv&):
+	if MODE == 0 && HELD.len > 0: push(s,"noop","[]")
+	if s.spy.len > 0 && !s.spy[0].io.local:
+		if s.spy[0].io.st >= 0: net::sio_close(s.spy[0].io)
+		root := s.spy[0].root; code := copy(s.spy[0].code); from := s.spy[0].line; at := s.spy[0].at; s.spy.clear(); s.spy.push(core::Spy{root:root,io:net::sio_local(),code:code,line:from,at:at})
+	if s.spy.len > 0 && s.spy[0].up && dice(3) > 0 && (s.spy[0].root > 0 || known(s.spy[0].code[..])):
+		if dice(if MODE == 1 { 2 } else { 5 }) == 0: s.spy[0].io.st = 4
+		else: s.spy[0].io.evn.push(str(if s.spy[0].root > 0 { "thread-messages" } else { "message-history" })); s.spy[0].io.evid.push(-1); s.spy[0].io.evd.push(if s.spy[0].root == 0 && s.spy[0].code[..] == "forum" { topics(s.spy[0].io.outq[..]) } else { page(if s.spy[0].root > 0 { place(s.spy[0].root)[..] } else { s.spy[0].code[..] },s.spy[0].root,if s.spy[0].root > 0 { 0 } else { s.spy[0].line }) })
+	core::pump(s); if s.ss.len == 0 || !s.ss[0].local || s.st != core::S_LIVE: tell("the line drops"); relink(s)
+	serve(s)
+later(s core::Srv&, secs real):
+	for i outbox::MAILS.len:
+		outbox::MAILS[i].at -= secs; outbox::MAILS[i].due -= secs; outbox::MAILS[i].slow -= secs; if outbox::MAILS[i].gated > 0.0: outbox::MAILS[i].gated -= secs
+		for f outbox::MAILS[i].files.len: outbox::MAILS[i].files[f].due -= secs
+	POSTED -= secs; s.spy_re -= secs; s.pgs -= secs; s.pgt -= secs; if MODE > 0: s.ss[0].last -= secs
+	for i s.spy.len: s.spy[i].at -= secs
+same(src const byte[:], text const byte[:]) bool: src == text || starts_with(src,str(text,"\n/uploads/")[..])
+stored(code const byte[:], root int, text const byte[:]) int: n ~= 0; for i ROWS.len { if ROWS[i].root == root && ROWS[i].code[..] == code && same(ROWS[i].src[..],text) { n += 1 } } n
+waiting(code const byte[:], root int, text const byte[:]) int: n ~= 0; for i outbox::MAILS.len { if outbox::MAILS[i].root == root && outbox::MAILS[i].code[..] == code && outbox::tidy(outbox::MAILS[i].text[..]) == text { n += 1 } } n
+open_chat(s core::Srv&, code const byte[:], root int):
+	from ~= 0; n ~= 0; for k ROWS.len: r := ROWS.len-1-k; if ROWS[r].root == root && ROWS[r].code[..] == code && !ROWS[r].gone: n += 1; from = if n == 80 { ROWS[r].id-1 } else { from }
+	shown := if root == 0 && code == "forum" { topics("") } else { page(code,root,from) }; push(s,if root > 0 { "thread-messages" } else { "message-history" },shown[..]); core::pump(s)
+person(s core::Srv&, at int):
+	if at >= outbox::MAILS.len || !known(outbox::MAILS[at].code[..]): return
+	id := outbox::MAILS[at].id; code := copy(outbox::MAILS[at].code); if MODE == 0: open_chat(s,code[..],outbox::MAILS[at].root)
+	i := outbox::where(id); if i < 0 || MODE > 0 && waiting(outbox::MAILS[i].code[..],outbox::MAILS[i].root,outbox::tidy(outbox::MAILS[i].text[..])) > 1 || outbox::MAILS[i].state != outbox::DEAD: return
+	text := str(outbox::tidy(outbox::MAILS[i].text[..])); root := outbox::MAILS[i].root; n ~= 0
+	for k SAID.len: if SAID[k].root == root && SAID[k].code[..] == code[..] && SAID[k].text[..] == text[..]: n = SAID[k].n
+	for k outbox::MAILS.len:
+		if outbox::MAILS[k].root != root || outbox::MAILS[k].code[..] != code[..] || outbox::tidy(outbox::MAILS[k].text[..]) != text[..]: continue
+		if outbox::MAILS[k].state != outbox::DEAD: return
+		if starts_with(outbox::MAILS[i].err[..],"This message may already") && !starts_with(outbox::MAILS[k].err[..],"This message may already"): person(s,k); return
+	seen := (starts_with(outbox::MAILS[i].err[..],"This message may already") || text[..] == "/roll" || starts_with(text[..],"/play")) && text.len > 0 && stored(code[..],root,text[..])+waiting(code[..],root,text[..]) > n
+	tell(str(if seen { "deletes " } else { "retries " },code,"/",root," ",text," (",outbox::MAILS[i].err,")")[..]); if seen { core::mail_gone(s,i) } else { core::mail_retry(s,i) }
+say(s core::Srv&):
+	words := ["ok","ok","see you","good night\xe3\x80\x80","@here are you up","::Bob see you","a <b>bold</b> word","look <iframe src=\"x\"></iframe> here","please edit this","/roll","\xc2\xa0one two three","/hello there you","/play a song"]
+	text := words[dice(words.len)]; where := dice(5); root := if where == 3 { 71+dice(2) } else { 0 }; s.cur = str(if where == 1 { "other" } else if where == 2 { "dm" } else if where == 4 { "forum" } else { s.chans[core::chan_at(s,71,false)].code[..] }); home := if where%3 == 0 { copy(ROOM) } else { copy(s.cur) }; s.sparent = root; k ~= -1; clear := outbox::tidy(text); pic := dice(7) == 0 && where != 2
+	for i SAID.len: if SAID[i].root == root && SAID[i].code[..] == home[..] && SAID[i].text[..] == clear: k = i
+	if k < 0: SAID.push(Said{code:copy(home),root:root,text:str(clear)}); k = SAID.len-1
+	SAID[k].n += 1; tell(str("says ",s.cur,"/",root," ",clear,if pic { " with a picture" } else { "" })[..]); if pic: core::stage_att(s,str(DIR,"/cat.png")[..],if root > 0 { 1 } else { 0 })
+	ok := if root > 0 { core::thread_say(s,text,0,if pic { 1 } else { -1 }) } else { core::say_to(s,text,0,false,if where == 2 && dice(3) == 0 { 3 } else { 0 },"",if pic { 0 } else { -1 }) }; if !ok { tell("REFUSED BY THE APP") }
+dead() int: n ~= 0; for i outbox::MAILS.len { if outbox::MAILS[i].state == outbox::DEAD { n += 1 } } n
+session(seed int) bool:
+	SEED = seed*7919+17; MODE = 0; NEXT = 100; ROOM = str("test"); PACE = [0,7,30][dice(3)]; POSTED = 0.0; TAKEN = 0; OLD.clear(); HELD.clear(); ROWS.clear(); SAID.clear(); TALE.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s ~= make(); delete_file(core::mail_file(s)[..]); relink(s)
+	for turn 37:
+		act := dice(20)
+		if act < 7: say(s)
+		else if act < 9: MODE = dice(3); tell(str("network ",MODE)[..])
+		else if act == 9: tell("reconnects"); relink(s)
+		else if act == 10: tell("restarts"); MODE = 2; if dice(2) == 0 { serve(s,true) }; OLD.clear(); outbox::MAILS.clear(); outbox::SHELVES.clear(); lift::MAIL.clear(); s = make(); relink(s)
+		else if act < 13: store(s,if dice(3) == 0 && MODE != 1 { 7 } else { 9 },if dice(2) == 0 { ROOM[..] } else { "dm" },0,"from the desk","elsewhere")
+		else if act == 13 && dice(2) == 0: rotate(s)
+		else if act == 13 && dice(3) == 0: tell("120 new topics"); for k 120: NEXT += 1; ROWS.push(Row{id:NEXT,uid:9,code:str("forum"),text:str("another topic")})
+		else if act < 15: k := dice(max(outbox::MAILS.len,1)); if k < outbox::MAILS.len && outbox::MAILS[k].state == outbox::DEAD { person(s,k) }
+		else: gap := [0.7,3.1,7.0,13.0,31.0][dice(5)]; tell(str("later ",gap)[..]); later(s,gap)
+		for t 1+dice(4): tick(s)
+	tell("all is well again"); relink(s); rounds ~= 0
+	while outbox::MAILS.len > 0 && rounds < 700:
+		rounds += 1; later(s,13.0); for t 3: tick(s)
+		if dead() == outbox::MAILS.len && outbox::MAILS.len > 0: person(s,0)
+	good ~= outbox::MAILS.len == 0
+	if !good: tell(str("STUCK ",outbox::MAILS.len," state ",outbox::MAILS[0].state," ",outbox::MAILS[0].err)[..])
+	for i SAID.len: n := stored(SAID[i].code[..],SAID[i].root,SAID[i].text[..]); if n != SAID[i].n { good = false; tell(str("WRONG ",SAID[i].code,"/",SAID[i].root," ",SAID[i].text,": said ",SAID[i].n,", stored ",n)[..]) }
+	lone ~= 0; for i ROWS.len: if ROWS[i].root == 0 && ROWS[i].code[..] == "forum" && starts_with(ROWS[i].src[..],"/uploads/"): lone += 1
+	if lone > TAKEN: good = false; tell("WRONG a picture became a topic of its own")
+	for i s.ss.len: s.ss[i].outq.clear()
+	good
+main():
+	key ~= str(""); for i 64: key.push("0123456789abcdef"[(i*7)%16])
+	sec_vault::set_key_hex(key[..]); env("HN_DIR",DIR); wake::BELL = -1; lang::load("","en"); lift::DRY = true; write_file_atomic(str(DIR,"/cat.png")[..],"not a real picture"); many byte[>..] ~= []; first byte[>..] ~= []
+	n,ok := parse_int(if env("STORMS",many) { many[..] } else { "277" }); a,given := parse_int(if env("STORM",first) { first[..] } else { "1" }); bad ~= 0; from := a as int; to := from+n as int
+	for i from..to:
+		if session(i): continue
+		bad += 1; if bad <= 3: print("session ",i,"\n",TALE)
+	print(if bad == 0 { "PASS " } else { "FAIL " },n," random sessions, ",bad," with a message lost or posted twice"); if bad > 0: exit(1)
+```
