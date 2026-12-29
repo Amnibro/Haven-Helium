@@ -1450,16 +1450,16 @@ hbtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], bg u32, fg u32, rad
 	fill u32 := if hov { mob_look::mix(bg, if t.light { 0xFF000000 as u32 } else { 0xFFFFFFFF as u32 }, 0.08) } else { bg }
 	ui::fill_rect(c, r, min(mob_look::rad(rad),r.h*0.5-0.5), mob_look::col_opaque(fill))
 	space := if mark > 0 { 19.0 } else { 0.0 }
-	f := if bold { m.f_sb } else { m.f_r }; lh := ui::font_height(f)
+	f := if bold { m.f_sb } else { m.f_r }; lh := mob_look::spaced(label,ui::font_height(f))
 	if r.h > 49.0 && mark == 0 && wide(f,label) > r.w-14.0:
-		th := draw_wrap(c,f,label,0.0,0.0,r.w-14.0,lh,0,0,false); draw_wrap(c,f,label,r.x+7.0,r.y+max(2.0,(r.h-th)*0.5),r.w-14.0,lh,fill,fg,true,true)
+		th := draw_wrap(c,f,label,0.0,0.0,r.w-14.0,lh,0,0,false); draw_wrap(c,f,label,r.x+7.0,r.y+max(2.0,(r.h-th+lh-ui::font_height(f))*0.5),r.w-14.0,lh,fill,fg,true,true)
 		return tapped(if gh > 0.0 { hit_r(r,0.0,gh) } else { r })
 	lb := fit_text(f,label,max(r.w-14.0-space,20.0)); tw := wide(f,lb[..])
 	x := r.x+max(5.0,(r.w-tw-space)*0.5)
 	if mark > 0: mob_icons::draw(c,mark,x+7.0,r.y+r.h*0.5,14.0,fg)
 	say(c, ui::rect(x+space, r.y + max(2.0, (r.h - ui::font_height(f)) * 0.5), r.w - 8.0, 22.0), lb[..], f, mob_look::col_opaque(fill), mob_look::col_opaque(mob_look::status_ink(fg,fill)), true)
 	tapped(if gh > 0.0 { hit_r(r,0.0,gh) } else { r })
-btn_tall(c ui::Context, m Mob&, label const byte[:], w f32) f32: if wide(m.f_sb,label) <= w-14.0 { 44.0 } else { max(52.0 as f32,draw_wrap(c,m.f_sb,label,0.0,0.0,w-14.0,ui::font_height(m.f_sb),0,0,false)+14.0) }
+btn_tall(c ui::Context, m Mob&, label const byte[:], w f32) f32: if wide(m.f_sb,label) <= w-14.0 { 44.0 } else { max(52.0 as f32,draw_wrap(c,m.f_sb,label,0.0,0.0,w-14.0,mob_look::spaced(label,ui::font_height(m.f_sb)),0,0,false)+14.0) }
 obtn(c ui::Context, m Mob&, r ui::Rect, label const byte[:], fg u32, br u32, rad f32) bool:
 	t := mob_look::theme(); bg u32 := if touching(r) { t.bg_hover } else { t.bg_card }
 	ui::fill_rect(c, r, mob_look::rad(rad), mob_look::col_opaque(bg)); ui::stroke_rect(c, r, mob_look::rad(rad), 1.0, mob_look::col_opaque(br))
@@ -2881,16 +2881,17 @@ tour_end(c ui::Context, m Mob&, skip bool, act bool):
 	if k == 3: door::FOCUS = true; door::save()
 	if act: settings::apply(9,1); m.at_chat = false; m.tab = settings::landing(if mob_look::LOOK.dms_first { 1 } else { 0 }); settings_save(c,m); clear_layout(m)
 tour_draw(c ui::Context, m Mob&, f ui::Rect):
-	t := mob_look::theme(); n := tour_len(); last := FRONT.step >= n-1; act := FRONT.tour == 3; w := min(320.0,f.w-48.0); iw := w-40.0; lh := ui::font_height(m.f_r)*1.27; head, body := tour_text(FRONT.step); coded := FRONT.tour == 1 && FRONT.step == 3
+	t := mob_look::theme(); n := tour_len(); last := FRONT.step >= n-1; act := FRONT.tour == 3; w := min(if f.h < 477.0 { 577.0 as f32 } else { 320.0 as f32 },f.w-48.0); iw := w-40.0; lh := ui::font_height(m.f_r)*1.27; head, body := tour_text(FRONT.step); coded := FRONT.tour == 1 && FRONT.step == 3
 	target := tour_spot(f); hole := if target.w > 0.0 { ui::rect(target.x-20.0,target.y-20.0,target.w+40.0,target.h+40.0) } else { target }; tour_shade(c,f,hole)
 	one := line_width(m.f_tb,head[..],18.0*FS) <= iw; hf := if one || line_width(m.f_sb,head[..],17.0*FS) > iw { m.f_tb } else { m.f_sb }; flat := one || hf.id == m.f_sb.id; cut ~= head.len; if !flat { for i head.len { if md::emoji(head[..],i,head.len) > 0 { cut = i; break } } }; hh := draw_wrap(c,hf,head[..cut],0.0,0.0,if flat { 7000.0 } else { iw },24.0*FS,0,0,false)+8.0; bh := draw_wrap(c,m.f_r,body[..],0.0,0.0,iw,lh,0,0,false)+10.0; ch := if coded { 91.0*FS } else { 0.0 as f32 }; nh := if last && !act { 40.0 as f32 } else { 0.0 as f32 }
 	no := lang::t(if act { "Not now" } else { "Skip" }); yes := lang::t(if act { "Try Focus view" } else if last { "Let's go!" } else { "Next →" }); yw := min(iw,wide(m.f_sb,yes)+28.0); nw := min(iw+14.0,wide(m.f_sb,no)+28.0); pile := nw+yw > iw+14.0; yh := if pile { btn_tall(c,m,yes,yw) } else { 40.0 as f32 }; ph := if pile { yh+7.0 } else { 0.0 as f32 }; oh := if pile && nw-14.0 < wide(m.f_sb,no) { btn_tall(c,m,no,nw) } else { 40.0 as f32 }
-	base := 18.0+ch+20.0+nh+oh+ph+18.0; full := hh+bh; seen := mob_look::pinned(f.h-48.0,base,full); more := full-seen; tall := base+seen; high := hole.w > 0.0 && hole.y+hole.h > f.y+f.h-24.0-tall; r := ui::rect(f.x+(f.w-w)*0.5,if high { f.y+24.0 } else { f.y+f.h-24.0-tall },w,tall)
+	base := 18.0+ch+20.0+nh+oh+ph+18.0; crown, seen := mob_look::crowned(f.h-48.0,base,hh,bh,lh); more := hh+bh-crown-seen; tall := base+crown+seen; high := hole.w > 0.0 && hole.y+hole.h > f.y+f.h-24.0-tall; r := ui::rect(f.x+(f.w-w)*0.5,if high { f.y+24.0 } else { f.y+f.h-24.0-tall },w,tall)
 	ui::fill_rect(c,r,mob_look::rad(16.0),mob_look::col_opaque(t.bg_secondary)); ui::stroke_rect(c,r,mob_look::rad(16.0),1.0,mob_look::col_opaque(t.border)); x := r.x+20.0; y ~= r.y+18.0
-	area := ui::rect(r.x,y,w,seen); drag_scroll(m,722,area,FRONT.tsc,ceil(more) as int); top := y; y -= FRONT.tsc; if more > 0.5: push_clip(c,area)
-	if flat: draw_line_emoji(c,m,hf,head[..],x,y,iw+11.0,24.0*FS,t.bg_secondary,t.text_primary,17.0*FS)
-	else: draw_wrap(c,hf,head[..cut],x,y,iw,24.0*FS,t.bg_secondary,t.text_primary)
-	draw_wrap(c,m.f_r,body[..],x,y+hh,iw,lh,t.bg_secondary,t.text_secondary); y = top+seen
+	area := ui::rect(r.x,y+crown,w,seen); drag_scroll(m,722,area,FRONT.tsc,ceil(more) as int); hy := if crown > 0.0 { y } else { y-FRONT.tsc }; if more > 0.5 && crown <= 0.0: push_clip(c,area)
+	if flat: draw_line_emoji(c,m,hf,head[..],x,hy,iw+11.0,24.0*FS,t.bg_secondary,t.text_primary,17.0*FS)
+	else: draw_wrap(c,hf,head[..cut],x,hy,iw,24.0*FS,t.bg_secondary,t.text_primary)
+	if more > 0.5 && crown > 0.0: push_clip(c,area)
+	draw_wrap(c,m.f_r,body[..],x,y+hh-FRONT.tsc,iw,lh,t.bg_secondary,t.text_secondary); y += crown+seen
 	if more > 0.5: pop_clip(c,f); more_sign(c,area,more-FRONT.tsc,t.bg_secondary)
 	if coded:
 		box := ui::rect(x,y,iw,52.0*FS); ui::fill_rect(c,box,mob_look::rad(10.0),mob_look::cola(t.accent,34)); ui::stroke_rect(c,box,mob_look::rad(10.0),1.0,mob_look::col_opaque(t.accent)); tw := wide(m.f_m,door::CODE)
@@ -3092,7 +3093,6 @@ login_submit(m Mob&):
 	if m.reg && trim(u[..]).len < 3: m.err = str(lang::t("Username must be at least 3 characters")); return
 	if m.reg && FRONT.site.len > 0 && FRONT.proof.len == 0 && IS_MOB: m.err.clear(); human_ask(); return
 	k := ensure_srv(m, base[..]); m.at = k; SERVERS[k].chal.clear(); SERVERS[k].hold.clear()
-	if !demo::mine(base[..]): report::keep(base[..],veil::PERSON,u[..]); report::store()
 	if IS_MOB: write_file_atomic(str(dir(), "/af-commit")[..], "1")
 	m.err.clear(); m.busy = 1; FRONT.say = str(lang::t(if m.reg { "Creating account…" } else { "Logging in…" })); typed := str(trim(bstr(m.regtok[..],m.rtl))); code := if typed.len > 0 { copy(typed) } else { hop::invite(base[..]) }
 	if !demo::mine(base[..]): report::keep(base[..],veil::PERSON,u[..]); report::keep(base[..],veil::CODE,if code.len > 2 { code[..] } else { "" }); report::store()
@@ -8336,16 +8336,16 @@ report_show():
 	if report::TOP.shown[..] != bstr(REPT[..],REPTL): setbuf(REPT,REPTL,report::TOP.shown[..])
 	if report::TALE.shown[..] != bstr(REPX[..],REPXL): setbuf(REPX,REPXL,report::TALE.shown[..])
 REPREV ~= -1
+REPWORDS ~= -1
 report_sync(m Mob&):
 	if report::TOP.shown[..] != bstr(REPT[..],REPTL) || report::TALE.shown[..] != bstr(REPX[..],REPXL): report::jot(bstr(REPT[..],REPTL),bstr(REPX[..],REPXL))
-REPWORDS ~= -1
 	if REPREV != veil::REV: REPREV = veil::REV; report::again()
 	report_show()
 report_ready(m Mob&) report::Meta: report_names(m); report_sync(m); report::again(); report_show(); report_meta()
 report_open(m Mob&, follow const byte[:]):
+	if REPWORDS != lang::REV: REPWORDS = lang::REV; veil::teach(lang::spoken()[..],lang::t("Or enter invite code"),lang::t("Server Invite Code"))
 	report::FOLLOW = str(follow); report::TOP = veil::Words{most:report::TITLE}; report::TALE = veil::Words{most:report::TEXT}; report::DONE.clear(); report::FAIL.clear(); report::SECS.clear(); REPDLG = 0; REPNET = false
 	if REPT.len == 0: REPT.resize(487,0); REPX.resize(24007,0)
-	if REPWORDS != lang::REV: REPWORDS = lang::REV; veil::teach(lang::spoken()[..],lang::t("Or enter invite code"),lang::t("Server Invite Code"))
 	setbuf(REPT,REPTL,""); setbuf(REPX,REPXL,""); report::refresh(); facts_ask(1); open_sheet(m,REPORT)
 report_meta() report::Meta: report::Meta{version:version_line(),install:if APPLE { fact("install","testflight") } else { report::installed(fact("installer")[..]) },title:str(bstr(REPT[..],REPTL)),text:str(bstr(REPX[..],REPXL)),follow:copy(report::FOLLOW)}
 stamped(file bool) byte[>..]:
@@ -9648,9 +9648,9 @@ channel_form(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, wx f32, wy f32):
 	create := hbtn(c,m,ui::rect(x+w-16.0-bw,yy+224.0,bw,30.0),"CREATE",t.success,0xffffffff as u32,4.0,true)
 	pop_clip(c,f)
 	if !join && !create: return
+	if join && !demo::mine(s.base[..]): report::keep(s.base[..],veil::CODE,if m.invlen > 2 { bstr(m.invite[..],m.invlen) } else { "" }); report::store()
 	err := core::channel_submit(s,join,if join { m.invite[0..m.invlen] } else { m.cname[0..m.cnl] },m.encchan)
 	if err.len > 0: toast(m,err); return
-	if join && !demo::mine(s.base[..]): report::keep(s.base[..],veil::CODE,if m.invlen > 2 { bstr(m.invite[..],m.invlen) } else { "" }); report::store()
 	m.shkind = 0; m.dleft = false
 struct FindRow { title byte[>..] = [], value byte[>..] = [], detail byte[>..] = [], order int = 0 }
 struct FindUi { owner byte[>..] = [], filter int = -1, input byte[>..] = [], len int = 0, scroll f32 = 0.0, text byte[>..] = [], rows FindRow[>..] = [], stamp int = -1, due real = 0.0, tag bool = false }
