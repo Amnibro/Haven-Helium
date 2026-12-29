@@ -15,8 +15,10 @@ B="$C/arm64-95"
 mkdir -p "$B/src"
 (cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib")
 (cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
-awk 'NR==FNR{c[$1];next} /^static [^={]*\);$/&&match($0,/ f[0-9]+_[A-Za-z0-9_]+\(/){n=substr($0,RSTART+1,RLENGTH-2);sub(/^f[0-9]+_/,"",n);if(n in c)$0="__attribute__((minsize)) " $0} 1' "$D/cold.txt" "$C/mob95.c" > "$C/mob95.next" && mv -f "$C/mob95.next" "$C/mob95.c"
 (cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$C/host.c")
+slim() { awk 'NR==FNR{c[$1];next} /^static [^={]*\);$/&&match($0,/ f[0-9]+_[A-Za-z0-9_]+\(/){n=substr($0,RSTART+1,RLENGTH-2);sub(/^f[0-9]+_/,"",n);if(n in c)$0="__attribute__((minsize)) " $0} 1' "$1" "$2" > "$2.next" && mv -f "$2.next" "$2"; }
+slim "$D/cold.txt" "$C/mob95.c"
+slim "$D/cold-host.txt" "$C/host.c"
 same() { cmp -s "$1" "$2" || cp -f "$1" "$2"; }
 part() { local n="$1" s="$2"; shift 2; cmake -S "$s" -B "$W/$n" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON "$@" && cmake --build "$W/$n" -j"$JOBS"; }
 parts() {
@@ -82,7 +84,7 @@ add_library(hostdb OBJECT "$C/src/sqlite/sqlite3.c")
 target_compile_options(hostdb PRIVATE -w -O2 $(cat "$D/sqlite.flags"))
 add_executable(havenhost "$B/src/host.c")
 target_include_directories(havenhost PRIVATE "$B/src")
-target_compile_options(havenhost PRIVATE -w -Oz -fwrapv -fPIE -DHR_ALIAS=1)
+target_compile_options(havenhost PRIVATE -w -O2 -fwrapv -fPIE -DHR_ALIAS=1)
 target_link_options(havenhost PRIVATE -pie -Wl,-z,max-page-size=16384)
 target_link_libraries(havenhost PRIVATE hostdb z android log m dl)
 set_target_properties(havenhost PROPERTIES PREFIX "lib" SUFFIX ".so" RUNTIME_OUTPUT_DIRECTORY "$OUT")
