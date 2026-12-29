@@ -360,6 +360,7 @@ setbuf(buf byte[:], len int&, s const byte[:]):
 	for i n: buf[i] = s[i]
 	if n < buf.len: buf[n] = 0
 	len = n
+refill(buf byte[>..]&, len int&, s const byte[:]): if s.len >= buf.len { buf.resize(s.len+777,0) }; setbuf(buf[..],len,s)
 bstr(buf const byte[:], len int) const byte[:]: buf[0..clamp(len, 0, buf.len)]
 toast(m Mob&, words const byte[:]): txt := lang::t(words); reader::tell(txt); m.note = str(txt); m.noted = clock() + max(3.0,min(7.0,txt.len as real*0.055))
 toast_now(m Mob&) const byte[:]: if m.note.len > 0 && clock() < m.noted { m.note[..] } else if SERVERS.len > 0 && m.at < SERVERS.len && SERVERS[m.at].note.len > 0 { SERVERS[m.at].note[..] } else { "" }
@@ -483,23 +484,31 @@ rekey(m Mob&, key const byte[:]):
 	for i m.draftkeys.len: if m.draftkeys[i][..] == old[..] || starts_with(m.draftkeys[i][..],deep[..]): m.draftkeys[i] = str(key,m.draftkeys[i][old.len..])
 	if starts_with(THREADKEY[..],deep[..]): THREADKEY = str(key,THREADKEY[old.len..])
 	m.draftkey = str(key)
+nook(s core::Srv&, code const byte[:], root int = 0) byte[>..]: str(s.base,"\n",core::account(s),"\n",code,if root > 0 { str("\nthread/",root) } else { str("") })
+tuck(m Mob&, i int, code const byte[:], root int, text const byte[:]):
+	key := nook(SERVERS[i],code,root)
+	if key[..] == m.draftkey[..] && m.edit != 0: STASH = mob_inbox::joined(STASH[..],text)
+	else if key[..] == m.draftkey[..]: words := mob_inbox::joined(m.draft[..m.dl],text); refill(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl
+	else if key[..] == THREADKEY[..]: words := mob_inbox::joined(m.tdraft[..m.tdl],text); refill(m.tdraft,m.tdl,words[..]); THREADCARET = m.tdl
+	else: old := exchange(m,"",key[..],""); words := mob_inbox::joined(old[..],text); exchange(m,key[..],"",words[..])
+	drafts_keep(m,true)
 chatdraft(m Mob&):
-	key := str(SERVERS[m.at].base, "\n", SERVERS[m.at].uid, "\n", SERVERS[m.at].cur); k := core::find_chan(SERVERS[m.at],SERVERS[m.at].cur[..]); own := if k < 0 || SERVERS[m.at].chans[k].id <= 0 { str("") } else { str(SERVERS[m.at].base,"\n",SERVERS[m.at].uid,"\n",SERVERS[m.at].chans[k].id) }
+	key := nook(SERVERS[m.at],SERVERS[m.at].cur[..]); k := core::find_chan(SERVERS[m.at],SERVERS[m.at].cur[..]); own := if k < 0 || SERVERS[m.at].chans[k].id <= 0 { str("") } else { str(SERVERS[m.at].base,"\n",core::account(SERVERS[m.at]),"\n",SERVERS[m.at].chans[k].id) }
 	if own.len > 0 && own[..] == m.draftown[..] && m.draftkey.len > 0 && key[..] != m.draftkey[..]: rekey(m,key[..])
 	m.draftown = own
 	parent := SERVERS[m.at].sparent
-	thread := if parent > 0 && SERVERS[m.at].smode == 3 { str(key, "\nthread/", parent) } else { str("") }
+	thread := if parent > 0 && SERVERS[m.at].smode == 3 { nook(SERVERS[m.at],SERVERS[m.at].cur[..],parent) } else { str("") }
 	if thread[..] != THREADKEY[..]:
 		if NESTED: m.shkind = 0
 		THREADCARET = -1; NESTED = false; THREADBURN = false; LASTTHREAD = -1
 		out := str(bstr(m.tdraft[..], m.tdl))
-		draft := exchange(m, THREADKEY[..], thread[..], out[..]); setbuf(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
-	if key[..] == m.draftkey[..]: owed(m); return
+		draft := exchange(m, THREADKEY[..], thread[..], out[..]); refill(m.tdraft, m.tdl, draft[..]); THREADKEY = thread
+	if key[..] == m.draftkey[..]: return
 	if m.draftkey.len > 0:
 		old := copy(m.draftkey); out := if m.edit == 0 { str(bstr(m.draft[..], m.dl)) } else { copy(STASH) }
-		draft := exchange(m, old[..], key[..], out[..]); setbuf(m.draft, m.dl, draft[..])
+		draft := exchange(m, old[..], key[..], out[..]); refill(m.draft, m.dl, draft[..])
 		m.quote = 0; m.reply = 0; m.edit = 0; m.burn_s = 0; m.silent = false; m.rsc = 0; m.msl = 0; m.seen_id = 0
-	else if m.dl == 0: first := exchange(m,"",key[..],""); setbuf(m.draft,m.dl,first[..])
+	else if m.dl == 0: first := exchange(m,"",key[..],""); refill(m.draft,m.dl,first[..])
 	m.prev_dl = m.dl; m.draftkey = key; CARET = -1; ACEND = -1; HINTS = suggest::Menu{}; m.burn_s = 0; m.silent = false
 HEALTHBASE byte[>..] ~= []
 HEALTHSET byte[>..] ~= []
@@ -808,11 +817,9 @@ poll_links(m Mob&):
 	if read_file(bpp[..], bp): delete_file(bpp[..]); back_press(m)
 	lk byte[>..] ~= []; lkp := str(dir(), "/incoming-link.txt")
 	if read_file(lkp[..], lk):
-		delete_file(lkp[..]); raw := trim(lk[..]); FRONT.link = clock()
+		raw := trim(lk[..]); FRONT.link = clock(); if starts_with(raw,"haven://channel/") && raw.len > 16 { arrive(m,raw[16..raw.len]) }; delete_file(lkp[..])
 		if raw == "haven://channel/": return
-		if starts_with(raw, "haven://channel/"):
-			spot := raw[16..raw.len]; room := notice::room(spot); visit(notice::part(spot,"server")[..],room[..],notice::number(spot,"thread"),notice::number(spot,"message"),notice::number(spot,"call") > 0); said := push::unb64u(notice::part(spot,"draft")[..]); GOING.words = str(trim(said[..]))
-		else:
+		if !starts_with(raw, "haven://channel/"):
 			u := norm_url(raw)
 			if u.len > 0:
 				at := origin(u[..]); k := saved_index(at[..])
@@ -853,7 +860,7 @@ inbox_dialog(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	if pick < 0: return
 	code := copy(s.chans[pick].code); m.shkind = 0; land(m,s,activity::CHANNEL,code[..],0,0,"",false); chatdraft(m)
 	if s.cur[..] != code[..]: return
-	words := mob_inbox::joined(m.draft[..m.dl],mob_inbox::HELD.text[..]); setbuf(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; list byte[>..] ~= []
+	words := mob_inbox::joined(m.draft[..m.dl],mob_inbox::HELD.text[..]); refill(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; list byte[>..] ~= []
 	for one mob_inbox::HELD.files: list.append(one[..]); list.push('\n')
 	mob_inbox::drop(); if list.len > 0 { stage_files(m,list[..],0,false) }
 	m.at_chat = true; toast(m,lang::t("Shared content ready to send"))
@@ -6536,24 +6543,26 @@ focus_read(m Mob&, s core::Srv&, i int, jump bool, ring bool):
 		else if kind == activity::CHANNEL || notice::direct(kind): channel_pick(m,s,k,0)
 		return
 	land(m,s,kind,code[..],id,root,name[..],ring)
-struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0, words byte[>..] = [] }
+struct Visit { base byte[>..] = [], code byte[>..] = [], root int = 0, id int = 0, ring bool = false, until real = 0.0, words byte[>..] = [], here bool = false, held bool = false }
 GOING Visit ~= Visit{}
-OWED Visit ~= Visit{}
-owed(m Mob&):
-	if OWED.words.len == 0: return
-	if clock() > OWED.until: OWED = Visit{}; return
-	if SERVERS[m.at].cur[..] != OWED.code[..]: return
-	if OWED.root > 0:
-		if SERVERS[m.at].sparent != OWED.root || SERVERS[m.at].smode != 3: return
-		words := mob_inbox::joined(m.tdraft[..m.tdl],OWED.words[..]); setbuf(m.tdraft,m.tdl,words[..]); THREADCARET = m.tdl
-	else: words := mob_inbox::joined(m.draft[..m.dl],OWED.words[..]); setbuf(m.draft,m.dl,words[..]); m.prev_dl = m.dl; CARET = m.dl; m.at_chat = true
-	OWED = Visit{}
 visit(base const byte[:], code const byte[:], root int, id int, ring bool): GOING = Visit{base:str(base),code:str(code),root:root,id:id,ring:ring,until:clock()+47.0}
+arrive(m Mob&, spot const byte[:]):
+	base := notice::part(spot,"server"); room := notice::room(spot); root := notice::number(spot,"thread"); said := push::unb64u(notice::part(spot,"draft")[..]); words := trim(said[..])
+	visit(base[..],room[..],root,notice::number(spot,"message"),notice::number(spot,"call") > 0); GOING.words = str(words)
+	i := if base.len == 0 { m.at } else { saved_index(base[..]) }
+	if words.len > 0: if i >= 0 && i < SERVERS.len && SERVERS[i].token.len > 0 && room.len > 0 { tuck(m,i,room[..],root,words) } else { spare(words) }
+spare(words const byte[:]): mob_inbox::HELD = mob_inbox::Parcel{text:str(words),until:clock()+597.0}; mob_inbox::SEEN = -1
 visit_tick(m Mob&):
 	if GOING.code.len == 0 && GOING.base.len == 0: return
-	i := if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }
-	if clock() > GOING.until || i < 0 || i >= SERVERS.len || SERVERS[i].token.len == 0: GOING = Visit{}; return
-	if i != m.at || m.mode != 2:
+	i := if GOING.base.len == 0 { m.at } else { saved_index(GOING.base[..]) }; now := clock()
+	if i < 0 || i >= SERVERS.len || SERVERS[i].token.len == 0 || GOING.here && i != m.at: GOING = Visit{}; return
+	there := i == m.at && m.mode == 2; GOING.here = GOING.here || there && m.goto_server < 0
+	if m.ex.locked || there && SERVERS[i].chans.len == 0 && !live_io(SERVERS[i]): GOING.held = true
+	else if GOING.held: GOING.held = false; GOING.until = now+47.0
+	if !GOING.held && now > GOING.until:
+		if GOING.words.len > 0: if live_io(SERVERS[i]) && SERVERS[i].chans.len > 0 && core::find_chan(SERVERS[i],GOING.code[..]) < 0 { spare(GOING.words[..]) } else { toast(m,"No response from the server. Check your connection and try again.") }
+		GOING = Visit{}; return
+	if !there:
 		if WARP.on: return
 		if m.mode == 2: m.goto_server = i
 		else: hosting::leave(); switch_srv(m,i); m.mode = 2
@@ -6562,7 +6571,6 @@ visit_tick(m Mob&):
 	if m.ex.locked || !live_io(SERVERS[i]) || core::find_chan(SERVERS[i],GOING.code[..]) < 0: return
 	settings::OPEN = false; m.shkind = 0; if games::OPEN { games::close() }; way := copy(GOING); GOING = Visit{}
 	land(m,SERVERS[i],if way.root > 0 { activity::THREAD } else if way.ring { activity::CALL } else { activity::CHANNEL },way.code[..],way.id,way.root,"",way.ring)
-	if way.words.len > 0: OWED = way; OWED.until = clock()+17.0
 struct Pop { on bool = false, base byte[>..] = [], note notice::Note = notice::Note{}, born real = 0.0, gone real = 0.0, x f32 = 0.0, y f32 = 0.0, w f32 = 0.0, h f32 = 0.0, grab f32 = -1.0 }
 POP Pop ~= Pop{}
 over_pop() bool: POP.on && POP.gone == 0.0 && inside(mpos(),ui::rect(POP.x,POP.y,POP.w,POP.h))
@@ -10010,7 +10018,7 @@ QUEUED ~= 0.0
 astir(m Mob&, now real, foc bool, stuck bool) byte[>..]:
 	queued := wake::lasting(QUEUED,notice::WAITING.len > 0 || notice::CLEARS.len > 0 || notice::SWEEP || push::JOBS.len > 0,now,77.0)
 	for i SERVERS.len: why := core::astir(SERVERS[i]); if why.len > 0 { return why }
-	str(if now < HOT { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if GOING.base.len > 0 || GOING.code.len > 0 || OWED.words.len > 0 || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || foc && (games::OPEN && games::due() <= play::NOW || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
+	str(if now < HOT { "recent use" } else if if foc { now-NEWS < 2.8 } else { QUICK > 0 } { "news" } else if wake::NOTES < 0 { "no watch on the app folder" } else if stuck { "the screen changes hands" } else if wake::tracked(now,if hosting::SEEKING && hosting::ASK.len > 0 { hosting::ASK[0].c.fd } else { -1 }) { "a request" } else if images::ACTIVE > 0 || embeds::waiting() || letters::waiting(LETTERS) || ink::WANTED.len > 0 && now-ink::ASKED < 14.0 || EXPORTING > 0.0 { "pictures" } else if tape::alive() || m.busy != 0 || m.request != 0 || m.mode != 2 && foc || HOLD.step == 4 && now < HOLD.since+9.0 { "an answer" } else if STAGE.on || STAGE.due > 0.0 || STAGE.asked > 0.0 { "a call" } else if now < GOING.until || LINKED > 0.0 || mob_inbox::waiting() || hop::NOW.mode == hop::CHECKING { "a link" } else if queued || push::OUT.len > 0 || push::ASK.len > 0 || push::RUNNING.len > 0 { "alerts" } else if FACTFOR != 0 || trust::LINE.len > 0 || report::JOBS.len > 0 || probe::PHASE != probe::IDLE && probe::PHASE != probe::DONE { "a check" } else if ask::REQ >= 0 || patrol::ASKS.len > 0 || cal::ASKS.len > 0 || m.listing.phase != 0 || easybot::HELD.len > 0 || easybot::JOBS.len > 0 || easybot::WEB.len > 0 { "an answer" } else if hosting::STAGE == 1 || !hosting::SEEKING && (hosting::JOIN.len > 0 || hosting::ASK.len > 0) { "hosting" } else if reader::ON || appguard::ASK != 0 || foc && (games::OPEN && games::due() <= play::NOW || POP.on || m.ex.g_due > 0.0) { "an open tool" } else { "" })
 ease(m Mob&, now real, foc bool, stuck bool) bool:
 	if !ANDROID: return false
 	BECAUSE = astir(m,now,foc,stuck); EASED = if BECAUSE.len > 0 { 0.0 } else if EASED > 0.0 { EASED } else { now }
