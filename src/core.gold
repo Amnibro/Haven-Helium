@@ -1226,7 +1226,7 @@ mail_keep(s Srv&, key const byte[:]):
 	for i outbox::MAILS.len:
 		let m .= outbox::MAILS[i]
 		if m.key[..] != key || !s.remember || (m.mode != 0 && !safe): continue
-		o.append(str(if o.len > 1 { "," } else { "" },"{\"code\":",jq(m.code[..]),",\"cid\":",m.cid,",\"root\":",m.root,",\"text\":",jq(m.text[..]),",\"more\":",jq(m.more[..]),",\"err\":",jq(m.err[..]),",\"mode\":",m.mode,",\"reply\":",m.reply,",\"burn\":",m.burn,",\"until\":",m.until,",\"made\":",m.made,",\"silent\":",m.silent,",\"loud\":",m.loud,",\"state\":",m.state,",\"tries\":",m.tries,",\"line\":",m.line,",\"skip\":[")[..])
+		o.append(str(if o.len > 1 { "," } else { "" },"{\"id\":",m.id,",\"after\":",m.after,",\"code\":",jq(m.code[..]),",\"cid\":",m.cid,",\"root\":",m.root,",\"text\":",jq(m.text[..]),",\"more\":",jq(m.more[..]),",\"err\":",jq(m.err[..]),",\"mode\":",m.mode,",\"reply\":",m.reply,",\"burn\":",m.burn,",\"until\":",m.until,",\"made\":",m.made,",\"silent\":",m.silent,",\"loud\":",m.loud,",\"state\":",m.state,",\"tries\":",m.tries,",\"line\":",m.line,",\"skip\":[")[..])
 		for j m.skip.len: o.append(str(if j > 0 { "," } else { "" },m.skip[j])[..])
 		o.append("],\"wires\":[")
 		for j m.wires.len: o.append(str(if j > 0 { "," } else { "" },jq(m.wires[j][..]))[..])
@@ -1252,7 +1252,7 @@ sane(d json::Doc&, n int, k const byte[:], high int, bad bool&) int:
 	if m >= 0 && ok { clamp(v,0,high) } else { 0 }
 rows(d json::Doc&, n int, k const byte[:], bad bool&) int: m := json::member(d,n,k); bad = bad || m >= 0 && json::kind(d,m) != json::K_ARR; kids(d,m)
 mail_read(s Srv&, key const byte[:], text const byte[:], stale bool = false):
-	d json::Doc ~= json::Doc{}; root,e := json::parse(text,d); c ~= kids(d,root); far := 9007199254740991; wall := time() as int
+	d json::Doc ~= json::Doc{}; root,e := json::parse(text,d); c ~= kids(d,root); far := 9007199254740991; wall := time() as int; old int[>..] ~= []; now int[>..] ~= []
 	while c >= 0:
 		if !obj(d,c): c = d.nodes[c].next; continue
 		bad ~= false; worn ~= false; dire ~= false; lax ~= false; code := gs(d,c,"code"); was := sane(d,c,"state",outbox::DEAD,bad); f ~= rows(d,c,"files",bad); w ~= rows(d,c,"wires",bad); q ~= rows(d,c,"skip",bad)
@@ -1271,6 +1271,8 @@ mail_read(s Srv&, key const byte[:], text const byte[:], stale bool = false):
 			f = d.nodes[f].next
 		bad = bad || stale && was != outbox::DEAD && m.wires.len == 0; m.state = if bad || was == outbox::DEAD { outbox::DEAD } else if m.wires.len > 0 && (stale || was != outbox::WAIT) { outbox::DOUBT } else { outbox::WAIT }
 		if bad: m.err = str(lang::t(if left { "This message may already be there. Check before you try again." } else { "Haven couldn't deliver this message." })); m.wires.clear()
+		tie := sane(d,c,"after",far,lax); for j old.len: if tie > 0 && old[j] == tie: m.after = now[j]
+		old.push(sane(d,c,"id",far,lax)); now.push(m.id); outbox::chain(outbox::MAILS.len-1)
 		if m.text.len == 0 && m.files.len == 0: remove_at(outbox::MAILS,outbox::MAILS.len-1)
 		c = d.nodes[c].next
 mail_news(s Srv&, i int, f int, now real, live bool):

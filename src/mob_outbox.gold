@@ -15,7 +15,7 @@ DEAD := 3
 REST := ",\"bundled\":true"
 VERBS := " SHRUG TABLEFLIP UNFLIP LENNY DISAPPROVE BBS BOOBS BUTT BRB AFK ME SPOILER TTS FLIP ROLL HUG WAVE "
 struct Piece { path byte[>..] = [], tags byte[>..] = [], line byte[>..] = [], url byte[>..] = [], kind byte[>..] = [], fk byte[>..] = [], spoiler bool = false, ticket int = 0, pct int = 0, tries int = 0, due real = 0.0 }
-struct Mail { id int = 0, root int = 0, cid int = 0, key byte[>..] = [], code byte[>..] = [], text byte[>..] = [], more byte[>..] = [], err byte[>..] = [], wires byte[>..][>..] = [], files Piece[>..] = [], skip int[>..] = [], mode int = 0, reply int = 0, burn int = 0, until int = 0, made int = 0, born real = 0.0, silent bool = false, loud bool = false, bold bool = false, state int = 0, tries int = 0, checks int = 0, line int = 0, kin int = 0, mark int = 0, at real = 0.0, due real = 0.0, gated real = 0.0, slow real = 0.0, pace int = 0, holds int = 0 }
+struct Mail { id int = 0, after int = 0, root int = 0, cid int = 0, key byte[>..] = [], code byte[>..] = [], text byte[>..] = [], more byte[>..] = [], err byte[>..] = [], wires byte[>..][>..] = [], files Piece[>..] = [], skip int[>..] = [], mode int = 0, reply int = 0, burn int = 0, until int = 0, made int = 0, born real = 0.0, silent bool = false, loud bool = false, bold bool = false, state int = 0, tries int = 0, checks int = 0, line int = 0, kin int = 0, mark int = 0, at real = 0.0, due real = 0.0, gated real = 0.0, slow real = 0.0, pace int = 0, holds int = 0 }
 struct Shelf { key byte[>..] = [], roots int[>..] = [], top int = 0, rev int = 0, kept int = 0, wait real = 0.0, loaded bool = false }
 MAILS Mail[>..] ~= []
 SHELVES Shelf[>..] ~= []
@@ -93,7 +93,7 @@ share(i int) int:
 tail(root int) const byte[:]: if root > 0 { "" } else { REST }
 split(i int, most int):
 	if MAILS[i].files.len <= most: return
-	more ~= copy(MAILS[i]); LAST += 1; more.id = LAST; more.text.clear(); more.reply = 0; more.more = str(tail(more.root)); more.files.clear()
+	more ~= copy(MAILS[i]); LAST += 1; more.id = LAST; more.after = MAILS[i].id; more.text.clear(); more.reply = 0; more.more = str(tail(more.root)); more.files.clear()
 	for f most..MAILS[i].files.len: more.files.push(copy(MAILS[i].files[f]))
 	while MAILS[i].files.len > most: remove_at(MAILS[i].files,MAILS[i].files.len-1)
 	MAILS.push(more); k ~= MAILS.len-1
@@ -165,7 +165,7 @@ nest(i int, root int):
 	for j i+1..MAILS.len: if beside(j,i): if !rest(j) { return }; MAILS[j].root = root; MAILS[j].more.clear(); touch(j)
 claim(i int, id int):
 	if id > 0: k := top(MAILS[i].key[..],id); for j MAILS.len { if j != i && MAILS[j].wires.len > 0 && beside(j,i) { MAILS[j].skip.push(id); if MAILS[j].kin == id { MAILS[j].kin = 0 } } }
-drop(i int, id int = 0): claim(i,id); touch(i); remove_at(MAILS,i)
+drop(i int, id int = 0): claim(i,id); touch(i); for j MAILS.len { if MAILS[j].after == MAILS[i].id { MAILS[j].after = 0 } }; remove_at(MAILS,i)
 echo(key const byte[:], code const byte[:], body const byte[:], id int, root int = 0, mask const byte[:] = "", via const byte[:] = "") int:
 	best ~= -1; suits ~= false
 	for i MAILS.len:
@@ -174,7 +174,12 @@ echo(key const byte[:], code const byte[:], body const byte[:], id int, root int
 		here := MAILS[i].state == FLY; there := best >= 0 && MAILS[best].state == FLY
 		if best < 0 || fit && !suits || fit == suits && (here && !there || here == there && (MAILS[i].line > MAILS[best].line || MAILS[i].line == MAILS[best].line && MAILS[best].state == DEAD && MAILS[i].state != DEAD)): best = i; suits = fit
 	best
-fail(i int, why const byte[:]): MAILS[i].state = DEAD; MAILS[i].err = str(why); touch(i)
+fail(i int, why const byte[:]):
+	MAILS[i].state = DEAD; MAILS[i].err = str(why); touch(i)
+	for j MAILS.len: if MAILS[j].after == MAILS[i].id && MAILS[j].state != DEAD: chain(j)
+chain(i int):
+	k := where(MAILS[i].after); if k < 0 || MAILS[k].state != DEAD || MAILS[i].state == DEAD: return
+	why := copy(MAILS[k].err); fail(i,if why[..] == lang::t("This message may already be there. Check before you try again.") { lang::t("Haven couldn't deliver this message.") } else { why[..] })
 lost(key const byte[:]):
 	SHELVES[shelf(key)].roots.clear(); now := clock()
 	for i MAILS.len:
@@ -205,13 +210,15 @@ follow(i int, id int, root int = 0): claim(i,id); MAILS[i].text.clear(); MAILS[i
 unheard(i int, now real, reached bool):
 	pause := [2.0,2.0,7.0]; MAILS[i].checks += if reached { 1 } else { 0 }; MAILS[i].due = now+pause[clamp(MAILS[i].checks,0,2)]
 	if MAILS[i].checks >= 3: fail(i,lang::t(if MAILS[i].wires.len > 0 && (MAILS[i].burn > 0 || MAILS[i].until > 0 || command(i)) { "This message may already be there. Check before you try again." } else { "The server didn't answer. Try again." }))
-retry(i int):
+retry(i int, sure bool = true):
 	if MAILS[i].state != DEAD: return
-	MAILS[i].bold = MAILS[i].err[..] == lang::t("This message may already be there. Check before you try again.")
+	MAILS[i].bold = sure && MAILS[i].err[..] == lang::t("This message may already be there. Check before you try again.")
 	MAILS[i].state = if MAILS[i].wires.len > 0 { DOUBT } else { WAIT }; MAILS[i].tries = 0; MAILS[i].checks = 0; MAILS[i].kin = 0; MAILS[i].mark = 0; MAILS[i].due = 0.0; MAILS[i].gated = 0.0; MAILS[i].err.clear()
 	for f MAILS[i].files.len: MAILS[i].files[f].tries = 0; MAILS[i].files[f].due = 0.0
 	wall := time() as int; if MAILS[i].until > 0 && MAILS[i].until <= wall: MAILS[i].until += wall-MAILS[i].made; MAILS[i].made = wall
 	touch(i)
+	k := where(MAILS[i].after); if k >= 0: retry(k,false)
+	for j MAILS.len: if MAILS[j].after == MAILS[i].id: retry(j,false)
 dues(key const byte[:], now real, out real[>..]&, live bool = true):
 	for i MAILS.len:
 		if MAILS[i].key[..] != key || MAILS[i].state == DEAD: continue
