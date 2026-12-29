@@ -32,6 +32,10 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 - Servers hosted on a phone support topic co-hosts, warn when two people edit the same topic, and can sign people out after a set time away.
 - Voice messages: tap the microphone when the message box is empty, watch the level while you talk, then send or throw it away. They work in threads too. Audio plays inside the message with seeking and three speeds.
 - Threads keep your place when a reply arrives and have an arrow back to the newest one.
+- Files of up to 2 GB go to servers that allow them, and shared files can be as large.
+- Photos of up to 268 megapixels open and are made smaller before they are sent.
+- Pictures that could not load without a connection load by themselves once it is back.
+- Warnings from moderators that you missed while you were away are shown when you return.
 - Dialogs, sheets and drawers reach the top and bottom edges of the screen.
 - The keyboard's Next key moves to the following box in every form, and closes the keyboard on the last one.
 - Damaged or oversized pictures are refused safely. A bad JPEG or PNG in a message can no longer close the app.
