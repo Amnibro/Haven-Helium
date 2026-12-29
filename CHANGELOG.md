@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Category headings have one look everywhere: a fold arrow, the name, a count where it helps and a thin line. A folded category shows how many unread messages it hides, and sub-channels hang from their channel by a line.
+- DMs are sorted into Unread, Online, Groups and Offline. If you made your own DM categories, those are used instead.
+- The top of a DM shows that person's picture and status. It used to count everyone online on the server.
+- Chats show a line with the date where a new day begins.
+- Sharing from another app opens a "Post to" sheet with Channels and DMs on separate tabs. Channels you cannot post in are left out.
+- Tags and Spoiler are buttons under the picture you are about to send, so the separate spoiler photo and spoiler video choices are gone.
+- In the Focus layout the + menu, a message's menu and a channel's options are grouped under headings, settings that are on or off are switches, and Delete and Leave have their own place at the bottom.
+- In the Focus layout tapping a channel's name opens its options directly, without a second menu.
+- Support on the You page opens Support & about in Settings.
+
 ## 9.5.0
 
 First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.5.
