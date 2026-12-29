@@ -4826,17 +4826,29 @@ title_text(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, w f
 	hit := mob_fx::jolted(s.len); shown := if hit { mob_fx::jumble(s) } else { str(s) }
 	if hit: odd := (m.t_anim*20.0) as int % 2 == 1; say(c,ui::rect(x+(if odd { -2.0 } else { 2.0 }),y,w,h),shown[..],f,ui::rgba(0,0,0,0),if odd { ui::rgba(255,0,102,190) } else { ui::rgba(0,255,255,190) })
 	draw_line_emoji(c,m,f,shown[..],x,y,w,h,bg,mob_look::theme().text_primary,16.0*FS)
+dm_head(c ui::Context, m Mob&, s core::Srv&, k int, x f32, y f32, w f32):
+	t := mob_look::theme(); bg u32 := t.bg_primary; bh := max(67.0 as f32,17.0+31.0*FS); uk := core::find_user(s,s.chans[k].peer); on := uk >= 0 && s.users[uk].on; p := core::find_peer(s,s.chans[k].peer)
+	face := ui::rect(x,y+(bh-41.0)*0.5,40.0,40.0); st := if uk >= 0 { s.users[uk].status[..] } else { "" }
+	if s.chans[k].group: ui::fill_rect(c,face,mob_look::rad(12.0),mob_look::col_opaque(t.bg_tertiary)); mob_icons::draw(c,7,face.x+20.0,face.y+20.0,20.0,t.accent)
+	else: draw_avatar(c,m,face.x,face.y,40.0,s.chans[k].peer,s.chans[k].name[..],if uk >= 0 { s.users[uk].avatar[..] } else { "" }); draw_led(c,face.x+30.0,face.y+30.0,10.0,st,on,t,bg)
+	left ~= x+51.0; room := max(20.0 as f32,w-51.0); hh := ui::font_height(m.f_tb); sh := ui::font_height(m.f_sm); top := y+(bh-hh-sh-3.0)*0.5
+	title_text(c,m,m.f_tb,fit_text(m.f_tb,s.chans[k].name[..],room)[..],left,top,room,hh+2.0,bg)
+	word := if s.chans[k].group { "" } else { lang::t(["Offline","Online","Do Not Disturb","Away"][compose::presence(st,on)]) }; ly := top+hh+2.0; end := x+w
+	if word.len > 0: said := str(word," · "); label_at(c,m.f_sm,ui::rect(left,ly,room,sh+2.0),said[..],bg,t.text_muted); left += wide(m.f_sm,said[..])
+	if end-left < 31.0: return
+	mob_icons::draw(c,19,left+6.0,ly+sh*0.5,12.0,t.accent)
+	label_at(c,m.f_sm,ui::rect(left+15.0,ly,end-left-15.0,sh+2.0),if APPLE && p >= 0 && s.keys.pq && s.peers[p].ek.len > 0 { lang::t("Post-Quantum E2EE") } else { lang::t("Private") },bg,t.accent)
 focus_header(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool):
 	t := mob_look::theme(); bg u32 := t.bg_primary; x0 := x+(if back { 63.0 } else { 19.0 })
 	if back && ibtn_clear(c,ui::rect(x+7.0,y+11.0,48.0,47.0),2,23.0,t.text_primary): m.at_chat = false
 	n := core::find_chan(s,s.cur[..])
 	space := max(29.0,x+w-117.0-x0)
 	title := chan_title(s)
-	private := n >= 0 && s.chans[n].dm; lift := if private { 9.0 } else { 0.0 }
-	title_text(c,m,m.f_tb,title[..],x0,y+max(7.0,25.0-10.0*FS)-lift,space,21.0*FS,bg)
-	if private: dm_tag(c,m,s,x0,y+max(41.0,10.0+20.0*FS)-lift+15.0*FS,space)
-	msg := if s.users.len == 0 { str(lang::t("tap for info")) } else { str(online_count(s)," ",lower_ascii(lang::t("Online"))," · ",lang::t("tap for info")) }
-	label_at(c,m.f_xs,ui::rect(x0,y+max(41.0,10.0+20.0*FS)-lift,space,14.0*FS),msg[..],bg,t.text_muted)
+	if n >= 0 && s.chans[n].dm: dm_head(c,m,s,n,x0,y,space)
+	else:
+		title_text(c,m,m.f_tb,title[..],x0,y+max(7.0,25.0-10.0*FS),space,21.0*FS,bg)
+		msg := if s.users.len == 0 { str(lang::t("tap for info")) } else { str(online_count(s)," ",lower_ascii(lang::t("Online"))," · ",lang::t("tap for info")) }
+		label_at(c,m.f_xs,ui::rect(x0,y+max(41.0,10.0+20.0*FS),space,14.0*FS),msg[..],bg,t.text_muted)
 	if n >= 0 && tapped(ui::rect(x0,y+4.0,space,57.0)): SHAREDEST = core::destination(s); open_sheet(m,48)
 	for j 2:
 		r := ui::rect(x+w-105.0+50.0*j as f32,y+12.0,43.0,43.0)
@@ -5406,7 +5418,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 	if ac_touch: m.ime_hit = true
 	if HINTS.pending && can_type: offer_focus(c,m)
 	ACLEFT = px; ACEDGE = yy+7.0-grow*0.5
-	entry::IDLE = !can_type; at := core::find_chan(s,s.cur[..]); hint := if at >= 0 && s.chans[at].dm && !core::is_grp(s,at) && s.chans[at].name.len > 0 { lang::f("Encrypted message to %1$s…",s.chans[at].name[..]) } else { str(lang::t(if core::is_grp(s,at) { "Encrypted group message…" } else if at >= 0 && s.chans[at].dm { "Encrypted message…" } else if at >= 0 && s.chans[at].mode == 1 { "Start a new topic…" } else { "Type a message…" })) }
+	entry::IDLE = !can_type; at := core::find_chan(s,s.cur[..]); hint := if at >= 0 && s.chans[at].dm && !core::is_grp(s,at) && s.chans[at].name.len > 0 && wide(m.mdf.r,lang::f("Encrypted message to %1$s…",s.chans[at].name[..])[..]) < pw-19.0 { lang::f("Encrypted message to %1$s…",s.chans[at].name[..]) } else { str(lang::t(if core::is_grp(s,at) { "Encrypted group message…" } else if at >= 0 && s.chans[at].dm { "Encrypted message…" } else if at >= 0 && s.chans[at].mode == 1 { "Start a new topic…" } else { "Type a message…" })) }
 	raised := field_box(c, m, wx, wy, px, yy-grow*0.5 + (if focus { 10.0 } else { 7.0 }), pw, 38.0+grow, m.draft[..], m.dl, hint[..], 0, true, 13.0, true)
 	entry::IDLE = false; ev := if can_type { raised } else { 0 }
 	if ev & ui::EDIT_ACTIVE != 0:
@@ -5451,6 +5463,37 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			else: send_body(m,s,em_msg[..],0)
 	th
 cat_is_fold(m Mob&, cat const byte[:]) bool: find(m.cat_fold[..], str("|", cat, "|")[..]) >= 0
+chan_glyph(ch const core::Chan&) int: if ch.enc { 24 } else if ch.group { 7 } else if ch.priv || ch.dm { 19 } else if ch.mature { 0xE02C } else if ch.mode == 2 { 0xE079 } else if ch.mode == 3 { 0xE08C } else if ch.mode == 4 { 0xE01B } else if ch.mode == 5 { 0xE055 } else { 0xE059 }
+edge_on(bg u32) u32: t := mob_look::theme(); if bg == t.bg_tertiary { t.border_light } else { t.border }
+soft_on(bg u32) u32: t := mob_look::theme(); if bg == t.bg_tertiary { t.text_secondary } else { t.text_muted }
+rule_h() f32: max(36.0 as f32,ui::font_height(F_12B)+19.0)
+rule_head(c ui::Context, m Mob&, r ui::Rect, title const byte[:], n int, fold int, fresh int, bg u32):
+	t := mob_look::theme(); fh := ui::font_height(F_12B); mid := r.y+r.h*0.5; x ~= r.x; edge ~= r.x+r.w
+	if fold > 0: mob_icons::draw(c,if fold > 1 { 49 } else { 48 },x+7.0,mid,13.0,t.text_muted); x += 21.0
+	if fresh > 0:
+		tag := finder::label(fresh); bw := max(18.0,wide(m.f_xs,tag[..])+10.0); edge -= bw; sh := ui::font_height(m.f_xs)
+		ui::fill_rect(c,ui::rect(edge,mid-9.0,bw,18.0),9.0,mob_look::col_opaque(t.border)); label_at(c,m.f_xs,ui::rect(edge,mid-sh*0.5,bw,sh+2.0),tag[..],t.border,mob_look::on_color(t.border),1); edge -= 8.0
+	name := fit_text(F_12B,title,max(20.0,edge-x-(if n > 0 { 35.0 } else { 7.0 }))); tw := wide(F_12B,name[..])
+	label_at(c,F_12B,ui::rect(x,mid-fh*0.5,tw+2.0,fh+2.0),name[..],bg,if bg == t.bg_tertiary { t.text_primary } else { t.text_secondary }); x += tw+7.0
+	if n > 0:
+		tag := str(n); sh := ui::font_height(m.f_sm)
+		label_at(c,m.f_sm,ui::rect(x,mid-sh*0.5,wide(m.f_sm,tag[..])+2.0,sh+2.0),tag[..],bg,soft_on(bg)); x += wide(m.f_sm,tag[..])+7.0
+	if edge-x > 7.0: ui::fill_rect(c,ui::rect(x+2.0,mid,edge-x-2.0,1.0),0.0,mob_look::col_opaque(edge_on(bg)))
+branch_fresh(s core::Srv&, i int) int:
+	n ~= 0
+	for j i+1..max(i+1,actions::TREE[i].end):
+		k := actions::TREE[j].k
+		if k >= 0 && s.chans[k].unread > 0 && !actions::quiet(s,k): n += s.chans[k].unread
+	n
+twigs(c ui::Context, x f32, y f32, w f32, rh f32, i int):
+	col := mob_look::col_opaque(mob_look::theme().border); deep := actions::TREE[i].depth
+	for l 1..deep+1:
+		px := x+20.0*(l-1) as f32+30.0; more ~= false
+		if px > x+w*0.4: break
+		for j i+1..actions::TREE.len:
+			if actions::TREE[j].depth <= l: more = actions::TREE[j].depth == l; break
+		if l == deep || more: ui::fill_rect(c,ui::rect(px,y,1.0,if more { rh } else { rh*0.5 }),0.0,col)
+		if l == deep: ui::fill_rect(c,ui::rect(px,y+rh*0.5,9.0,1.0),0.0,col)
 draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32, w f32, sub bool, card bool, focus bool = false):
 	t := mob_look::theme(); act := ch.code[..] == s.cur[..]; ind := if sub && card { 20.0 } else { 0.0 }
 	if ch.level_rev != prefs::REVISION:
@@ -5462,16 +5505,18 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 	if act:
 		ui::fill_rect(c, r, if focus { 11.0 } else if card { mob_look::rad(8.0) } else { 0.0 }, mob_look::col_opaque(rbg))
 		if !focus: ui::fill_rect(c, ui::rect(r.x, y + 4.0, 3.0, rh - 8.0), 1.5, mob_look::col_opaque(t.accent))
-	emoji := mob_look::LOOK.icon_pack[..] == "emoji"
+	emoji := mob_look::LOOK.icon_pack[..] == "emoji"; face_w := if focus { min(33.0,rh-9.0) } else { 26.0 }
 	face := core::kind_mark(ch); lead := if ch.enc { "🛡️" } else if ch.priv && !ch.group { "🔒" } else if ch.mature { "🔞" } else if face == "#" { "" } else { face }
-	if ch.dm && card:
+	if ch.group && focus:
+		face := ui::rect(r.x+8.0,y+(rh-face_w)*0.5,face_w,face_w); ui::fill_rect(c,face,mob_look::rad(10.0),mob_look::col_opaque(t.bg_tertiary)); mob_icons::draw(c,7,face.x+face_w*0.5,face.y+face_w*0.5,17.0,if act { t.text_primary } else { t.accent })
+	else if ch.dm && card:
 		uk := core::find_user(s, ch.peer); on := uk >= 0 && s.users[uk].on; st := if uk >= 0 { s.users[uk].status[..] } else { "" }
 		av := if uk >= 0 { s.users[uk].avatar[..] } else { "" }
-		draw_avatar(c, m, r.x + 12.0, y + (rh - 26.0) * 0.5, 26.0, ch.peer, ch.name[..], av)
-		draw_led(c, r.x + 30.0, y + (rh - 26.0) * 0.5 + 18.0, 8.0, st, on, t, rbg)
+		draw_avatar(c, m, r.x + (if focus { 8.0 } else { 12.0 }), y + (rh - face_w) * 0.5, face_w, ch.peer, ch.name[..], av)
+		draw_led(c, r.x + face_w + (if focus { 0.0 } else { 4.0 }), y + (rh + face_w) * 0.5 - 8.0, 8.0, st, on, t, rbg)
 	else if lead.len > 0 && emoji: draw_emoji_sprite(c,m,lead,r.x+15.0,y+(rh-17.0)*0.5,17.0,rbg,t.text_secondary)
-	else if lead.len > 0: mob_icons::draw(c,if ch.enc { 24 } else if ch.group { 7 } else if ch.priv || ch.dm { 19 } else if ch.mature { 0xE02C } else if ch.mode == 2 { 0xE079 } else if ch.mode == 3 { 0xE08C } else if ch.mode == 4 { 0xE01B } else if ch.mode == 5 { 0xE055 } else { 0xE059 },r.x+23.0,y+rh*0.5,17.0,if act { t.text_secondary } else { t.text_muted })
-	else if sub:
+	else if lead.len > 0: mob_icons::draw(c,chan_glyph(ch),r.x+23.0,y+rh*0.5,17.0,if act { t.text_secondary } else { t.text_muted })
+	else if sub && !focus:
 		cl := mob_look::col_opaque(if act { t.text_secondary } else { t.text_muted }); px := r.x+18.0; py := my_c+13.0
 		ui::stroke_line(c,px,py-9.0,px,py,1.1,cl); ui::stroke_line(c,px,py,px+7.0,py,1.1,cl)
 		ui::stroke_line(c,px+4.0,py-3.0,px+7.0,py,1.1,cl); ui::stroke_line(c,px+4.0,py+3.0,px+7.0,py,1.1,cl)
@@ -5495,7 +5540,7 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 		say(c, ui::rect(rx + 15.0, y + (rh - 14.0) * 0.5, vw, 14.0), vb[..], m.f_xs, mob_look::col_opaque(rbg), mob_look::col_opaque(t.success))
 		rx -= 4.0
 	starred := ch.starred || ch.dm && actions::pin(ch.code[..])
-	lx := r.x+(if ch.dm && card { 46.0 } else if lead.len > 0 { 43.0 } else { 35.0 })
+	lx := r.x+(if ch.dm && card { face_w+20.0 } else if lead.len > 0 { 43.0 } else { 35.0 })
 	rw := max(rx-lx-(if starred { 27.0 } else { 4.0 }),17.0)
 	lit := !muted && ch.unread > 0; fg u32 := if act || lit { t.text_primary } else { t.text_secondary }
 	font := if lit { m.f_b } else { m.f_r }; kind := chan::mark(s,ch.tid); kw := if kind.len > 0 { min(rw*0.4,wide(font,kind[..])+7.0) } else { 0.0 }; txt := fit_text(font,ch.name[..],rw-kw)
@@ -5510,47 +5555,44 @@ draw_chan_row(c ui::Context, m Mob&, s core::Srv&, ch core::Chan&, x f32, y f32,
 		if held(m, r): m.ch_act = str(ch.code[..]); if mob_look::LOOK.layout[..] == "amniview" { m.dleft = false }; open_sheet(m, 21)
 		else if tapped(r): m.pending_chan = copy(ch.code)
 dm_rows(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, cy f32&, height f32&, focus bool):
-	t := mob_look::theme(); rh := chan_row_h()
+	t := mob_look::theme(); rh := chan_row_h(); edge := if focus { 18.0 as f32 } else { 13.0 as f32 }
 	actions::dm_order(s)
 	for i actions::DMLIST.len:
 		let row .= actions::DMLIST[i]
-		step := if row.k < 0 { 34.0 } else { rh }
+		step := if row.k < 0 { rule_h() } else { rh }
 		if cy+step >= f.y && cy <= f.y+f.h:
 			if row.k >= 0: draw_chan_row(c,m,s,s.chans[row.k],f.x,cy,f.w,false,focus,focus)
 			else:
-				bg u32 := if focus { t.bg_primary } else { t.bg_secondary }
-				title := if row.name.len == 0 { lang::caps(lang::t("Uncategorized")) } else { lang::caps(row.name[..]) }
-				mob_icons::draw(c,if row.closed { 49 } else { 48 },f.x+21.0,cy+17.0,12.0,t.text_muted)
-				label_at(c,m.f_xs,ui::rect(f.x+35.0,cy+9.0,f.w-83.0,17.0),title[..],bg,t.text_muted)
-				if row.unread > 0: label_at(c,m.f_sb,ui::rect(f.x+f.w-45.0,cy+7.0,35.0,21.0),finder::label(row.unread)[..],bg,t.accent,1)
-				if tapped(ui::rect(f.x,cy,f.w,step)): actions::fold_category(s,row.name[..])
+				rule_head(c,m,ui::rect(f.x+edge,cy,f.w-edge*2.0,step),if row.name.len == 0 { lang::t("Uncategorized") } else { row.name[..] },row.n,if row.closed { 2 } else { 1 },if row.closed { row.unread } else { 0 },if focus { t.bg_primary } else { t.bg_secondary })
+				if tapped(ui::rect(f.x,cy,f.w,step)): actions::fold_category(s,row.key[..]); break
 		cy += step; height += step
 dm_pill(c ui::Context, m Mob&, r ui::Rect, glyph int, title const byte[:]) bool:
-	t := mob_look::theme(); bg u32 := t.bg_tertiary
-	ui::fill_rect(c,r,r.h*0.5,mob_look::col_opaque(bg))
-	mob_icons::draw(c,glyph,r.x+19.0,r.y+r.h*0.5,17.0,t.text_primary)
-	label_at(c,m.f_sb,ui::rect(r.x+33.0,r.y+(r.h-20.0)*0.5,r.w-40.0,21.0),title,bg,t.text_primary)
+	t := mob_look::theme(); bg u32 := t.bg_tertiary; side := max(0.0 as f32,r.w-wide(m.f_sb,title)-46.0)*0.5; fh := ui::font_height(m.f_sb)
+	ui::fill_rect(c,r,mob_look::rad(12.0),mob_look::col_opaque(bg)); ui::stroke_rect(c,r,mob_look::rad(12.0),1.0,mob_look::col_opaque(t.border))
+	mob_icons::draw(c,glyph,r.x+side+20.0,r.y+r.h*0.5,17.0,t.text_primary)
+	label_at(c,m.f_sb,ui::rect(r.x+side+34.0,r.y+(r.h-fh)*0.5,r.w-side-38.0,fh+2.0),title,bg,t.text_primary)
 	tapped(r)
 dm_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	t := mob_look::theme(); actions::dm_order(s)
-	label_at(c,m.f_lg,ui::rect(f.x+18.0,f.y+24.0,f.w-185.0,34.0),lang::t("DMs"),t.bg_primary,t.text_primary)
+	label_at(c,m.f_lg,ui::rect(f.x+18.0,f.y+22.0,f.w-185.0,34.0),lang::t("DMs"),t.bg_primary,t.text_primary)
 	title := actions::sort_title(actions::DMMODE); width := wide(m.f_sb,title)+49.0
-	if dm_pill(c,m,ui::rect(f.x+f.w-18.0-width,f.y+20.0,width,38.0),46,title): open_sheet(m,45); return
+	if dm_pill(c,m,ui::rect(f.x+f.w-18.0-width,f.y+18.0,width,40.0),46,title): open_sheet(m,45); return
 	opt := [lang::t("Notes to self"),lang::t("New group"),lang::t("Friends")]; glyphs := [0xE04D,7,0xE041]
-	scroll := ui::rect(f.x+18.0,f.y+72.0,f.w-36.0,37.0)
-	need ~= 0.0
+	scroll := ui::rect(f.x+18.0,f.y+69.0,f.w-36.0,41.0)
+	need ~= -8.0 as f32
 	for i opt.len: need += wide(m.f_sb,opt[i])+54.0
+	spare := max(0.0 as f32,scroll.w-need)/opt.len as f32
 	drag_scroll(m,118,scroll,m.dm_offset,max(0,ceil(need-scroll.w) as int),true)
 	push_clip(c,scroll); dx ~= scroll.x-m.dm_offset as f32
 	for i opt.len:
-		w := wide(m.f_sb,opt[i])+47.0
-		if dm_pill(c,m,ui::rect(dx,scroll.y,w,35.0),glyphs[i],opt[i]):
+		w := wide(m.f_sb,opt[i])+46.0+spare
+		if dm_pill(c,m,ui::rect(dx,scroll.y,w,40.0),glyphs[i],opt[i]):
 			if i == 0 && s.uid > 0: core::dm(s,s.uid); m.at_chat = true
 			if i == 1: group::begin(s,""); open_sheet(m,37)
 			if i == 2: friends_open(m)
-		dx += w+7.0
-	pop_clip(c,f)
-	area := ui::rect(f.x,f.y+121.0,f.w,max(0.0,f.h-121.0))
+		dx += w+8.0
+	pop_clip(c,f); ui::fill_rect(c,ui::rect(f.x,f.y+121.0,f.w,1.0),0.0,mob_look::col_opaque(t.border))
+	area := ui::rect(f.x,f.y+122.0,f.w,max(0.0,f.h-122.0))
 	if actions::DMORDER.len == 0:
 		draw_wrap(c,m.f_r,lang::t("No direct messages yet. Open someone's profile to start one."),f.x+24.0,area.y+24.0,f.w-48.0,21.0*FS,t.bg_primary,t.text_muted,true,true)
 		return
@@ -5607,13 +5649,11 @@ draw_dm_section(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32,
 	t := mob_look::theme(); rh := chan_row_h(); dm_n ~= 0
 	for i s.chans.len: if s.chans[i].dm: dm_n += 1
 	if dm_n == 0: return
-	if cy + 34.0 >= y && cy <= y + h:
-		hr := ui::rect(x + 12.0, cy + 8.0, w - 52.0, 22.0)
-		mob_icons::draw(c, if m.dm_fold { 49 } else { 48 }, hr.x + 8.0, hr.y + 10.0, 12.0, t.text_muted)
-		say(c, ui::rect(hr.x + 20.0, hr.y + 4.0, hr.w - 22.0, 15.0), lang::t("DIRECT MESSAGES"), m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
+	if cy + rule_h() >= y && cy <= y + h:
+		hr := ui::rect(x + 13.0, cy, w - 57.0, rule_h()); rule_head(c,m,hr,lang::t("Direct messages"),0,if m.dm_fold { 2 } else { 1 },0,t.bg_secondary)
 		if tapped(hr): m.dm_fold = !m.dm_fold
-		if ibtn_clear(c, ui::rect(x + w - 38.0, cy + 5.0, 28.0, 28.0), 46, 18.0, t.text_muted): open_sheet(m,45)
-	cy += 34.0; maxy += 34.0
+		if ibtn_clear(c, ui::rect(x + w - 38.0, cy + (rule_h() - 28.0) * 0.5, 28.0, 28.0), 46, 18.0, t.text_muted): open_sheet(m,45)
+	cy += rule_h(); maxy += rule_h()
 	if !m.dm_fold:
 		dm_rows(c,m,s,ui::rect(x,y,w,h),cy,maxy,false)
 DMTALL f32 ~= 0.0
@@ -5630,24 +5670,20 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		dm_rows(c,m,s,ui::rect(x,y,w,h),cy,maxy,false); DMTALL = maxy
 		if actions::TREE.len > 0 && actions::TREE[0].k >= 0:
 			fld := cat_is_fold(m,"CHANNELS")
-			if cy+32.0 >= y && cy <= y+h:
-				hr := ui::rect(x+12.0,cy+8.0,w-28.0,22.0)
-				mob_icons::draw(c,if fld { 49 } else { 48 },hr.x+8.0,hr.y+10.0,12.0,t.text_muted)
-				label_at(c,m.f_xs,ui::rect(hr.x+20.0,hr.y+4.0,hr.w-22.0,15.0),lang::t("CHANNELS"),t.bg_secondary,t.text_muted)
+			if cy+rule_h() >= y && cy <= y+h:
+				hr := ui::rect(x+13.0,cy,w-26.0,rule_h()); rule_head(c,m,hr,lang::t("Channels"),0,if fld { 2 } else { 1 },0,t.bg_secondary)
 				if tapped(hr): actions::flip(m.cat_fold,"CHANNELS")
-			cy += 32.0; maxy += 32.0
+			cy += rule_h(); maxy += rule_h()
 			if fld: while ti < actions::TREE.len && (actions::TREE[ti].k >= 0 || actions::TREE[ti].depth > 0) { ti += 1 }
 	while ti < actions::TREE.len:
 		let branch .= actions::TREE[ti]
 		ind := min(20.0*branch.depth as f32,w*0.47); ti += 1
 		if branch.k < 0:
 			fld := cat_is_fold(m,branch.key[..])
-			if cy+32.0 >= y && cy <= y+h:
-				hr := ui::rect(x+12.0+ind,cy+8.0,w-28.0-ind,22.0)
-				mob_icons::draw(c,if fld { 49 } else { 48 },hr.x+8.0,hr.y+10.0,12.0,t.text_muted)
-				label_at(c,m.f_xs,ui::rect(hr.x+20.0,hr.y+4.0,hr.w-22.0,15.0),lang::caps(branch.label[..])[..],t.bg_secondary,t.text_muted)
+			if cy+rule_h() >= y && cy <= y+h:
+				hr := ui::rect(x+13.0+ind,cy,w-26.0-ind,rule_h()); rule_head(c,m,hr,branch.label[..],0,if fld { 2 } else { 1 },if fld { branch_fresh(s,ti-1) } else { 0 },t.bg_secondary)
 				if tapped(hr): actions::flip(m.cat_fold,branch.key[..])
-			cy += 32.0; maxy += 32.0
+			cy += rule_h(); maxy += rule_h()
 			if fld: ti = max(ti,branch.end)
 			continue
 		if cy+rh >= y && cy <= y+h: draw_chan_row(c,m,s,s.chans[branch.k],x+ind,cy,w-ind,branch.depth > 0,false)
@@ -6253,10 +6289,7 @@ activity_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
 	for i s.inbox_data.groups.len:
 		if yy >= r.y+r.h: break
 		head := ui::rect(x,yy,w,37.0)
-		mob_icons::draw(c,if closed[i] > 0 { 49 } else { 48 },x+24.0,yy+21.0,12.0,t.text_muted)
-		label_at(c,m.f_xs,ui::rect(x+39.0,yy+14.0,w-99.0,17.0),lang::caps(s.inbox_data.groups[i].title[..])[..],t.bg_primary,t.text_muted)
-		n := s.inbox_data.groups[i].unread
-		if n > 0: label_at(c,m.f_sb,ui::rect(x+w-57.0,yy+11.0,41.0,21.0),str(n)[..],t.bg_primary,t.accent,1)
+		rule_head(c,m,ui::rect(x+17.0,yy,w-34.0,37.0),s.inbox_data.groups[i].title[..],0,if closed[i] > 0 { 2 } else { 1 },s.inbox_data.groups[i].unread,t.bg_primary)
 		if tapped(head):
 			key := str("g:",s.inbox_data.groups[i].code)
 			actions::flip(s.inbox_data.folded,key[..]); prefs::set(s,"activity.folded",s.inbox_data.folded[..])
@@ -6303,16 +6336,17 @@ draw_amni_home(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 		i ~= 0; rh := chan_row_h()
 		while i < actions::TREE.len:
 			let row .= actions::TREE[i]
-			step := if row.k < 0 { 37.0 } else { rh }; inset := min(w*0.4,20.0*row.depth as f32)
+			step := if row.k < 0 { rule_h() } else { rh }; inset := min(w*0.4,20.0*row.depth as f32); at := i
 			i += 1
 			if row.k < 0:
 				fld := cat_is_fold(m,row.key[..])
 				if cy+step >= top_l && cy <= top_l+lh:
-					mob_icons::draw(c,if fld { 49 } else { 48 },x+inset+27.0,cy+18.0,12.0,t.text_muted)
-					label_at(c,m.f_xs,ui::rect(x+inset+41.0,cy+11.0,w-inset-54.0,17.0),lang::caps(row.label[..])[..],t.bg_primary,t.text_muted)
+					rule_head(c,m,ui::rect(x+inset+18.0,cy,w-inset-36.0,step),row.label[..],0,if fld { 2 } else { 1 },if fld { branch_fresh(s,at) } else { 0 },t.bg_primary)
 					if tapped(ui::rect(x,cy,w,step)): actions::flip(m.cat_fold,row.key[..])
 				if fld: i = max(i,row.end)
-			else if cy+step >= top_l && cy <= top_l+lh: draw_chan_row(c,m,s,s.chans[row.k],x+inset,cy,w-inset,row.depth > 0,false,true)
+			else if cy+step >= top_l && cy <= top_l+lh:
+				if row.depth > 0: twigs(c,x,cy,w,rh,at)
+				draw_chan_row(c,m,s,s.chans[row.k],x+inset,cy,w-inset,row.depth > 0,false,true)
 			cy += step; maxy += step
 		maxsc := max(0, (maxy - lh + 18.0) as int); drag_scroll(m, 4, ui::rect(x, top_l, w, lh), m.hsc, maxsc)
 	else if m.tab == 1: dm_page(c,m,s,ui::rect(x,y,w,h))
@@ -6366,7 +6400,7 @@ you_grid(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	yy += 113.0; at ~= 0; cw := (w-24.0)*0.25
 	for g 3:
 		if g == 2 && !helps: break
-		label_at(c,m.f_xs,ui::rect(x+7.0,yy+14.0,w-14.0,18.0),lang::caps(groups[g])[..],t.bg_primary,t.text_muted); yy += 37.0
+		rule_head(c,m,ui::rect(x+4.0,yy,w-8.0,37.0),groups[g],0,0,0,t.bg_primary); yy += 37.0
 		if g == 2 && !admin:
 			if tool_tile(c,m,ui::rect(x,yy,cw,74.0),icons[15],labels[15],t.accent,true): tools_open(m,s)
 			break

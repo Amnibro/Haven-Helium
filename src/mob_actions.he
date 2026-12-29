@@ -6,6 +6,7 @@ use mob_look
 use md
 use vfmt
 use mob_flag
+use mob_compose
 use json
 use net.sio
 use dictionary
@@ -282,13 +283,14 @@ ch_icon(i int) int:
 danger(i int) bool: i == 7 || i == 9 || i == 19 || i == 20
 struct DmTag { code byte[>..], name byte[>..] }
 struct DmRank { k int, pinned int, priority int, name byte[>..], code byte[>..] }
-struct DmRow { k int = -1, name byte[>..] = [], unread int = 0, closed bool = false }
+struct DmRow { k int = -1, name byte[>..] = [], unread int = 0, closed bool = false, key byte[>..] = [], n int = 0 }
 PINS byte[>..][>..] ~= []
 MANUAL byte[>..][>..] ~= []
 FOLDS byte[>..][>..] ~= []
 TAGS DmTag[>..] ~= []
 CATEGORIES byte[>..][>..] ~= []
 DMLIST DmRow[>..] ~= []
+SPOT int[>..] ~= []
 DMMODE ~= 0
 DMSOURCE byte[>..] ~= []
 position_in(list const byte[>..][:], key const byte[:]) int:
@@ -378,6 +380,19 @@ dm_before(a DmRank, b DmRank) bool:
 	if before(a.name[..],b.name[..]): return true
 	if before(b.name[..],a.name[..]): return false
 	before(a.code[..],b.code[..])
+state(i int) const byte[:]: lang::t(["Unread","Online","Groups","Offline"][i])
+places(s core::Srv&) int[>..]:
+	out int[>..] ~= []; out.resize(s.chans.len,3); peers ~= dictionary<int,int>{}
+	for i s.chans.len:
+		if !s.chans[i].dm: continue
+		if s.chans[i].group: out[i] = 2
+		else if s.chans[i].peer == s.uid: out[i] = 1
+		else if s.chans[i].peer > 0: peers.insert(s.chans[i].peer,i)
+	for i s.users.len:
+		j := peers.get(s.users[i].id,-1)
+		if j >= 0 && compose::presence(s.users[i].status[..],s.users[i].on) > 0: out[j] = 1
+	out
+quiet(s core::Srv&, k int) bool: core::notification(s,s.chans[k].code[..],s.chans[k].dm,s.chans[k].deflevel,true) >= 2
 dm_order(s core::Srv&):
 	if DMREV == s.rev && SERVER[..] == s.base[..]: return
 	DMREV = s.rev; DMORDER.clear(); DMLIST.clear(); CATEGORIES.clear(); remote_dm(s)
@@ -392,23 +407,31 @@ dm_order(s core::Srv&):
 	for i TAGS.len:
 		if position_in(CATEGORIES[..],TAGS[i].name[..]) < 0: CATEGORIES.push(copy(TAGS[i].name))
 	sort(CATEGORIES[..]) { a,b => before(a[..],b[..]) }
-	groups Section[>..] ~= []
-	for i CATEGORIES.len: groups.push(Section{name:copy(CATEGORIES[i])})
-	groups.push(Section{})
+	SPOT.clear(); SPOT.resize(s.chans.len,-1); named ~= false
 	for i list.len:
 		DMORDER.push(list[i].k)
 		if list[i].pinned < PINS.len: DMLIST.push(DmRow{k:list[i].k}); continue
 		j := position_in(CATEGORIES[..],category(list[i].code[..]))
-		groups[if j < 0 { CATEGORIES.len } else { j }].rows.push(list[i].k)
-	named ~= false
+		if j >= 0: named = true
+		SPOT[list[i].k] = if j < 0 { CATEGORIES.len } else { j }
+	groups Section[>..] ~= []
+	if named:
+		for i CATEGORIES.len: groups.push(Section{name:copy(CATEGORIES[i])})
+		groups.push(Section{})
+	else:
+		for i 4: groups.push(Section{name:str(state(i))})
+		at := places(s)
+		for k DMORDER: if SPOT[k] >= 0: SPOT[k] = if s.chans[k].unread > 0 && !quiet(s,k) { 0 } else { at[k] }
+	for k DMORDER: if SPOT[k] >= 0: groups[SPOT[k]].rows.push(k)
+	mine := named; named = !mine
 	for i groups.len:
 		if groups[i].rows.len == 0: continue
 		if groups[i].name.len != 0: named = true
 		if named:
 			n ~= 0
 			for k groups[i].rows: n += s.chans[k].unread
-			fold := position_in(FOLDS[..],groups[i].name[..]) >= 0
-			DMLIST.push(DmRow{name:copy(groups[i].name),unread:n,closed:fold})
+			key := if mine { copy(groups[i].name) } else { str("\t",i) }; fold := position_in(FOLDS[..],key[..]) >= 0
+			DMLIST.push(DmRow{name:copy(groups[i].name),unread:n,closed:fold,key:key,n:groups[i].rows.len})
 			if fold: continue
 		for k groups[i].rows: DMLIST.push(DmRow{k:k})
 arrange(s core::Srv&):
@@ -420,17 +443,20 @@ choose_sort(s core::Srv&, i int):
 	if i == 2 && MANUAL.len == 0: arrange(s)
 	DMMODE = i; save_dm(s,"dm_sort",if i == 1 { "alpha" } else if i == 2 { "manual" } else { "recent" })
 movable(s core::Srv&, k int, dir int) int:
-	if DMMODE != 2 || pin(s.chans[k].code[..]): return -1
+	if DMMODE != 2 || pin(s.chans[k].code[..]) || SPOT.len != s.chans.len: return -1
 	for j min(500,DMORDER.len):
 		if DMORDER[j] != k: continue
-		dst := j+dir
-		if dst >= 0 && dst < min(500,DMORDER.len) && !pin(s.chans[DMORDER[dst]].code[..]): return j
+		dst ~= j+dir
+		while dst >= 0 && dst < min(500,DMORDER.len):
+			if SPOT[DMORDER[dst]] == SPOT[k]: return dst
+			dst += dir
 		break
 	-1
 move_dm(s core::Srv&, k int, dir int):
-	dm_order(s); j := movable(s,k,dir)
-	if j < 0: return
-	DMORDER[j] = DMORDER[j+dir]; DMORDER[j+dir] = k; arrange(s)
+	dm_order(s); dst := movable(s,k,dir)
+	if dst < 0: return
+	for j DMORDER.len: if DMORDER[j] == k: DMORDER[j] = DMORDER[dst]; break
+	DMORDER[dst] = k; arrange(s)
 toggle_pin(s core::Srv&, code const byte[:]) bool:
 	was := pin(code); next byte[>..][>..] ~= []
 	for cur PINS:
