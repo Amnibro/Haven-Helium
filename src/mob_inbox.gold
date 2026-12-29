@@ -7,12 +7,16 @@ use core
 use mob_actions
 struct Parcel { files byte[>..][>..] = [], text byte[>..] = [], skipped int = 0, until real = 0.0 }
 HELD Parcel ~= Parcel{}
-struct Line { k int = -1, depth int = 0, label byte[>..] = [], ok bool = false }
+struct Line { k int = -1, depth int = 0, label byte[>..] = [], n int = 0 }
 LINES Line[>..] ~= []
+PEOPLE Line[>..] ~= []
+TAB ~= 0
+SHUT byte[>..] ~= []
+GOAL byte[>..] ~= []
 SERVER byte[>..] ~= []
 SEEN ~= -1
 waiting() bool: HELD.files.len > 0 || HELD.text.len > 0
-drop(): HELD = Parcel{}; SEEN = -1
+drop(): HELD = Parcel{}; SEEN = -1; SHUT.clear(); GOAL.clear()
 parse(raw const byte[:], now real) Parcel:
 	p ~= Parcel{until:now+597.0}
 	if starts_with(raw,"text\n"): p.text = str(raw[5..raw.len]); return p
@@ -33,22 +37,40 @@ parse(raw const byte[:], now real) Parcel:
 		at += end+1
 	p.text = str(raw[at..raw.len]); p
 allowed(s core::Srv&, k int, files bool) bool: core::can_post(s,k) && (!files || s.chans[k].media_ok || s.is_admin)
-mark(ch core::Chan&) byte[>..]: str(core::kind_mark(ch)," ",ch.name)
-direct(s core::Srv&, title const byte[:], files bool):
-	first ~= true
-	for i s.chans.len:
-		if !s.chans[i].dm: continue
-		if first: LINES.push(Line{label:str(title)}); first = false
-		LINES.push(Line{k:i,label:mark(s.chans[i]),ok:allowed(s,i,files)})
-list(s core::Srv&, title const byte[:], early bool) bool:
+prune(a Line[>..]&): if a.len > 0 && a[a.len-1].k < 0 { a.pop() }
+rooms(s core::Srv&, files bool):
+	shown int[>..] ~= []; head ~= -1
+	for i actions::TREE.len:
+		let row .= actions::TREE[i]; shown.push(-1)
+		if row.k < 0:
+			if row.depth == 0: prune(LINES); head = LINES.len; LINES.push(Line{label:copy(row.label)})
+			continue
+		up := if row.parent >= 0 { shown[row.parent] } else { -1 }
+		if !allowed(s,row.k,files): shown[i] = up; continue
+		shown[i] = up+1; LINES.push(Line{k:row.k,depth:up+1,label:copy(row.label)})
+		if head >= 0: LINES[head].n += 1
+	prune(LINES)
+people(s core::Srv&, files bool):
+	actions::dm_order(s); at := actions::places(s)
+	for part 1..4:
+		head := PEOPLE.len; PEOPLE.push(Line{label:str(actions::state(part))})
+		for k actions::DMORDER:
+			if at[k] == part && allowed(s,k,files): PEOPLE.push(Line{k:k,label:copy(s.chans[k].name)}); PEOPLE[head].n += 1
+		prune(PEOPLE)
+list(s core::Srv&) bool:
 	if SEEN != s.rev || SERVER[..] != s.base[..]:
-		SEEN = s.rev; SERVER = copy(s.base); LINES.clear(); actions::directory(s); files := HELD.files.len > 0
-		if early: direct(s,title,files)
-		for i actions::TREE.len:
-			k := actions::TREE[i].k; LINES.push(Line{k:k,depth:actions::TREE[i].depth,label:if k < 0 { copy(actions::TREE[i].label) } else { mark(s.chans[k]) },ok:k >= 0 && allowed(s,k,files)})
-		if !early: direct(s,title,files)
-	for i LINES.len: if LINES[i].ok: return true
-	false
+		SEEN = s.rev; SERVER = copy(s.base); LINES.clear(); PEOPLE.clear(); actions::directory(s); files := HELD.files.len > 0
+		rooms(s,files); people(s,files)
+	LINES.len > 0 || PEOPLE.len > 0
+open(s core::Srv&, early bool) bool:
+	SHUT.clear(); some := list(s); TAB = if PEOPLE.len > 0 && (early || LINES.len == 0) { 1 } else { 0 }; some
+shut(tab int, label const byte[:]) bool: find(SHUT[..],str("|",tab,label,"|")[..]) >= 0
+fold(tab int, label const byte[:]): actions::flip(SHUT,str(tab,label)[..])
+summary() byte[>..]:
+	if HELD.files.len == 0: return copy(HELD.text)
+	name ~= 0; let p .= HELD.files[0]
+	for i p.len: if p[i] == '/': name = i+1
+	str(p[name..],if HELD.files.len > 1 { str(" +",HELD.files.len-1) } else { str("") })
 joined(draft const byte[:]) byte[>..]:
 	e ~= draft.len
 	while e > 0 && (draft[e-1] == ' ' || draft[e-1] == '\n'): e -= 1
