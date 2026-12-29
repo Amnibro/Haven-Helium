@@ -1,6 +1,6 @@
 into t_draw.he
 lang he
-use std, os, ui
+use std, os, ui, net.tcp
 ```he
 use core
 use mob_main
@@ -27,8 +27,26 @@ rows(m Mob&):
 	card::KEYS.push(card::Nick{4,str("My oldest friend from the climbing club")}); faces_check(m,1034.0); kept,page = tall(m,0,260.0); verify(kept > first[0]+7.0 && kept == page,"a nickname I gave makes the message higher")
 	stamp = NAMED; card::KEYS[0].value = str("My eldest friend from the climbing club"); faces_check(m,1042.0); verify(NAMED == stamp+1,"a changed nickname is noticed")
 	stamp = NAMED; SERVERS[0].rev += 1; faces_check(m,1050.0); verify(NAMED == stamp,"nothing is measured again when no name changed"); card::KEYS.clear(); SERVERS.clear()
+serve(fd int, word const byte[:]) bool:
+	c ~= -1; till := clock()+7.0
+	while c < 0 && clock() < till { c = net::accept(fd); sleep_ms(1) }
+	if c < 0: return false
+	ask byte[>..] ~= []; while find(ask[..],"\r\n\r\n") < 0 && clock() < till { net::recv(c,ask,7000); sleep_ms(1) }
+	net::send_all(c,str("HTTP/1.1 ",word,"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")[..]); net::close(c); true
+settled(m Mob&, k int, now real) bool: till := clock()+7.0; while m.pics[k].st != 3 && clock() < till { pump_pics(m,now); sleep_ms(1) } m.pics[k].st == 3
+pictures(m Mob&):
+	IS_MOB = true; ARG_DIR = envs("HN_DIR"); SERVERS.clear(); SERVERS.push(core::Srv{}); m.at = 0; m.pics.clear(); REELS.clear(); m.fno = 7
+	fd ~= net::listen(net::addr("127.0.0.1",0),7); port := net::local_port(fd); net::close(fd); SERVERS[0].base = str("http://127.0.0.1:",port)
+	for i 3: k := pic_of(m,str("/uploads/",i,".png")[..],false); m.pics[k].st = 2; m.pics[k].used = if i == 0 { 3 } else { m.fno }
+	write_file(str(dir(),"/trim")[..],"60"); tidy(m,clock(),true); verify(m.pics.len == 2 && m.pics[0].url[..] == "/uploads/1.png" && m.pics[0].st == 2,"the pictures on the screen stay when Android asks for memory"); verify(!file_exists(str(dir(),"/trim")[..]),"the memory request is used up")
+	m.pics.clear(); REELS.clear(); k := pic_of(m,"/uploads/a.png",false); now := clock(); SERVERS[0].st = core::S_LINK; verify(settled(m,k,now) && m.pics[k].lost,"a picture without a network fails for now")
+	for i 7: pump_pics(m,now+777.0)
+	verify(m.pics[k].st == 3,"nothing is fetched while the server is away"); fd = net::listen(net::addr("127.0.0.1",port),7); SERVERS[0].st = core::S_LIVE
+	pump_pics(m,now); verify(m.pics[k].st == 1,"a failed picture is fetched again when the server is back"); verify(serve(fd,"503 Busy") && settled(m,k,now) && m.pics[k].lost,"a busy server is asked again later")
+	pump_pics(m,now); verify(m.pics[k].st == 3,"not at once"); m.pics[k].used = 0; pump_pics(m,now+77.0); verify(m.pics[k].st == 3,"not when nobody sees it"); m.pics[k].used = m.fno; pump_pics(m,now+77.0); verify(m.pics[k].st == 1 && serve(fd,"404 Not Found") && settled(m,k,now) && !m.pics[k].lost,"a visible picture is tried again after a rest")
+	SERVERS[0].st = core::S_LINK; pump_pics(m,now+777.0); SERVERS[0].st = core::S_LIVE; pump_pics(m,now+777.0); verify(m.pics[k].st == 3,"a picture the server does not have stays gone"); net::close(fd); m.pics.clear(); REELS.clear(); SERVERS.clear()
 main():
 	m ~= Mob{}; build_fonts(m,ui::Context{0})
-	rows(m)
+	rows(m); pictures(m)
 	print(if FAILS == 0 { "PASS drawing and keeping" } else { "FAILED" }); exit(if FAILS == 0 { 0 } else { 1 })
 ```

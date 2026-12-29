@@ -120,7 +120,7 @@ extern "libSDL3.so.0" {
 }
 struct Reel { on bool = false, busy bool = false, due real = 0.0 }
 REELS Reel[>..] ~= []
-struct Pic { round int = 0, big bool = false, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
+struct Pic { round int = 0, big bool = false, lost bool = false, tries int = 0, due real = 0.0, full bool = false, source byte[>..] = [], ticket int = 0, visible int = -1, url byte[>..] = [], tex gfx::Texture = gfx::Texture{0}, w int = 0, h int = 0, st int = 0, used int = 0, small bool = false, show bool = false, shape int = 0 }
 TAP_OK ~= true
 DID_DRAG ~= false
 CLIP_ON ~= false
@@ -894,7 +894,7 @@ poster_pump(m Mob&) bool:
 		if !ok && said[..] != str("!",POSTER.dest)[..] && clock()-POSTER.at < 47.0: return false
 		if POSTER.near && PLAYED.len == 0: reel::stop()
 		POSTER.step = if ok && i >= 0 { 2 } else { 3 }
-		if i >= 0 && !ok: m.pics[i].st = 3
+		if i >= 0 && !ok: m.pics[i].st = 3; m.pics[i].lost = true; m.pics[i].tries = 7
 	if POSTER.step == 2 && i >= 0 && m.pics[i].st == 1:
 		if m.pics[i].ticket == 0: m.pics[i].ticket = images::local(POSTER.dest[..],"",images::COVER,images::Box{(POSTER.wide as f32*CUR_SC) as int,(200.0*CUR_SC) as int,mob_look::rad(8.0)*CUR_SC})
 		return false
@@ -1053,7 +1053,7 @@ tidy(m Mob&, now real, away bool):
 	pressed := delete_file(str(dir(),"/trim")[..])
 	if !pressed && (GONE == 0.0 || now-GONE < 7.0): return
 	GONE = 0.0; TIDY = -1.0; i ~= m.pics.len
-	while i > 0: i -= 1; if pressed || m.pics[i].used < m.fno-1 { forget_pic(m,i) }
+	while i > 0: i -= 1; if m.pics[i].used < m.fno-1 { forget_pic(m,i) }
 	c_trim(); c_mallopt(-101 as i32,0 as i32)
 forget_pic(m Mob&, i int):
 	if m.pics[i].tex.id != 0: gfx::release(m.pics[i].tex)
@@ -1226,7 +1226,7 @@ deliver_pic(m Mob&) bool:
 			REELS[i].busy = false; REELS[i].on = v.ms > 0; REELS[i].due = max(REELS[i].due+v.ms as real/1000.0,clock()+0.017)
 			if v.ms > 0 && v.w == m.pics[i].w && v.h == m.pics[i].h && v.data.len == v.w*v.h*4: STEPPED = true; gfx::update_texture(m.pics[i].tex,v.data[..])
 			return deliver_pic(m)
-		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].big = v.big; img_dirty(m,hash(m.pics[i].url[..])); return true
+		if v.w <= 0 || v.h <= 0 || v.data.len != v.w*v.h*4: m.pics[i].st = 3; m.pics[i].big = v.big; m.pics[i].lost = v.lost; m.pics[i].due = clock()+min(77.0,7.0*(1<<min(m.pics[i].tries,7)) as real); img_dirty(m,hash(m.pics[i].url[..])); return true
 		if m.pics[i].full: m.pics[i].source = v.source
 		REELS[i] = Reel{on:v.reel,due:clock()+v.ms as real/1000.0}
 		if m.pics[i].small && m.pics[i].shape == images::fitted(0.5,1.0,false):
@@ -1239,8 +1239,16 @@ deliver_pic(m Mob&) bool:
 preparing(path const byte[:]) bool:
 	for i core::HOLD.len: if core::HOLD[i].path[..] == path: return true
 	false
-pump_pics(m Mob&) bool:
-	changed ~= deliver_pic(m); pump_photos(); pump_file(m); pump_video(m); changed = poster_pump(m) || changed
+REACHED ~= false
+regain(m Mob&, now real) bool:
+	up := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].st == core::S_LIVE; back := up && !REACHED; REACHED = up; any ~= false
+	if !up: return false
+	for i m.pics.len:
+		if m.pics[i].st != 3 || !m.pics[i].lost || !back && (m.pics[i].tries >= 7 || now < m.pics[i].due || m.pics[i].used < m.fno-1): continue
+		m.pics[i].tries = if back { 0 } else { m.pics[i].tries+1 }; m.pics[i].st = 0; m.pics[i].lost = false; any = true; img_dirty(m,hash(m.pics[i].url[..]))
+	any
+pump_pics(m Mob&, now real = clock()) bool:
+	changed ~= deliver_pic(m); changed = regain(m,now) || changed; pump_photos(); pump_file(m); pump_video(m); changed = poster_pump(m) || changed
 	for i m.pics.len:
 		if m.pics[i].st == 0:
 			if images::ACTIVE >= images::CAP: break
@@ -3695,7 +3703,7 @@ embed_card(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, y f32, roo
 		ui::fill_rect(c,q,mob_look::rad(8.0),if rolling { ui::rgb(0,0,0) } else { mob_look::col_opaque(t.bg_tertiary) })
 		if ok: embeds::measured(k,m.pics[pk].w,m.pics[pk].h)
 		if ok && !rolling: ui::draw_image(c,ui::rect(q.x+(span-pw)*0.5,q.y,pw,tall),picture(m,pk),ui::rgb(255,255,255))
-		else if m.pics[pk].st == 3: embeds::broken(k)
+		else if m.pics[pk].st == 3 && !m.pics[pk].lost: embeds::broken(k)
 		if d.clip.len > 0 && !rolling: ui::fill_rect(c,ui::rect(q.x+span*0.5-26.0,q.y+deep*0.5-26.0,52.0,52.0),8.0,ui::rgba(0,0,0,150)); mob_icons::draw(c,0xE07A,q.x+span*0.5+1.0,q.y+deep*0.5,27.0,0xFFFFFFFF as u32)
 		if rolling:
 			whole_in := !CLIP_ON || q.y >= CLIP_Y && q.y+q.h <= CLIP_Y+CLIP_H
