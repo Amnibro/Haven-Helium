@@ -9,6 +9,7 @@ use mob_location
 use mob_wake
 use mob_widget
 use mob_jpeg
+use mob_webp
 use mob_lift
 use os
 use ffi
@@ -46,11 +47,11 @@ plain(b const byte[:]) bool:
 	w := emo::w4(b,16); h := emo::w4(b,20); each := if b[25] == 2 { 3 } else if b[25] == 4 { 2 } else if b[25] == 6 { 4 } else { 1 }
 	w > 0 && h > 0 && w <= 32768 && h <= 32768 && w*h <= SOME && ((w*each*max(1,b[24] as int)+7)/8+8)*h < 188743680
 spare():
-	codec_png::raw = []; codec_png::idat = []; codec_webp::src = []; codec_webp::argb = []; codec_webp::tmp2 = []; codec_webp::tr_px = []; codec_webp::pl = []; codec_webp::al = []; codec_webp::co = []; codec_webp::mr_sub = []; codec_webp::mr_ym = []; codec_webp::mr_cm = []
+	codec_png::raw = []; codec_png::idat = []; codec_webp::src = []; codec_webp::argb = []; codec_webp::tmp2 = []; codec_webp::tr_px = []; codec_webp::pl = []; codec_webp::scr = []; codec_webp::ent = []; codec_webp::co = []; codec_webp::mr_sub = []; codec_webp::mr_ym = []; codec_webp::mr_cm = []
 webp(b const byte[:], px byte[>..]&) int, int, bool:
 	w,h,ok := codec_webp::size(b)
-	if !ok || w < 1 || h < 1 || w*h > (if codec_webp::lossless || codec_webp::alph_at >= 0 { SOME } else { MUCH }): spare(); return w,h,false
-	dw,dh,good := codec_webp::decode(b,px); spare(); return dw,dh,good
+	if !ok || w < 1 || h < 1 || w*h > MUCH: spare(); return codec_webp::width,codec_webp::height,false
+	dw,dh,good := vp8l::decode(b,px); spare(); return dw,dh,good
 png(b const byte[:], px byte[>..]&) int, int, bool:
 	info byte[112] ~= [0;112]; info[8] = 1; ptr := ffi::ptr(info[..])
 	begin := png_start(ptr,ffi::ptr(b),b.len as uint)
@@ -185,7 +186,7 @@ process(job Task&) Picture:
 	if job.shape == RAW: img.source = job.data; return img
 	src byte[>..] ~= []; sz int[>..] ~= []; fw,fh,photo := codec_jpeg::size(job.data[..])
 	if photo: sz.push(fw); sz.push(fh)
-	else if !dec_pic(job.data[..],src,sz,if job.full { 1024 } else if job.small { 512 } else { 0 }) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: img.big = sz.len == 2 && (sz[0] as real)*(sz[1] as real) > SOME as real; return img
+	else if !dec_pic(job.data[..],src,sz,if job.full { 1024 } else if job.small { 512 } else { 0 }) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: img.big = sz.len == 2 && (sz[0] as real)*(sz[1] as real) > (if job.data.len > 0 && job.data[0] == 'R' { MUCH } else { SOME }) as real; return img
 	if job.small && job.shape >= 100 && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
 	if job.small && sz[0] != sz[1]: crop(src,sz[0],sz[1]); sz[0] = min(sz[0],sz[1]); sz[1] = sz[0]
 	if job.shape == COVER && job.box.w > 0 && job.box.h > 0: side := location::facing(job.data[..]) > 4; cw := if side { job.box.h } else { job.box.w }; ch := if side { job.box.w } else { job.box.h }; nw := clamp(sz[1]*cw/ch,1,sz[0]); nh := clamp(sz[0]*ch/cw,1,sz[1]); crop(src,sz[0],sz[1],nw,nh); sz[0] = nw; sz[1] = nh

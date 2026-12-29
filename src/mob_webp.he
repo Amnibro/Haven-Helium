@@ -1,0 +1,86 @@
+namespace vp8l
+use gfx.codec_webp
+SPAN := 1048576
+struct Step { kind int = 0, bits int = 0, wide int = 0, tone u32[>..] = [] }
+struct Flow { ring u32[>..] = [], cache u32[>..] = [], steps Step[>..] = [], now int[>..] = [], over int[>..] = [], w int = 0, dw int = 0, pos int = 0, x int = 0, y int = 0, keep int = 0, veil bool = false, rule int = 0 }
+turn(j Flow&):
+	for n j.steps.len:
+		let t .= j.steps[j.steps.len-1-n]; from := (j.y >> t.bits)*codec_webp::cdiv(t.wide,t.bits); deep := 8 >> t.bits; last := (1 << t.bits)-1
+		if t.kind == 2:
+			for x t.wide: p := j.now[x]; g := (p >> 8) & 255; j.now[x] = p & 0xff00ff00 | ((p >> 16)+g & 255) << 16 | (p+g & 255)
+		else if t.kind == 1:
+			for x t.wide:
+				d := t.tone[from+(x >> t.bits)] as int; p := j.now[x]; g := codec_webp::sext8((p >> 8) & 255); r := (p >> 16)+((codec_webp::sext8(d & 255)*g) >> 5) & 255
+				j.now[x] = p & 0xff00ff00 | r << 16 | ((p & 255)+((codec_webp::sext8((d >> 8) & 255)*g) >> 5)+((codec_webp::sext8((d >> 16) & 255)*codec_webp::sext8(r)) >> 5) & 255)
+		else if t.kind == 0:
+			for x t.wide:
+				best := if x == 0 { if j.y == 0 { 0xff000000 } else { j.over[0] } } else if j.y == 0 { j.now[x-1] } else { codec_webp::predict(((t.tone[from+(x >> t.bits)] as int) >> 8) & 15,j.now[x-1],j.over[x],j.over[x-1],if x == t.wide-1 { j.now[0] } else { j.over[x+1] }) }
+				j.now[x] = codec_webp::padd(j.now[x],best)
+			j.over.clear(); j.over.append(j.now[..t.wide])
+		else:
+			for k t.wide: x := t.wide-1-k; j.now[x] = t.tone[((j.now[x >> t.bits] >> 8) >> ((x & last)*deep)) & ((1 << deep)-1)] as int
+lay(j Flow&, px byte[>..]&):
+	turn(j); o := j.y*j.w*4; up := o-j.w*4
+	for x j.w:
+		p := j.now[x]; at := o+x*4
+		if !j.veil: px[at] = ((p >> 16) & 255) as byte; px[at+1] = ((p >> 8) & 255) as byte; px[at+2] = (p & 255) as byte; px[at+3] = ((p >> 24) & 255) as byte; continue
+		best := if j.rule == 0 || x == 0 && j.y == 0 { 0 } else if x == 0 { px[up+3] as int } else if j.y == 0 || j.rule == 1 { px[at-1] as int } else if j.rule == 2 { px[up+x*4+3] as int } else { clamp(px[at-1] as int+px[up+x*4+3] as int-px[up+x*4-1] as int,0,255) }
+		px[at+3] = (((p >> 8)+best) & 255) as byte
+put(j Flow&, px byte[>..]&, v int):
+	mask := j.ring.len-1; j.ring[j.pos & mask] = v as! u32; j.pos += 1; j.x += 1
+	if j.keep > 0: j.cache[((0x1e35a7bd*v) & 0xffffffff) >> (32-j.keep)] = v as! u32
+	if j.x == j.dw:
+		j.now.clear(); j.now.resize(j.w,0); from := j.pos-j.dw
+		for k j.dw: j.now[k] = j.ring[(from+k) & mask] as int
+		lay(j,px); j.x = 0; j.y += 1
+flow(j Flow&, h int, px byte[>..]&) bool:
+	seen ~= 0; j.dw = j.w
+	while codec_webp::lbits(1) == 1:
+		k := codec_webp::lbits(2); count := if k == 3 { 1+codec_webp::lbits(8) } else { 0 }; bits := if k == 2 { 0 } else if k == 3 { if count > 16 { 0 } else if count > 4 { 1 } else if count > 2 { 2 } else { 3 } } else { 2+codec_webp::lbits(3) }; one ~= Step{kind:k,bits:bits,wide:j.dw}
+		if (seen >> k) & 1 == 1: return false
+		seen = seen | 1 << k
+		if k != 2 && !codec_webp::stream(if k == 3 { count } else { codec_webp::cdiv(j.dw,bits) },if k == 3 { 1 } else { codec_webp::cdiv(h,bits) },false,codec_webp::scr): return false
+		if k != 2: for v codec_webp::scr: one.tone.push(v as! u32)
+		if k == 3:
+			for i 1..count: one.tone[i] = codec_webp::padd(one.tone[i] as int,one.tone[i-1] as int) as! u32
+			one.tone.resize(1 << (8 >> bits),0); j.dw = codec_webp::cdiv(j.dw,bits)
+		j.steps.push(one)
+	j.keep = if codec_webp::lbits(1) == 1 { codec_webp::lbits(4) } else { 0 }; total := j.dw*h; size ~= 1; fine ~= 0; across ~= 0; kinds ~= 1; spot u32[>..] ~= []; trees int[>..] ~= []
+	if j.keep > 11: return false
+	if codec_webp::lbits(1) == 1:
+		fine = 2+codec_webp::lbits(3); across = codec_webp::cdiv(j.dw,fine)
+		if !codec_webp::stream(across,codec_webp::cdiv(h,fine),false,codec_webp::ent): return false
+		for v codec_webp::ent: g := (v >> 8) & 65535; kinds = max(kinds,g+1); spot.push(g as! u32)
+	held := if j.keep > 0 { 1 << j.keep } else { 0 }; j.cache.resize(held,0)
+	for n kinds:
+		for k 5:
+			c := codec_webp::lcode(if k == 0 { 280+held } else if k == 4 { 40 } else { 256 }); trees.push(c)
+			if c < 0: return false
+	while size < min(total,SPAN): size *= 2
+	j.ring.resize(size,0)
+	while j.pos < total:
+		at := if fine > 0 { 5*(spot[(j.y >> fine)*across+(j.x >> fine)] as int) } else { 0 }; s := codec_webp::hread(trees[at])
+		if s < 256: r := codec_webp::hread(trees[at+1]); b := codec_webp::hread(trees[at+2]); a := codec_webp::hread(trees[at+3]); put(j,px,a << 24 | r << 16 | s << 8 | b)
+		else if s < 280:
+			run := codec_webp::copylen(s-256); far := codec_webp::copylen(codec_webp::hread(trees[at+4])); e := if far > 120 { 0 } else { codec_webp::PLANE[far-1] as int }; back := if far > 120 { far-120 } else { max(1,(e >> 4)*j.dw+8-(e & 15)) }
+			if back > j.pos || back > size || run > total-j.pos: return false
+			for n run: v := j.ring[(j.pos-back) & (size-1)] as int; put(j,px,v)
+		else if s < 280+held: put(j,px,j.cache[s-280] as int)
+		else: return false
+		if codec_webp::lb_over: return false
+	true
+decode(b const byte[:], px byte[>..]&) int, int, bool:
+	w,h,ok := codec_webp::size(b); at := codec_webp::alph_at; long := codec_webp::alph_len; veiled := !codec_webp::lossless && codec_webp::has_alpha; good ~= ok
+	if ok && codec_webp::lossless: px.clear(); px.resize(w*h*4,0); codec_webp::lreset(); codec_webp::lbegin(codec_webp::img_at+5,codec_webp::img_at+codec_webp::img_len); j ~= Flow{w:w}; good = flow(j,h,px)
+	else if ok: good = codec_webp::vp8(px); codec_webp::pl = []
+	if good && veiled:
+		head := if at >= 0 && long > 1 { b[at] as int } else { 255 }; j ~= Flow{w:w,dw:w,veil:true,rule:(head >> 2) & 3}; good = head >> 6 == 0 && head & 3 < 2 && (head >> 4) & 3 < 2
+		if good && head & 3 == 1: codec_webp::lreset(); codec_webp::lbegin(at+1,at+long); good = flow(j,h,px)
+		else if good:
+			good = long > w*h
+			if good:
+				for i w*h:
+					j.now.push((b[at+1+i] as int) << 8)
+					if j.now.len == w: lay(j,px); j.now.clear(); j.y += 1
+	if !good: px.clear()
+	return w,h,good
