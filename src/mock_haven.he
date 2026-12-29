@@ -21,6 +21,8 @@ SOUNDS Shown[>..] ~= []
 FRONT ~= false
 OPENED byte[>..] ~= []
 BASE byte[>..] ~= []
+DUE ~= 0
+BATCH ~= false
 BASES byte[>..][>..] ~= []
 S core::Srv ~= core::Srv{}
 WHOSE Whose[>..] ~= []
@@ -159,7 +161,10 @@ event(w World&, m Msg&) byte[>..], byte[>..]:
 	up := msg_at(w,m.root); first ~= true; mine ~= up >= 0 && w.msgs[up].uid == 1; for one w.msgs: if one.root == m.root && one.id < m.id: first = false; mine = mine || one.uid == 1
 	return str("new-thread-message"), str("[{\"channelCode\":",push::jq(m.room[..])[..],",\"parentId\":",m.root,",\"message\":",row(w,m)[..],",\"followerIds\":[",if mine { "1" } else { "" },"]",if first && up >= 0 && w.msgs[up].uid == 1 { ",\"threadStartedFor\":1" } else { "" },"}]")
 erase(line const byte[:], exact bool):
-	many := SHADE.len; for q many: i := many-1-q; if exact && SHADE[i].place[..] == line || (!exact || find(line,"&gone=") > 0) && notice::covers(line,SHADE[i].place[..]): remove_at(SHADE,i)
+	keys byte[>..][>..] ~= []; if exact: for i SHADE.len { tail ~= SHADE[i].place[..] == line; for j SHADE.len { tail = tail && (j <= i || SHADE[j].key[..] != SHADE[i].key[..]) }; if tail { keys.push(copy(SHADE[i].key)) } }
+	many := SHADE.len; for q many: i := many-1-q; hit ~= (!exact || find(line,"&gone=") > 0) && notice::covers(line,SHADE[i].place[..]); for key keys { hit = hit || SHADE[i].key[..] == key[..] }; if hit: remove_at(SHADE,i)
+plan(ms int): DUE = if DUE > 0 { min(DUE,notice::now_ms()+ms) } else { notice::now_ms()+ms }
+idle() bool: owed byte[>..] ~= []; list_dir(str(HERE,"/owed")[..],owed); SHADE.len == 0 && trim(owed[..]).len == 0 && !file_exists(str(HERE,"/alerts-due")[..])
 lay(text const byte[:]):
 	rows := split(text,'\n'); if rows.len < 14: return
 	mode := number(rows[13]); at ~= -1; call := rows[10] == "call"; if rows.len > 14: notice::paid(rows[14])
@@ -168,7 +173,7 @@ lay(text const byte[:]):
 	if mode == 1 && at < 0 && (!call || ends_with(rows[2],"&late=1")): return
 	if at >= 0: remove_at(SHADE,at)
 	one := Shown{str(rows[2]),str(rows[7]),str(rows[1]),call,whose(rows[2])}; if call: many := SHADE.len; for q many { if SHADE[many-1-q].key[..] == one.key[..] { remove_at(SHADE,many-1-q) } }
-	SHADE.push(one); if mode == 0 || mode == 3: SOUNDS.push(one)
+	SHADE.push(one); if mode == 0 || mode == 3: SOUNDS.push(one); plan(840000)
 tell(out const byte[:]) int:
 	if out.len == 0: return 0
 	bits := split(out,'\t'); if bits.len > 1: for line split(bits[1],'\n') { if line.len > 0 { erase(line,true) } }
@@ -192,16 +197,17 @@ rang(id int) int:
 	many ~= 0; for one SOUNDS: many += (one.id == id) as int
 	many
 attach(w World&, base const byte[:]):
-	BASE = str(base); S = core::Srv{base:str(base),me:str("amber"),uid:1,..}; r ~= push::Room{me:str("amber"),uid:1,..}; SHADE.clear(); SOUNDS.clear(); WHOSE.clear(); FRONT = false; OPENED.clear(); push::LATER = 0.0
+	BASE = str(base); S = core::Srv{base:str(base),me:str("amber"),uid:1,..}; r ~= push::Room{me:str("amber"),uid:1,..}; SHADE.clear(); SOUNDS.clear(); WHOSE.clear(); FRONT = false; OPENED.clear(); DUE = 0; push::LATER = 0.0
 	for x w.rooms: S.chans.push(core::Chan{deflevel:x.mode,name:copy(x.name),code:copy(x.code),dm:x.sort == push::DIRECT,forum:x.sort == push::FORUM,..}); r.codes.push(copy(x.code)); r.sorts.push(x.sort); r.modes.push(x.mode); r.untils.push(0)
 	push::snapshot(base,r)
-look(off bool = false) int: out := push::sweep(places()[..],off); tell(str(push::WAIT,"\t",out)[..])
+look(off bool = false) int: out := push::sweep(places()[..],off); rest := tell(str(push::WAIT,"\t",out)[..]); DUE = if idle() { 0 } else { notice::now_ms()+rest }; rest
 packed(w World&, id int) Parcel: m := copy(w.msgs[msg_at(w,id)]); title, body := pushed(w,m); Parcel{id,copy(m.room),title,body,m.at-w.skew}
 ring(p Parcel&, route int, kill bool = false) bool:
 	if p.title.len == 0: return false
-	out := push::arrive(parcel(p.title[..],p.body[..],p.code[..])[..],if route == push::UNIFIED { BASE[..] } else { "" },BASES,if route == push::GOOGLE { p.sent } else { 0 },route,FRONT,places()[..]); owns(out[..],p.id); if !kill: tell(out[..])
+	out := push::arrive(parcel(p.title[..],p.body[..],p.code[..])[..],if route == push::UNIFIED { BASE[..] } else { "" },BASES,if route == push::GOOGLE { p.sent } else { 0 },route,FRONT,places()[..]); owns(out[..],p.id); plan(840000); if !kill: rest := tell(out[..]); if rest > 0: plan(rest)
 	true
 step(w World&):
+	if BATCH: return
 	for turn 3:
 		wait notice::Note[>..] ~= []; now := notice::now_ms(); hush := notice::muted(now)
 		for one S.alerts:
