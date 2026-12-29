@@ -1,7 +1,7 @@
 into mob_location.he
 lang he
 namespace location
-use std, binary, gfx.codec_png
+use std, os, binary, gfx.codec_png
 ```he
 use vfmt
 be(d const byte[:], p int) int:
@@ -21,15 +21,21 @@ webp(d byte[:]) int:
 	if flags >= 0 && count > 0: d[flags] = d[flags] & 0xf3
 	count
 struct Box { at int = 0, body int = 0, stop int = 0 }
-box(d const byte[:], p int, end int) Box:
-	if p < 0 || p+8 > end || end > d.len: return Box{}
-	n ~= be(d,p); size ~= 8
+gauge(d const byte[:], p int, end int) Box:
+	if d.len < 8 || p < 0 || p+8 > end: return Box{}
+	n ~= be(d,0); size ~= 8
 	if n == 1:
-		if p+16 > end || be(d,p+8) > 0: return Box{}
-		n = be(d,p+12); size = 16
+		if d.len < 16 || p+16 > end || be(d,8) > 0: return Box{}
+		n = be(d,12); size = 16
 	else if n == 0: n = end-p
 	if n < size || n > end-p: return Box{}
 	Box{p,p+size,p+n}
+box(d const byte[:], p int, end int) Box: if p < 0 || p+8 > end || end > d.len { Box{} } else { gauge(d[p..min(p+16,end)],p,end) }
+XMP byte[16] := [190,122,207,203,151,169,66,232,156,113,153,148,145,227,175,172]
+nests(tag const byte[:]) bool: tag == "moov" || tag == "trak" || tag == "mdia" || tag == "minf" || tag == "udta" || tag == "edts" || tag == "dinf" || tag == "moof" || tag == "traf"
+topped(tag const byte[:]) bool:
+	for top ["ftyp","moov","mdat","free","skip","wide","pnot","uuid","meta"]: if tag == top: return true
+	false
 location(tag const byte[:]) bool:
 	tag == "loci" || tag[0] == 169 && (tag[1..] == "xyz" || tag[1..] == "loc")
 meta_keys(d const byte[:], start int, end int) byte[>..]:
@@ -52,15 +58,14 @@ meta_keys(d const byte[:], start int, end int) byte[>..]:
 recursive boxes(d byte[:], start int, end int, depth int, indexed bool, keys const byte[:]) int:
 	if depth > 31: return -1
 	n ~= 0; p ~= start
-	xmp := [190 as byte,122,207,203,151,169,66,232,156,113,153,148,145,227,175,172]
 	while p+8 <= end:
 		k := box(d[..],p,end)
 		if k.stop == 0: return -1
 		type_id := be(d[..],p+4); tag := d[p+4..p+8]
 		iskey := indexed && type_id > 0 && type_id < keys.len && keys[type_id] != 0
-		uuid := tag == "uuid" && k.body+16 <= k.stop && d[k.body..k.body+16] == xmp[..]
+		uuid := tag == "uuid" && k.body+16 <= k.stop && d[k.body..k.body+16] == XMP[..]
 		wipe := iskey || uuid || location(tag)
-		nested := tag == "moov" || tag == "trak" || tag == "mdia" || tag == "minf" || tag == "udta" || tag == "edts" || tag == "dinf" || tag == "moof" || tag == "traf"
+		nested := nests(tag)
 		meta := tag == "meta"; lst := tag == "ilst"; add ~= 0
 		if wipe:
 			for j 4: d[p+4+j] = "free"[j]
@@ -78,9 +83,26 @@ recursive boxes(d byte[:], start int, end int, depth int, indexed bool, keys con
 scrub(d byte[:]) int:
 	if d.len < 8: return 0
 	if d.len >= 12 && d[..4] == "RIFF" && d[8..12] == "WEBP": return webp(d)
-	for top ["ftyp","moov","mdat","free","skip","wide","pnot","uuid","meta"]:
-		if d[4..8] == top: return boxes(d,0,d.len,0,false,"")
-	0
+	if topped(d[4..8]) { boxes(d,0,d.len,0,false,"") } else { 0 }
+movie(ext const byte[:]) bool:
+	for one ["mp4","mov","m4v","3gp","3g2"]: if ext == one: return true
+	false
+struct Seam { at int = 0, data byte[>..] = [] }
+seams(path const byte[:], size int, most int, out Seam[>..]&) int:
+	head byte[>..] ~= []; p ~= 0; n ~= 0
+	if size < 8 || !read_file_range(path,0,8,head) || head.len < 8 || !topped(head[4..8]): return 0
+	while p+8 <= size:
+		head.clear(); read_file_range(path,p,min(32,size-p),head); k := gauge(head[..],p,size)
+		if k.stop == 0: return -1
+		tag := head[4..8]; at := k.body-p
+		if nests(tag) || tag == "meta" || tag == "ilst" || location(tag) || tag == "uuid" && at+16 <= head.len && head[at..at+16] == XMP[..]:
+			one ~= Seam{at:p}
+			if k.stop-p > most || !read_file_range(path,p,k.stop-p,one.data) || one.data.len != k.stop-p: return -1
+			add := boxes(one.data[..],0,one.data.len,0,false,"")
+			if add < 0: return -1
+			if add > 0: n += add; out.push(one)
+		p = k.stop
+	n
 half(d const byte[:], p int, little bool) int:
 	if little { d[p] as int | (d[p+1] as int << 8) } else { (d[p] as int << 8) | d[p+1] as int }
 tiff(d const byte[:]) int:
@@ -161,6 +183,5 @@ clean(bytes byte[>..]&, ext const byte[:] = "") int:
 	if bytes[0] == 255 && bytes[1] == 216: return jpeg(bytes)
 	if bytes.len >= 8 && bytes[0] == 137 && bytes[1..4] == "PNG": return png(bytes)
 	if bytes.len >= 12 && bytes[..4] == "RIFF" && bytes[8..12] == "WEBP": return webp(bytes[..])
-	for movie ["mp4","mov","m4v","3gp","3g2"]: if ext == movie: return scrub(bytes[..])
-	0
+	if movie(ext) { scrub(bytes[..]) } else { 0 }
 ```

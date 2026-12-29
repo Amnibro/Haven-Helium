@@ -10,12 +10,13 @@ use net.tls
 use crypto.aead
 struct Load { ticket int = 0, path byte[>..] = [], ext byte[>..] = [], url byte[>..] = [], head byte[>..] = [], front byte[>..] = [], tail byte[>..] = [], keys byte[>..] = [], key byte[>..] = [], lead byte[>..] = [], most int = 0, bell int = -1 }
 struct Word { ticket int = 0, pct int = 0, over bool = false, size int = 0, status int = 0, body byte[>..] = [], err byte[>..] = [] }
-struct Trip { ticket int = 0, url byte[>..] = [], head byte[>..] = [], keys byte[>..] = [], body byte[>..] = [], http net::Http[>..] = [], size int = 0, sent int = 0, tries int = 0, mark int = -1, told int = -1, at real = 0.0, due real = 0.0 }
+struct Trip { ticket int = 0, url byte[>..] = [], head byte[>..] = [], keys byte[>..] = [], body byte[>..] = [], path byte[>..] = [], front byte[>..] = [], tail byte[>..] = [], seams location::Seam[>..] = [], http net::Http[>..] = [], size int = 0, whole int = 0, sent int = 0, tries int = 0, mark int = -1, told int = -1, at real = 0.0, due real = 0.0 }
 WAITS := [1.0,3.0,7.0,15.0]
 GONE := -1
 BITE := 65536
-FILE_MB := 177
-SHARE_MB := 100
+FILE_MB := 2047
+HELD_MB := 177
+PIC_MB := 100
 SEALED_MB := 25
 WORKER ~= -1
 COUNTER ~= 0
@@ -26,10 +27,40 @@ SHUT int[>..] ~= []
 oversize(path const byte[:], most int) bool:
 	probe byte[>..] ~= []
 	read_file_range(path,most,1,probe) && probe.len > 0
-too_big(most int) byte[>..]: str(lang::t("This file is too large for this server.")," (",most/1048576," MB)")
+too_big(most int, own bool) byte[>..]: str(if own { lang::t("This file is too large for this app.") } else { lang::t("This file is too large for this server.") }," (",most/1048576," MB)")
+length(path const byte[:], most int) int:
+	a ~= 0; z ~= most+1
+	while a < z:
+		k := (a+z)/2
+		if oversize(path,k) { a = k+1 } else { z = k }
+	a
+picture(path const byte[:]) bool:
+	h byte[>..] ~= []; read_file_range(path,0,12,h)
+	h.len > 1 && h[0] == 255 && h[1] == 216 || h.len >= 8 && h[0] == 137 && h[1..4] == "PNG" || h.len == 12 && h[..4] == "RIFF" && h[8..] == "WEBP"
+plan(v Load&, t Trip&) byte[>..]:
+	if v.key.len > 0 || picture(v.path[..]): size,why := pack(v,t.body); t.size = size; t.whole = t.body.len; return why
+	ceil := FILE_MB*1048576; most := if v.most > 0 { min(v.most,ceil) } else { ceil }; probe byte[>..] ~= []
+	if !read_file_range(v.path[..],0,1,probe): return str(lang::t("Could not read that file"))
+	if oversize(v.path[..],most): return too_big(most,most == ceil)
+	t.size = length(v.path[..],most)
+	if location::movie(v.ext[..]) && location::seams(v.path[..],t.size,HELD_MB*1048576,t.seams) < 0: return str(lang::t("Haven couldn't process this file. Please try again or upload a different file."))
+	t.path = copy(v.path); t.front = copy(v.front); t.tail = copy(v.tail); t.whole = t.front.len+t.size+t.tail.len; str("")
+slice(t const Trip&, at int, n int, out byte[>..]&) bool:
+	if t.path.len == 0: out.append(t.body[at..at+n]); return true
+	a ~= at; stop := at+n; from := t.front.len; upto := from+t.size
+	if a < from: out.append(t.front[a..min(from,stop)]); a = min(from,stop)
+	if a < stop && a < upto:
+		z := min(stop,upto); base := out.len
+		if !read_file_range(t.path[..],a-from,z-a,out) || out.len != base+z-a: return false
+		for k t.seams.len:
+			let s .= t.seams[k]; x := max(s.at,a-from); y := min(s.at+s.data.len,z-from); shift := base-(a-from)
+			if x < y: copy_into(out[x+shift..y+shift],s.data[x-s.at..y-s.at])
+		a = z
+	if a < stop: out.append(t.tail[a-upto..stop-upto])
+	true
 pack(v Load&, out byte[>..]&) int, byte[>..]:
-	f byte[>..] ~= []; out.clear(); most := if v.most > 0 { min(v.most,FILE_MB*1048576) } else { FILE_MB*1048576 }
-	if oversize(v.path[..],most): return 0,if v.key.len > 0 && most == SEALED_MB*1048576 { str(lang::t("Encrypted images must be under 25 MB.")) } else { too_big(most) }
+	f byte[>..] ~= []; out.clear(); ceil := HELD_MB*1048576; most := if v.most > 0 { min(v.most,ceil) } else { ceil }
+	if oversize(v.path[..],most): return 0,if v.key.len > 0 && most == SEALED_MB*1048576 { str(lang::t("Encrypted images must be under 25 MB.")) } else { too_big(most,most == ceil) }
 	if !read_file(v.path[..],f): return 0,str(lang::t("Could not read that file"))
 	if location::clean(f,v.ext[..]) < 0: return 0,str(lang::t("Haven couldn't process this file. Please try again or upload a different file."))
 	size := f.len; shift := v.front.len
@@ -44,7 +75,7 @@ pack(v Load&, out byte[>..]&) int, byte[>..]:
 	out.append(v.tail[..]); return size,str("")
 open(t Trip&) net::Http:
 	h ~= net::http_start("POST",t.url[..],t.head[..],""); none := "Content-Length: 0\r\n"; k := find(h.req[..],none)
-	if k >= 0: h.req = str(h.req[..k],"Content-Length: ",t.body.len,"\r\n",h.req[k+none.len..])
+	if k >= 0: h.req = str(h.req[..k],"Content-Length: ",t.whole,"\r\n",h.req[k+none.len..])
 	if !h.c.plain: h.c.trust = copy(t.keys)
 	h
 mark(h net::Http&, sent int) int: (h.st+2)*1000000007+(h.c.st+2)*100003+sent*2+h.raw.len+h.body.len-h.c.wbuf.len
@@ -57,13 +88,15 @@ step(t Trip&, now real) bool:
 		if now < t.due: return false
 		t.http.push(open(t)); t.tries += 1; t.at = now
 	rc := net::http_pump(t.http[0])
-	while rc == net::HTTP_PENDING && t.http[0].st == 1 && t.sent < t.body.len && t.http[0].c.wbuf.len < BITE:
-		n := min(BITE,t.body.len-t.sent); net::tls_write(t.http[0].c,t.body[t.sent..t.sent+n]); t.sent += n
+	while rc == net::HTTP_PENDING && t.http[0].st == 1 && t.sent < t.whole && t.http[0].c.wbuf.len < BITE:
+		n := min(BITE,t.whole-t.sent); part byte[>..] ~= []
+		if !slice(t,t.sent,n,part): qput(Word{ticket:t.ticket,over:true,status:GONE,err:str(lang::t("Could not read that file"))}); wake::knock(); shut(t); return true
+		net::tls_write(t.http[0].c,part[..]); t.sent += n
 	seen := mark(t.http[0],t.sent)
 	if seen != t.mark: t.mark = seen; t.at = now
-	pct := clamp((t.sent-t.http[0].c.wbuf.len)*100/max(t.body.len,1),0,99)
+	pct := clamp((t.sent-t.http[0].c.wbuf.len)*100/max(t.whole,1),0,99)
 	if rc == net::HTTP_PENDING && pct != t.told: t.told = pct; qput(Word{ticket:t.ticket,pct:pct}); wake::knock()
-	if rc == net::HTTP_PENDING && now-t.at < patience(t.http[0],t.sent,t.body.len): return false
+	if rc == net::HTTP_PENDING && now-t.at < patience(t.http[0],t.sent,t.whole): return false
 	good := rc == net::HTTP_DONE; code := if good { t.http[0].status } else { 0 }
 	if good && code < 502 || t.tries > WAITS.len:
 		qput(Word{ticket:t.ticket,pct:100,over:true,size:t.size,status:code,body:copy(t.http[0].body),err:copy(t.http[0].err)}); wake::knock(); shut(t); return true
@@ -85,7 +118,7 @@ thread_fn run():
 					if trips[i].http.len > 0 && clock()-trips[i].at > 3.0: shut(trips[i])
 					if trips[i].http.len == 0: trips[i].due = 0.0
 			else:
-				t ~= Trip{ticket:job.ticket,url:copy(job.url),head:copy(job.head),keys:copy(job.keys)}; size,why := pack(job,t.body); t.size = size
+				t ~= Trip{ticket:job.ticket,url:copy(job.url),head:copy(job.head),keys:copy(job.keys)}; why := plan(job,t)
 				if why.len > 0: qput(Word{ticket:job.ticket,over:true,status:GONE,err:why}); wake::knock()
 				else: trips.push(t)
 		busy ~= false; i ~= trips.len; now := clock(); rest ~= 7000.0

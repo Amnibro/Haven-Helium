@@ -736,15 +736,15 @@ pick_file(m Mob&, kind int, paste bool = false, thread bool = false):
 INPUT_TARGET byte[>..] ~= []
 INPUT_SERIAL ~= 0
 stage_files(m Mob&, raw const byte[:], panel int, spoiler bool):
-	added ~= 0; heavy ~= 0
+	added ~= 0; heavy ~= 0; own ~= false
 	for file split(raw,'\n'):
 		if file.len == 0: continue
 		most := core::stage_most(SERVERS[m.at],file)
-		if lift::oversize(file,most): core::release_copy(file); heavy = most; continue
+		if lift::oversize(file,most): core::release_copy(file); heavy = most; own = most != core::server_most(SERVERS[m.at]); continue
 		if !core::stage_att(SERVERS[m.at],file,panel,spoiler): continue
 		added += 1; ready_photo(m,file)
 	if added > 0: m.at_chat = true
-	if heavy > 0: toast(m,lift::too_big(heavy)[..])
+	if heavy > 0: toast(m,lift::too_big(heavy,own)[..])
 	else if added == 0: toast(m,"Choose a chat before attaching a file")
 LOOKING ~= true
 input_target(m Mob&):
@@ -787,7 +787,7 @@ poll_pick(m Mob&):
 		toast(m,"Selection canceled after switching chats"); return
 	pt := trim(b[..])
 	if pt.len == 0: return
-	if m.pickfor >= 1 && m.pickfor <= 3 && lift::oversize(pt,lift::SHARE_MB*1048576): core::release_copy(pt); toast(m,lift::too_big(lift::SHARE_MB*1048576)[..]); return
+	if m.pickfor >= 1 && m.pickfor <= 3 && lift::oversize(pt,lift::PIC_MB*1048576): core::release_copy(pt); toast(m,lift::too_big(lift::PIC_MB*1048576,true)[..]); return
 	if m.pickfor >= 1 && m.pickfor <= 3 && crop_open(m,pt,m.pickfor): return
 	if m.pickfor == 1 || m.pickfor == 2: ready_photo(m,pt)
 	if m.pickfor == 1: core::upload_as(SERVERS[m.at], pt, "/api/upload-avatar"); toast(m,lang::t("Uploading…"))
@@ -825,7 +825,7 @@ poll_links(m Mob&):
 	sh byte[>..] ~= []; shp := str(dir(), "/incoming-share.txt")
 	if read_file(shp[..], sh):
 		delete_file(shp[..]); mob_inbox::HELD = mob_inbox::parse(sh[..],clock()); mob_inbox::SEEN = -1; mob_inbox::lighten(); lost := mob_inbox::HELD.skipped
-		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 100 MB).",str(lost)[..])[..])
+		if lost > 0: toast(m,lang::f("%1$d shared item(s) couldn't be added (not supported or larger than 2047 MB).",str(lost)[..])[..])
 		signed := m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].token.len > 0
 		if mob_inbox::waiting() && !signed: toast(m,lang::t("Sign in to Haven, then share again"))
 INBOX := 67
@@ -3298,6 +3298,7 @@ img_dirty(m Mob&, h uint):
 			if id == h: m.lw[k] = -1.0; ROWS.rev = -1; break
 AGE ~= 0
 NAMED ~= 0
+pic_note(p const Pic&) const byte[:]: lang::t(if p.big { "Too large to show" } else if p.st == 3 { "Image unavailable" } else { "Loading…" })
 md_high(m Mob&, ms core::Msg&, disp const byte[:], tw f32) f32:
 	mul := lsp_mul()*INK.mul; base := (hash(disp) as! int)^AGE; named := ((base^(NAMED<<20))|3)^1
 	if (ms.hk == base|1 || ms.hk == named) && ms.hw == tw && ms.th == mul: return ms.h
@@ -4056,7 +4057,7 @@ photo_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 		ui::push_scissor(c,r)
 		ui::draw_image(c,ui::rect(r.x+(r.w-dw)*0.5+ALBUM.x,r.y+(r.h-dh)*0.5+ALBUM.y,dw,dh),picture(m,pk),ui::rgb(255,255,255))
 		ui::push_scissor(c,f)
-	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") },0,0xffffff,1)
+	else: label_at(c,m.f_m,ui::rect(r.x,r.y+r.h*0.5-9.0,r.w,20.0),pic_note(m.pics[pk]),0,0xffffff,1)
 	if ALBUM.toolbar: photo_bar(c,m,f)
 	if m.shkind == 19: export_photo(m,full)
 draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x f32, y f32, tw f32) bool:
@@ -4076,7 +4077,7 @@ draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x 
 		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), lang::t("👁 SPOILER"), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	else:
 		ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(t.bg_tertiary))
-		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), if m.pics[pk].big { "Too large to show" } else if m.pics[pk].st == 3 { "Image unavailable" } else { lang::t("Loading…") }, m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
+		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), pic_note(m.pics[pk]), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	if tapped(r):
 		if sp || hm: m.pics[pk].show = true; img_dirty(m,hash(u))
 		else: view_photo(m,s,id,u)
