@@ -61,7 +61,7 @@ seat(m Mob&, live bool):
 	SERVERS.push(s); SERVERS[0].st = core::S_OFF; if live { online() }
 	m.at = 0; m.mode = 2; m.goto_server = -1; m.edit = 0; m.ex.locked = false; mob_inbox::drop(); delete_file(str(dir(),"/drafts")[..]); KEPTDRAFTS.clear(); fresh(m); chatdraft(m)
 online(): SERVERS[0].ss.push(net::sio_local()); SERVERS[0].st = core::S_LIVE
-fresh(m Mob&): m.drafts.clear(); m.draftkeys.clear(); m.draftkey.clear(); m.draftown.clear(); m.dl = 0; m.tdl = 0; THREADKEY.clear(); GOING = Visit{}; m.note.clear()
+fresh(m Mob&): m.drafts.clear(); m.draftkeys.clear(); m.draftkey.clear(); ROOMS.clear(); m.dl = 0; m.tdl = 0; THREADKEY.clear(); GOING = Visit{}; m.note.clear()
 tap(m Mob&, spot const byte[:], said const byte[:] = "see you at seven", root int = 0): write_file(str(dir(),"/incoming-link.txt")[..],str("haven://channel/",spot,"?server=http://127.0.0.1:9&thread=",root,"&draft=",push::b64u(said))[..]); poll_links(m)
 turns(m Mob&, n int): for i n { visit_tick(m); chatdraft(m) }
 late(m Mob&): GOING.until = clock()-0.1; turns(m,3)
@@ -79,7 +79,18 @@ quick(m Mob&):
 	big byte[>..] ~= []; for i 700 { big.append("word ") }; big.append("end"); seat(m,false); tap(m,"other",big[..]); online(); turns(m,3); verify(m.draft[..m.dl] == big[..],"a long reply is kept in full")
 	seat(m,true); m.edit = 5; STASH = str("hello"); setbuf(m.draft[..],m.dl,"changed words"); tap(m,"test"); turns(m,3); verify(m.edit == 0 && m.draft[..m.dl] == "hello\nsee you at seven","a message being edited is not mixed with the reply")
 	seat(m,false); SERVERS[0].token.clear(); tap(m,"other"); verify(mob_inbox::HELD.text[..] == "see you at seven","words for a server I left are offered to another channel"); mob_inbox::drop(); GOING = Visit{}; SERVERS.clear()
+kept(m Mob&, code const byte[:]) byte[>..]: core::enter(SERVERS[0],code); chatdraft(m); str(m.draft[..m.dl])
+listed(first const byte[:], second const byte[:]): core::on_event(SERVERS[0],"channels-list",str("[[{\"id\":71,\"name\":\"first\",\"code\":\"",first,"\"},{\"id\":72,\"name\":\"second\",\"code\":\"",second,"\"}]]")[..])
+moving(m Mob&):
+	seat(m,true); kept(m,"other"); setbuf(m.draft[..],m.dl,"for later"); kept(m,"test"); setbuf(m.draft[..],m.dl,"right now"); core::on_event(SERVERS[0],"channel-code-rotated","[{\"channelId\":72,\"oldCode\":\"other\",\"newCode\":\"newer\"}]"); turns(m,2)
+	verify(m.draft[..m.dl] == "right now" && kept(m,"newer")[..] == "for later","words typed in another channel stay with it when its code changes"); verify(kept(m,"test")[..] == "right now","and the open one keeps its own")
+	seat(m,true); kept(m,"test"); tuck(m,0,"other",0,"see you at seven"); tuck(m,0,"other",55,"deep words"); SERVERS[0].st = core::S_OFF; turns(m,2); SERVERS[0].st = core::S_LIVE; listed("test","away1"); turns(m,2); verify(SERVERS[0].cur[..] == "test" && kept(m,"away1")[..] == "see you at seven","a returned quick reply follows a change made while the phone was offline")
+	SERVERS[0].sparent = 55; SERVERS[0].smode = 3; chatdraft(m); verify(m.tdraft[..m.tdl] == "deep words","so does one for a thread"); SERVERS[0].sparent = 0; SERVERS[0].smode = 0; listed("away1","test"); turns(m,2); verify(kept(m,"test")[..] == "see you at seven" && kept(m,"away1").len == 0,"two channels that trade codes keep their own words")
+	seat(m,true); tuck(m,0,"other",0,"one"); listed("test","later"); tuck(m,0,"later",0,"two"); chatdraft(m); verify(kept(m,"later")[..] == "two\none","words kept under both codes come together"); core::stage_att(SERVERS[0],str(dir(),"/drafts")[..]); verify(SERVERS[0].att.len == 1 && SERVERS[0].att[0].channel[..] == "later","a picture is added"); kept(m,"test"); listed("test","final"); chatdraft(m); verify(SERVERS[0].att.len == 1 && SERVERS[0].att[0].channel[..] == "final","a picture that was not sent yet moves along"); SERVERS[0].att.clear()
+	seat(m,false); tap(m,"other"); fresh(m); SERVERS[0].chans.clear(); drafts_load(m); online(); listed("test","moved"); turns(m,3); verify(kept(m,"moved")[..] == "see you at seven","closing the app right after the tap and a new code before the next start lose nothing")
+	fresh(m); SERVERS[0].chans.clear(); drafts_load(m); SERVERS[0].cur = str("test"); tap(m,"other","an old notification"); listed("test","moved"); turns(m,3); verify(SERVERS[0].cur[..] == "moved" && find(m.draft[..m.dl],"an old notification") >= 0 && !mob_inbox::waiting(),"a notification from before the change opens the channel with its words")
+	verify(ROOMS.len == 1,"one list for one account"); depart(m,0,true); verify(ROOMS.len == 0 && m.drafts.len == 0,"signing out forgets the list too"); SERVERS.clear(); GOING = Visit{}
 main():
 	m ~= Mob{}; build_fonts(m,ui::Context{0})
-	rows(m); pictures(m); bare(m); words(); quick(m)
+	rows(m); pictures(m); bare(m); words(); quick(m); moving(m)
 	print(if FAILS == 0 { "PASS drawing and keeping" } else { "FAILED" }); exit(if FAILS == 0 { 0 } else { 1 })
