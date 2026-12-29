@@ -166,8 +166,8 @@ called(r Room&, text const byte[:]) byte[>..], bool:
 envelope(text const byte[:]) bool: t := trim(text); starts_with(t,"{") && find(t,"\"iv\"") >= 0 && find(t,"\"ct\"") >= 0
 struct Bye { base byte[>..] = [], at int = 0, tries int = 0, token byte[>..] = [], place byte[>..] = [], phone byte[>..] = [], codes byte[>..] = [] }
 struct Num { id int = 0, code byte[>..] = [], root int = 0, born int = 0, at int = 0, twin bool = false, ways int = 0, key int = 0, alt int = 0, held bool = false, raw int = 0 }
-struct Bell { id int = 0, state int = 0, ways int = 0, sent int = 0, top int = 0, raw int = 0, code byte[>..] = [], title byte[>..] = [], body byte[>..] = [], who int = 0, text int = 0, key int = 0, dm bool = false, first bool = false }
-struct Spot { code byte[>..] = [], judged int = 0, start int = 0 }
+struct Bell { id int = 0, state int = 0, ways int = 0, sent int = 0, top int = 0, mate int = 0, raw int = 0, code byte[>..] = [], title byte[>..] = [], body byte[>..] = [], who int = 0, text int = 0, key int = 0, dm bool = false, first bool = false }
+struct Spot { code byte[>..] = [], judged int = 0, start int = 0, read int = 0 }
 struct Ring { code byte[>..] = [], at int = 0, late bool = false }
 struct Book { base byte[>..] = [], raw byte[>..] = [], version int = 0, quiet int = 0, spots Spot[>..] = [], nums Num[>..] = [], bells Bell[>..] = [], rings Ring[>..] = [] }
 struct Row { id int = 0, born int = 0, who int = 0, text int = 0, key int = 0, name byte[>..] = [], body byte[>..] = [], lost bool = false, own bool = false, mine bool = false, hit bool = false, sealed bool = false, edited bool = false, calm bool = false, missed bool = false, last int = 0, many int = 0, news int = -1 }
@@ -188,6 +188,7 @@ WAIT ~= 1680000
 GOOGLE := 0
 UNIFIED := 1
 STALE := 77000
+WIDE := 1 << 40
 SLOW := 2100
 OPEN := 0
 DRAWN := 1
@@ -248,10 +249,10 @@ book(base const byte[:]) Book:
 	for line split(b.raw[..],'\n'):
 		bits := split(line,'\t'); n int[>..] ~= []; for one bits: v, ok := parse_int(one); n.push(if ok { v } else { 0 })
 		if bits.len == 3 && bits[0] == "server": b.version = n[1]; b.quiet = n[2]
-		else if bits.len == 4 && bits[0] == "chat": b.spots.push(Spot{str(bits[1]),n[2],n[3]})
+		else if bits.len == 5 && bits[0] == "chat": b.spots.push(Spot{str(bits[1]),n[2],n[3],n[4]})
 		else if bits.len == 4 && bits[0] == "call": b.rings.push(Ring{str(bits[1]),n[2],n[3] > 0})
 		else if bits.len == 12 && bits[0] == "num": b.nums.push(Num{n[1],str(bits[2]),n[3],n[4],n[5],n[6] > 0,n[7],n[8],n[9],n[10] > 0,n[11]})
-		else if bits.len == 10 && bits[0] == "bell": q ~= Bell{id:n[1],state:n[2],ways:n[3],sent:n[4],top:n[5],raw:n[6],code:str(bits[7]),title:unb64u(bits[8]),body:unb64u(bits[9]),..}; sign(q); b.bells.push(q)
+		else if bits.len == 11 && bits[0] == "bell": q ~= Bell{id:n[1],state:n[2],ways:n[3],sent:n[4],top:n[5],mate:n[6],raw:n[7],code:str(bits[8]),title:unb64u(bits[9]),body:unb64u(bits[10]),..}; sign(q); b.bells.push(q)
 	pledged(b); b
 debts() byte[>..][>..]:
 	all byte[>..][>..] ~= []; names byte[>..] ~= []; if list_dir(notice::room_dir()[..],names): for name split(names[..],'\n'): if trim(name).len > 0: all.push(str(trim(name)))
@@ -271,7 +272,7 @@ bell_at(b Book&, id int) int:
 	-1
 spot(b Book&, code const byte[:]) int:
 	for i b.spots.len: if b.spots[i].code[..] == code: return i
-	b.spots.push(Spot{str(code),0,0}); b.spots.len-1
+	b.spots.push(Spot{str(code),0,0,0}); b.spots.len-1
 enter(b Book&, n Num&):
 	at := listed(b,n.id); s := spot(b,n.code[..]); if n.root == 0 && !n.held: b.spots[s].judged = max(b.spots[s].judged,n.id)
 	if at >= 0 { b.nums[at] = copy(n) } else { b.nums.push(copy(n)) }
@@ -280,13 +281,15 @@ keep(b Book&):
 	while b.nums.len > 700: remove_at(b.nums,0)
 	while b.rings.len > 7: remove_at(b.rings,0)
 	while b.bells.len > 77: remove_at(b.bells,0)
-	o := str("server\t",b.version,"\t",b.quiet,"\n"); for one b.spots: o.append(str("chat\t",one.code[..],"\t",one.judged,"\t",one.start,"\n")[..])
+	o := str("server\t",b.version,"\t",b.quiet,"\n"); for one b.spots: o.append(str("chat\t",one.code[..],"\t",one.judged,"\t",one.start,"\t",one.read,"\n")[..])
 	for n b.nums: o.append(str("num\t",n.id,"\t",n.code[..],"\t",n.root,"\t",n.born,"\t",n.at,"\t",n.twin as int,"\t",n.ways,"\t",n.key,"\t",n.alt,"\t",n.held as int,"\t",n.raw,"\n")[..])
-	for q b.bells: o.append(str("bell\t",q.id,"\t",q.state,"\t",q.ways,"\t",q.sent,"\t",q.top,"\t",q.raw,"\t",q.code[..],"\t",b64u(q.title[..])[..],"\t",b64u(q.body[..])[..],"\n")[..])
+	for q b.bells: o.append(str("bell\t",q.id,"\t",q.state,"\t",q.ways,"\t",q.sent,"\t",q.top,"\t",q.mate,"\t",q.raw,"\t",q.code[..],"\t",b64u(q.title[..])[..],"\t",b64u(q.body[..])[..],"\n")[..])
 	for one b.rings: o.append(str("call\t",one.code[..],"\t",one.at,"\t",one.late as int,"\n")[..])
 	if HOME.len == 0 || o[..] == b.raw[..]: return
 	write_file_atomic(ledger(b.base[..])[..],o[..]); b.raw = o; if b.bells.len > 0: write_file_atomic(str(HOME,"/alerts-due")[..],"look")
-nigh(q Bell&, at int) bool: abs(at-q.id) <= STALE || q.sent > 0 && abs(at-q.sent) <= STALE
+beyond(q Bell&, at int) bool: q.sent > 0 && q.sent <= q.id && q.sent-at > 35000
+nigh(q Bell&, at int) bool: !beyond(q,at) && (abs(at-q.id) <= STALE || q.sent > 0 && abs(at-q.sent) <= STALE)
+close_by(q Bell&, one Bell&) bool: nigh(q,one.id) || one.sent > 0 && nigh(q,one.sent)
 twins(n Num&, q Bell&) bool: n.twin && !n.held && n.code[..] == q.code[..] && (n.key == q.key || n.alt == q.key) && (n.ways & q.ways) == 0 && (!q.first || n.root != 0)
 rung(b Book&, code const byte[:], now int, born int, late bool, any bool = false) bool:
 	span := if late { STALE } else { 28000 }; for one b.rings: if one.code[..] == code && (one.late == late || any) && (abs(one.at-now) <= span || abs(one.at-born) <= span): return true
@@ -300,17 +303,18 @@ judge(r Room&, q Bell&, now int) notice::Note:
 	ring := s[..] == "Incoming call" && (dm || at < 0 && place.len > 0 && sec_vault::low_s(place[..])[..] == sec_vault::low_s(who[..])[..]); late := ring && now-born > STALE
 	kind := if ring { notice::CALL } else if !dm && q.first { notice::REPLY } else if sort == CROWD { notice::GROUP } else if dm { notice::DM } else if hit { notice::MENTION } else { notice::CHANNEL }
 	notice::Note{kind:kind,code:copy(q.code),place:if place.len > 0 { copy(place) } else { copy(who) },sender:copy(who),text:if late { lang::f("Missed call from %1$s",who[..]) } else if ring { str("") } else { shown(s[..]) },target:if kind == notice::MENTION { copy(target) } else { str("") },sealed:envelope(s[..]) || sort == SEALED,late:late,when:born}
-unpaid(base const byte[:], id int) byte[>..]:
-	for name debts(): slip := owed(name[..]); rows := split(slip[..],'\n'); if rows.len > 2 && !ends_with(name[..],"-now") && notice::number(rows[2],"bell") == id && notice::part(rows[2],"server")[..] == base: return copy(name)
+unpaid(base const byte[:], id int, swap bool = false) byte[>..]:
+	for name debts(): slip := owed(name[..]); rows := split(slip[..],'\n'); if rows.len > 2 && (swap || !ends_with(name[..],"-now")) && (notice::number(rows[2],"bell") == id || swap && rows.len > 15 && ends_with(rows[15],str("&gone=bell=",id)[..])) && notice::part(rows[2],"server")[..] == base: return copy(name)
 	str("")
 trade(base const byte[:], n notice::Note&, id int): old := unpaid(base,id); n.bell = id; n.mode = if old.len > 0 { notice::NEW } else { notice::SWAP }; notice::paid(old[..])
 claim(base const byte[:], n notice::Note&, quiet bool, draw bool) int:
 	now := notice::now_ms(); born := n.when/1000; n.when = if n.when > 0 { min(n.when,now) } else { now }; fd := hold(); b ~= book(base); did ~= (!quiet) as int; bound ~= false
 	if n.kind == notice::CALL: if rung(b,n.code[..],now,now,n.late): did = (did > 0 && n.late) as int; if n.late: n.mode = notice::HUSHED
 	else if n.msg > 0:
-		at := listed(b,n.msg); one ~= Num{id:n.msg,code:copy(n.code),root:n.root,born:born,at:now,twin:n.root == 0 || n.kind == notice::REPLY,key:pair(voice(n.sender[..]),if n.sealed { 0 } else { gist(if n.raw.len > 0 { n.raw[..] } else { n.text[..] }) }),..}
+		at := listed(b,n.msg); one ~= Num{id:n.msg,code:copy(n.code),root:n.root,born:if at >= 0 { b.nums[at].born } else { born },at:now,twin:n.root == 0 || n.kind == notice::REPLY || n.kind == notice::MENTION,key:pair(voice(n.sender[..]),if n.sealed { 0 } else { gist(if n.raw.len > 0 { n.raw[..] } else { n.text[..] }) }),..}
 		mate ~= -1; for i b.bells.len: if b.bells[i].state == DRAWN && b.bells[i].code[..] == n.code[..] && b.bells[i].key == one.key: mate = i
 		if at >= 0 && !b.nums[at].held: did = 0
+		else if n.root == 0 && n.msg <= b.spots[spot(b,n.code[..])].read: did = 0; enter(b,one)
 		else if quiet || mate < 0: enter(b,one)
 		else if n.held == 0 || now-n.held <= SLOW: did = HOLDS; n.held = if n.held > 0 { n.held } else { now }; one.held = true; enter(b,one)
 		else: one.ways = b.bells[mate].ways; enter(b,one); notice::paid(n.owed[..]); n.owed.clear(); trade(b.base[..],n,b.bells[mate].id); remove_at(b.bells,mate); bound = true
@@ -425,44 +429,80 @@ picked(t Talk&, b Book&) byte[>..]:
 sought(t Talk&, code const byte[:], born int, first bool) int:
 	day := tstamp::iso(max(0,born-86400)); query := str("in:#",code,if first || t.version < 4030 { "" } else { " mentions:me" }," after:",day[..10]); for i t.finds.len: if t.finds[i].query[..] == query[..]: return i
 	t.finds.push(Find{query:copy(query),..}); pose(t,"search-messages",str("{\"query\":",jq(query[..])[..],",\"token\":\"",t.finds.len-1,"\"}")[..]); t.finds.len-1
-trail(t Talk&, b Book&, k int, r Row&, first bool, last bool) int, int:
+threaded(t Talk&, code const byte[:]) bool:
+	for one t.strung: if one[..] == code: return true
+	pose(t,"get-channel-threads",str("{\"code\":",jq(code)[..],"}")[..]); false
+trail(t Talk&, b Book&, k int, r Row&, first bool, last bool, weak bool = false) int, int:
 	at := listed(b,r.id); root ~= if at >= 0 { b.nums[at].root } else { 0 }; code := copy(t.pasts[k].code); wait := last as int; v := t.version
 	for one t.pasts[k].rows: if one.last == r.id: root = one.id
 	if root <= 0 && v >= 4032:
 		n := looked(t,code[..],r.id); st := if n < 0 { 0 } else { t.looks[n].state }; if st == 0: return wait, -1
 		if st != MOVED: return 3, 0
 		root = t.looks[n].root
+	if root > 0 && first:
+		for one t.pasts[k].rows: if one.id == root && !one.own: return 3, 0
+		for one t.strands: if one.id == root && one.code[..] == code[..] && !one.mine: return 3, 0
 	if root > 0 && v >= 4027:
 		posed(t,[root]); read := upto(t,root); return if read == -2 { wait } else if read < 0 { 3 } else if r.id <= read { 2 } else { 1 }, root
-	strung ~= false; for one t.strung: strung = strung || one[..] == code[..]
-	if !strung: pose(t,"get-channel-threads",str("{\"code\":",jq(code[..])[..],"}")[..]); return wait, if root > 0 { root } else { -1 }
-	ids int[>..] ~= [r.id]; for one t.strands: if one.code[..] == code[..] && one.last >= r.born && (!first || one.mine) && (root <= 0 || one.id == root): ids.push(one.id)
+	if !threaded(t,code[..]): return wait, if root > 0 { root } else { -1 }
+	ids int[>..] ~= [r.id]; for one t.strands: if one.code[..] == code[..] && one.id < r.id && one.last >= r.born && (!first || one.mine) && (root <= 0 || one.id == root): ids.push(one.id)
 	if ids.len == 1: return 3, 0
 	open int[>..] ~= []; if v >= 4027:
 		posed(t,ids[..]); if upto(t,r.id) >= 0: return 3, 0
-		for i ids.len: read := upto(t,ids[i]); if read == -2: return wait, -1; if i > 0 && read >= 0 && read < r.id: open.push(ids[i])
-	else: for one t.strands: if one.code[..] == code[..] && one.last >= r.born && one.mine && one.many == one.news: open.push(one.id)
-	if open.len == 0 { return 2, ids[1] }; return 1, if open.len == 1 { open[0] } else { -1 }
+		for i ids.len: read := upto(t,ids[i]); if read == -2 { return wait, -1 }; if i > 0 && read >= 0 && read < r.id { open.push(ids[i]) }
+	else: for one t.strands: if one.code[..] == code[..] && one.id < r.id && one.last >= r.born && one.mine && one.many == one.news: open.push(one.id)
+	if open.len == 0 || weak && passed(t,code[..],r.id) { return 2, ids[1] }; return 1, if open.len == 1 { open[0] } else { -1 }
 waits(t Talk&, b Book&, k int, r Row&) bool: at := listed(b,r.id); !r.lost && r.id > t.pasts[k].read && !r.calm && (at < 0 || b.nums[at].held)
-pick(t Talk&, b Book&, k int, q Bell&, mode int, bar int) int:
-	best ~= 0; loose ~= false; now := notice::now_ms()
+paired(b Book&, q Bell&) bool:
+	for n b.nums: if twins(n,q): return true
+	false
+passed(t Talk&, code const byte[:], id int) bool:
+	for one t.strands: if one.code[..] == code && one.id < id && upto(t,one.id) >= id: return true
+	false
+meant(t Talk&, b Book&, k int, q Bell&, r Row&, f int = -1) bool:
+	want int[7] ~= [0; 7]; have ~= (!beside(t,k,r.id)) as int; for one t.pasts[k].rows: have += (one.key == r.key && waits(t,b,k,one)) as int
+	if f >= 0: for one t.finds[f].rows: at := listed(b,one.id); have += (one.id != r.id && one.key == r.key && !beside(t,k,one.id) && !passed(t,t.pasts[k].code[..],one.id) && (at < 0 || b.nums[at].held)) as int
+	for one b.bells:
+		if one.id == q.id || one.code[..] != q.code[..] || one.key != r.key || one.key == q.key || one.mate < 0 || one.mate == q.id || one.first && beside(t,k,r.id) || q.state == DRAWN && one.state == HELD && one.mate == 0: continue
+		want[one.ways%7] += (!paired(b,one)) as int
+	need := max(want[1 << GOOGLE],want[1 << UNIFIED]); need > 0 && need >= have
+born_by(b Book&, q Bell&, at int) int:
+	lag ~= 0; known ~= false; for n b.nums: if n.born > 0 && (!known || n.at/1000-n.born < lag): lag = n.at/1000-n.born; known = true
+	if known && at > 0 { at/1000-lag } else { 0 }
+pick(t Talk&, b Book&, k int, q Bell&, mode int, bar int, top int = 0) int:
+	free int[>..] ~= []; least ~= 4; now := notice::now_ms(); after ~= 0; till := born_by(b,q,q.id+STALE); rest int[7] ~= [0; 7]; spare ~= 0; since := born_by(b,q,if mode == 0 || q.sent > 0 { q.sent } else { q.id }); if q.state == DRAWN && mode == 0: for one b.bells: if one.id > q.id && !one.first && (one.mate == 0 || one.mate > q.id) && one.code[..] == q.code[..] && one.key == q.key && ((one.ways & q.ways) != 0 || !close_by(q,one)) && !paired(b,one): rest[one.ways%7] += 1; after = max(after,rest[one.ways%7])
 	for r t.pasts[k].rows:
-		if r.id <= bar || !waits(t,b,k,r): continue
+		if r.id <= bar || mode > 0 && till > 0 && r.born > till || top > 0 && r.id >= top || !waits(t,b,k,r) || mode > 0 && meant(t,b,k,q,r): continue
 		fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.edited } else if mode == 2 { r.text == q.text && r.text != 0 } else { loud(t.room,t.pasts[k].code[..],t.pasts[k].dm,r.mine || r.hit,now) }
-		held := listed(b,r.id) >= 0; if fit && (best == 0 || loose && !held || loose == held && r.id > best): best = r.id; loose = held
-	best
+		rank := ((since == 0 || mode > 0) && listed(b,r.id) >= 0) as int*2+(mode == 0 && (r.edited || t.pasts[k].forum && r.last > 0)) as int; if fit: free.push(rank*WIDE-r.id); least = min(least,rank)
+		if fit && mode == 0 && since == 0 && listed(b,r.id) >= 0: spare += 1
+	if bar > 0 && (least & 1) == 1 || top > 0 && after == 0: return 0
+	if top > 0: after -= 1
+	best ~= 0; born ~= 0; if since > 0: for r t.pasts[k].rows: for one free: if one == least*WIDE-r.id && (best == 0 || abs(r.born-since) <= abs(born-since)): best = r.id; born = r.born
+	if best > 0: return if born-since > 77 && (bar > 0 || after >= free.len) { 0 } else { best }
+	if least < 2: after = max(0,after-spare)
+	sort(free[..]); if after >= free.len: return 0
+	rank := (free[after]+WIDE-1)/WIDE; if least < 2 && rank > 1 || bar > 0 && (rank & 1) == 1 { 0 } else { rank*WIDE-free[after] }
 beside(t Talk&, k int, id int) bool:
 	for r t.pasts[k].rows: if r.id == id: return true
 	false
-begun(t Talk&, k int, id int) bool:
-	for r t.pasts[k].rows: if r.own && r.many == 1 && r.last == id: return true
+nearby(t Talk&, b Book&, k int, f int, id int, mate int, span int = 35) bool:
+	born := b.nums[listed(b,mate)].born; for r t.pasts[k].rows: if r.id == id && born > 0 && abs(r.born-born) <= span: return true
+	if f >= 0: for r t.finds[f].rows: if r.id == id && born > 0 && abs(r.born-born) <= span: return true
 	false
+begun(t Talk&, k int, r Row&, last bool) int:
+	for one t.pasts[k].rows: if one.own && one.id < r.id && one.last >= r.id: return 1
+	code := copy(t.pasts[k].code); if !threaded(t,code[..]): return if last { 2 } else { 0 }
+	for one t.strands: if one.code[..] == code[..] && one.mine && one.id < r.id && one.last >= r.born: return 1
+	2
 strays(t Talk&, b Book&, k int, f int, q Bell&, mode int, last bool) int, int, int:
 	read ~= 0; busy ~= false; tried ~= 0
-	for i t.finds[f].rows.len:
-		r := copy(t.finds[f].rows[i]); fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.key != q.key && (!q.first || begun(t,k,r.id)) } else { r.text == q.text && r.text != 0 && r.who != q.who }; at := listed(b,r.id)
-		if !fit || r.own || beside(t,k,r.id) || at >= 0 && !b.nums[at].held || tried >= 3: continue
-		tried += 1; st, root := trail(t,b,k,r,q.first,last); if st == 1: return RING, r.id, root
+	till := born_by(b,q,q.id+STALE); many := t.finds[f].rows.len; since := born_by(b,q,q.sent); turns int[>..] ~= []; for i many: turns.push((if since > 0 { abs(since-t.finds[f].rows[i].born) } else if q.first { many-i } else { i })*1024+i)
+	sort(turns[..]); for turn turns:
+		r := copy(t.finds[f].rows[turn%1024]); fit := if mode == 0 { r.key == q.key } else if mode == 1 { r.who == q.who && r.key != q.key } else { r.text == q.text && r.text != 0 && r.who != q.who }; at := listed(b,r.id)
+		if !fit || r.own || mode > 0 && till > 0 && r.born > till || beside(t,k,r.id) || at >= 0 && !b.nums[at].held || mode > 0 && meant(t,b,k,q,r,f) || tried >= 3: continue
+		if mode == 1 && q.first: open := begun(t,k,r,last); busy = busy || open == 0; if open != 1: continue
+		tried += 1; st, root := trail(t,b,k,r,q.first,last,mode > 0); if st == 1: return if busy && !last { PEND } else { RING }, r.id, root
 		busy = busy || st == 0; if st == 2 && read == 0: read = r.id
 	return if busy { PEND } else if read > 0 { ENTER } else { SHUT }, read, 0
 decide(t Talk&, b Book&, q Bell&, last bool) Say:
@@ -470,21 +510,29 @@ decide(t Talk&, b Book&, q Bell&, last bool) Say:
 	code := if blank { picked(t,b) } else { copy(q.code) }; if code.len == 0: return done
 	k := history(t,b,code[..]); v := t.version; t.pasts[k].dm = t.pasts[k].dm || q.dm; bar := b.spots[spot(b,code[..])].judged; sole := !blank && !q.first; f ~= -1; read ~= 0
 	if t.pasts[k].gone || q.state == DRAWN && q.top > 0 && t.pasts[k].read >= q.top: return done
-	fresh := if sole { pick(t,b,k,q,0,bar) } else { 0 }; if fresh > 0: return Say{RING,code,fresh,0,1}
-	mate ~= 0; close ~= false; for n b.nums: if twins(n,q): fits := nigh(q,n.at); if mate == 0 || fits && !close || fits == close && n.id > mate { mate = n.id; close = fits }
-	twin := Say{COPY,copy(code),mate,0,2}; strung := !t.pasts[k].dm && (v >= 4030 || q.first && v >= 4026); loom ~= false; for r t.pasts[k].rows: loom = loom || r.last > mate && listed(b,r.last) < 0
+	fresh := if sole { pick(t,b,k,q,0,max(bar,1)) } else { 0 }; if fresh > 0: return Say{RING,code,fresh,0,1}
+	mate ~= 0; close ~= false; for n b.nums: if twins(n,q) && !beyond(q,n.at): fits := nigh(q,n.at) || q.mate == -n.id; if mate == 0 || fits && !close || fits == close && n.id > mate { mate = n.id; close = fits }
+	twin := Say{COPY,copy(code),mate,0,2}; strung := !t.pasts[k].dm && (v >= 4030 || q.first && v >= 4026); loom ~= false; for r t.pasts[k].rows: loom = loom || r.last > max(0,mate-28) && listed(b,r.last) < 0
 	if v == 0 || t.pasts[k].low < 0: return wait
-	if mate > 0 && (close && !loom || !strung || last): return twin
+	older := if sole { pick(t,b,k,q,0,0) } else { 0 }; near := older > 0 && mate > 0 && nearby(t,b,k,-1,older,mate,700)
+	if older > 0 && mate > 0 && (q.state == DRAWN || near || !close || q.sent > 0 && b.nums[listed(b,mate)].at-q.sent > STALE): mate = 0
+	edit := if sole { pick(t,b,k,q,1,0) } else { 0 }; over ~= false; for r t.pasts[k].rows: over = over || r.id == edit && t.pasts[k].forum && r.last >= mate
+	if edit > 0 && mate > 0 && !over && (!close || nearby(t,b,k,-1,edit,mate)): mate = 0
+	if mate > 0 && (close && !loom || !strung): return twin
 	if strung && !blank:
 		born ~= (if q.sent > 0 { min(q.sent,q.id) } else { q.id })/1000; for r t.pasts[k].rows: if r.id == t.pasts[k].top: born = min(born,r.born)
-		f = sought(t,code[..],born,q.first); if t.finds[f].state <= 0: return if t.finds[f].state < 0 && mate > 0 { twin } else if t.finds[f].state < 0 { Say{act:LOST,..} } else { wait }
-		act, id, root := strays(t,b,k,f,q,0,last); if act == RING: return Say{RING,code,id,root,3}
-		if act == PEND: return wait
-		read = id
+		f = sought(t,code[..],born,q.first); if t.finds[f].state <= 0: return if (t.finds[f].state < 0 || last) && mate > 0 { twin } else if t.finds[f].state < 0 { Say{act:LOST,..} } else { wait }
+		act, id, root := strays(t,b,k,f,q,0,last && mate == 0); if act == RING && (mate == 0 || !close || nearby(t,b,k,f,id,mate,700)): prior := if sole { pick(t,b,k,q,0,0,id) } else { 0 }; return if prior > 0 { Say{RING,code,prior,0,4} } else { Say{RING,code,id,root,3} }
+		if act == PEND: return if last && mate > 0 { twin } else { wait }
+		read = if act == ENTER { id } else { 0 }
+		if mate > 0 && loom:
+			act, id, root = strays(t,b,k,f,q,1,false); if act == RING && (!close || nearby(t,b,k,f,id,mate)): return Say{RING,code,id,root,5}
+			if act == PEND && !last: return wait
 	if mate > 0: return twin
-	older := if sole { pick(t,b,k,q,0,0) } else { 0 }; if older > 0: return Say{RING,code,older,0,4}
+	if older > 0: return Say{RING,code,older,0,4}
 	far := if q.state == DRAWN && q.top > 0 && t.pasts[k].low > max(t.pasts[k].read,0)+1 { -1 } else { reach(t,k) }; if far <= 0: return if far < 0 { Say{act:LOST,id:t.pasts[k].top,..} } else { wait }
-	edit := if sole { pick(t,b,k,q,1,0) } else { 0 }; if edit > 0: return Say{RING,code,edit,0,5}
+	if edit > 0: return Say{RING,code,edit,0,5}
+	if sole: for r t.pasts[k].rows: if r.key == q.key && !r.own && r.id > bar && r.id <= t.pasts[k].read && listed(b,r.id) < 0: return done
 	for mode [1, 2]:
 		if f >= 0:
 			act, id, root := strays(t,b,k,f,q,mode,last); if act == PEND: return wait
@@ -504,8 +552,8 @@ sound(t Talk&, b Book&, q Bell&, say Say&) bool:
 	if !dm: n.kind = if hit { notice::MENTION } else if say.root != 0 || r.mine || q.first { notice::REPLY } else { notice::CHANNEL }
 	else if n.kind != notice::GROUP: n.kind = notice::DM
 	if n.kind == notice::MENTION: target, found := called(t.room,if own { q.body[..] } else { r.body[..] }); n.target = copy(target)
-	enter(b,Num{id:say.id,code:copy(say.code),root:say.root,born:r.born,at:now,twin:true,ways:if own { q.ways } else { 0 },key:if r.id > 0 { r.key } else { q.key },alt:q.key,raw:q.raw,..})
-	if say.act != RING || q.state == HUSHED || t.room.quiet || notice::muted(now) || !loud(t.room,say.code[..],dm,hit || r.mine || say.root != 0 || q.first,now): return false
+	enter(b,Num{id:say.id,code:copy(say.code),root:say.root,born:r.born,at:if q.state == DRAWN { q.id } else { now },twin:true,ways:if own { q.ways } else { 0 },key:if r.id > 0 { r.key } else { q.key },alt:q.key,raw:q.raw,..})
+	if say.act != RING || q.state == HUSHED || q.state != DRAWN && (t.room.quiet || notice::muted(now) || !loud(t.room,say.code[..],dm,hit || r.mine || say.root != 0 || q.first,now)): return false
 	if q.state == DRAWN { trade(t.base[..],n,q.id) } else if q.id > 0 { notice::paid(unpaid(t.base[..],q.id)[..]) }
 	for i t.lines.len: if t.lines[i].id == say.id && t.lines[i].owed.len > 0: notice::paid(t.lines[i].owed[..]); t.lines[i].owed.clear(); t.lines[i].state = 2
 	t.slips.append(str("\t",notice::owe(t.base[..],n)[..])[..]); note("posted",str("kind=",notice::name_of(n.kind)," ch=",n.code[..]," step=",say.step)[..])
@@ -517,13 +565,18 @@ close(t Talk&, b Book&, i int, say Say&):
 	q := copy(b.bells[i]); remove_at(b.bells,i); at := listed(b,say.id); kept ~= false
 	if say.act == COPY && at >= 0: b.nums[at].ways = b.nums[at].ways|q.ways; b.nums[at].raw = q.raw
 	if say.act == RING || say.act == ENTER: kept = sound(t,b,q,say)
+	if kept: for j b.bells.len: if b.bells[j].mate == q.id: b.bells[j].mate = -say.id
 	if q.state == DRAWN && !kept: notice::paid(unpaid(t.base[..],q.id)[..]); t.clears.append(str(q.code[..],"?server=",t.base[..],"&gone=bell=",q.id,"\n")[..])
 	if !kept && q.id == t.own: note("suppressed",str("act=",say.act," step=",say.step)[..])
 lonely(t Talk&, b Book&, i int, top int):
 	q := copy(b.bells[i]); now := notice::now_ms(); n ~= judge(t.room,q,now); old := unpaid(t.base[..],q.id); t.done.push(q.id)
 	if old.len == 0:
-		for j b.bells.len: if j != i && b.bells[j].state == DRAWN && b.bells[j].code[..] == q.code[..] && b.bells[j].key == q.key && (nigh(q,b.bells[j].id) || b.bells[j].sent > 0 && nigh(q,b.bells[j].sent)) && (b.bells[j].ways & q.ways) == 0: b.bells[j].ways = b.bells[j].ways|q.ways; remove_at(b.bells,i); return
-		b.bells[i].state = HELD; b.bells[i].top = top; for m b.nums: if twins(m,q) && nigh(q,m.at): return
+		b.bells[i].state = HELD; b.bells[i].top = top
+		for one b.bells:
+			if one.id == q.id || one.state != DRAWN || one.code[..] != q.code[..] || one.key != q.key || !close_by(q,one) && unpaid(t.base[..],one.id).len == 0: continue
+			ways ~= one.ways; for old b.bells: if old.mate == one.id: ways = ways|old.ways
+			if (ways & q.ways) == 0: b.bells[i].mate = one.id; return
+		for m b.nums: if twins(m,q) && nigh(q,m.at): return
 		if q.code.len > 0 && !loud(t.room,q.code[..],notice::direct(n.kind),n.kind == notice::MENTION || n.kind == notice::REPLY,now): return
 	b.bells[i].state = DRAWN; b.bells[i].top = top; if old.len > 0: return
 	n.bell = q.id; t.slips.append(str("\t",notice::owe(t.base[..],n)[..])[..]); note("posted",str("kind=",notice::name_of(n.kind)," ch=",q.code[..]," alone")[..])
@@ -532,6 +585,7 @@ stand(t Talk&, b Book&, one Line&, last bool) int:
 	k := past_of(t,one.code[..]); ask := !t.quick || one.root == 0 && t.pasts[k].low >= 0 && one.id >= t.pasts[k].low; v := t.version; stay := if last { 2 } else { 0 }; if t.pasts[k].gone: return 1
 	if one.id <= 0:
 		if one.bell > 0 && bell_at(b,one.bell) >= 0: return 2
+		if one.bell > 0 && b.nums.len+b.bells.len > 0: return if unpaid(t.base[..],one.bell,true).len > 0 { 2 } else { 1 }
 		if !ask: return stay
 		if !t.told: pose(t,"get-channels",""); return stay
 		c := chan_at(t,one.code[..]); if c < 0: return 1
@@ -585,20 +639,21 @@ weigh(t Talk&, last bool) bool:
 	if reset: b.nums.clear(); b.spots.clear()
 	for i t.pasts.len:
 		if t.pasts[i].low < 0 || t.pasts[i].gone: continue
-		s := spot(b,copy(t.pasts[i].code)[..]); if t.pasts[i].judged < 0: t.pasts[i].judged = b.spots[s].judged
+		s := spot(b,copy(t.pasts[i].code)[..]); b.spots[s].read = max(b.spots[s].read,t.pasts[i].read); if t.pasts[i].judged < 0: t.pasts[i].judged = b.spots[s].judged
 		ids int[>..] ~= []; for r t.pasts[i].rows: ids.push(r.id)
 		sort(ids[..]); if ids.len >= 8 && !t.pasts[i].forum: b.spots[s].start = ids[ids.len-8]
-	i ~= 0
-	while i < b.bells.len:
-		q := copy(b.bells[i]); own := q.id == t.own; skip ~= q.state == OPEN && !own && abs(now-q.id) < SLOW; for one t.done: skip = skip || one == q.id
-		if skip: i += 1; continue
-		tie := print_of(str(q.code[..],"|",q.key)[..]); jam ~= false; for one stuck: jam = jam || one == tie
-		say ~= if jam || !t.live { Say{act:if last { LOST } else { PEND },..} } else { decide(t,b,q,last) }; if say.act == RING && own && t.near && !last: say.act = PEND
-		if say.act == PEND: stuck.push(tie); busy = busy || !t.quick || own || q.state == OPEN; i += 1; continue
-		if say.act != LOST: close(t,b,i,say); continue
-		stuck.push(tie); if last && !t.known && own && t.live: b.quiet = now
-		if q.state != OPEN: t.open = true; i += 1; continue
-		many := b.bells.len; lonely(t,b,i,say.id); t.open = true; if b.bells.len == many: i += 1
+	for turn 2:
+		i ~= 0
+		while i < b.bells.len:
+			q := copy(b.bells[i]); own := q.id == t.own; skip ~= q.state == OPEN && !own && abs(now-q.id) < SLOW; for one t.done: skip = skip || one == q.id
+			if skip || (q.state == DRAWN) != (turn == 0): i += 1; continue
+			tie := print_of(str(q.code[..],"|",q.key)[..]); room := print_of(q.code[..]); jam ~= false; early ~= false; for one stuck { jam = jam || one == tie; early = early || one == room }
+			say ~= if jam || !t.live { Say{act:if last { LOST } else { PEND },..} } else { decide(t,b,q,last) }; if say.act == RING && (own && t.near || early) && !last: say.act = PEND
+			if say.act == PEND: stuck.push(tie); stuck.push(if q.state == DRAWN { room } else { tie }); busy = busy || !t.quick || own || q.state == OPEN; i += 1; continue
+			if say.act != LOST: close(t,b,i,say); continue
+			stuck.push(tie); if last && !t.known && own && t.live && clock()-t.born > 0.7: b.quiet = now
+			if q.state != OPEN: t.open = true; i += 1; continue
+			lonely(t,b,i,say.id); t.open = true; i += 1
 	if t.quick && !last: ride(t,copy(t.code)[..])
 	for k t.pasts.len:
 		if t.pasts[k].rung == 0: continue
@@ -610,8 +665,9 @@ weigh(t Talk&, last bool) bool:
 	for j t.lines.len:
 		if t.lines[j].state != 0: continue
 		one := copy(t.lines[j]); st := if t.live { stand(t,b,one,last) } else { 2 }; busy = busy || st == 0 && !t.quick; t.lines[j].state = st
-		if st == 1 && one.owed.len == 0: t.clears.append((if one.id > 0 { str(one.code[..],"?server=",t.base[..],"&gone=",one.id,"\n") } else if one.bell > 0 { str(one.code[..],"?server=",t.base[..],"&gone=bell=",one.bell,"\n") } else { str(one.place[..],"\n") })[..])
-		at := listed(b,one.id); if st == 2 && one.owed.len > 0 && at >= 0: b.nums[at].held = false
+		if st == 1 && one.owed.len == 0 && one.place.len > 0: t.clears.append((if one.id > 0 { str(one.code[..],"?server=",t.base[..],"&gone=",one.id,"\n") } else if one.bell > 0 { str(one.code[..],"?server=",t.base[..],"&gone=bell=",one.bell,"\n") } else { str(one.place[..],"\n") })[..])
+		if st == 1 && one.owed.len > 0: t.clears.append(one.tail[..])
+		at := listed(b,one.id); if at >= 0 && (st == 1 && one.place.len == 0 || (st == 1 || st == 2) && one.owed.len > 0): b.nums[at].held = false
 	keep(b); unhold(fd); busy
 lines_of(text const byte[:]) Line[>..]:
 	all Line[>..] ~= []
@@ -652,7 +708,7 @@ sweep(text const byte[:], off bool = false) byte[>..]:
 	for one all: known ~= one.base.len == 0; for base bases { known = known || base[..] == one.base[..] }; if !known: bases.push(copy(one.base))
 	for base bases:
 		mine Line[>..] ~= []; for one all: if one.base[..] == base[..] && one.state == 0: mine.push(copy(one))
-		b := book(base[..]); if mine.len == 0 && b.bells.len == 0: continue
+		b := book(base[..]); for n b.nums { if n.held { mine.push(Line{base:copy(base),code:copy(n.code),id:n.id,root:n.root,..}) } }; if mine.len == 0 && b.bells.len == 0: continue
 		key := if off { str("") } else { pass(base[..]) }; talks.push(talk(base[..],key[..],7.0)); talks[talks.len-1].lines = mine; quiet = quiet || key.len > 0 && talks[talks.len-1].over
 	converse(talks); for one all: if one.base.len == 0 || one.state != 0: slips.append(handed(one,now)[..])
 	for t talks: quiet = quiet || t.live && (!t.heard || t.busy || t.open); o.append(t.clears[..]); slips.append(t.slips[..]); for one t.lines: slips.append(handed(one,now)[..])
