@@ -44,7 +44,7 @@ struct Dye { id int = 0, a int = 0, b int = 0 }
 struct Typer { name byte[>..] = [], until real = 0.0 }
 struct User { login byte[>..] = [], display byte[>..] = [], js byte[>..] = [], id int = 0, name byte[>..] = [], on bool = false, status byte[>..] = [], avatar byte[>..] = [], text byte[>..] = [], color int = 0, color2 int = 0, bot bool = false, role byte[>..] = [], act byte[>..] = [], shape byte[>..] = [], live bool = false, boss bool = false, level int = 0 }
 struct Voice { id int = 0, name byte[>..] = [], mute bool = false, deaf bool = false, talk bool = false, listen bool = false }
-struct SgK { id int = 0, pubs byte[>..][>..] = [], pqs byte[>..][>..] = [], at real = 0.0 }
+struct SgK { id int = 0, pubs byte[>..][>..] = [], pqs byte[>..][>..] = [], at real = 0.0, retried bool = false }
 struct Rewrap { code byte[>..] = [], uid int = 0, ep int = 0 }
 struct VPend { from int = 0, kid int = 0, w byte[>..] = [], sig byte[>..] = [], pqsig byte[>..] = [] }
 struct Ring { code byte[>..] = [], title byte[>..] = [], who byte[>..] = [], group bool = false, until real = 0.0 }
@@ -604,17 +604,18 @@ judge(s Srv&, uid int, msg const byte[:], sig const byte[:], pqmsg const byte[:]
 	if own && s.dk.on: pins::put(s.book,3,uid,pins::hash_of(e2e::b64(s.dk.pub[..])[..])[..])
 	res ~= 3; raw := e2e::unb(sig)
 	for i s.sgk[k].pubs.len:
-		if res != 1 && crypto::ecdsa_verify(crypto::P256,crypto::SHA256,s.sgk[k].pubs[i][..],msg,raw[..]): res = if pins::knows(s.book,2,uid,marks[i][..]) { 1 } else { 2 }
+		if res != 1 && crypto::ecdsa_verify(crypto::P256,crypto::SHA256,s.sgk[k].pubs[i][..],msg,raw[..]): res = if own || pins::knows(s.book,2,uid,marks[i][..]) { 1 } else { 2 }
 	if own && s.sg.on && res != 1 && crypto::ecdsa_verify(crypto::P256,crypto::SHA256,s.sg.pub[..],msg,raw[..]): res = 1
 	need := s.sgk[k].pqs.len > 0 || pins::row(s.book,3,uid) >= 0
 	if res == 1 && need:
 		pres ~= 3; praw := e2e::unb(pqsig)
-		if praw.len > 0: for i s.sgk[k].pqs.len: if pres != 1 && dsa::verify(e2e::unb(s.sgk[k].pqs[i][..])[..],pqmsg,praw[..]) { pres = if pins::knows(s.book,3,uid,pmarks[i][..]) { 1 } else { 2 } }
+		if praw.len > 0: for i s.sgk[k].pqs.len: if pres != 1 && dsa::verify(e2e::unb(s.sgk[k].pqs[i][..])[..],pqmsg,praw[..]) { pres = if own || pins::knows(s.book,3,uid,pmarks[i][..]) { 1 } else { 2 } }
 		if own && s.dk.on && pres != 1 && praw.len > 0 && dsa::verify(s.dk.pub[..],pqmsg,praw[..]): pres = 1
+		if own && pres != 1 && praw.len == 0 && pqsig.len == 0: pres = 1
 		res = pres
 	if res == 2: pins::signer_moved(s.book,uid)
 	book_keep(s)
-	if res == 3 && clock()-s.sgk[k].at > 30.0: s.sgk[k].at = 0.0; sign_fetch(s,uid); return 0
+	if res == 3 && s.st == S_LIVE && s.ss.len > 0 && ((!s.sgk[k].retried && clock()-s.sgk[k].at > 2.0) || clock()-s.sgk[k].at > 30.0): s.sgk[k].retried = true; s.sgk[k].at = max(clock(),0.001); sign_fetch(s,uid); return 0
 	res
 gseal_open(s Srv&, g int, env const byte[:], from int) byte[>..], int:
 	k := grp::key_at(s.gr[g],grp::epoch_of(env))
@@ -795,6 +796,7 @@ unlock(s Srv&) int:
 		t, ok := e2e::open(s.keys, s.msgs[i].raw[..], s.peers[p].pub[..])
 		if ok: bare(s.msgs[i],t[..]); s.msgs[i].lock = true; continue
 		s.msgs[i].text = str(lang::t("🔒 Unable to decrypt")); s.msgs[i].hw = 0.0
+		if s.klag && s.wrap.len > 0 && s.kact == 0 && s.st == S_LIVE && s.ss.len > 0: s.kact = 2; s.kat = clock(); s.kres = 0; net::sio_emit(s.ss[0], "get-encrypted-key", "{}")
 		if !s.peers[p].again && s.peers[p].id != s.uid: s.peers[p].again = true; key_fetch(s,s.peers[p].id)
 	for i s.msgs.len:
 		if p < 0 || !e2e::is_enc(s.msgs[i].rtext[..]): continue

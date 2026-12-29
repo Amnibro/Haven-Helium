@@ -54,7 +54,17 @@ struct Table { n int = 0, next int = 0, al int[>..] = [], cells byte[>..][>..] =
 scale(st int) f32: if st & H1 != 0 { 1.5 } else if st & H2 != 0 { 1.25 } else if st & H3 != 0 { 1.1 } else if st & SUB != 0 { 0.75 } else if st & CAP != 0 { 0.85 } else if st & CELL != 0 { 0.93 } else { 1.0 }
 pick(f Fonts&, st int) ui::Font: if st & CAP != 0 { f.cap } else if st & X != 0 { f.x } else if st & (C | K) != 0 { f.m } else if st & H1 != 0 { f.h1 } else if st & H2 != 0 { f.h2 } else if st & H3 != 0 { f.h3 } else if st & SUB != 0 { f.sub } else if st & CELL != 0 { if st & (HEAD | B | M | R | CHIP) != 0 { f.cb } else { f.cr } } else if st & (B | M | R | CHIP) != 0 { f.b } else if st & (I | Q) != 0 { f.i } else { f.r }
 starts(s const byte[:], p const byte[:]) bool: s.len >= p.len && s[0..p.len] == p
-pline(s const byte[:]) bool: o := if starts(s, "spoiler-img:") { 12 } else { 0 }; r := s[o..s.len]; find(r, " ") < 0 && ((starts(r, "/uploads/") && core::media_kind(r) == 1) || (starts(r, "e2e-img:image/") && find(r, ":/uploads/") > 0))
+is_gif_url(r const byte[:]) bool:
+	if r.len < 8 || find(r, " ") >= 0 || find(r, "\n") >= 0 || find(r, "\t") >= 0: return false
+	s := if starts(r, "https://") { r[8..r.len] } else if starts(r, "http://") { r[7..r.len] } else { r }
+	sl := find(s, "/")
+	if sl <= 0: return false
+	host := lower(s[0..sl]); path := lower(s[sl..s.len]); q := find(path[..], "?"); h := find(path[..], "#")
+	stop := if q >= 0 && (h < 0 || q < h) { q } else if h >= 0 { h } else { path.len }
+	clean := path[0..stop]
+	ok_host := starts(host[..], "media") && find(host[..], ".giphy.com") > 0 || host[..] == "i.giphy.com" || starts(host[..], "media") && find(host[..], ".tenor.com") > 0 || host[..] == "c.tenor.com"
+	(ok_host && (core::media_kind(clean) == 1 || find(clean, "/giphy") >= 0 || find(clean, ".gif") >= 0)) || ((starts(r, "https://") || starts(r, "http://")) && core::ends(clean, ".gif"))
+pline(s const byte[:]) bool: o := if starts(s, "spoiler-img:") { 12 } else { 0 }; r := s[o..s.len]; find(r, " ") < 0 && ((starts(r, "/uploads/") && core::media_kind(r) == 1) || (starts(r, "e2e-img:image/") && find(r, ":/uploads/") > 0) || is_gif_url(r))
 word(c byte) bool: (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128
 clen(c byte) int: if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 }
 cpat(t const byte[:], i int, b int) int:

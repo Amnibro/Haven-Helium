@@ -5,7 +5,13 @@ use std, json, net.sio
 ```he
 use core
 struct Person { id int, name byte[>..], picked bool = false }
+struct Member { id int = 0, name byte[>..] = [], pending bool = false }
 PEOPLE Person[>..] ~= []
+MEMBERS Member[>..] ~= []
+OWNER ~= 0
+MCODE byte[>..] ~= []
+FIND byte[120] ~= [0;120]
+FIND_L ~= 0
 SKIP int[>..] ~= []
 REQUEST ~= -1
 WHEN real ~= 0.0
@@ -30,8 +36,44 @@ exclude(d json::Doc&, n int, key const byte[:]):
 	j ~= core::kids(d,json::member(d,n,key))
 	while j >= 0:
 		SKIP.push(core::gi(d,j,"id")); SKIP.push(core::gi(d,j,"user_id")); j = d.nodes[j].next
+matches(name const byte[:]) bool:
+	q := trim(FIND[0..FIND_L])
+	q.len == 0 || find(lower(name)[..], lower(q)[..]) >= 0
+member_add(id int, name const byte[:], pend bool):
+	if id <= 0: return
+	for i MEMBERS.len:
+		if MEMBERS[i].id == id:
+			if name.len > 0 && MEMBERS[i].name.len == 0: MEMBERS[i].name = str(name)
+			return
+	MEMBERS.push(Member{id:id,name:str(name),pending:pend})
+load_members(s core::Srv&, code const byte[:]):
+	MEMBERS.clear(); OWNER = 0; MCODE = str(code); k := core::find_chan(s,code); g := core::gfind(s,code)
+	if k >= 0:
+		d json::Doc ~= json::Doc{}; r,e := json::parse(s.chans[k].js[..],d)
+		if r >= 0:
+			OWNER = core::gi(d,r,"created_by")
+			for key ["group_members","members"]:
+				j ~= core::kids(d,json::member(d,r,key))
+				while j >= 0:
+					id := max(core::gi(d,j,"id"),core::gi(d,j,"user_id"))
+					nm := core::first(core::gs(d,j,"displayName"),core::gs(d,j,"username"),core::name_of(s,id))
+					member_add(id,nm[..],false); j = d.nodes[j].next
+			for key ["group_pending","pending"]:
+				j ~= core::kids(d,json::member(d,r,key))
+				while j >= 0:
+					id := max(core::gi(d,j,"id"),core::gi(d,j,"user_id"))
+					nm := core::first(core::gs(d,j,"displayName"),core::gs(d,j,"username"),core::name_of(s,id))
+					member_add(id,nm[..],true); j = d.nodes[j].next
+	if g >= 0 && s.gr[g].roster.len > 0:
+		rd json::Doc ~= json::Doc{}; rr,re := json::parse(s.gr[g].roster[..],rd)
+		if rr >= 0:
+			j ~= core::kids(rd,json::member(rd,rr,"members"))
+			while j >= 0:
+				id := core::gi(rd,j,"id")
+				nm := core::first(core::gs(rd,j,"displayName"),core::gs(rd,j,"username"),core::name_of(s,id))
+				member_add(id,nm[..],false); j = rd.nodes[j].next
 begin(s core::Srv&, code const byte[:]):
-	PEOPLE.clear(); SKIP.clear(); SKIP.push(s.uid); CODE = str(code); SIZE = 0; REQUEST = -1; WHEN = clock()
+	PEOPLE.clear(); SKIP.clear(); SKIP.push(s.uid); CODE = str(code); SIZE = 0; FIND_L = 0; REQUEST = -1; WHEN = clock()
 	for i s.users.len: if s.users[i].bot: SKIP.push(s.users[i].id)
 	k := core::find_chan(s,code)
 	if code.len > 0 && k >= 0:

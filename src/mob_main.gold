@@ -1399,7 +1399,7 @@ md_tags(m Mob&, disp const byte[:], tw f32, ids uint[>..]&) md::Tag[>..]:
 			if emojis::picture(g.key[..]) >= 0: g.val = copy(g.key); continue
 			u := emote_url(m,g.key[..])
 			if u.len > 0:
-				ids.push(hash(u[..])); pk := pic_of(m,u[..],false)
+				ids.push(hash(u[..])); pk := pic_of(m,u[..],false,false,images::FLAT)
 				if m.pics[pk].st != 3: g.val = copy(g.key)
 				continue
 			glyph := emojis::resolve(g.key[..])
@@ -1433,7 +1433,7 @@ draw_emoji_sprite(c ui::Context, m Mob&, e const byte[:], x f32, y f32, sz f32, 
 	if is_tok || is_em:
 		u := emote_url(m,e)
 		if u.len > 0:
-			pk := pic_of(m,u[..],false)
+			pk := pic_of(m,u[..],false,false,images::FLAT)
 			if m.pics[pk].st == 2 && m.pics[pk].w > 0 && m.pics[pk].h > 0:
 				ww := m.pics[pk].w as f32; hh := m.pics[pk].h as f32; f := sz/max(ww,hh)
 				ui::draw_image(c,ui::rect(x+(sz-ww*f)*0.5,y+(sz-hh*f)*0.5,ww*f,hh*f),picture(m,pk),ui::rgb(255,255,255)); return
@@ -2341,18 +2341,23 @@ thread_index(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 live_io(s core::Srv&) bool: s.st == core::S_LIVE && s.ss.len > 0
 games_open(s core::Srv&, tab int):
 	games::show(tab)
-	if live_io(s): net::sio_emit(s.ss[0],"get-high-scores","{\"game\":\"cookie_clicker\"}")
+	if live_io(s): net::sio_emit(s.ss[0],"get-high-scores","{\"game\":\"flappy\"}"); net::sio_emit(s.ss[0],"get-high-scores","{\"game\":\"cookie_clicker\"}")
 games_tops(s core::Srv&):
-	d json::Doc ~= json::Doc{}; games::TOPS.clear(); shippy::RANKS.clear(); r, e := json::parse(s.hsk[..],d); k ~= if r < 0 { -1 } else { d.nodes[r].first }
-	while k >= 0: games::TOPS.push(games::Top{core::gs(d,k,"username"),core::gi(d,k,"score")}); k = d.nodes[k].next
-	r2, e2 := json::parse(s.hsc[..],d); k = if r2 < 0 { -1 } else { d.nodes[r2].first }
-	while k >= 0 && shippy::RANKS.len < 5: shippy::RANKS.push(shippy::Rank{core::gs(d,k,"username"),core::gi(d,k,"score")}); k = d.nodes[k].next
+	d json::Doc ~= json::Doc{}; games::TOPS.clear(); shippy::RANKS.clear(); r, e := json::parse(s.hsc[..],d); k ~= if r < 0 { -1 } else { d.nodes[r].first }; rk ~= 1
+	while k >= 0 && games::TOPS.len < 25:
+		nm := core::gs(d,k,"username"); sc := core::gi(d,k,"score"); uid := core::gi(d,k,"user_id"); mine := (s.uid > 0 && uid == s.uid) || (s.me.len > 0 && nm[..] == s.me[..])
+		games::TOPS.push(games::Top{rank:rk,name:copy(nm),score:sc,mine:mine})
+		if shippy::RANKS.len < 15: shippy::RANKS.push(shippy::Rank{name:copy(nm),score:sc})
+		if mine && sc > play::num("shippy_best"): play::keep("shippy_best",sc)
+		rk += 1; k = d.nodes[k].next
 games_tend(m Mob&):
 	if play::TOLD.len > 0: toast(m,play::TOLD[..]); play::TOLD.clear()
 	if play::BUZZ || play::PULSE > 0: haptic(max(1,play::PULSE)); play::BUZZ = false; play::PULSE = 0
 	for one play::RESULTS:
 		if SERVERS.len == 0 || m.at >= SERVERS.len || !live_io(SERVERS[m.at]): continue
-		let s .= SERVERS[m.at]; net::sio_emit(s.ss[0],"submit-high-score",str("{\"game\":\"",one.game[..],"\",\"score\":",one.score,if one.meta.len > 0 { ",\"meta\":" } else { "" },one.meta[..],"}")[..]); net::sio_emit(s.ss[0],"get-high-scores",str("{\"game\":\"",one.game[..],"\"}")[..])
+		let s .= SERVERS[m.at]
+		if one.game[..] != "flappy": net::sio_emit(s.ss[0],"submit-high-score",str("{\"game\":\"",one.game[..],"\",\"score\":",one.score,if one.meta.len > 0 { ",\"meta\":" } else { "" },one.meta[..],"}")[..])
+		net::sio_emit(s.ss[0],"get-high-scores",str("{\"game\":\"",one.game[..],"\"}")[..])
 	play::RESULTS.clear()
 	for one play::WANTS:
 		if one.kind == 1: hand_out(m,"image/png",one.name[..],one.data[..])
@@ -3329,7 +3334,7 @@ clear_layout(m Mob&, reset bool = false):
 img_dims(m Mob&, url const byte[:], tw f32, pk int) f32, f32, bool:
 	mode := mob_look::LOOK.embed_size[..]; full := tw-48.0; CARD_W = max(CARD_W,full)
 	width := max(50.0,if mode == "small" { min(140.0,full) } else if mode == "medium" { min(200.0,full) } else { full })
-	hidden := (mob_look::LOOK.hide_media || mob_look::LOOK.lite || mob_look::LOOK.previews_folded || mob_look::LOOK.hide_embeds && starts_with(url,"http")) && (pk < 0 || !m.pics[pk].show)
+	hidden := (mob_look::LOOK.hide_media || mob_look::LOOK.lite || mob_look::LOOK.previews_folded || mob_look::LOOK.hide_embeds && (starts_with(url,"http") || md::is_gif_url(url))) && (pk < 0 || !m.pics[pk].show)
 	if hidden: return width,44.0,true
 	scale := if pk >= 0 && m.pics[pk].st == 2 && m.pics[pk].w > 0 { m.pics[pk].h as f32/m.pics[pk].w as f32 } else { 0.75 }
 	return width,clamp(width*scale,1.0,300.0),false
@@ -4112,8 +4117,9 @@ photo_view(c ui::Context, m Mob&, f ui::Rect, ep f32):
 	if ALBUM.toolbar: photo_bar(c,m,f)
 	if m.shkind == 19: export_photo(m,full)
 draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x f32, y f32, tw f32) bool:
-	t := mob_look::theme(); pk := pic_of(m, u, false); sp := starts_with(u, "spoiler-img:") && !m.pics[pk].show
-	pw,ph,hm := img_dims(m,u,tw,pk); ok := m.pics[pk].st == 2
+	norm := if starts_with(u,"http://") || starts_with(u,"https://") || starts_with(u,"/uploads/") || starts_with(u,"e2e-img:") || starts_with(u,"spoiler-img:") { str(u) } else { str("https://",u) }
+	t := mob_look::theme(); pk := pic_of(m, norm[..], false); sp := starts_with(u, "spoiler-img:") && !m.pics[pk].show
+	pw,ph,hm := img_dims(m,norm[..],tw,pk); ok := m.pics[pk].st == 2
 	r := ui::rect(x,y+2.0,pw,ph)
 	if ok && !sp && !hm:
 		iw := min(pw,ph*m.pics[pk].w as f32/max(1.0,m.pics[pk].h as f32))
@@ -4130,8 +4136,8 @@ draw_inline_pic(c ui::Context, m Mob&, s core::Srv&, id int, u const byte[:], x 
 		ui::fill_rect(c, r, mob_look::rad(8.0), mob_look::col_opaque(t.bg_tertiary))
 		say(c, ui::rect(x + 14.0, y + ph * 0.5 - 8.0, pw - 20.0, 20.0), pic_note(m.pics[pk]), m.f_sm, mob_look::col_opaque(t.bg_tertiary), mob_look::col_opaque(t.text_muted))
 	if tapped(r):
-		if sp || hm: m.pics[pk].show = true; img_dirty(m,hash(u))
-		else: view_photo(m,s,id,u)
+		if sp || hm: m.pics[pk].show = true; img_dirty(m,hash(norm[..]))
+		else: view_photo(m,s,id,norm[..])
 		return true
 	false
 middle(f ui::Font, s const byte[:], w f32) byte[>..]:
@@ -4238,7 +4244,7 @@ draw_frag(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte[:]
 	if st & (md::T | md::CHIP) != 0: ui::fill_rect(c,back,4.0,mob_look::cola(t.accent,38))
 	if pic && st & md::CHIP != 0 && m.pg[z].acts[f.act].id > 0: draw_srv_bubble(c,m,m.pg[z].acts[f.act].id-1,ui::rect(x,y,f.h,f.h),false)
 	else if pic && st & md::U != 0 && emojis::picture(seg[..]) < 0:
-		u := emote_url(m,seg[..]); pk := pic_of(m,u[..],false); pw := m.pics[pk].w as f32; ph := m.pics[pk].h as f32
+		u := emote_url(m,seg[..]); pk := pic_of(m,u[..],false,false,images::FLAT); pw := m.pics[pk].w as f32; ph := m.pics[pk].h as f32
 		if m.pics[pk].st == 2 && pw > 0.0 && ph > 0.0: k := f.h/max(pw,ph); ui::draw_image(c,ui::rect(x+(f.h-pw*k)*0.5,y+(f.h-ph*k)*0.5,pw*k,ph*k),picture(m,pk),ui::rgb(255,255,255))
 	else if pic: draw_emoji_sprite(c,m,seg[..],x,y,f.h,bg,fg)
 	else:
@@ -5169,6 +5175,7 @@ focus_choice(m Mob&, s core::Srv&, k int, id int):
 		CARET = m.dl; ACEND = CARET; HINTS.pending = true; start_ime(m,0)
 	else if id == 14: core::pins(s); open_sheet(m,3)
 	else if id == 15: thread_list(m,s)
+	else if id == 16 && s.chans[k].dm && s.chans[k].group: group::load_members(s,s.cur[..]); open_sheet(m,93)
 	else if id == 16 && mob_look::LOOK.layout[..] == "amniview" && live_io(s): crew::begin(s); open_sheet(m,87)
 	else if id == 16: m.dtab = 0; m.dright = true; m.dleft = false; m.rsc = 0
 	else if id == 17 || id == 18:
@@ -5285,6 +5292,7 @@ draw_topbar(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, back bool)
 		title_text(c,m,m.f_tb,ttl[..],x+56.0,y+(if isdm { 7.0 } else if topical { 8.0 } else { (bh-18.0*FS)*0.5 }),tw0,20.0*FS,t.bg_primary)
 		if topical: label_at(c,F_11,ui::rect(x+56.0,y+11.0+20.0*FS,tw0,15.0*FS),fit_text(F_11,s.chans[ck].topic[..],tw0)[..],t.bg_primary,t.text_muted)
 		if isdm: dm_tag(c,m,s,x+56.0,y+9.0+19.0*FS,tw0)
+		if s.cur.len > 0 && tapped(ui::rect(x+55.0,y,tw0,bh)): m.ch_act = copy(s.cur); open_sheet(m,21)
 		rx := x + w - 56.0
 		if ibtn_clear(c, ui::rect(rx, y + 6.0, 40.0, 40.0), 7, 24.0, t.text_secondary): m.dright = !m.dright; m.dleft = false
 		rx -= 40.0
@@ -6097,15 +6105,24 @@ dm_dialog(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, kind int):
 		break
 	pop_clip(c,frame)
 draw_dm_section(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, cy f32&, maxy f32&):
-	t := mob_look::theme(); dm_n ~= 0
-	for i s.chans.len: if s.chans[i].dm: dm_n += 1
-	if dm_n == 0: return
+	t := mob_look::theme()
 	if cy + 34.0 >= y && cy <= y + h:
 		if mob_look::LOOK.clear_edges: ui::fill_rect(c, ui::rect(x + 12.0, cy + 2.0, w - 24.0, 1.0), 0.0, mob_look::cola(t.border, 179))
 		if draw_cat_head(c, m, x, cy + 3.0, w, 30.0, 0.0, lang::t("DIRECT MESSAGES"), m.dm_fold, if m.dm_fold { core::tally(s); s.heat.dms } else { 0 }, -1, false, 28.0): m.dm_fold = !m.dm_fold
 		if ibtn_clear(c, ui::rect(x + w - 38.0, cy + 5.0, 28.0, 28.0), 46, 18.0, t.text_muted): open_sheet(m,45)
 	cy += 34.0; maxy += 34.0
 	if !m.dm_fold:
+		if cy + 34.0 >= y && cy <= y + h:
+			pw := (w - 34.0) / 3.0; labs := [lang::t("Notes"), lang::t("+ Group"), lang::t("Friends")]
+			for q 3:
+				pr := ui::rect(x + 10.0 + q as f32 * (pw + 7.0), cy + 3.0, pw, 27.0)
+				ui::fill_rect(c, pr, mob_look::rad(13.0), mob_look::col_opaque(t.bg_tertiary))
+				label_at(c, m.f_xs, ui::rect(pr.x + 2.0, pr.y + 5.5, pr.w - 4.0, 15.0), labs[q], t.bg_tertiary, t.text_secondary, 1)
+				if tapped(pr):
+					if q == 0 && s.uid > 0: core::dm(s, s.uid); m.dleft = false; toast(m, "Opening Saved Notes")
+					else if q == 1: group::begin(s, ""); open_sheet(m, 37)
+					else if q == 2: friends::open(s); open_sheet(m, 50)
+		cy += 34.0; maxy += 34.0
 		dm_rows(c,m,s,ui::rect(x,y,w,h),cy,maxy,false)
 DMTALL f32 ~= 0.0
 dms_lead(s const core::Srv&) bool:
@@ -8725,11 +8742,16 @@ group_picker(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	ui::fill_rect(c,card,17.0,mob_look::col_opaque(t.bg_tertiary))
 	label_at(c,m.f_hd,ui::rect(x+19.0,y+19.0,w-38.0,25.0),if creating { lang::t("New group") } else { lang::t("Add people") },t.bg_tertiary,t.text_primary)
 	if creating && m.shkind != 0: field_box(c,m,frame.x,frame.y,x+17.0,y+53.0,w-34.0,42.0,group::NAME[..],group::SIZE,lang::t("Group name (optional)"),0,false,8.0); group::SIZE = group::name_length(group::NAME[0..group::SIZE])
-	top := y+(if creating { 107.0 } else { 57.0 }); area := ui::rect(x+17.0,top,w-34.0,max(1.0,y+h-71.0-top))
-	drag_scroll(m,97,area,m.ssc,max(0,group::PEOPLE.len*48-area.h as int)); push_clip(c,area)
-	if group::PEOPLE.len == 0: label_at(c,m.f_r,area,if group::REQUEST >= 0 { lang::t("Loading...") } else { lang::t("Nobody to add yet") },t.bg_tertiary,t.text_secondary)
+	sy := y+(if creating { 103.0 } else { 53.0 })
+	if m.shkind != 0: field_box(c,m,frame.x,frame.y,x+17.0,sy,w-34.0,40.0,group::FIND[..],group::FIND_L,lang::t("Search people…"),0,false,8.0)
+	top := sy+48.0; area := ui::rect(x+17.0,top,w-34.0,max(1.0,y+h-71.0-top)); shown_n ~= 0
+	for j group::PEOPLE.len: if group::matches(group::PEOPLE[j].name[..]): shown_n += 1
+	drag_scroll(m,97,area,m.ssc,max(0,shown_n*48-area.h as int)); push_clip(c,area)
+	if shown_n == 0: label_at(c,m.f_r,area,if group::REQUEST >= 0 { lang::t("Loading...") } else if group::PEOPLE.len > 0 { lang::t("No matching people") } else { lang::t("Nobody to add yet") },t.bg_tertiary,t.text_secondary)
+	vi ~= 0
 	for j group::PEOPLE.len:
-		ry := top+(j*48-m.ssc) as f32
+		if !group::matches(group::PEOPLE[j].name[..]): continue
+		ry := top+(vi*48-m.ssc) as f32; vi += 1
 		if ry+48.0 < top: continue
 		if ry >= area.y+area.h: break
 		r := ui::rect(area.x,ry,area.w,48.0); cb := ui::rect(area.x+4.0,ry+14.0,20.0,20.0)
@@ -8860,6 +8882,11 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 		if s.chans[k].forum: net::sio_emit(s.ss[0],"mark-forum-read",core::arg(code[..],"")[..])
 		core::sighted(s,code[..]); toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
 	if i == 1: open_sheet(m,34); return
+	if i == 27: group::load_members(s,code[..]); open_sheet(m,93); return
+	if i == 28:
+		if live_io(s): net::sio_emit(s.ss[0],"delete-group-dm-for-everyone",core::arg(code[..],"")[..]); toast(m,lang::t("Deleting group…"))
+		else: toast(m,lang::t("The server didn't answer. Try again."))
+		return
 	if i == 18: group::begin(s,code[..]); open_sheet(m,37); return
 	if i == 2 || i == 3:
 		if i == 2: gfx::set_clipboard(code[..])
@@ -9362,6 +9389,31 @@ friend_prompt(c ui::Context,m Mob&,s core::Srv&,f ui::Rect):
 				else: toast(m,"Unable to remove friend. Check your connection.")
 			friends::REMOVE = 0; return
 	if shut(f,box): friends::REMOVE = 0
+group_members_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect):
+	t := mob_look::theme(); bg u32 := t.bg_primary; x := f.x; y := f.y; w := f.w; bar := mob_look::tap(max(52.0 as f32,FS*23.0+12.0)); cy := y+bar*0.5
+	ui::fill_rect(c,f,0.0,mob_look::col_opaque(bg)); ui::fill_rect(c,ui::rect(x,y,w,bar),0.0,mob_look::col_opaque(t.bg_secondary)); ui::fill_rect(c,ui::rect(x,y+bar,w,1.0),0.0,mob_look::col_opaque(t.border))
+	if ibtn_clear(c,ui::rect(x+4.0,cy-24.0,48.0,48.0),2,21.0,t.text_primary): m.shkind = 0; return
+	label_at(c,m.f_hd,ui::rect(x+55.0,cy-11.0*FS,w-157.0,23.0*FS),lang::t("Group members"),t.bg_secondary,t.text_primary)
+	if hbtn(c,m,ui::rect(x+w-108.0,cy-17.0,95.0,34.0),lang::t("+ Add"),t.accent,mob_look::on_accent(t),10.0,true): group::begin(s,group::MCODE[..]); open_sheet(m,37); return
+	area := ui::rect(x,y+bar+1.0,w,max(1.0,f.h-bar-1.0)); rh := 58.0; is_owner := group::OWNER > 0 && s.uid == group::OWNER
+	drag_scroll(m,109,area,m.ssc,max(0,group::MEMBERS.len*58-area.h as int)); push_clip(c,area)
+	if group::MEMBERS.len == 0: label_at(c,m.f_r,ui::rect(x+17.0,area.y+28.0,w-34.0,24.0),lang::t("No members loaded"),bg,t.text_muted,1)
+	for j group::MEMBERS.len:
+		let mb .= group::MEMBERS[j]; ry := area.y+(j*58-m.ssc) as f32
+		if ry+rh < area.y: continue
+		if ry >= area.y+area.h: break
+		rr := ui::rect(x+12.0,ry+4.0,w-24.0,rh-8.0); ui::fill_rect(c,rr,mob_look::rad(10.0),mob_look::col_opaque(t.bg_secondary))
+		can_rm := is_owner && !mb.pending && mb.id != s.uid
+		label_at(c,m.f_tb,ui::rect(rr.x+14.0,rr.y+12.0,rr.w-(if can_rm { 108.0 } else { 95.0 }),24.0),if mb.name.len > 0 { mb.name[..] } else { str("User ",mb.id)[..] },t.bg_secondary,t.text_primary)
+		if mb.id == group::OWNER: label_at(c,m.f_xs,ui::rect(rr.x+rr.w-85.0,rr.y+17.0,74.0,17.0),lang::t("Creator"),t.bg_secondary,t.accent,2)
+		else if mb.pending: label_at(c,m.f_xs,ui::rect(rr.x+rr.w-85.0,rr.y+17.0,74.0,17.0),lang::t("Pending"),t.bg_secondary,t.text_muted,2)
+		else if can_rm:
+			rb := ui::rect(rr.x+rr.w-84.0,rr.y+10.0,74.0,30.0)
+			if hbtn(c,m,rb,lang::t("Remove"),t.danger,0xffffff,8.0,true):
+				if live_io(s): net::sio_emit(s.ss[0],"remove-group-member",core::arg(group::MCODE[..],str(",\"userId\":",mb.id))[..]); group::load_members(s,group::MCODE[..]); toast(m,lang::t("Removed from group"))
+				continue
+		if tapped(rr) && !mb.pending: m.profid = mb.id; card::begin(s,mb.id); open_sheet(m,5)
+	pop_clip(c,f)
 friends_page(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,wx f32,wy f32):
 	friends::refresh(s)
 	t := mob_look::theme(); bg u32 := t.bg_primary; x := f.x; y := f.y; w := f.w
@@ -9376,7 +9428,13 @@ friends_page(c ui::Context,m Mob&,s core::Srv&,f ui::Rect,wx f32,wy f32):
 	label_at(c,m.f_hd,ui::rect(x+56.0,cy-11.0*FS,w*0.5-35.0,23.0*FS),lang::t("Friends"),t.bg_secondary,t.text_primary)
 	count := lang::f(if n == 1 { "%1$d friend" } else { "%1$d friends" },str(n)[..])
 	label_at(c,m.f_sm,ui::rect(x+w*0.5,cy-8.0*FS,w*0.5-16.0,17.0*FS),count[..],t.bg_secondary,t.text_muted,2)
-	area := ui::rect(x,y+bar+1.0,w,f.h-bar-1.0); rh := max(56.0 as f32,FS*33.0+14.0)
+	hit_uid := friends::find_pump(s)
+	if hit_uid > 0: core::dm(s,hit_uid); m.at_chat = true; m.shkind = 0; return
+	fy := y+bar+9.0; bw := 88.0; msg_ev := field_box(c,m,wx,wy,x+14.0,fy,max(80.0,w-bw-35.0),42.0,friends::FIND[..],friends::FIND_L,lang::t("Find username to message…"),0,true,10.0)
+	if hbtn(c,m,ui::rect(x+w-bw-14.0,fy,bw,42.0),if friends::FIND_ACK >= 0 { lang::t("…") } else { lang::t("Message") },t.accent,mob_look::on_accent(t),10.0,true) || msg_ev == 2: friends::find_start(s)
+	err_h := if friends::FIND_MSG.len > 0 { 22.0 } else { 0.0 }
+	if friends::FIND_MSG.len > 0: label_at(c,m.f_sm,ui::rect(x+15.0,fy+44.0,w-32.0,18.0),friends::FIND_MSG[..],bg,t.danger)
+	area := ui::rect(x,fy+50.0+err_h,w,max(1.0,f.h-bar-50.0-err_h)); rh := max(56.0 as f32,FS*33.0+14.0)
 	total := 17.0+n as f32*rh+(if online > 0 && online < n { 96.0 } else { 48.0 })
 	settings_scroll(m,107,area,friends::OFFSET,max(0,ceil(total-area.h) as int))
 	push_clip(c,area)
@@ -9867,6 +9925,7 @@ draw_sheet(c ui::Context, m Mob&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	if kind == easybot::PAGE: bot_page(c,m,frame,wx,wy); return
 	if kind == cal::DETAIL: cal_sheet(c,m,SERVERS[active],frame,ep); return
 	if kind == 50: friends_page(c,m,SERVERS[active],frame,wx,wy); return
+	if kind == 93: group_members_page(c,m,SERVERS[active],frame); return
 	if kind == 5: member_card(c,m,SERVERS[active],frame,wx,wy); return
 	if kind == 4:
 		if SERVERS[active].sparent > 0: thread_page(c,m,SERVERS[active],frame,wx,wy)

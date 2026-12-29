@@ -21,9 +21,9 @@ extern "libpng16.so.16?" {
 	png_free(im uint) = "png_image_free";
 }
 struct Box { w int = 420, h int = 320, r f32 = 0.0 }
-struct Reel { ticket int = 0, clip gif::Clip = gif::Clip{}, movie byte[>..] = [], w int = 0, h int = 0, round int = 0, shape int = 0 }
+struct Reel { ticket int = 0, clip gif::Clip = gif::Clip{}, wclip vp8l::Clip = vp8l::Clip{}, webp bool = false, movie byte[>..] = [], w int = 0, h int = 0, round int = 0, shape int = 0 }
 struct Task { step bool = false, path byte[>..] = [], dest byte[>..] = [], ticket int = 0, data byte[>..] = [], small bool = false, url byte[>..] = [], headers byte[>..] = [], keys byte[>..] = [], full bool = false, key core::MediaKey = core::MediaKey{}, prior int = 0, shape int = 0, box Box = Box{}, bell int = -1, cut f32[4] = [0.0;4], top int = 1920, spin int = 0 }
-struct Picture { step bool = false, big bool = false, lost bool = false, reel bool = false, ms int = 0, path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
+struct Picture { step bool = false, big bool = false, lost bool = false, reel bool = false, ms int = 0, path byte[>..] = [], ticket int = 0, w int = 0, h int = 0, data byte[>..] = [], clip gif::Clip = gif::Clip{}, wclip vp8l::Clip = vp8l::Clip{}, webp bool = false, movie byte[>..] = [], source byte[>..] = [], round int = 0 }
 TILE := 7
 RAW := 8
 FLAT := 9
@@ -183,13 +183,15 @@ process(job Task&) Picture:
 	if photo: sz.push(fw); sz.push(fh)
 	else if !dec_pic(job.data[..],src,sz,if job.full { 1024 } else if job.small { 512 } else { 0 }) || sz.len != 2 || sz[0] <= 0 || sz[1] <= 0 || sz[0]*sz[1]*4 != src.len: img.big = sz.len == 2 && (sz[0] as real)*(sz[1] as real) > (if job.data.len > 0 && job.data[0] == 'R' { MUCH } else { SOME }) as real; return img
 	if job.small && job.shape >= 100 && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
+	else if job.small && job.shape >= 100 && job.data[0] == 'R' && vp8l::is_anim(job.data[..]): vp8l::begin(img.wclip,job.data[..],clock()); img.webp = img.wclip.ok; spare()
 	if job.small && sz[0] != sz[1]: crop(src,sz[0],sz[1]); sz[0] = min(sz[0],sz[1]); sz[1] = sz[0]
 	if job.shape == COVER && job.box.w > 0 && job.box.h > 0: side := location::facing(job.data[..]) > 4; cw := if side { job.box.h } else { job.box.w }; ch := if side { job.box.w } else { job.box.h }; nw := clamp(sz[1]*cw/ch,1,sz[0]); nh := clamp(sz[0]*ch/cw,1,sz[1]); crop(src,sz[0],sz[1],nw,nh); sz[0] = nw; sz[1] = nh
-	edge := if job.shape >= 1000 { 512.0 } else if job.shape >= 100 { 256.0 } else if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else { job.box.h as f32 }
+	edge := if job.shape >= 1000 { 512.0 } else if job.shape >= 100 { 256.0 } else if job.shape == TILE { 224.0 } else { 72.0 }; ori := location::facing(job.data[..]); aw := if job.full { 4096.0 } else if job.small { edge } else if job.shape == FLAT && job.box.w == 0 { 255.0 } else { job.box.w as f32 }; ah := if job.full { 4096.0 } else if job.small { edge } else if job.shape == FLAT && job.box.h == 0 { 255.0 } else { job.box.h as f32 }
 	bw := if ori > 4 { ah } else { aw }; bh := if ori > 4 { aw } else { ah }
 	half := max(sz[0],sz[1])/2; f := if photo && job.full && half >= 3973 && half < 4096 { 0.5 as f32 } else { min(1.0,min(bw/sz[0] as f32,bh/sz[1] as f32)) }
 	img.w = max(1,(sz[0] as f32*f) as int); img.h = max(1,(sz[1] as f32*f) as int)
 	if !job.small && job.path.len == 0 && job.data[0] == 'G': gif::begin(img.clip,job.data[..],src[..],clock())
+	else if !job.small && job.path.len == 0 && job.data[0] == 'R' && vp8l::is_anim(job.data[..]): vp8l::begin(img.wclip,job.data[..],clock()); img.webp = img.wclip.ok; spare()
 	if photo:
 		if !jpg::decode(job.data[..],img.w,img.h,img.data,(fw-sz[0])/2,(fh-sz[1])/2,sz[0],sz[1],ori): return Picture{big:fw*fh > jpg::MOST,ticket:job.ticket}
 		if ori > 4: swap(img.w,img.h)
@@ -241,23 +243,32 @@ keep(list Source[>..]&, work Task&):
 	while list.len >= 37 || n > 7340032: n -= list[0].bytes.len; remove_at(list,0)
 	list.push(Source{work.ticket,work.data})
 post(reels Reel[>..]&, img Picture&, shape int = 0):
-	if img.clip.frame.ok:
-		room ~= 33554432-img.clip.pixels.len*2-img.movie.len; img.ms = img.clip.frame.ms
-		for i reels.len: room -= reels[i].clip.pixels.len*2+reels[i].movie.len
-		if room >= 0: img.reel = true; reels.push(Reel{ticket:img.ticket,w:img.w,h:img.h,round:img.round,shape:shape}); swap(reels[reels.len-1].clip,img.clip); swap(reels[reels.len-1].movie,img.movie)
-		img.clip.frame.ok = false; img.clip.pixels = []; img.clip.keep = []; img.movie = []
+	if img.clip.frame.ok || (img.webp && img.wclip.ok):
+		cost := if img.webp { img.wclip.pixels.len*2+img.wclip.data.len } else { img.clip.pixels.len*2+img.movie.len }
+		room ~= 33554432-cost; img.ms = if img.webp { img.wclip.ms } else { img.clip.frame.ms }
+		for i reels.len: room -= if reels[i].webp { reels[i].wclip.pixels.len*2+reels[i].wclip.data.len } else { reels[i].clip.pixels.len*2+reels[i].movie.len }
+		if room >= 0: img.reel = true; reels.push(Reel{ticket:img.ticket,webp:img.webp,w:img.w,h:img.h,round:img.round,shape:shape}); swap(reels[reels.len-1].clip,img.clip); swap(reels[reels.len-1].wclip,img.wclip); swap(reels[reels.len-1].movie,img.movie)
+		img.clip.frame.ok = false; img.clip.pixels = []; img.clip.keep = []; img.wclip.ok = false; img.wclip.pixels = []; img.wclip.data = []; img.movie = []
 	qput(img); wake::knock()
 step(reels Reel[>..]&, ticket int):
 	img ~= Picture{step:true,ticket:ticket}
 	for i reels.len:
 		if reels[i].ticket != ticket: continue
 		let r .= reels[i]
+		if r.webp:
+			if !vp8l::advance(r.wclip,r.wclip.due): spare(); break
+			spare(); img.w = r.w; img.h = r.h; img.ms = r.wclip.ms
+			if r.shape >= 100: whole ~= copy(r.wclip.pixels); frame(whole,r.wclip.w,r.wclip.h,r.w,r.shape,img.data)
+			else if r.wclip.w == r.w && r.wclip.h == r.h: img.data = copy(r.wclip.pixels)
+			else: emo::shrink(r.wclip.pixels[..],r.wclip.w,r.wclip.h,r.w,r.h,img.data)
+			if r.shape < 100 && r.shape != FLAT: soften(img.data,r.w,r.h,r.round)
+			break
 		if !gif::advance(r.clip,r.movie[..],r.clip.due): break
 		img.w = r.w; img.h = r.h; img.ms = r.clip.frame.ms
 		if r.shape >= 100: whole ~= copy(r.clip.pixels); frame(whole,r.clip.w,r.clip.h,r.w,r.shape,img.data)
 		else if r.clip.w == r.w && r.clip.h == r.h: img.data = copy(r.clip.pixels)
 		else: emo::shrink(r.clip.pixels[..],r.clip.w,r.clip.h,r.w,r.h,img.data)
-		if r.shape < 100: soften(img.data,r.w,r.h,r.round)
+		if r.shape < 100 && r.shape != FLAT: soften(img.data,r.w,r.h,r.round)
 		break
 	qput(img); wake::knock()
 reuse(list Source[>..]&, job Task&, reels Reel[>..]&) bool:

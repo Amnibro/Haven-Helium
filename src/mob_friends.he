@@ -19,6 +19,11 @@ OFFSET f32 ~= 0.0
 REQUEST ~= -1
 SENT ~= 0.0
 EXTRA core::User[>..] ~= []
+FIND byte[120] ~= [0;120]
+FIND_L ~= 0
+FIND_ACK ~= -1
+FIND_AT real ~= 0.0
+FIND_MSG byte[>..] ~= []
 position(id int) int:
 	for i ROWS.len: if ROWS[i].id == id: return i
 	-1
@@ -95,8 +100,24 @@ refresh(s core::Srv&):
 	if position(REMOVE) < 0: REMOVE = 0
 	remember(s)
 open(s core::Srv&):
-	REMOVE = 0; PROFILE = 0; OFFSET = 0; REV = -1; REQUEST = -1; EXTRA.clear(); refresh(s)
+	REMOVE = 0; PROFILE = 0; OFFSET = 0; REV = -1; REQUEST = -1; FIND_L = 0; FIND_ACK = -1; FIND_MSG.clear(); EXTRA.clear(); refresh(s)
 	if ROWS.len > 0: SENT = clock(); REQUEST = group::members(s)
+find_start(s core::Srv&):
+	q := trim(FIND[0..FIND_L]); FIND_MSG.clear()
+	if q.len == 0: FIND_MSG = str("Enter a username"); return
+	if s.ss.len == 0 || s.st != core::S_LIVE: FIND_MSG = str("Connect to a server first"); return
+	FIND_AT = clock(); FIND_ACK = net::sio_call(s.ss[0],"find-user",str("{\"name\":",core::jq(q),"}")[..])
+find_pump(s core::Srv&) int:
+	if FIND_ACK < 0: return 0
+	if s.ss.len == 0 || s.st != core::S_LIVE || clock()-FIND_AT > 7.0: FIND_ACK = -1; FIND_MSG = str("Lookup timed out"); return 0
+	raw byte[>..] ~= []
+	if !net::sio_ack(s.ss[0],FIND_ACK,raw): return 0
+	FIND_ACK = -1; d json::Doc ~= json::Doc{}; r := core::reply_root(d,raw[..])
+	if r < 0: FIND_MSG = str("User not found"); return 0
+	if core::gs(d,r,"error")[..] == "rate": FIND_MSG = str("Too many lookups — wait a moment"); return 0
+	id := core::gi(d,r,"id")
+	if id <= 0: FIND_MSG = str("User not found"); return 0
+	FIND_L = 0; FIND_MSG.clear(); id
 remove(s core::Srv&) bool:
 	id := REMOVE; REMOVE = 0
 	if !same(s) || id <= 0 || core::friendindex(s,id) < 0: return false

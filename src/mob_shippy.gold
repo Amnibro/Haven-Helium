@@ -9,7 +9,7 @@ use lang
 PAINT u32[8] := [0xFFe74c3c as u32, 0xFF3498db as u32, 0xFF2ecc71 as u32, 0xFFf39c12 as u32, 0xFF9b59b6 as u32, 0xFF1abc9c as u32, 0xFFe67e22 as u32, 0xFFc0392b as u32]
 struct Stack { x f32 = 0.0, top f32 = 0.0, low f32 = 0.0, scored bool = false, hue int = 0 }
 struct Rank { name byte[>..] = [], score int = 0 }
-struct Sail { mode int = 0, score int = 0, y f32 = 0.0, fall f32 = 0.0, wait f32 = 0.0, stacks Stack[>..] = [], won bool = false, fresh bool = true }
+struct Sail { mode int = 0, score int = 0, y f32 = 0.0, fall f32 = 0.0, wait f32 = 0.0, stacks Stack[>..] = [], won bool = false, fresh bool = true, board bool = false }
 G Sail ~= Sail{}
 RANKS Rank[>..] ~= []
 open(): G = Sail{}
@@ -34,7 +34,10 @@ veil(r ui::Rect, title const byte[:], sub const byte[:]):
 frame(r ui::Rect):
 	c := play::C; k := max(0.07, r.h / 640.0)
 	if G.fresh: reset(r.h)
-	if play::press(r):
+	bq := ui::rect(r.x + r.w - 57.0, r.y + 12.0, 44.0, 44.0); can_b := G.mode == 0 || G.mode == 2
+	if can_b && play::press(bq): G.board = !G.board
+	else if G.board && play::press(r): G.board = false
+	else if !G.board && play::press(r):
 		if G.mode == 2: G.mode = 0; reset(r.h)
 		else: if G.mode == 0 { G.mode = 1; reset(r.h) } G.fall = -6.5 * k
 	if G.mode == 1 && play::LIVE: step(r, k)
@@ -53,13 +56,17 @@ frame(r ui::Rect):
 	for ex [0.42 as f32, 0.63 as f32]: ui::fill_circle(c, ui::rect(bx + bs * ex - eye, by + bs * 0.38 - eye, eye * 2.0, eye * 2.0), ui::rgb(85, 51, 204))
 	cx := r.x + r.w * 0.5
 	if G.mode == 1: play::mid(str(G.score)[..], cx, r.y + 47.0, 36.0, ui::rgba(255, 255, 255, 230), true)
-	if G.mode == 0: veil(r, str("🚢 ", lang::t("Shippy Container"))[..], lang::t("Tap to start"))
-	if G.mode == 2: veil(r, str("Score: ", G.score)[..], lang::t("Tap to retry")); if G.won { play::mid("⭐ New Best! ⭐", cx, r.y + r.h * 0.5 + 38.0, 18.0, ui::rgb(255, 193, 7), true) } board(r)
+	if G.mode == 0 && !G.board: veil(r, str("🚢 ", lang::t("Shippy Container"))[..], lang::t("Tap to start"))
+	if G.mode == 2 && !G.board: veil(r, str("Score: ", G.score)[..], lang::t("Tap to retry")); if G.won { play::mid("⭐ New Best! ⭐", cx, r.y + r.h * 0.5 + 38.0, 18.0, ui::rgb(255, 193, 7), true) }
+	if G.board || G.mode == 2 && !G.board && RANKS.len > 0: board(r, G.board)
+	if can_b: ui::fill_circle(c, bq, if G.board { ui::rgba(255, 193, 7, 210) } else { ui::rgba(0, 0, 0, 150) }); ui::stroke_rect(c, bq, 22.0, 1.0, ui::rgba(255, 193, 7, 170)); play::mid("🏆", bq.x + 22.0, bq.y + 22.0, 18.0, ui::rgb(255, 255, 255), true)
 	foot(r); play::unhem(ui::rect(0.0, 0.0, 4000.0, 4000.0))
-board(r ui::Rect):
-	n := min(5, RANKS.len); if n == 0: return
-	top := r.y + r.h * 0.5 + 70.0; cx := r.x + r.w * 0.5; medals := ["🥇", "🥈", "🥉"]; ui::fill_rect(play::C, ui::rect(r.x + r.w * 0.1, top - 4.0, r.w * 0.8, 20.0 * (n + 1) as f32 + 8.0), 8.0, ui::rgba(0, 0, 0, 136)); play::mid("🏆 Leaderboard", cx, top + 10.0, 13.0, ui::rgb(255, 193, 7), true)
-	for i n: rank := if i < 3 { str(medals[i]) } else { str(i + 1, ".") }; play::fitted(str(rank[..], " ", RANKS[i].name[..], " — ", RANKS[i].score)[..], cx, top + 20.0 * (i + 1) as f32 + 10.0, 12.0, r.w * 0.8 - 14.0, ui::rgb(255, 255, 255), true)
+board(r ui::Rect, full bool):
+	n := min(if full { 15 } else { 5 }, RANKS.len); if n == 0 && !full: return
+	bh := 22.0 * (max(1, n) + 1) as f32 + (if full { 30.0 } else { 10.0 }); top := if full { r.y + max(72.0, (r.h - bh) * 0.5 - 20.0) } else { r.y + r.h * 0.5 + 70.0 }; cx := r.x + r.w * 0.5; medals := ["🥇", "🥈", "🥉"]; card := ui::rect(r.x + r.w * 0.08, top - 4.0, r.w * 0.84, bh); ui::fill_rect(play::C, card, 10.0, ui::rgba(10, 15, 25, 220)); ui::stroke_rect(play::C, card, 10.0, 1.0, ui::rgba(255, 193, 7, 120)); play::mid("🏆 Leaderboard", cx, top + 11.0, 14.0, ui::rgb(255, 213, 79), true)
+	if n == 0: play::mid(lang::t("No scores yet"), cx, top + 34.0, 12.0, ui::rgba(255, 255, 255, 180))
+	for i n: rank := if i < 3 { str(medals[i]) } else { str("#", i + 1) }; play::fitted(str(rank[..], " ", RANKS[i].name[..], " — ", RANKS[i].score)[..], cx, top + 22.0 * (i + 1) as f32 + 11.0, 12.0, card.w - 18.0, ui::rgb(255, 255, 255), true)
+	if full: play::mid(lang::t("Tap anywhere to close"), cx, card.y + card.h - 12.0, 11.0, ui::rgba(255, 255, 255, 150))
 foot(r ui::Rect):
 	line := lang::t("🇺🇸  Drew's shipment got hung up. Help him find his casual clothes from Albany."); bh := play::para(line, 0.0, 0.0, r.w - 44.0, 12.0, ui::rgb(255, 255, 255), true, false) + 20.0; by := r.y + r.h - 12.0 - bh; ty := by - 8.0 - play::tall(18.0, true)
 	play::shade(str("Score: ", G.score)[..], r.x + 12.0, ty, 18.0, ui::rgb(255, 255, 255), true); best := str("Best: ", play::num("shippy_best")); play::shade(best[..], r.x + r.w - 12.0 - play::span(best[..], 14.0), ty + 3.0, 14.0, ui::rgba(255, 255, 255, 204))
