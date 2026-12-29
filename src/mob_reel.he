@@ -10,6 +10,7 @@ struct Fault { why byte[>..] = [] }
 LINES := 17
 STILL := 35.0
 PORT ~= 0
+CREW ~= 0
 WORD byte[>..] ~= []
 name(url const byte[:]) byte[>..]:
 	q := find(url,"?"); s := if q >= 0 { url[..q] } else { url }; at ~= s.len; o byte[>..] ~= []
@@ -50,7 +51,7 @@ give(l Line&) bool:
 shut(list Line[>..]&, i int):
 	if list[i].up: net::tls_close(list[i].web[0].c)
 	net::close(list[i].fd); remove_at(list,i)
-thread_fn run(film Film):
+play(film Film&):
 	wake::BELL = max(wake::BELL,film.bell); list Line[>..] ~= []; on ~= true; p net::Poll ~= net::Poll{}
 	while on:
 		net::clear(p); net::add(p,film.fd,net::READ); busy ~= false
@@ -74,7 +75,13 @@ thread_fn run(film Film):
 			if !live: shut(list,i)
 	while list.len > 0: shut(list,list.len-1)
 	net::close(film.fd)
-stop():
+thread_fn run():
+	while true:
+		film ~= qget<Film>()
+		if film.fd < 0: return
+		play(film)
+stop(last bool = false):
+	if last && CREW > 0: CREW = 0; qput(Film{fd:-1})
 	if PORT <= 0: return
 	fd := net::connect(net::addr("127.0.0.1",PORT))
 	if fd >= 0: net::wait_one(fd,net::WRITE,170); net::send_all(fd,str("GET /",WORD,"/quit HTTP/1.1\r\n\r\n")[..]); net::close(fd)
@@ -83,7 +90,8 @@ open(url const byte[:], keys const byte[:], head const byte[:]) byte[>..]:
 	stop(); fd := net::listen(net::addr("127.0.0.1",0),LINES)
 	if fd < 0: return str("")
 	port := net::local_port(fd); for b crypto::random_bytes(17) { WORD.push("abcdefghijklmnopqrstuvwxyz012345"[(b & 31) as int]) }
-	if port <= 0 || thread_spawn(run,Film{url:str(url),head:str(head),keys:str(keys),word:copy(WORD),fd:fd,bell:wake::BELL}) < 0: net::close(fd); WORD.clear(); return str("")
+	if port > 0 && CREW == 0: thread_spawn(run); CREW = 1
+	if port <= 0 || !qput(Film{url:str(url),head:str(head),keys:str(keys),word:copy(WORD),fd:fd,bell:wake::BELL}): net::close(fd); WORD.clear(); return str("")
 	PORT = port; str("http://127.0.0.1:",port,"/",WORD,"/",name(url))
 fault() byte[>..], bool:
 	f, ok := qpoll<Fault>()

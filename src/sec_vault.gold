@@ -178,11 +178,19 @@ http_open(method const byte[:], url const byte[:], headers const byte[:], body c
 	apply_keys(h.c,url); wake::track(h.c.fd,clock()); h
 struct Seek { no int = 0, bell int = -1, port int = 0, host byte[>..] = [] }
 struct Found { no int = 0, good bool = false }
-struct Site { no int = 0, thread int = -1, port int = 0, busy bool = false, good bool = false, at real = 0.0, host byte[>..] = [] }
+struct Site { no int = 0, port int = 0, busy bool = false, good bool = false, at real = 0.0, host byte[>..] = [] }
 SITES Site[>..] ~= []
 SOUGHT ~= 0
+HANDS := 3
+CREW ~= 0
 UNFOUND := "cannot resolve host"
-thread_fn seek(): job := qget<Seek>(); wake::BELL = job.bell; r := net::tcp_resolve(job.host[..],job.port); qput(Found{no:job.no,good:r.len > 0}); wake::knock()
+thread_fn seek():
+	while true:
+		job := qget<Seek>()
+		if job.no <= 0: return
+		wake::BELL = job.bell; r := net::tcp_resolve(job.host[..],job.port); qput(Found{no:job.no,good:r.len > 0}); wake::knock()
+muster(): while CREW < HANDS { thread_spawn(seek); CREW += 1 }
+stop(): while CREW > 0 { qput(Seek{}); CREW -= 1 }
 numeric(host const byte[:]) bool:
 	for ch host: if ch != '.' && (ch < '0' || ch > '9') { return host == "localhost" || find(host,":") >= 0 }
 	host.len > 0
@@ -190,7 +198,7 @@ looked(url const byte[:]) int:
 	while true:
 		got, ok := qpoll<Found>()
 		if !ok: break
-		for i SITES.len: if SITES[i].no == got.no { thread_wait(SITES[i].thread); SITES[i].busy = false; SITES[i].good = got.good; SITES[i].at = clock() }
+		for i SITES.len: if SITES[i].no == got.no { SITES[i].busy = false; SITES[i].good = got.good; SITES[i].at = clock() }
 	u, fine := net::url_parse(url)
 	if !fine || numeric(u.host[..]): return 1
 	k ~= -1; for i SITES.len: if SITES[i].port == u.port && SITES[i].host[..] == u.host[..] { k = i }
@@ -199,11 +207,9 @@ looked(url const byte[:]) int:
 		if !SITES[k].good: SITES[k].at = 0.0
 		return if SITES[k].good { 1 } else { -1 }
 	if k < 0: k = SITES.len; SITES.push(Site{port:u.port,host:copy(u.host)})
-	SOUGHT += 1
+	muster(); SOUGHT += 1
 	if !qput(Seek{no:SOUGHT,bell:wake::BELL,port:u.port,host:copy(u.host)}): return 1
-	t := thread_spawn(seek)
-	if t < 0: qpoll<Seek>(); return 1
-	SITES[k].no = SOUGHT; SITES[k].thread = t; SITES[k].busy = true; 0
+	SITES[k].no = SOUGHT; SITES[k].busy = true; 0
 sio_open(base const byte[:], auth_json const byte[:], headers const byte[:], polling bool) net::Sio:
 	if STRICT_HTTPS && !url_allowed(base):
 		s ~= net::Sio{}; s.st = -1; s.err = str(HTTPS_ONLY); return s

@@ -1,0 +1,34 @@
+into t_hands.he
+lang he
+use std, os
+```he
+use e2e
+use sec_vault
+use mob_utils
+use mob_servers
+use mob_reel
+PILE byte[>..] ~= []
+FAILS ~= 0
+JOBS := 7
+verify(ok bool, what const byte[:]): print(if ok { "ok   " } else { "FAIL " },what); if !ok { FAILS += 1 }
+used() int:
+	b byte[>..] ~= []; read_file("/proc/self/statm",b); n,ok := parse_int(split(b[..],' ')[1]); n*4096/1048576
+key(k int): while !e2e::warm(str("made up ",k)[..],"some salt",1000) { sleep_ms(1) }
+look(k int) int:
+	url := str("https://a",k,".localhost:1/"); got ~= 0; till := clock()+17.0
+	while got == 0 && clock() < till { got = sec_vault::looked(url[..]); sleep_ms(1) }
+	got
+draw(k int): utils::hand_in(0,str("a",k)[..],70.0,70.0); till := clock()+17.0; while clock() < till { p,ok := qpoll<utils::Printed>(); if ok { verify(p.png.len > 0,"a scribble comes back as a picture"); break }; sleep_ms(1) }
+list(k int) bool: j ~= serversync::ListJob{}; j.serial = k; good := serversync::send(j); back := serversync::receive(true); good && back.serial == k
+film() bool: url := reel::open("https://a.test/f.mp4","",""); sleep_ms(17); reel::stop(); url.len > 0
+grown(what const byte[:], was int): now := used(); verify(now-was < 17,str("seven more ",what," keep no copy of the lists, ",now-was," MB")[..])
+main():
+	PILE.resize(20971520,7); key(0); look(0); draw(0); verify(list(1),"a server list comes back"); verify(film(),"a film opens")
+	was ~= used(); for k JOBS: key(k+1)
+	grown("keys",was); was = used(); for k JOBS: verify(look(k+1) != 0,"an address lookup ends")
+	grown("lookups",was); was = used(); for k JOBS: draw(k+1)
+	grown("scribbles",was); was = used(); for k JOBS: verify(list(k+2),"a server list comes back")
+	grown("server lists",was); was = used(); for k JOBS: verify(film(),"a film opens")
+	grown("films",was); right,ok := e2e::derive("made up 3","some salt",1000); e2e::forget("made up 3"); plain,ok2 := e2e::derive("made up 3","some salt",1000); verify(ok && ok2 && right[..] == plain[..],"a key worked out ahead is the same key")
+	e2e::stop(); sec_vault::stop(); utils::stop(); reel::stop(true); print(if FAILS == 0 { "PASS one lasting worker for each kind of job" } else { "FAILED" }); exit(if FAILS == 0 { 0 } else { 1 })
+```

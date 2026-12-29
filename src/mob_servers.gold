@@ -155,21 +155,22 @@ work(j ListJob&) ListResult:
 	else: ret.payload.clear()
 	ret
 WORKER ~= -1
-thread_fn run(job ListJob):
-	if job.serial > 0:
-		answer := work(job)
-		qput(answer)
+ASKED ~= false
+thread_fn run():
+	while true:
+		job ~= qget<ListJob>()
+		if job.serial <= 0: return
+		answer := work(job); qput(answer)
 send(job ListJob&) bool:
-	if WORKER >= 0 || job.serial <= 0: return false
-	WORKER = thread_spawn(run,job)
-	WORKER >= 0
+	if ASKED || job.serial <= 0: return false
+	if WORKER < 0: WORKER = thread_spawn(run)
+	ASKED = qput(job); ASKED
 receive(wait bool = false) ListResult:
-	if WORKER < 0: return ListResult{}
-	if wait: thread_wait(WORKER); WORKER = -1
+	if !ASKED: return ListResult{}
+	if wait: ASKED = false; return qget<ListResult>()
 	result,ok := qpoll<ListResult>()
 	if !ok: return ListResult{}
-	if WORKER >= 0: thread_wait(WORKER); WORKER = -1
-	result
+	ASKED = false; result
 struct Sync { phase int = 0, sequence int = 0, owner int = 0, base byte[>..] = [], session byte[>..] = [], req net::Http[>..] = [], until real = 0.0, next real = 0.0, rev int = 1, sent int = 0, linked int = 0 }
 markfile(folder const byte[:]) byte[>..]: str(folder,"/server-marks.json")
 readmarks(folder const byte[:]) byte[>..]:
