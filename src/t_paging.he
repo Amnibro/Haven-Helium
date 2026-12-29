@@ -1,0 +1,196 @@
+use core
+use prefs
+use os
+use net.sio
+FAIL ~= 0
+SEED ~= 1
+RUNS ~= 700
+SHOWN ~= 0
+SIZES := [10,80,81,170,230]
+KINDS := ["newest","unlabeled","phone","preview","older"]
+DIR byte[>..] ~= []
+struct Post { id int = 0, c int = 0, root int = 0, red bool = false, born int = 0, at int = 0 }
+struct Line { name byte[>..] = [], body byte[>..] = [], answer bool = false }
+struct Back { posts Post[>..] = [], lines Line[>..] = [], gone int[>..] = [], tip int = 1000, now int = 1000, kind int = 0, board bool = false, up bool = true, hold bool = false, lost int = 0, aim int = 0, aims int[>..] = [], hit bool = false, wrong int = 0, notes int = 0 }
+check(ok bool, label const byte[:]): print(if ok { "PASS " } else { "FAIL " },label); if !ok: FAIL += 1
+roll(n int) int: SEED = (SEED*1103515245+12345) & 0x7fffffff; (SEED>>8)%n
+room(c int) const byte[:]: ["aa","bb","cc"][c]
+place(t const byte[:]) int: if find(t,"\"bb\"") >= 0 { 1 } else if find(t,"\"cc\"") >= 0 { 2 } else { 0 }
+figure(t const byte[:], key const byte[:]) int:
+	at ~= find(t,str("\"",key,"\":")[..]); n ~= 0; if at < 0: return 0
+	at += key.len+3; turn := if t[at] == '-' { -1 } else { 1 }; if turn < 0: at += 1
+	while at < t.len && t[at] >= '0' && t[at] <= '9': n = n*10+(t[at]-'0') as int; at += 1
+	n*turn
+two(n int) byte[>..]: if n < 10 { str("0",n) } else { str(n) }
+stamp(n int) byte[>..]: str("\"2026-12-",two(1+n/86400),"T",two(n/3600%24),":",two(n/60%60),":",two(n%60),".000Z\"")
+cast(w Back&, name const byte[:], body const byte[:], answer bool = false): if w.up: w.lines.push(Line{name:str(name),body:str("[{",body,"}]"),answer:answer})
+slot(w Back&, id int) int:
+	for i w.posts.len: if w.posts[i].id == id: return i
+	-1
+replies(w Back&, id int) int, int:
+	n ~= 0; top ~= 0; for i w.posts.len: if w.posts[i].root == id: n += 1; top = w.posts[i].id
+	return n, top
+row(w Back&, i int) byte[>..]:
+	board := w.board && w.posts[i].c == 1; n,top := replies(w,if board { w.posts[i].id } else { -1 })
+	str("{\"id\":",w.posts[i].id,",\"user_id\":9,\"username\":\"nova\",\"content\":\"hi\",\"created_at\":",stamp(w.posts[i].born),if board { str(",\"thread\":{\"count\":",n,",\"lastReplyId\":",top,if n > 0 { str(",\"lastReplyAt\":",stamp(w.posts[i].at)) } else { str("") },",\"unread\":false}") } else { str("") },if w.posts[i].red { ",\"tags\":[\"red\"]" } else { "" },"}")
+post(w Back&, c int, red bool = false, root int = 0) int:
+	w.tip += 1; w.now += 1+w.tip%3; w.posts.push(Post{id:w.tip,c:c,red:red,root:root,born:w.now,at:w.now}); r := row(w,w.posts.len-1)
+	if root == 0: cast(w,"new-message",str("\"channelCode\":\"",room(c),"\",\"message\":",r)[..])
+	else:
+		w.posts[slot(w,root)].at = w.now; n,top := replies(w,root); cast(w,"new-thread-message",str("\"channelCode\":\"",room(c),"\",\"parentId\":",root,",\"message\":",r)[..])
+		cast(w,"thread-updated",str("\"channelCode\":\"",room(c),"\",\"parentId\":",root,",\"thread\":{\"count\":",n,",\"senderId\":9,\"lastReplyId\":",top,",\"lastReplyAt\":",stamp(w.now),"}")[..])
+	w.tip
+drop(w Back&, id int):
+	i ~= w.posts.len; while i > 0: i -= 1; if w.posts[i].id == id || w.posts[i].root == id { c := w.posts[i].c; w.gone.push(w.posts[i].id); top := w.posts[i].root == 0; remove_at(w.posts,i); if top { cast(w,"message-deleted",str("\"channelCode\":\"",room(c),"\",\"messageId\":",id)[..]) } }
+newest(w Back&, c int) int:
+	top ~= 0; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0: top = w.posts[i].id
+	top
+roster(w Back&):
+	o ~= str("[["); for c 3: o.append(str(if c > 0 { "," } else { "" },"{\"id\":",c+1,",\"code\":\"",room(c),"\",\"name\":\"",room(c),"\",\"unreadCount\":0,\"latestMessageId\":",newest(w,c),",\"unreadMentionIds\":[]",if c == 1 && w.board { ",\"is_forum\":1,\"forumUnread\":0" } else { "" },"}")[..])
+	o.append("]]"); if w.up: w.lines.push(Line{name:str("channels-list"),body:o})
+before(a const Post&, b const Post&, created bool) bool: x := if created { a.born } else { a.at }; y := if created { b.born } else { b.at }; x < y || x == y && a.id < b.id
+topics(w Back&, back int, more int, created bool, red bool, limit int) int[>..]:
+	all int[>..] ~= []; cur := slot(w,if back > 0 { back } else { more }); if back+more > 0 && cur < 0: return all
+	for i w.posts.len: if w.posts[i].c == 1 && w.posts[i].root == 0 && (!red || w.posts[i].red) && (back <= 0 || before(w.posts[i],w.posts[cur],created)) && (more <= 0 || before(w.posts[cur],w.posts[i],created)): all.push(i)
+	for i all.len: j ~= i; while j > 0 && before(w.posts[all[j]],w.posts[all[j-1]],created) { t := all[j]; all[j] = all[j-1]; all[j-1] = t; j -= 1 }
+	while all.len > limit: remove_at(all,if more > 0 { all.len-1 } else { 0 })
+	all
+window(w Back&, c int, x int, half int) int[>..]:
+	got int[>..] ~= []; low ~= 0; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && w.posts[i].id < x: low += 1
+	n ~= 0; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0: n += 1; if n > low-half && n <= low+half+(if slot(w,x) >= 0 { 1 } else { 0 }): got.push(i)
+	got
+history(w Back&, part const byte[:]):
+	c := place(part); past := figure(part,"after"); upto := figure(part,"before"); asked := figure(part,"around"); j := slot(w,asked); home := if j >= 0 && w.posts[j].root > 0 && (w.kind == 0 || w.kind == 2) { w.posts[j].root } else { 0 }; near := if home > 0 { home } else { asked }; lim := figure(part,"limit"); limit := if lim > 0 { lim } else { 80 }; board := w.board && c == 1; red := find(part,"\"tags\"") >= 0; created := find(part,"\"created\"") >= 0; turn := past != 0 || upto > 0; got int[>..] ~= []
+	if near != 0 && (if w.kind == 2 { true } else if w.kind == 1 { false } else if w.kind == 3 { board && !turn } else { !turn }): got = window(w,c,near,limit/2)
+	else if board: got = topics(w,upto,past,created,red,limit)
+	else:
+		for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && (if upto > 0 { w.posts[i].id < upto } else { past == 0 || w.posts[i].id > past }): got.push(i)
+		while got.len > limit: remove_at(got,if upto <= 0 && past != 0 { got.len-1 } else { 0 })
+	flip := near != 0 && turn && (w.kind == 0 || w.kind == 4); o ~= str("\"channelCode\":\"",room(c),"\",\"messages\":["); for i got.len: o.append(str(if i > 0 { "," } else { "" },row(w,got[if flip { got.len-1-i } else { i }]))[..])
+	o.append(str("],\"lastReadMessageId\":",newest(w,c),if near != 0 && w.kind != 1 && w.kind != 3 { str(",\"around\":",near,if home > 0 { str(",\"threadReply\":{\"parentId\":",home,",\"messageId\":",asked,"}") } else { str("") }) } else { str("") })[..]); cast(w,"message-history",o[..],true)
+take(w Back&, s core::Srv&):
+	raw := copy(s.ss[0].outq); s.ss[0].outq.clear(); at ~= 0; if !w.up: return
+	while find(raw[at..],"[\"") >= 0:
+		at += find(raw[at..],"[\"")+2; stop := at+find(raw[at..],"\""); name := copy(raw[at..stop]); more := find(raw[stop..],"42[\""); part := copy(raw[stop..if more < 0 { raw.len } else { stop+more }]); at = if more < 0 { raw.len } else { stop+more }
+		if name[..] == "get-channels": roster(w)
+		if name[..] == "get-messages": if w.lost < 0 { w.lost = 0-w.lost } else { history(w,part[..]) }
+hand(w Back&, s core::Srv&):
+	if w.lines.len == 0: return
+	e := copy(w.lines[0]); remove_at(w.lines,0); s.note.clear(); core::on_event(s,e.name[..],e.body[..])
+	if find(s.note[..],"no longer") >= 0 || find(s.note[..],"deleted") >= 0: w.notes += 1; if w.aim > 0 && slot(w,w.aim) >= 0 { w.wrong += 1 }
+flow(w Back&, s core::Srv&): n ~= 0; while !w.hold && w.up && n < 99 && (w.lines.len > 0 || s.ss[0].outq.len > 0): n += 1; take(w,s); while w.lines.len > 0 { hand(w,s) }
+tick(w Back&, s core::Srv&, by real):
+	for i s.see.asks.len: s.see.asks[i].at -= by
+	for i s.chans.len: if s.chans[i].asked > 0.0: s.chans[i].asked -= by
+	s.asked -= by; s.see.sent -= by; s.see.begun -= by; s.see.kept -= by; for i s.see.bill.len { s.see.bill[i] -= by }; if s.see.wake > 0.0: s.see.wake -= by
+	core::check_delivery(s,clock())
+draw(w Back&, s core::Srv&):
+	core::settle(s,true,true); if s.see.open > 0 && s.st == core::S_LIVE && core::find_msg(s,s.see.open) >= 0: root := s.see.open; s.see.open = 0; core::thread(s,root)
+	if s.jump > 0 && core::find_msg(s,s.jump) >= 0: w.hit = w.hit || s.jump == w.aim; s.jump = 0
+	core::shown(s,true,true); ids int[>..] ~= []; for i s.msgs.len: ids.push(s.msgs[i].id)
+	core::eyes(s,ids[..])
+sever(w Back&, s core::Srv&): w.up = false; w.hold = false; w.lines.clear(); w.lost = 0; core::connection_end(s,false)
+rejoin(w Back&, s core::Srv&): core::link(s); s.demo.clear(); s.ss.clear(); s.ss.push(net::sio_local()); s.st = core::S_LIVE; w.up = true; cast(w,"session-info","\"id\":7,\"username\":\"milo\",\"blockedUserIds\":[]"); net::sio_emit(s.ss[0],"get-channels","")
+start(kind int, board bool, sizes const int[:]) Back, core::Srv:
+	w ~= Back{kind:kind,board:board && kind != 1}; top ~= 0; for v sizes: top = max(top,v)
+	for i top: for c 3: if i >= top-sizes[c]: w.tip += 1; w.now += 1+w.tip%3; w.posts.push(Post{id:w.tip,c:c,red:roll(3) == 0,born:w.now,at:w.now})
+	if board: for i 30: j := roll(w.posts.len); if w.posts[j].c == 1 && w.posts[j].root == 0 { post(w,1,false,w.posts[j].id) }
+	w.lines.clear(); s ~= core::Srv{uid:7,st:core::S_LIVE}; s.me = str("milo"); s.kdir = copy(DIR); s.retry = clock()+1000000.0; s.base = str("http://127.0.0.1:",7000+kind); s.fresh = true
+	s.ss.push(net::sio_local()); cast(w,"session-info","\"id\":7,\"username\":\"milo\",\"blockedUserIds\":[]"); net::sio_emit(s.ss[0],"get-channels",""); flow(w,s); core::enter(s,"aa"); flow(w,s); draw(w,s); return w, s
+wanted(w Back&, s core::Srv&) int[>..]:
+	c := place(str("\"",s.cur,"\"")[..]); o int[>..] ~= []; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 && (c != 1 || !w.board || s.fpick.len == 0 || w.posts[i].red): o.push(w.posts[i].id)
+	o
+held(s core::Srv&, id int) bool: core::find_msg(s,id) >= 0
+faults(w Back&, s core::Srv&, whole bool) byte[>..]:
+	want := wanted(w,s); board := w.board && s.cur[..] == "bb"; o ~= str("")
+	for i s.msgs.len: for j i: if s.msgs[j].id == s.msgs[i].id: o.append(str(" twice ",s.msgs[i].id)[..])
+	for i s.msgs.len: known ~= board && s.fpick.len > 0 && core::within(w.aims[..],s.msgs[i].id); for v want { known = known || v == s.msgs[i].id }; if !known: o.append(str(" extra ",s.msgs[i].id)[..])
+	if board:
+		n ~= 0; for v want: n += if held(s,v) { 0 } else { 1 }
+		if n > 0 && (whole || !s.more): o.append(str(" missing ",n," of ",want.len)[..])
+		return o
+	for i s.msgs.len: if i > 0 && s.msgs[i].id <= s.msgs[i-1].id: o.append(str(" order ",s.msgs[i-1].id,">",s.msgs[i].id)[..])
+	if s.msgs.len == 0: if want.len > 0 { o.append(" empty") }; return o
+	n ~= 0; for v want: n += if v >= s.msgs[0].id && v <= s.msgs[s.msgs.len-1].id && !held(s,v) { 1 } else { 0 }
+	if n > 0: o.append(str(" gap ",n)[..])
+	if (whole || !s.mid) && want[want.len-1] != s.msgs[s.msgs.len-1].id: o.append(str(" ends at ",s.msgs[s.msgs.len-1].id," not ",want[want.len-1])[..])
+	if (whole || !s.more) && want[0] != s.msgs[0].id: o.append(str(" starts at ",s.msgs[0].id," not ",want[0])[..])
+	o
+rest(w Back&, s core::Srv&, n int): for i n: flow(w,s); draw(w,s); tick(w,s,7.7)
+turn(w Back&, s core::Srv&):
+	for i 40:
+		if !s.mid && !s.more: break
+		if s.mid: core::newer(s)
+		if s.more: core::older(s)
+		rest(w,s,1)
+kin(w Back&, c int, k int = 1) int:
+	n ~= 0; for i w.posts.len: if w.posts[i].c == c && w.posts[i].root == 0 { if n == k { return w.posts[i].id }; n += 1 }
+	0
+late():
+	for v 10:
+		kind := v/2; b := v%2; if v == 3: continue
+		w,s := start(kind,b == 1,[30,170,30]); w.aim = kin(w,1); w.hold = true; core::jump_to(s,"bb",w.aim); draw(w,s); take(w,s); for i 4: tick(w,s,2.1); draw(w,s); take(w,s)
+		w.hold = false; rest(w,s,4); o := faults(w,s,false); if o.len > 0: print("left ",o[..min(o.len,300)])
+		check(w.hit && w.notes == 0 && o.len == 0,str("a link right after the start leads to its message when the first page was asked for twice, ",KINDS[kind],if b == 1 { " forum" } else { "" })[..])
+crossed():
+	for v 10:
+		kind := v/2; b := v%2; if v == 3: continue
+		w,s := start(kind,b == 1,[30,170,230]); core::enter(s,"bb"); rest(w,s,2); w.hold = true; core::older(s); take(w,s); core::enter(s,"cc"); take(w,s); core::enter(s,"bb"); take(w,s); tick(w,s,7.7); draw(w,s); take(w,s)
+		if w.lines.len > 2: t := copy(w.lines[0]); w.lines[0] = copy(w.lines[2]); w.lines[2] = t
+		w.hold = false; flow(w,s); draw(w,s); flow(w,s); o ~= faults(w,s,false); rest(w,s,3); o.append(faults(w,s,false)); turn(w,s); o.append(faults(w,s,true)); if o.len > 0: print("left ",o[..min(o.len,300)])
+		check(o.len == 0 && !s.mid && !s.more,str("older messages asked for before two channel switches never land in the wrong place, ",KINDS[kind],if b == 1 { " forum" } else { "" })[..])
+broken():
+	for v 10:
+		kind := v/2; b := v%2; if v == 3: continue
+		w,s := start(kind,b == 1,[30,230,30]); core::enter(s,"bb"); rest(w,s,2); w.hold = true; core::older(s); take(w,s); sever(w,s); draw(w,s); post(w,1); post(w,1); rejoin(w,s); core::older(s); flow(w,s); draw(w,s); core::older(s); w.lost = -1; flow(w,s); draw(w,s); o ~= faults(w,s,false)
+		rest(w,s,3); turn(w,s); o.append(faults(w,s,true)); if o.len > 0: print("left ",o[..min(o.len,300)])
+		check(o.len == 0 && !s.mid && !s.more,str("a dropped line and a lost answer leave no hole, ",KINDS[kind],if b == 1 { " forum" } else { "" })[..])
+absent():
+	for kind 5:
+		w,s := start(kind,false,[170,30,30]); gone := kin(w,0,7); drop(w,gone); flow(w,s); had := s.msgs.len; core::jump(s,gone); rest(w,s,5)
+		check(w.notes == 1 && s.msgs.len == had && !s.mid && faults(w,s,false).len == 0,str("a link to a deleted message says so once and leaves the chat as it is, ",KINDS[kind])[..])
+	for b 2:
+		w,s := start(0,b == 1,[30,170,30]); root := kin(w,1); id := post(w,1,false,root); flow(w,s); core::enter(s,"bb"); rest(w,s,1); w.aim = root; core::jump(s,id); rest(w,s,3)
+		check(w.notes == 0 && core::find_msg(s,root) >= 0 && s.sparent == root,if b == 1 { "a link to a reply opens its topic" } else { "a link to a reply opens its thread" })
+patient():
+	for kind 5:
+		w,s := start(kind,false,[30,170,30]); w.aim = kin(w,1); w.hold = true; core::jump_to(s,"bb",w.aim); for i 5: draw(w,s); take(w,s); tick(w,s,7.7)
+		if kind%2 == 0: sever(w,s); draw(w,s); rejoin(w,s); tick(w,s,3.5); sever(w,s); draw(w,s); rejoin(w,s)
+		w.hold = false; rest(w,s,4); o := faults(w,s,false); if o.len > 0: print("left ",o[..min(o.len,300)])
+		check(w.hit && w.notes == 0 && o.len == 0,str("a link is still followed when the server answers after half a minute",if kind%2 == 0 { " and two dropped lines, " } else { ", " },KINDS[kind])[..])
+wander(first int, last int) int:
+	bad ~= 0; run ~= first
+	while run < last:
+		SEED = run*7919+17; kind := run%5; w,s := start(kind,run%3 == 0,[SIZES[roll(5)],SIZES[roll(5)],SIZES[roll(5)]]); story ~= str("")
+		for step 40:
+			n := roll(40); c := roll(3); here := place(str("\"",s.cur,"\"")[..]); id := w.posts[roll(w.posts.len)].id; j := slot(w,id); live := w.up; story.append(str(" ",n)[..])
+			if n < 4 { if live { w.aim = 0; core::enter(s,room(c)) } }
+			else if n < 10 { core::older(s) }
+			else if n < 13 { core::newer(s) }
+			else if n < 17 { if live && w.posts[j].root == 0 { w.aim = id; w.aims.push(id); w.hit = false; w.notes = 0; w.lost = 0; if w.posts[j].c == here { core::jump(s,id) } else { core::jump_to(s,room(w.posts[j].c),id) } } }
+			else if n == 17 { if live { w.aim = 0; core::jump(s,if w.gone.len > 0 { w.gone[roll(w.gone.len)] } else { w.tip+7 }) } }
+			else if n < 21 { post(w,c,roll(2) == 0) }
+			else if n == 21 { if w.posts[j].root == 0 && newest(w,w.posts[j].c) != id { drop(w,id) } }
+			else if n == 22 { if w.up { sever(w,s) } }
+			else if n < 25 { if !w.up { rejoin(w,s) } }
+			else if n < 28 { tick(w,s,(roll(9)+1) as real) }
+			else if n == 28 { if w.board && here == 1 { if s.fpick.len > 0 { s.fpick.clear() } else { s.fpick.push(str("red")) }; w.aim = 0; core::present(s) } }
+			else if n == 29 { if w.board && here == 1 { s.fnew = !s.fnew; w.aim = 0; core::present(s) } }
+			else if n == 30 { if w.board && w.posts[j].c == 1 && w.posts[j].root == 0 { post(w,1,false,id) } }
+			else if n == 31 { k := w.lines.len; if k > 1 && w.lines[k-1].answer && w.lines[k-2].answer { t := copy(w.lines[k-1]); w.lines[k-1] = copy(w.lines[k-2]); w.lines[k-2] = t } }
+			else if n == 32 { if w.up && w.lost >= 0 && w.lost < 2 { w.lost = 0-w.lost-1 } }
+			else if n == 33 { w.hold = w.up && !w.hold }
+			else if w.up { if n < 36 { take(w,s) } else if n < 38 { take(w,s); hand(w,s) } else { flow(w,s) } }
+			draw(w,s)
+		w.hold = false; w.lost = max(0,w.lost); if !w.up: rejoin(w,s)
+		rest(w,s,14); o ~= faults(w,s,false); if w.wrong > 0: o.append(str(" called missing ",w.wrong)[..])
+		if w.aim > 0 && slot(w,w.aim) >= 0 && !w.hit && !(w.board && s.cur[..] == "bb" && s.fpick.len > 0): o.append(str(" link ",w.aim," not reached")[..])
+		if o.len == 0: turn(w,s); o = faults(w,s,true); if s.mid || s.more { o.append(str(" stops, newer ",s.mid," older ",s.more)[..]) }; if o.len > 0 { o.append(" after paging") }
+		if o.len > 0: bad += 1; if SHOWN < 14: SHOWN += 1; print("run ",run," ",KINDS[kind],if w.board { " forum " } else { " " },s.cur,o[..min(o.len,300)],story)
+		run += 1
+	bad
+figured(name const byte[:], other int) int: more byte[>..] ~= []; env(name,more); n,ok := parse_int(more[..]); if ok { n } else { other }
+main():
+	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
+	RUNS = figured("HN_RUNS",RUNS); first := figured("HN_FROM",0)
+	late(); crossed(); broken(); patient(); absent(); bad := wander(first,first+RUNS); print("runs ",RUNS," wrong ",bad); check(bad == 0,"in random order every page lands where it belongs"); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)

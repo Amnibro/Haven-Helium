@@ -4581,6 +4581,9 @@ clamp_text(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, w f
 		n += 1; p = e
 	n as f32*lh
 topic_open(m Mob&, s core::Srv&, id int): m.msgid = id; core::thread(s,id); open_sheet(m,4)
+topic_land(m Mob&, s core::Srv&):
+	id := s.see.open; if id <= 0 || s.st != core::S_LIVE || s.jump > 0 || m.shkind != 0 && m.shkind != 4 || core::find_msg(s,id) < 0: return
+	s.see.open = 0; topic_open(m,s,id)
 topic_card(c ui::Context, m Mob&, v forum::Topic&, r ui::Rect, paint bool) f32:
 	t := mob_look::theme(); x := r.x+12.0; w := r.w-106.0; y ~= r.y+10.0; bg u32 := t.bg_card; rad := mob_look::rad(10.0)
 	if paint: ui::fill_rect(c,r,rad,mob_look::col_opaque(bg)); ui::stroke_rect(c,r,rad,1.0,mob_look::col_opaque(t.border))
@@ -4677,17 +4680,18 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 		hit := tag_row(c,m,b.tags,s.fpick,ui::rect(f.x,y+7.0,f.w,line),164,12.0,b.tagx,bg,s.fpick.len > 0); push_clip(c,f)
 		if hit.len > 0: forum::filter(s,if hit[0] == '\n' { "" } else { hit[..] }); return
 		y += line+7.0
-	y += 4.0; go ~= 0
+	y += 4.0; go ~= 0; eyes int[>..] ~= []
 	for i b.rows.len:
 		r ~= if b.gallery { ui::rect(f.x+8.0+(i%2) as f32*cell,y+(i/2) as f32*cell+4.0,cell-8.0,cell-8.0) } else { ui::rect(f.x+8.0,y+4.0,f.w-16.0,b.rows[i].h) }
 		if !b.gallery: y += b.rows[i].h+8.0
 		if r.y > f.y+f.h || r.y+r.h < f.y: continue
+		if min(r.y+r.h,f.y+f.h)-max(r.y,f.y) >= min(r.h,f.h)*0.5: eyes.push(b.rows[i].id)
 		if over && gfx::mouse_pressed(1) && inside(mp,r): m.sw_id = b.rows[i].id
 		if m.sw_id == b.rows[i].id: r.x += m.sw_dx
 		if b.gallery: topic_tile(c,m,b.rows[i],r) else: topic_card(c,m,b.rows[i],r,true)
 		if tapped(r): go = b.rows[i].id
 		else if held(m,r): m.msgid = b.rows[i].id; open_sheet(m,1)
-	pop_clip(c,win)
+	pop_clip(c,win); core::eyes(s,eyes[..])
 	if go > 0: topic_open(m,s,go)
 check_mark(c ui::Context, x f32, y f32, ink ui::Color):
 	a := if flow::FLIP > 0.0 { x+11.0 } else { x }; b := if flow::FLIP > 0.0 { x+7.0 } else { x+4.0 }; e := if flow::FLIP > 0.0 { x } else { x+11.0 }
@@ -4808,7 +4812,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if ck_f >= 0 && s.chans[ck_f].dm: ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.accent,18))
 	if ck_f >= 0 && s.chans[ck_f].mode == 2: ROWS.rev = -1; glance(m,s,true,true,true); cal_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh)); return
 	if cal::CODE.len > 0: cal::leave()
-	if ck_f >= 0 && s.chans[ck_f].mode == 1: ROWS.spacing = lsp_mul(); ROWS.gap = mob_look::space(8.0); ROWS.rev = -1; glance(m,s,true,true,true); forum_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh),core::can_post(s,ck_f)); return
+	if ck_f >= 0 && s.chans[ck_f].mode == 1: ROWS.spacing = lsp_mul(); ROWS.gap = mob_look::space(8.0); ROWS.rev = -1; glance(m,s,true,true,true); forum_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh),core::can_post(s,ck_f)); topic_land(m,s); return
 	if s.msgs.len == 0:
 		ROWS.rev = -1; m.mvel = flow::Motion{}
 		if hosting::LOST > 0.0 && clock() >= hosting::LOST:
@@ -4902,6 +4906,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.follow.len > 0: link := copy(m.follow); m.follow.clear(); core::follow(s, link[..])
 	if ROWHIT.profile > 0: card::begin(s,ROWHIT.profile)
 	if ROWHIT.thread > 0: core::thread(s, ROWHIT.thread)
+	topic_land(m,s)
 	if ROWHIT.jump > 0: core::jump(s, ROWHIT.jump)
 	if s.mid:
 		if hbtn(c, m, perch, "Jump to Present", t.accent, mob_look::on_accent(t), 17.0, true, 0, 44.0): core::present(s); m.stick = true
