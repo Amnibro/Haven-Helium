@@ -161,7 +161,7 @@ To keep the Helium core 100% platform-agnostic with zero JNI or Objective-C coup
 | Shell | `mob_entry` | `mob_flow` | Text fields: selection handles, copy and paste bar, Return behavior, emoji inside text |
 | Shell | `mob_look` | `core`, `prefs`, `sec_vault` | Themes, fonts, density, corner radii, layout and appearance settings |
 | Shell | `mob_fx`, `mob_icons` | `mob_look` | Theme effects, icon glyphs |
-| Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req`. Desktop builds read system fonts on a background thread |
+| Shell | `letters` | — | Text shaping for scripts the app fonts lack, drawn from the phone's own text engine through `glyph-req`. Desktop builds read system fonts on a background thread, put vowel signs in place and join letters by the rules in the font |
 | Shell | `say`, `wide` in `mob_main` | `md`, `emo` | The one text painter and its measure. Both split out emoji and draw them from the color atlas `EM`, so labels, menus and messages match |
 | Shell | `plain_faces` in `mob_main` | `text/still` | Original layout and 3-Pane use the system font of the phone. `still::face` cuts five fixed weights out of its variable font once and keeps them as `face-*.ttf`. Focus uses Archivo and the readable option uses Atkinson. `EM` and `md::LH` carry the line height of the chosen font |
 | Shell | Message rows in `mob_main` | `mob_look`, `core` | `row_flags` decides divider, date line, break line and group end. `fold_of` turns them into spacing. `msg_height` and `msg_row` both read `fold_of`, so measuring and drawing always agree. `band_ink` colors official posts, `bubble` draws joined bubbles, `spine_of` fades avatar link lines |
