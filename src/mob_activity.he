@@ -56,11 +56,11 @@ record(b Store&, item Item, method int = 0):
 	if b.items.len > 1 && b.items[b.items.len-2].at < v.at: sort(b.items[..]) { a,c => a.at > c.at || (a.at == c.at && a.id > c.id) }
 	if b.items.len > 147: remove_at(b.items,147)
 	modified(b)
-mark(b Store&, code const byte[:] = "", root int = 0, through int = 0, part bool = false):
+mark(b Store&, code const byte[:] = "", root int = 0, through int = 0, part bool = false, only int = 0):
 	for i b.items.len:
 		if b.items[i].read || code.len > 0 && b.items[i].code[..] != code: continue
-		if code.len > 0 && (root > 0 && b.items[i].root != root || root == 0 && b.items[i].kind == THREAD): continue
-		if through > 0 && (b.items[i].id > through || part && b.items[i].id <= 0): continue
+		if code.len > 0 && (root > 0 && b.items[i].root != root && (b.items[i].id != root || b.items[i].kind > REPLY) || root == 0 && b.items[i].kind == THREAD): continue
+		if only > 0 && b.items[i].id != only && b.items[i].root != only || through > 0 && (b.items[i].id > through || part && b.items[i].id <= 0): continue
 		b.items[i].read = true; modified(b)
 unread(b Store&) int:
 	count ~= 0
@@ -147,7 +147,7 @@ message(s core::Srv&, k int, msg core::Msg&, mentioned bool, reply bool, root in
 	ensure(s)
 	who := if dm { copy(s.chans[k].name) } else { copy(msg.user) }
 	body := if core::sealed_burn(s,msg) { str(lang::t("🔥 Tap to view (30s after viewing)")) } else if msg.sensitive { str(lang::t("🔞 NSFW: tap to show")) } else if msg.text.len > 0 { preview(msg.text[..],group) } else { bots::summary(msg.parts[..]) }
-	seen := seed == 2 || seed == 0 && (s.inbox_data.viewed && code[..] == s.cur[..] && (root <= 0 || s.sparent == root) || code[..] == s.pip[..])
+	seen := seed == 2 || seed == 0 && (s.inbox_data.viewed && code[..] == s.cur[..] && (if root > 0 { core::topic_at(s,code[..],root) == 2 } else { !s.mid && !s.chans[k].forum && core::visible(s,false) }) || code[..] == s.pip[..])
 	rec := Item{kind:type_id,who:who,body:body,at:if msg.at > 0 { msg.at } else { time() as int },code:code,id:msg.id,root:root,by:msg.uid,read:seen}
 	record(s.inbox_data,rec,if seed > 0 { SEED } else { LIVE })
 rebuild(s core::Srv&):
@@ -199,13 +199,13 @@ pump(s core::Srv&):
 	while s.inbox_data.pending.len > 0 && s.inbox_data.waiting.len < 3:
 		i := s.inbox_data.pending.len-1; cd := copy(s.inbox_data.pending[i]); remove_at(s.inbox_data.pending,i)
 		k := core::find_chan(s,cd[..])
-		if eligible(s,k) && net::sio_emit(s.ss[0],"get-messages",core::arg(cd[..],str(",\"limit\":",min(50,s.chans[k].unread))[..])[..]): s.inbox_data.waiting.push(cd)
+		size := if k < 0 { 0 } else { min(50,s.chans[k].unread) }; if eligible(s,k) && core::fetch(s,cd[..],core::ASK_SEED,str(",\"before\":",core::NOWHERE,",\"around\":",core::SEEDED,",\"limit\":",size)[..],size): s.inbox_data.waiting.push(cd)
 seed(s core::Srv&, d json::Doc&, n int, mode int) bool:
 	if s.inbox_data.uid != s.uid || s.inbox_data.base[..] != s.base[..]: return false
 	accepted ~= false
 	cd := core::gs(d,n,"channelCode")
 	if mode == 1:
-		if json::member(d,n,"around") >= 0 || cd[..] == s.cur[..] || cd[..] == s.pip[..]: return false
+		if json::member(d,n,"around") >= 0 && core::gi(d,n,"around") != core::SEEDED || cd[..] == s.cur[..] || cd[..] == s.pip[..]: return false
 		for i s.inbox_data.waiting.len: if s.inbox_data.waiting[i][..] == cd[..]: remove_at(s.inbox_data.waiting,i); accepted = true; break
 		if !accepted || !eligible(s,core::find_chan(s,cd[..])): return false
 	else:
@@ -223,14 +223,12 @@ seed(s core::Srv&, d json::Doc&, n int, mode int) bool:
 	s.rev += 1
 	true
 read_all(s core::Srv&) bool:
-	if s.st != core::S_LIVE || s.ss.len == 0 || !net::sio_emit(s.ss[0],"mark-all-read",""): return false
+	if !core::all_read(s): return false
 	for i s.inbox_data.items.len:
 		if !s.inbox_data.items[i].read && s.inbox_data.items[i].kind == THREAD:
 			code := copy(s.inbox_data.items[i].code); root := s.inbox_data.items[i].root
 			core::feed_read(s,code[..],root,false,true)
-	mark(s.inbox_data); core::unseen_clear(s)
-	for i s.chans.len: s.chans[i].unread = 0; s.chans[i].ment = 0
-	s.rev += 1
+	mark(s.inbox_data); s.rev += 1
 	true
 change(b Store&, code const byte[:], id int, edit bool = false, body const byte[:] = ""):
 	if code.len == 0 && id <= 0: return

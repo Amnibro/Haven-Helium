@@ -1,19 +1,37 @@
 namespace finder
 use lang
 use text.case
-struct Entry { code byte[>..] = [], id int = 0 }
-struct Unseen { entries Entry[>..] = [], user int = -1, high int = 0, latest int = 0, dirty bool = false }
+struct Entry { code byte[>..] = [], id int = 0, told real = 0.0, tries int = 0, soft bool = false }
+struct Unseen { entries Entry[>..] = [], user int = -1, high int = 0, latest int = 0, most int = 99, dirty bool = false }
 struct Pager { text byte[>..] = [], label byte[>..] = [], scope byte[>..] = [], token int = 0, page int = 0, total int = 0, loaded int = 0, count int = 0, order int = 0, all bool = false, dm bool = false, fallback bool = false, waiting bool = false, failed bool = false, due real = 0.0, tags byte[>..][>..] = [], tagq int = -1, deadline real = 0.0, term byte[>..] = [], tag_error bool = false }
 CAP := 99
 label(n int, at int = 0) byte[>..]: if at > 0 { str("@",label(at)) } else if n >= CAP { str("99+") } else { str(n) }
 add(u Unseen&, code const byte[:], id int, merge bool = false):
 	if id <= 0 || trim(code).len == 0 || (merge && id <= u.high): return
 	for i u.entries.len: if u.entries[i].id == id: return
-	if merge && u.entries.len >= CAP && u.entries[0].id > id: return
+	if merge && u.entries.len >= u.most && u.entries[0].id > id: return
 	u.entries.push(Entry{code:str(code),id:id})
 	if merge && u.entries.len > 1 && u.entries[u.entries.len-2].id > id: sort(u.entries[..]) { a,b => a.id < b.id }
-	if u.entries.len > CAP: remove_at(u.entries,0)
+	if u.entries.len > u.most: remove_at(u.entries,0)
 	u.dirty = true
+spot(u Unseen&, code const byte[:]) int:
+	for i u.entries.len: if u.entries[i].code[..] == code: return i
+	-1
+reach(u Unseen&, code const byte[:]) int:
+	top ~= 0
+	for i u.entries.len: if u.entries[i].code[..] == code: top = max(top,u.entries[i].id)
+	top
+holds(u Unseen&, code const byte[:], id int) bool:
+	for i u.entries.len: if u.entries[i].id == id && u.entries[i].code[..] == code: return true
+	false
+raise(u Unseen&, code const byte[:], id int, told real = 0.0, soft bool = false):
+	if id <= 0 || trim(code).len == 0: return
+	for i u.entries.len:
+		if u.entries[i].code[..] != code: continue
+		u.entries[i].soft = soft; if id > u.entries[i].id: u.dirty = true; u.entries[i].tries = 0; u.entries[i].told = told; u.entries[i].id = id
+		u.entries[i].told = if told != 0.0 { told } else { u.entries[i].told }; return
+	u.entries.push(Entry{code:str(code),id:id,told:told,soft:soft}); u.dirty = true
+	if u.entries.len > u.most: remove_at(u.entries,0)
 seen(u Unseen&, code const byte[:], up int = 0, from int = 0):
 	i ~= u.entries.len
 	while i > 0:
@@ -29,14 +47,14 @@ encode(u Unseen&) byte[>..]:
 		if i > 0: o.push(',')
 		o.append(str(u.entries[i].code,":",u.entries[i].id)[..])
 	o
-decode(u Unseen&, raw const byte[:]):
+decode(u Unseen&, raw const byte[:], steps bool = false):
 	u.entries.clear()
 	for row split(raw,','):
 		at ~= row.len
 		while at > 0 && row[at-1] != ':': at -= 1
 		if at <= 1 || at >= row.len: continue
 		id,ok := parse_int(row[at..row.len])
-		if ok: add(u,row[0..at-1],id)
+		if ok: if steps { raise(u,row[0..at-1],id) } else { add(u,row[0..at-1],id) }
 	u.dirty = false
 filter(i int) byte[:]: ["from","in","has","tag","before","after","during","pinned","mentions"][i]
 has(i int) byte[:]: ["image","file","link","video","audio"][i]

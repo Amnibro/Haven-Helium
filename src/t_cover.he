@@ -1,0 +1,31 @@
+use core
+use mob_look
+use mob_games
+use mob_news
+use mob_ask
+use mob_chan
+use mob_settings
+use mob_main
+use os
+use net.sio
+FAIL ~= 0
+check(ok bool, label const byte[:]):
+	print(if ok { "PASS " } else { "FAIL " }, label)
+	if !ok: FAIL += 1
+turn(m Mob&): core::settle(SERVERS[0],true,beheld(m,true)); core::shown(SERVERS[0],true,true)
+told() bool: find(SERVERS[0].ss[0].outq[..],"mark-read") >= 0
+covering(m Mob&, id int, label const byte[:]):
+	SERVERS[0].ss[0].outq.clear(); turn(m); core::on_event(SERVERS[0],"new-message",str("[{\"channelCode\":\"aa\",\"message\":{\"id\":",id,",\"user_id\":9,\"username\":\"nova\",\"content\":\"@milo look\"}}]")[..]); turn(m)
+	check(SERVERS[0].chans[0].unread == 1 && SERVERS[0].chans[0].ment == 1 && !told(),str("a mention that comes in under ",label," keeps its badge")[..])
+	games::OPEN = false; news::OPEN = false; settings::OPEN = false; ask::KIND = 0; chan::KIND = 0; m.shkind = 0; m.dleft = false; m.dright = false; m.ex.locked = false; SERVERS[0].smode = 0; SERVERS[0].sparent = 0; turn(m)
+	check(SERVERS[0].chans[0].unread == 0 && told(),str("and is read once ",label," is gone")[..])
+main() i32:
+	home byte[>..] ~= []; env("HN_DIR",home); if home.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
+	m ~= Mob{}; m.mode = 2; m.restored = true; m.at = 0; m.at_chat = true
+	SERVERS.push(core::Srv{uid:7,st:core::S_LIVE}); SERVERS[0].me = str("milo"); SERVERS[0].kdir = copy(home); SERVERS[0].base = str("http://127.0.0.1:19"); SERVERS[0].cur = str("aa"); SERVERS[0].retry = clock()+1000000.0; SERVERS[0].chans.push(core::Chan{id:1,name:str("aa"),code:str("aa"),latest:50,text_ok:true}); SERVERS[0].ss.push(net::sio_local())
+	check(beheld(m,true) && !beheld(m,false),"the chat counts as seen only while the app is in front"); turn(m); core::on_event(SERVERS[0],"message-history","[{\"channelCode\":\"aa\",\"messages\":[]}]")
+	games::OPEN = true; covering(m,60,"the games page"); news::OPEN = true; covering(m,61,"the news page"); settings::OPEN = true; covering(m,62,"the settings page")
+	SERVERS[0].smode = 1; m.shkind = 4; covering(m,63,"the search page"); SERVERS[0].smode = 2; m.shkind = 4; covering(m,64,"the pinned messages"); m.dleft = true; covering(m,65,"the channel drawer"); m.dright = true; covering(m,66,"the member drawer"); ask::KIND = 1; covering(m,67,"a question"); m.ex.locked = true; covering(m,68,"the lock screen")
+	SERVERS[0].smode = 3; SERVERS[0].sparent = 60; m.shkind = 4; check(beheld(m,true),"an open topic still counts as being looked at")
+	print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
+	0

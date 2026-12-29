@@ -1815,7 +1815,7 @@ edit_end(m Mob&): if m.edit != 0: setbuf(m.draft[..],m.dl,STASH[..]); STASH.clea
 CHATFOCUS ~= false
 answer(m Mob&, s core::Srv&, ms core::Msg&, quote bool):
 	if ms.boom > 0 || veil(m,ms) == 2: toast(m,if ms.boom > 0 { lang::t("Self-destructing messages can't be replied to or quoted") } else { cover(m,ms) }); return
-	if !NESTED && m.shkind != 4: edit_end(m); core::keep(s,ms.id); CHATFOCUS = true; m.reply = if quote { 0 } else { ms.id }; m.quote = if quote { ms.id } else { 0 }; return
+	if !NESTED && m.shkind != 4: edit_end(m); core::keep_msg(s,ms.id); CHATFOCUS = true; m.reply = if quote { 0 } else { ms.id }; m.quote = if quote { ms.id } else { 0 }; return
 	k := core::find_user(s,ms.uid); at := if THREADCARET < 0 || THREADCARET > m.tdl { m.tdl } else { THREADCARET }
 	name := if k >= 0 && !ms.hook { s.users[k].name[..] } else { ms.user[..] }
 	if quote: next := str(actions::quote(ms.text[..],name,m.tdraft[..m.tdl]),if trim(m.tdraft[..m.tdl]).len == 0 { " " } else { "" }); setbuf(m.tdraft[..],m.tdl,next[..]); THREADCARET = m.tdl
@@ -2148,7 +2148,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	for j order.len:
 		total += thread_height(m,s,order[..],j,room); sizes.push(total)
 	maxsc := max(0,ceil(total-area.h) as int)
-	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX: THREADSCROLL = maxsc
+	if LASTTHREAD != s.sparent || THREADSCROLL >= THREADMAX || maxsc > THREADMAX && THREADSCROLL >= THREADMAX-20: THREADSCROLL = maxsc
 	LASTTHREAD = s.sparent; THREADMAX = maxsc
 	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
 	down := maxsc-THREADSCROLL > 120; arrow := ui::rect(x+w-57.0,area.y+area.h-57.0,40.0,40.0)
@@ -2172,6 +2172,7 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 		ry = top+sizes[j]
 	if ROWHIT.profile > 0: card::begin(s,ROWHIT.profile)
 	if down && ibtn(c,arrow,12,18.0,t.accent,mob_look::on_accent(t),20.0) && TAP_OK: THREADSCROLL = maxsc; GLIDE = flow::Motion{}
+	s.see.deep = if THREADSCROLL >= maxsc-20 { 2 } else { 1 }
 	pop_clip(c,frame)
 	if !enabled: draw_wrap(c,m.f_sm,lang::t("This channel is read-only. Only members allowed to post here can reply or start a thread."),x+12.0,bottom,w-24.0,17.0,t.bg_tertiary,t.text_muted); return
 	if count > 0: draw_tray(c,m,s,1,x,bottom-84.0,w,frame)
@@ -2998,7 +2999,8 @@ front_info(m Mob&):
 			if root >= 0 && FRONT.leg == 2 && core::gb(d,root,"captchaEnabled"): FRONT.site = door::clean(core::gs(d,root,"turnstileSiteKey")[..],"_-",128)
 		FRONT.req.clear()
 	if FRONT.leg < 2: FRONT.req.push(sec_vault::http_open("GET",str(base,if FRONT.leg == 0 { "/api/public-config" } else { "/api/auth/registration-info" })[..],"","")); FRONT.leg += 1
-front_busy(m Mob&) bool: mob_inbox::waiting() || games::OPEN || front_up(m) || news::OPEN || ask::KIND != 0 || chan::KIND != 0 || trust_up() || m.shkind != 0 || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright
+front_busy(m Mob&, topic bool = false) bool: mob_inbox::waiting() || games::OPEN || front_up(m) || news::OPEN || ask::KIND != 0 || chan::KIND != 0 || trust_up() || m.shkind != 0 && !(topic && m.shkind == 4 && m.at >= 0 && m.at < SERVERS.len && SERVERS[m.at].sparent > 0) || settings::OPEN || m.ex.locked || call_busy() || m.dleft || m.dright
+beheld(m Mob&, foc bool) bool: m.mode == 2 && foc && m.restored && !covered() && !front_busy(m,true) && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
 news_shut():
 	if news::NOTE: door::NOTE = str(core::VERSION); door::save()
 	news::close()
@@ -4835,6 +4837,9 @@ clamp_text(c ui::Context, m Mob&, f ui::Font, s const byte[:], x f32, y f32, w f
 		n += 1; p = e
 	n as f32*lh
 topic_open(m Mob&, s core::Srv&, id int): m.msgid = id; core::thread(s,id); open_sheet(m,4)
+topic_land(m Mob&, s core::Srv&):
+	id := s.see.open; if id <= 0 || s.st != core::S_LIVE || s.jump > 0 || m.shkind != 0 && m.shkind != 4 || core::find_msg(s,id) < 0: return
+	s.see.open = 0; topic_open(m,s,id)
 topic_card(c ui::Context, m Mob&, v forum::Topic&, r ui::Rect, paint bool) f32:
 	t := mob_look::theme(); x := r.x+12.0; w := r.w-106.0; y ~= r.y+10.0; bg u32 := t.bg_card; rad := mob_look::rad(10.0)
 	if paint: ui::fill_rect(c,r,rad,mob_look::col_opaque(bg)); ui::stroke_rect(c,r,rad,1.0,mob_look::col_opaque(t.border))
@@ -4914,7 +4919,7 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 	else: drag_scroll(m,163,f,b.sc,maxsc)
 	if TAP_OK && gfx::mouse_released(1): m.sw_id = 0; m.sw_dx = 0.0
 	b.sc = clamp(b.sc,0,maxsc)
-	if s.more && !s.older && b.rows.len > 0 && maxsc-b.sc < 427: core::older(s)
+	if s.more && b.rows.len > 0 && maxsc-b.sc < 427: core::older(s)
 	push_clip(c,f); y ~= f.y+8.0-b.sc as f32; edge := f.x+f.w-12.0
 	if can:
 		label := lang::t("New post"); w := wide(m.f_b,label)+30.0
@@ -4931,17 +4936,18 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 		hit := tag_row(c,m,b.tags,s.fpick,ui::rect(f.x,y+7.0,f.w,line),164,12.0,b.tagx,bg,s.fpick.len > 0); push_clip(c,f)
 		if hit.len > 0: forum::filter(s,if hit[0] == '\n' { "" } else { hit[..] }); return
 		y += line+7.0
-	y += 4.0; go ~= 0
+	y += 4.0; go ~= 0; eyes int[>..] ~= []
 	for i b.rows.len:
 		r ~= if b.gallery { ui::rect(f.x+8.0+(i%2) as f32*cell,y+(i/2) as f32*cell+4.0,cell-8.0,cell-8.0) } else { ui::rect(f.x+8.0,y+4.0,f.w-16.0,b.rows[i].h) }
 		if !b.gallery: y += b.rows[i].h+8.0
 		if r.y > f.y+f.h || r.y+r.h < f.y: continue
+		if min(r.y+r.h,f.y+f.h)-max(r.y,f.y) >= min(r.h,f.h)*0.5: eyes.push(b.rows[i].id)
 		if over && gfx::mouse_pressed(1) && inside(mp,r): m.sw_id = b.rows[i].id
 		if m.sw_id == b.rows[i].id: r.x += m.sw_dx
 		if b.gallery: topic_tile(c,m,b.rows[i],r) else: topic_card(c,m,b.rows[i],r,true)
 		if tapped(r): go = b.rows[i].id
 		else if held(m,r): m.msgid = b.rows[i].id; open_sheet(m,1)
-	pop_clip(c,win)
+	pop_clip(c,win); core::eyes(s,eyes[..])
 	if go > 0: topic_open(m,s,go)
 check_mark(c ui::Context, x f32, y f32, ink ui::Color):
 	a := if flow::FLIP > 0.0 { x+11.0 } else { x }; b := if flow::FLIP > 0.0 { x+7.0 } else { x+4.0 }; e := if flow::FLIP > 0.0 { x } else { x+11.0 }
@@ -5038,6 +5044,10 @@ peel_home(m Mob&, s core::Srv&, x f32, w f32, dx f32, dy f32) bool:
 	true
 LEAP flow::Leap ~= flow::Leap{}
 ENTER real ~= -1.0
+glance(m Mob&, s core::Srv&, low bool, tail bool, flat bool = false):
+	if flat && core::find_msg(s,s.jump) >= 0: s.jump = 0
+	if s.smode == 3 && !NESTED && (if m.shkind != 0 { m.shkind } else if m.sh_p > 0.01 { m.sh_vis } else { 0 }) != 4: s.see.deep = 0
+	core::shown(s,low,tail)
 msg_ground(c ui::Context, m Mob&, t mob_look::Pal&, x f32, y f32, w f32, h f32, part f32):
 	ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.bg_primary,(255.0*part) as int))
 	if m.bg_tex.id != 0: z := cropper::cover(w,h,m.bg_form); ui::draw_image(c,ui::rect(x+(w-z.x)*0.5,y+(h-z.y)*0.5,z.x,z.y),ui::image_id(m.bg_tex.id),ui::rgba(255,255,255,(255.0*part) as int)); ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.bg_primary,((if t.light { 195.0 } else { 205.0 })*part) as int))
@@ -5054,9 +5064,9 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.bg_tex.id != 0: msg_ground(c,m,t,x,y,w,h,1.0)
 	ck_f := core::find_chan(s, s.cur[..])
 	if ck_f >= 0 && s.chans[ck_f].dm: ui::fill_rect(c,ui::rect(x,y,w,h),0.0,mob_look::cola(t.accent,18))
-	if ck_f >= 0 && s.chans[ck_f].mode == 2: ROWS.rev = -1; cal_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh)); return
+	if ck_f >= 0 && s.chans[ck_f].mode == 2: ROWS.rev = -1; glance(m,s,true,true,true); cal_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh)); return
 	if cal::CODE.len > 0: cal::leave()
-	if ck_f >= 0 && s.chans[ck_f].mode == 1: ROWS.spacing = lsp_mul(); ROWS.gap = mob_look::space(8.0); ROWS.rev = -1; forum_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh),core::can_post(s,ck_f)); return
+	if ck_f >= 0 && s.chans[ck_f].mode == 1: ROWS.spacing = lsp_mul(); ROWS.gap = mob_look::space(8.0); ROWS.rev = -1; glance(m,s,true,true,true); forum_page(c,m,s,ui::rect(x,y,w,h),ui::rect(wx,wy,ww,wh),core::can_post(s,ck_f)); topic_land(m,s); return
 	if s.msgs.len == 0:
 		ROWS.rev = -1; m.mvel = flow::Motion{}
 		if hosting::LOST > 0.0 && clock() >= hosting::LOST:
@@ -5114,9 +5124,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if flow::land(LEAP,m.msc,maxsc,gfx::mouse_pressed(1) || jump >= 0): m.stick = true
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
 	s.roll.low = !held && !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
-	if m.msc >= maxsc - 20 && s.msgs.len > 0 && live_io(s) && !s.mid && mob_look::LOOK.read_rcpt:
-		lid := core::last_id(s)
-		if lid != m.seen_id: m.seen_id = lid; core::seen(s)
+	glance(m,s,m.msc >= maxsc-20,flow::follow(mob_look::LOOK.auto_scroll[..],maxsc,m.msc as int))
 	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0; still := mob_look::LOOK.reduce_motion
 	if can && !SLIDE.on && !SCRUB && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): m.mdrag = 1; m.my0 = m.p_y0; m.msc0 = m.msc; flow::grab(m.mvel,1,m.p_y0,h); DID_DRAG = DID_DRAG || m.mvel.caught; m.sw_dx = 0.0
 	if m.mdrag == 1 && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && mp.y != m.mvel.last):
@@ -5131,8 +5139,8 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if m.mdrag == 1 && gfx::mouse_released(1): flow::loose(m.mvel,still); m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0
 	if !can: m.mvel = flow::Motion{}
 	if can && m.mdrag == 0: flow::roll(m.msc,m.mvel,maxsc,m.dt_ms,if inside(mp,area) { -gfx::mouse_wheel()*52.0 } else { 0.0 },still)
-	if m.msc < 48 && s.more && !s.older && live_io(s) && s.msgs.len >= 20: core::older(s)
-	if s.mid && maxsc - m.msc < 48 && !s.newer && live_io(s): core::newer(s)
+	if m.msc < 48 && s.more && live_io(s) && s.msgs.len >= 20: core::older(s)
+	if s.mid && maxsc - m.msc < 48 && live_io(s): core::newer(s)
 	card::account(s)
 	ROWHIT = Rowhit{}
 	cy ~= if tot < h { y + h - tot + top_p } else { y + top_p - m.msc - flow::snap(m.mvel.pull) }
@@ -5162,6 +5170,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 		cy += mh
 	if ROWHIT.profile > 0: card::begin(s,ROWHIT.profile)
 	if ROWHIT.thread > 0: core::thread(s, ROWHIT.thread)
+	topic_land(m,s)
 	if ROWHIT.jump > 0: core::jump(s, ROWHIT.jump)
 	if s.mid:
 		if hbtn(c, m, perch, "Jump to Present", t.accent, mob_look::on_accent(t), 17.0, true, 0, 44.0): core::present(s); m.stick = true
@@ -6251,10 +6260,7 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 	if top_dm && ibtn_clear(c,ui::rect(dx+dw-105.0,y+138.0,28.0,28.0),46,22.0,t.text_secondary): open_sheet(m,45)
 	say(c, ui::rect(dx + 16.0, y + 145.0, dw - 86.0-(if top_dm { 35.0 } else { 0.0 }), 16.0), if top_dm { lang::t("DIRECT MESSAGES") } else { lang::t("CHANNELS") }, m.f_xs, mob_look::col_opaque(t.bg_secondary), mob_look::col_opaque(t.text_muted))
 	if ibtn_clear(c, ui::rect(dx + dw - 70.0, y + 138.0, 28.0, 28.0), 27, 22.0, t.accent):
-		if s.ss.len > 0: net::sio_emit(s.ss[0], "mark-all-read", "")
-		core::unseen_clear(s)
-		for ci s.chans.len: s.chans[ci].unread = 0; s.chans[ci].ment = 0
-		s.rev += 1; toast(m, lang::t("All channels marked read"))
+		toast(m,lang::t(if core::all_read(s) { "All channels marked read" } else { "The server didn't answer. Try again." }))
 	if ibtn_clear(c, ui::rect(dx + dw - 36.0, y + 138.0, 28.0, 28.0), 26, 22.0, t.text_secondary): open_sheet(m, 8)
 	top_c ~= y + 174.0
 	for j 2:
@@ -8888,8 +8894,7 @@ channel_pick(m Mob&, s core::Srv&, k int, i int):
 	if i == 0:
 		if !live_io(s): toast(m,lang::t("The server didn't answer. Try again.")); return
 		net::sio_emit(s.ss[0],"mark-read-channel",core::arg(code[..],"")[..])
-		if s.chans[k].forum: net::sio_emit(s.ss[0],"mark-forum-read",core::arg(code[..],"")[..])
-		core::sighted(s,code[..]); toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
+		core::read_whole(s,k); core::sighted(s,code[..]); toast(m,lang::f("%1$s marked as read",s.chans[k].name[..])[..]); return
 	if i == 1: open_sheet(m,34); return
 	if i == 27: group::load_members(s,code[..]); open_sheet(m,93); return
 	if i == 28:
@@ -10284,8 +10289,7 @@ main():
 			trust_tick(m)
 			if m.at >= 0 && m.at < SERVERS.len: tint::removed(SERVERS[m.at]); warden_tick(m,SERVERS[m.at])
 			for i SERVERS.len:
-				SERVERS[i].inbox_data.viewed = i == m.at && m.mode == 2 && foc && m.restored && !m.ex.locked && !settings::OPEN && !games::OPEN && (mob_look::LOOK.layout[..] != "amniview" || m.at_chat || gfx::safe_area().z as f32 >= 600.0*scale(m))
-				core::settle(SERVERS[i],i == m.at && m.mode == 2 && foc && !m.ex.locked,SERVERS[i].inbox_data.viewed)
+				core::settle(SERVERS[i],i == m.at && m.mode == 2 && foc && !m.ex.locked,i == m.at && beheld(m,foc))
 				core::pump(SERVERS[i])
 				if i == m.at && !m.restored && envs("HN_DEMO")[..] != "1": last_channel(SERVERS[i])
 				activity::pump(SERVERS[i])
@@ -10326,7 +10330,7 @@ main():
 				if kn[..] == "Escape" || kn[..] == "AC Back":
 					back_press(m)
 		live := m.mode == 2 && m.at >= 0 && m.at < SERVERS.len
-		rev := if live { SERVERS[m.at].rev } else { -1 }
+		rev := core::glow(SERVERS,m.at,if live { SERVERS[m.at].rev } else { -1 })
 		media := live && core::in_call(SERVERS[m.at])
 		if !foc: GLIDE = flow::Motion{}; m.mvel = flow::Motion{}
 		if !foc || gfx::mouse_pressed(1): m.mdrag = 0
