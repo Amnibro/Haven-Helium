@@ -2,6 +2,7 @@ use core
 use sec_vault
 use e2e
 use os
+use net.sio
 FAIL ~= 0
 check(ok bool, name const byte[:]):
 	if !ok: FAIL += 1; print("FAIL ",name,"\n")
@@ -39,6 +40,17 @@ people():
 	check(wrong == 0 && core::find_user(s,1) == -1,"members are still found after the list changes")
 	t := clock(); for i 200000: core::find_user(s,s.users[2999-1].id)
 	check(clock()-t < 0.2,"a repeated lookup does not search the list")
+listed(list const core::Msg[:]) byte[>..]: o ~= str(""); for i list.len { o.append(str(if i > 0 { " " } else { "" },list[i].id)[..]) }; o
+open_room(from int, to int) core::Srv: s ~= room(from,to); s.st = core::S_LIVE; s.ss.push(net::sio_local()); s
+deep(s core::Srv&, id int): core::on_event(s,"new-thread-message",str("[{\"channelCode\":\"room\",\"parentId\":101,\"message\":",one(id,"deep"),"}]")[..])
+early():
+	s ~= open_room(101,106); core::present(s); said(s,"room",106); core::on_event(s,"message-history",page("room",101,106)[..]); check(listed(s.msgs[..])[..] == "101 102 103 104 105 106" && !core::awaited(s) && !s.more && s.bottom,"a message that arrives just before the history stays")
+	core::present(s); said(s,"room",107); core::on_event(s,"message-history",page("room",103,108)[..]); check(listed(s.msgs[..])[..] == "103 104 105 106 107","and shows once when the history has it too"); core::present(s); core::on_event(s,"message-history",page("room",0,0)[..]); check(s.msgs.len == 0,"an empty channel is empty"); core::present(s); said(s,"room",108); core::on_event(s,"message-history",page("room",0,0)[..]); check(listed(s.msgs[..])[..] == "108","the first message of a channel stays as well")
+	core::enter(s,"room"); said(s,"room",109); core::on_event(s,"message-deleted","[{\"channelCode\":\"room\",\"messageId\":109}]"); core::on_event(s,"message-history",page("room",101,106)[..]); check(s.msgs.len == 5,"a deleted one does not come back"); core::present(s); s.msgs.push(core::Msg{id:999,mail:3}); core::on_event(s,"message-history",page("room",101,106)[..]); check(s.msgs.len == 5,"an unsent one is not taken for a message of the channel")
+	said(s,"room",106); core::on_event(s,"messages-threaded","[{\"channelCode\":\"room\",\"parentId\":101}]"); said(s,"room",107); core::on_event(s,"message-history",page("room",101,105)[..]); check(listed(s.msgs[..])[..] == "101 102 103 104 107","messages that moved into a thread leave the channel, a new one stays")
+	core::jump(s,50); said(s,"room",110); core::on_event(s,"message-history",page("room",45,55,",\"around\":50")[..]); check(s.msgs.len == 10 && s.msgs[9].id == 54 && s.mid,"far back the newest message waits"); n ~= room(1,11); n.mid = true; n.newer = true; said(n,"room",12); core::on_event(n,"message-history",page("room",11,12)[..]); check(n.msgs.len == 11 && n.mid,"a message that arrives with the last newer page is loaded next"); n.newer = true; core::on_event(n,"message-history",page("room",12,13)[..]); check(n.msgs.len == 12 && straight(n) && !n.mid,"and then the end is reached")
+	s = open_room(101,106); core::thread(s,101); deep(s,130); core::on_event(s,"thread-messages",str("[{\"parentId\":101,\"messages\":[",one(120,"a"),",",one(121,"b"),"]}]")[..]); check(listed(s.side[..])[..] == "120 121 130","a reply that arrives just before its thread stays"); core::on_event(s,"messages-unthreaded","[{\"channelCode\":\"room\",\"parentId\":101}]"); deep(s,131); core::on_event(s,"thread-messages",str("[{\"parentId\":101,\"messages\":[",one(120,"a"),"]}]")[..]); check(listed(s.side[..])[..] == "120 131","replies that moved out leave it")
+	s.pip = str("other"); core::pip_ask(s); said(s,"other",205); core::on_event(s,"message-history",page("other",201,205)[..]); check(listed(s.pipm[..])[..] == "201 202 203 204 205","the small view keeps an early message too"); core::pip_ask(s); core::on_event(s,"message-history",page("other",201,204)[..]); check(s.pipm.len == 3,"and drops what is gone")
 main():
 	s ~= room(1000,1080); check(s.msgs.len == 80 && s.more && !s.mid,"first page"); tip ~= s.rev-s.roll.idle
 	said(s,"other",5); check(s.rev-s.roll.idle == tip && s.chans[1].unread == 1 && s.msgs.len == 80,"a message in another channel leaves the open list alone")
@@ -64,5 +76,5 @@ main():
 	q ~= room(1,1,true); q.keys = mine; q.keys.on = true; q.peers.push(e2e::Peer{id:7,pub:copy(theirs.pub),ek:copy(theirs.ek)}); said(q,"room",1,lost[..]); said(q,"room",2,good[..]); check(q.msgs.len == 2 && q.msgs[1].text[..] == "good morning" && q.msgs[0].raw.len > 0 && q.msgs[0].tried != 0,"sealed messages")
 	t := clock(); for i 700: core::unlock(q)
 	check(clock()-t < 0.07,"a message that cannot be opened is tried once"); mark := q.msgs[0].tried; q.keys = wrong; q.keys.on = true; core::unlock(q); check(q.msgs[0].tried != mark && q.msgs[0].text[..] == "lost" && q.msgs[0].raw.len == 0,"new keys open it")
-	lookups(); people()
+	lookups(); people(); early()
 	if FAIL > 0: exit(1)
