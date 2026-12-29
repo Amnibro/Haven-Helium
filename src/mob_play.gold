@@ -16,6 +16,7 @@ F Fonts ~= Fonts{}
 T mob_look::Pal ~= mob_look::Pal{}
 P float2 ~= float2{0.0, 0.0}
 FROM float2 ~= float2{0.0, 0.0}
+SPOT float2 ~= float2{-1.0, -1.0}
 DOWN ~= false
 PRESS ~= false
 HUSH ~= false
@@ -88,10 +89,10 @@ chance() f32: roll(1000000) as f32 / 1000000.0
 report(game const byte[:], score int, meta const byte[:] = ""): RESULTS.push(Result{str(game), score, str(meta)})
 tell(x const byte[:]): TOLD = str(x)
 frame(c ui::Context, f Fonts, mp float2, dt f32, live bool):
-	C = c; F = f; T = mob_look::theme(); P = mp; DT = clamp(dt, 1.0, 100.0); SINCE = clock() - NOW; NOW = clock(); LIVE = live; if SINCE > 2.0 { SINCE = DT as real / 1000.0 }; if !GLIDE.seen { GLIDE = flow::Motion{} }; GLIDE.seen = false
+	C = c; F = f; T = mob_look::theme(); P = mp; SINCE = clock() - NOW; NOW = clock(); DT = clamp(if dt > 0.0 { dt } else { (SINCE * 1000.0) as f32 }, 1.0, 100.0); LIVE = live; if SINCE > 2.0 { SINCE = DT as real / 1000.0 }; if !GLIDE.seen { GLIDE = flow::Motion{} }; GLIDE.seen = false
 	HUSH = HUSH && gfx::mouse_released(1); ours := live && !HUSH; DOWN = ours && gfx::mouse_down(1); PRESS = ours && gfx::mouse_pressed(1); LIFT = ours && gfx::mouse_released(1)
-	if PRESS: FROM = mp; MOVED = false; SWIPED = false
-	if DOWN && (abs(mp.x - FROM.x) > 9.0 || abs(mp.y - FROM.y) > 9.0): MOVED = true
+	if PRESS: FROM = if SPOT.x >= 0.0 { SPOT } else { mp }; MOVED = false; SWIPED = false
+	if (DOWN || LIFT) && (abs(mp.x - FROM.x) > 9.0 || abs(mp.y - FROM.y) > 9.0): MOVED = true
 	if !DOWN && !LIFT: GRAB = 0
 box(x f32, y f32, w f32, h f32) ui::Rect: ui::rect(x, y, w, h)
 within(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
@@ -174,7 +175,7 @@ short(n real, small bool = false) byte[>..]:
 	q := (n * 100.0 + 0.5) as int; str(q / 100, ".", q / 10 % 10, q % 10)
 swipe(r ui::Rect, reach f32 = 26.0) int:
 	dx := P.x - FROM.x; dy := P.y - FROM.y
-	if !DOWN || SWIPED || !within(FROM, r) || max(abs(dx), abs(dy)) < reach: return -1
+	if !(DOWN || LIFT) || SWIPED || !within(FROM, r) || max(abs(dx), abs(dy)) < reach: return -1
 	SWIPED = true; if abs(dx) > abs(dy) { if dx > 0.0 { 1 } else { 3 } } else if dy > 0.0 { 2 } else { 0 }
 mark(x const byte[:], cx f32, cy f32, px f32, col ui::Color, strong bool = false): mid(x, cx, cy, px / F.scale, col, strong)
 strip(r ui::Rect&, info const byte[:], names const byte[:], lit int = -1) int:
