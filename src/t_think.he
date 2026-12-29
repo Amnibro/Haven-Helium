@@ -1,0 +1,47 @@
+use mob_play
+use mob_chess
+use mob_four
+use math
+use os
+BAD ~= 0
+WORST real ~= 0.0
+check(ok bool, what const byte[:]): print(if ok { "PASS " } else { "FAIL " }, what); if !ok { BAD += 1 }
+chess_pick() chess::Mv:
+	ms := copy(chess::LEGAL); chess::order(ms); got ~= ms[0]; top ~= 0
+	for i ms.len: u := chess::make(ms[i]); s := chess::search(chess::DIFF, -500000000, 500000000) * chess::MINE * -1; chess::unmake(u); if i == 0 || s > top { top = s; got = ms[i] }
+	got
+four_pick() int:
+	got ~= -1; top ~= -9999999
+	for c four::ORDER: if four::G[c] == 0 { r := four::put(c, 2); w := four::won(c, r, 2); four::G[r * 7 + c] = 0; if w { return c } }
+	for c four::ORDER: if four::G[c] == 0 { r := four::put(c, 2); s := 0 - four::search(four::DEEP[four::LEVEL] - 1, -1000000, 1000000, 1); four::G[r * 7 + c] = 0; if got < 0 || s > top { top = s; got = c } }
+	got
+main():
+	make_dir("/tmp/hvn-think"); delete_file("/tmp/hvn-think/games.txt"); play::begin("/tmp/hvn-think"); play::NOW = 5.0; wrong ~= 0; seen ~= 0
+	for g 14:
+		chess::fresh(); chess::CPU = true; chess::DIFF = 1 + g % 2; chess::MINE = if g % 4 < 2 { 1 } else { -1 }
+		for n 70:
+			if chess::OUT > 1: break
+			if chess::SIDE == chess::MINE || n < 7: chess::apply(chess::LEGAL[play::roll(chess::LEGAL.len)]); continue
+			want := chess_pick(); play::NOW += 1.0; past := chess::PAST.len; tries ~= 0
+			while chess::PAST.len == past && tries < 100000: play::NOW += 1.0; t := clock(); chess::think(); WORST = max(WORST, clock() - t); tries += 1
+			seen += 1; if chess::LF != want.a || chess::LT != want.b: wrong += 1
+	check(wrong == 0 && seen > 100, str("chess picks the same move in ", seen, " places")[..]); print("longest chess step ", (WORST * 1000.0) as int, " ms"); WORST = 0.0; wrong = 0; seen = 0
+	for g 21:
+		four::fresh(); four::CPU = true; four::LEVEL = 1 + g % 2
+		for n 42:
+			if four::WINNER != 0: break
+			if four::TURN == 1 || n < 4: c := play::roll(7); if four::G[c] == 0 { four::drop(c) } continue
+			want := four_pick(); four::LAST = -1; was := copy(four::G[..]); tries ~= 0
+			while four::LAST < 0 && tries < 100000: play::NOW += 1.0; t := clock(); four::think(); WORST = max(WORST, clock() - t); tries += 1; if four::LAST < 0 && was[..] != four::G[..] { wrong += 1 }
+			seen += 1; if four::LAST % 7 != want: wrong += 1
+	check(wrong == 0 && seen > 100, str("connect four picks the same column in ", seen, " places and keeps its thoughts off the board")[..]); print("longest connect four step ", (WORST * 1000.0) as int, " ms")
+	wide ~= 0; WORST = 0.0; wrong = 0
+	for g 21:
+		four::fresh(); four::CPU = true; four::LEVEL = 2; four::drop(g % 7); hit ~= false; tries ~= 0
+		while !hit && four::TURN == 2 && tries < 700: play::NOW += 1.0; four::think(); tries += 1; hit = four::TREE.len >= 3 && four::STEP < 7
+		if !hit: continue
+		wide += 1; four::harder(); four::LAST = -1; tries = 0
+		while four::LAST < 0 && tries < 700: play::NOW += 1.0; t := clock(); four::think(); WORST = max(WORST, clock() - t); tries += 1
+		if four::LAST < 0 || four::LEVEL != 0: wrong += 1
+	check(wrong == 0 && wide > 7 && WORST < 0.07, str("connect four still moves when the level changes while it thinks, ", wide, " times")[..])
+	print(if BAD == 0 { "ALL PASS" } else { "FAILURES" }); if BAD > 0 { exit(1) }

@@ -48,6 +48,8 @@ TL ~= 0
 SNAKE ~= false
 AGREED ~= false
 STALE ~= false
+RUNS ~= 0
+USED ~= 0.0
 SEQ ~= 0
 FIRED real[>..] ~= []
 SENT Said[>..] ~= []
@@ -331,13 +333,14 @@ settle(s core::Srv&, raw const byte[:]) bool:
 		if k == "reply" { post(s,t.code[..],one) } else if k == "react" { react(s,t,one) } else if k == "send" { send(s,one,two) }
 	true
 labor(s core::Srv&):
-	if JOBS.len == 0: return
-	p := str(HOME,"/script-res"); raw byte[>..] ~= []; now := clock()
+	now := clock()
+	if JOBS.len == 0: if RUNS > 0 && now-USED > (if RUNS == 2 { 700.0 } else { 70.0 }) { write_file_atomic(str(HOME,"/script-req")[..],"drop"); RUNS = 0 }; return
+	p := str(HOME,"/script-res"); raw byte[>..] ~= []; USED = now
 	if !JOBS[0].sent:
 		if file_exists(p[..]): delete_file(p[..])
-		write_file_atomic(str(HOME,"/script-req")[..],request(JOBS[0])[..]); JOBS[0].sent = true; JOBS[0].at = now; STALE = false; return
+		write_file_atomic(str(HOME,"/script-req")[..],request(JOBS[0])[..]); JOBS[0].sent = true; JOBS[0].at = now; RUNS = if JOBS[0].py || !STALE && RUNS == 2 { 2 } else { 1 }; STALE = false; return
 	if file_exists(p[..]) && read_file(p[..],raw) && raw.len > 0: delete_file(p[..]); if settle(s,raw[..]) { return }
-	if now-JOBS[0].at > (if JOBS[0].warm { 207.0 } else if JOBS[0].py { 45.0 } else { 8.0 }): STALE = true; tell(str(JOBS[0].to.name,": the code took too long and was stopped")[..]); remove_at(JOBS,0)
+	if now-JOBS[0].at > (if JOBS[0].warm { 207.0 } else if JOBS[0].py { 45.0 } else { 8.0 }): STALE = true; RUNS = 0; write_file_atomic(str(HOME,"/script-req")[..],"stop"); tell(str(JOBS[0].to.name,": the code took too long and was stopped")[..]); remove_at(JOBS,0)
 pump(s core::Srv&):
 	for e core::EARS: if e.base[..] == s.base[..] && BOTS.len > 0 { HELD.push(core::ear(e)) }
 	core::EARS.clear(); i ~= 0

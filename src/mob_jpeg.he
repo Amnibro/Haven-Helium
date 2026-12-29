@@ -1,0 +1,291 @@
+namespace jpg
+use math
+struct Tree { look i32[512] = [0;512], most i32[18] = [-1;18], least i32[17] = [0;17], first i32[17] = [0;17], marks byte[256] = [0;256], ok bool = false }
+struct Part { id int = 0, h int = 1, v int = 1, q int = 0, dc int = 0, ac int = 0, was int = 0, bx int = 0, by int = 0, n int = 8, lg int = 3, co i16[>..] = [], mark int[>..] = [], px byte[>..] = [], a int[>..] = [], b int[>..] = [], t f32[>..] = [], line f32[>..] = [] }
+struct Work { p int = 0, acc int = 0, bits int = 0, shut bool = false, run int = 0, from int = 0, to int = 0, high int = 0, low int = 0, w int = 0, h int = 0, ph int = 1, pv int = 1, s int = 0, late bool = false, quant int[256] = [1;256], trees Tree[8] = [Tree{};8], parts Part[>..] = [], f f32[64] = [0.0;64], t f32[64] = [0.0;64], base f32[256] = [0.0;256] }
+ZIG int[64] := [0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63]
+MOST := 134217728
+ROOM := 134217728
+two(b const byte[:], o int) int: (b[o] as int) << 8 | b[o+1] as int
+waves(o f32[256]&):
+	for lg 4:
+		n := 1 << lg
+		for x n:
+			for u n: o[lg*64+x*8+u] = ((if u == 0 { 1.0/sqrt(2.0) } else { 1.0 })*0.5*cos(((2*x+1)*u) as real*PI/(2*n) as real)) as f32
+plant(t Tree&, counts const byte[:], marks const byte[:]):
+	code ~= 0; k ~= 0; t = Tree{}
+	for i marks.len: t.marks[i] = marks[i]
+	for l 1..17:
+		n := counts[l-1] as int; t.first[l] = k as i32; t.least[l] = code as i32
+		if l < 10:
+			for i n:
+				for g 1 << (9-l): at := ((code+i) << (9-l))+g; if at < 512 { t.look[at] = ((l << 8)|(marks[k+i] as int)) as i32 }
+		code += n; k += n; t.most[l] = if n > 0 { (code-1) as i32 } else { -1 }; code = code << 1
+	t.ok = true
+fill(j Work&, b const byte[:]):
+	while j.bits <= 48:
+		v ~= 0
+		if !j.shut:
+			if j.p < b.len && b[j.p] != 255: v = b[j.p] as int; j.p += 1
+			else if j.p+1 < b.len && b[j.p+1] == 0: v = 255; j.p += 2
+			else: j.shut = true
+		j.acc = (j.acc & 281474976710655) << 8 | v; j.bits += 8
+take(j Work&, b const byte[:], n int) int:
+	if n == 0: return 0
+	if j.bits < n: fill(j,b)
+	j.bits -= n; (j.acc >> j.bits) & ((1 << n)-1)
+grow(v int, n int) int: if n == 0 { 0 } else if v < 1 << (n-1) { v-(1 << n)+1 } else { v }
+sym(j Work&, b const byte[:], k int) int:
+	if j.bits < 16: fill(j,b)
+	let t .= j.trees[k]; hit := t.look[(j.acc >> (j.bits-9)) & 511] as int
+	if hit > 0: j.bits -= hit >> 8; return hit & 255
+	ahead := (j.acc >> (j.bits-16)) & 65535
+	for l 10..17:
+		code := ahead >> (16-l)
+		if t.most[l] >= 0 && code <= t.most[l]: j.bits -= l; return t.marks[t.first[l]+code-t.least[l]] as int
+	-1
+idct(j Work&, i int, bx int, by int, us int, vs int):
+	let p .= j.parts[i]; n := p.n; lb := p.lg*64; row := p.bx*n; at := by*n*row+bx*n
+	if us == 0 && vs == 0:
+		flat := clamp((j.base[lb]*(j.base[lb]*j.f[0])+128.5) as! int,0,255) as byte
+		for y n:
+			for x n: p.px[at+y*row+x] = flat
+		return
+	for u us+1:
+		for y n:
+			s f32 ~= 0.0
+			for v vs+1: s += j.base[lb+y*8+v]*j.f[v*8+u]
+			j.t[y*8+u] = s
+	for y n:
+		for x n:
+			s f32 ~= 0.0
+			for u us+1: s += j.base[lb+x*8+u]*j.t[y*8+u]
+			p.px[at+y*row+x] = clamp((s+128.5) as! int,0,255) as byte
+unit(j Work&, b const byte[:], i int, bx int, by int) bool:
+	let p .= j.parts[i]; us ~= 0; vs ~= 0; k ~= 1; q := p.q*64
+	if !j.trees[p.dc].ok || !j.trees[4+p.ac].ok: return false
+	for c 64: j.f[c] = 0.0
+	s := sym(j,b,p.dc)
+	if s < 0 || s > 11: return false
+	p.was += grow(take(j,b,s),s); j.f[0] = (p.was*j.quant[q]) as f32
+	while k < 64:
+		rs := sym(j,b,4+p.ac); r := rs >> 4; n := rs & 15
+		if rs < 0: return false
+		if n == 0:
+			if r != 15: break
+			k += 16; continue
+		k += r
+		if k > 63: return false
+		v := grow(take(j,b,n),n); at := ZIG[k]; k += 1
+		if (at & 7) < p.n && (at >> 3) < p.n: j.f[at] = (v*j.quant[q+at]) as f32; us = max(us,at & 7); vs = max(vs,at >> 3)
+	idct(j,i,bx,by,us,vs); true
+later(j Work&, b const byte[:], i int, bx int, by int) bool:
+	let p .= j.parts[i]; spot := by*p.bx+bx; base := spot*p.n*p.n; one := 1 << j.low; k ~= j.from
+	if k == 0:
+		if j.high > 0:
+			if take(j,b,1) == 1: p.co[base] = ((p.co[base] as int)|one) as! i16
+			return true
+		if !j.trees[p.dc].ok: return false
+		s := sym(j,b,p.dc)
+		if s < 0 || s > 11: return false
+		p.was += grow(take(j,b,s),s); p.co[base] = (p.was*one) as! i16; return true
+	if !j.trees[4+p.ac].ok: return false
+	seen ~= p.mark[spot]
+	if j.high == 0:
+		if j.run > 0: j.run -= 1; return true
+		while k <= j.to:
+			rs := sym(j,b,4+p.ac); r := rs >> 4; n := rs & 15
+			if rs < 0: return false
+			if n == 0:
+				if r < 15: j.run = (1 << r)-1+take(j,b,r); break
+				k += 16; continue
+			k += r
+			if k > 63: return false
+			v := grow(take(j,b,n),n)*one; at := ZIG[k]; k += 1; seen = seen|(1 << (at-1))
+			if (at & 7) < p.n && (at >> 3) < p.n: p.co[base+(at >> 3)*p.n+(at & 7)] = v as! i16
+		p.mark[spot] = seen; return true
+	if j.run == 0:
+		while k <= j.to:
+			rs := sym(j,b,4+p.ac); r ~= rs >> 4; n := rs & 15; v ~= 0
+			if rs < 0: return false
+			if n == 0:
+				if r < 15: j.run = (1 << r)+take(j,b,r); break
+			else: v = if take(j,b,1) == 1 { one } else { 0-one }
+			while k <= j.to:
+				at := ZIG[k]; k += 1
+				if (seen >> (at-1)) & 1 == 1: mend(j,b,i,base,at,one); continue
+				if r == 0:
+					if v != 0:
+						seen = seen|(1 << (at-1))
+						if (at & 7) < p.n && (at >> 3) < p.n: p.co[base+(at >> 3)*p.n+(at & 7)] = v as! i16
+					break
+				r -= 1
+	if j.run > 0:
+		while k <= j.to:
+			at := ZIG[k]; k += 1
+			if (seen >> (at-1)) & 1 == 1: mend(j,b,i,base,at,one)
+		j.run -= 1
+	p.mark[spot] = seen; true
+mend(j Work&, b const byte[:], i int, base int, at int, one int):
+	if take(j,b,1) == 0: return
+	let p .= j.parts[i]
+	if (at & 7) >= p.n || (at >> 3) >= p.n: return
+	k := base+(at >> 3)*p.n+(at & 7); c := p.co[k] as int
+	if c & one == 0: p.co[k] = (if c >= 0 { c+one } else { c-one }) as! i16
+cell(j Work&, b const byte[:], i int, bx int, by int, count int, gap int) bool:
+	if gap > 0 && count > 0 && count%gap == 0:
+		j.bits = 0; j.acc = 0; j.shut = false; j.run = 0
+		while j.p+1 < b.len && !(b[j.p] == 255 && b[j.p+1] >= 208 && b[j.p+1] <= 215): j.p += 1
+		if j.p+1 < b.len: j.p += 2
+		for k j.parts.len: j.parts[k].was = 0
+	if j.late { later(j,b,i,bx,by) } else { unit(j,b,i,bx,by) }
+scan(j Work&, b const byte[:], pick int[4], ns int, gap int) bool:
+	count ~= 0
+	if ns == 1:
+		i := pick[0]; cw := (j.w*j.parts[i].h+8*j.ph-1)/(8*j.ph); ch := (j.h*j.parts[i].v+8*j.pv-1)/(8*j.pv)
+		for by ch:
+			for bx cw:
+				if !cell(j,b,i,bx,by,count,gap): return false
+				count += 1
+		return true
+	for my (j.h+8*j.pv-1)/(8*j.pv):
+		for mx (j.w+8*j.ph-1)/(8*j.ph):
+			hold ~= gap
+			for n ns:
+				i := pick[n]; ph := j.parts[i].h; pv := j.parts[i].v
+				for v pv:
+					for h ph:
+						if !cell(j,b,i,mx*ph+h,my*pv+v,count,hold): return false
+						hold = 0
+			count += 1
+	true
+lay(j Work&, ow int, oh int, cw int, ch int):
+	while j.s < 3 && cw >> (j.s+1) >= ow && ch >> (j.s+1) >= oh: j.s += 1
+	loop:
+		cost ~= 0; side := 8 >> j.s
+		for i j.parts.len:
+			let p .= j.parts[i]; c ~= j.s
+			while c > 0 && p.h*(8 >> (c-1)) <= j.ph*side && p.v*(8 >> (c-1)) <= j.pv*side: c -= 1
+			p.lg = 3-c; p.n = 8 >> c; p.bx = (j.w+8*j.ph-1)/(8*j.ph)*p.h; p.by = (j.h+8*j.pv-1)/(8*j.pv)*p.v; cost += p.bx*p.by*(p.n*p.n*(if j.late { 3 } else { 1 })+8)
+		if cost <= ROOM || j.s == 3: break
+		j.s += 1
+	for i j.parts.len:
+		let p .= j.parts[i]
+		if j.late: p.co.resize(p.bx*p.by*p.n*p.n,0); p.mark.resize(p.bx*p.by,0)
+		else: p.px.resize(p.bx*p.by*p.n*p.n,0)
+settle(j Work&):
+	for i j.parts.len:
+		let p .= j.parts[i]; q := p.q*64; area := p.n*p.n; p.mark = []; p.px.resize(p.bx*p.by*area,0)
+		for by p.by:
+			for bx p.bx:
+				base := (by*p.bx+bx)*area; us ~= 0; vs ~= 0
+				for v p.n:
+					for u p.n:
+						c := p.co[base+v*p.n+u] as int; j.f[v*8+u] = (c*j.quant[q+v*8+u]) as f32
+						if c != 0: us = max(us,u); vs = max(vs,v)
+				idct(j,i,bx,by,us,vs)
+		p.co = []
+lines(j Work&, x0 int, sw int):
+	rw := (j.w+(1 << j.s)-1) >> j.s
+	for i j.parts.len:
+		let p .= j.parts[i]; up := p.h*p.n; down := j.ph*(8 >> j.s); last := (rw*up+down-1)/down-1; p.line.resize(sw,0.0)
+		if up == down && p.v*p.n == j.pv*(8 >> j.s): continue
+		for u sw:
+			fx := ((x0+u) as f32+0.5)*up as f32/down as f32-0.5; a := clamp(floor(fx) as int,0,last)
+			p.a.push(a); p.b.push(min(a+1,last)); p.t.push(clamp(fx-a as f32,0.0,1.0))
+row(j Work&, i int, x0 int, sw int, y int):
+	let p .= j.parts[i]; wide := p.bx*p.n
+	if p.a.len == 0:
+		at := y*wide+x0
+		for u sw: p.line[u] = p.px[at+u] as f32
+		return
+	rh := (j.h+(1 << j.s)-1) >> j.s; up := p.v*p.n; down := j.pv*(8 >> j.s); last := (rh*up+down-1)/down-1
+	fy := (y as f32+0.5)*up as f32/down as f32-0.5; a := clamp(floor(fy) as int,0,last); ty := clamp(fy-a as f32,0.0,1.0); r0 := a*wide; r1 := min(a+1,last)*wide
+	for u sw:
+		k := p.a[u]; n := p.b[u]; tx := p.t[u]; c0 := p.px[r0+k] as f32; c1 := p.px[r0+n] as f32; d0 := p.px[r1+k] as f32; d1 := p.px[r1+n] as f32
+		p.line[u] = (c0+(c1-c0)*tx)*(1.0-ty)+(d0+(d1-d0)*tx)*ty
+paint(j Work&, ow int, oh int, out byte[>..]&, left int, top int, cw int, ch int, ori int):
+	back := ori == 2 || ori == 3 || ori == 7 || ori == 8; over := ori == 3 || ori == 4 || ori == 6 || ori == 7; dx := (if ori > 4 { oh } else { 1 })*(if back { -4 } else { 4 }); dy := (if ori > 4 { 1 } else { ow })*(if over { -4 } else { 4 }); base := (if back { 0-(ow-1)*dx } else { 0 })+(if over { 0-(oh-1)*dy } else { 0 })
+	x0 := left >> j.s; sw := ((left+cw-1) >> j.s)-x0+1; sx := ow << j.s; sy := oh << j.s; tint := j.parts.len == 3; held ~= -1; whole := cw*ch; sum int[>..] ~= []; band int[>..] ~= []
+	lines(j,x0,sw); out.resize(ow*oh*4,255); sum.resize(ow*3,0); band.resize(ow*3,0)
+	for y oh:
+		a := top*oh+y*ch; e := a+ch
+		for k ow*3: sum[k] = 0
+		for v a/sy..(e-1)/sy+1:
+			if v != held: held = v; melt(j,x0,sw,v,left,cw,ow,sx,tint,band)
+			part := min(e,(v+1)*sy)-max(a,v*sy)
+			for k ow*3: sum[k] += band[k]*part
+		for x ow:
+			for c 3: out[base+y*dy+x*dx+c] = ((sum[x*3+c]+whole/2)/whole) as! byte
+melt(j Work&, x0 int, sw int, v int, left int, cw int, ow int, sx int, tint bool, band int[>..]&):
+	for i j.parts.len: row(j,i,x0,sw,v)
+	for x ow:
+		a := left*ow+x*cw; e := a+cw; r ~= 0; g ~= 0; b ~= 0
+		for u a/sx..(e-1)/sx+1:
+			part := min(e,(u+1)*sx)-max(a,u*sx); l := j.parts[0].line[u-x0]
+			if tint:
+				cb := j.parts[1].line[u-x0]-128.0; cr := j.parts[2].line[u-x0]-128.0
+				r += clamp((l+1.402*cr+0.5) as! int,0,255)*part; g += clamp((l-0.344136*cb-0.714136*cr+0.5) as! int,0,255)*part; b += clamp((l+1.772*cb+0.5) as! int,0,255)*part
+			else: r += clamp((l+0.5) as! int,0,255)*part
+		band[x*3] = r; band[x*3+1] = if tint { g } else { r }; band[x*3+2] = if tint { b } else { r }
+decode(b const byte[:], ow int, oh int, out byte[>..]&, left int = 0, top int = 0, cw int = 0, ch int = 0, ori int = 1) bool:
+	out.clear()
+	if b.len < 4 || b[0] != 255 || b[1] != 216 || b[2] != 255 || ow < 1 || oh < 1: return false
+	j ~= Work{}; waves(j.base); gap ~= 0; scans ~= 0; o ~= 2; wide ~= cw; tall ~= ch
+	while o+4 <= b.len:
+		if b[o] != 255: o += 1; continue
+		m := b[o+1] as int
+		if m == 255: o += 1; continue
+		if m == 217: break
+		if m >= 208 && m <= 215 || m == 1: o += 2; continue
+		len := two(b,o+2); seg := o+4; end := o+2+len
+		if end > b.len || len < 2: return false
+		if m == 219:
+			p ~= seg
+			while p < end:
+				deep := (b[p] as int) >> 4 != 0; q := ((b[p] as int) & 3)*64
+				if p+(if deep { 129 } else { 65 }) > end: return false
+				for k 64: j.quant[q+ZIG[k]] = if deep { two(b,p+1+2*k) } else { b[p+1+k] as int }
+				p += if deep { 129 } else { 65 }
+		else if m == 196:
+			p ~= seg
+			while p+17 <= end:
+				kind := (b[p] as int) >> 4; n ~= 0
+				for i 16: n += b[p+1+i] as int
+				if kind > 1 || n > 256 || p+17+n > end: return false
+				plant(j.trees[kind*4+((b[p] as int) & 3)],b[p+1..p+17],b[p+17..p+17+n]); p += 17+n
+		else if m == 221:
+			if len < 4: return false
+			gap = two(b,seg)
+		else if m >= 192 && m <= 194:
+			if j.parts.len > 0 || len < 8 || b[seg] != 8: return false
+			j.late = m == 194; j.h = two(b,seg+1); j.w = two(b,seg+3); n := b[seg+5] as int
+			if n != 1 && n != 3 || len < 8+n*3 || j.w < 1 || j.h < 1 || j.w*j.h > MOST: return false
+			for i n:
+				q := seg+6+i*3; one := Part{id:b[q] as int,h:(b[q+1] as int) >> 4,v:(b[q+1] as int) & 15,q:(b[q+2] as int) & 3}
+				if one.h < 1 || one.h > 4 || one.v < 1 || one.v > 4: return false
+				j.ph = max(j.ph,one.h); j.pv = max(j.pv,one.v); j.parts.push(one)
+			wide = if cw > 0 { cw } else { j.w }; tall = if ch > 0 { ch } else { j.h }
+			if left < 0 || top < 0 || left+wide > j.w || top+tall > j.h || ow > wide || oh > tall: return false
+			lay(j,ow,oh,wide,tall)
+		else if m >= 195 && m <= 207 && m != 200 && m != 204: return false
+		else if m == 218:
+			scans += 1
+			if j.parts.len == 0 || len < 8 || scans > 100: return false
+			ns := b[seg] as int; pick int[4] ~= [0;4]
+			if ns < 1 || ns > 4 || len < 6+ns*2: return false
+			for i ns:
+				sel := b[seg+2+i*2] as int; hit ~= -1
+				for k j.parts.len: if j.parts[k].id == b[seg+1+i*2] as int { hit = k }
+				if hit < 0 || sel >> 4 > 3 || sel & 15 > 3: return false
+				j.parts[hit].dc = sel >> 4; j.parts[hit].ac = sel & 15; j.parts[hit].was = 0; pick[i] = hit
+			j.p = end; j.acc = 0; j.bits = 0; j.shut = false; j.run = 0; j.from = b[seg+1+ns*2] as int; j.to = b[seg+2+ns*2] as int; j.high = (b[seg+3+ns*2] as int) >> 4; j.low = (b[seg+3+ns*2] as int) & 15
+			if j.late && (j.from > 63 || j.to > 63 || j.low > 13): return false
+			if !scan(j,b,pick,ns,gap): return false
+			o = j.p
+			while o+1 < b.len && !(b[o] == 255 && b[o+1] != 0 && (b[o+1] < 208 || b[o+1] > 215)): o += 1
+			continue
+		o = end
+	if j.parts.len == 0: return false
+	if j.late: settle(j)
+	paint(j,ow,oh,out,left,top,wide,tall,ori); true

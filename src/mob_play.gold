@@ -24,6 +24,7 @@ MOVED ~= false
 LIVE ~= true
 DT f32 ~= 17.0
 NOW real ~= 0.0
+SINCE real ~= 0.0
 RESULTS Result[>..] ~= []
 TOLD byte[>..] ~= []
 BUZZ ~= false
@@ -87,7 +88,7 @@ chance() f32: roll(1000000) as f32 / 1000000.0
 report(game const byte[:], score int, meta const byte[:] = ""): RESULTS.push(Result{str(game), score, str(meta)})
 tell(x const byte[:]): TOLD = str(x)
 frame(c ui::Context, f Fonts, mp float2, dt f32, live bool):
-	C = c; F = f; T = mob_look::theme(); P = mp; DT = clamp(dt, 1.0, 100.0); NOW = clock(); LIVE = live
+	C = c; F = f; T = mob_look::theme(); P = mp; DT = clamp(dt, 1.0, 100.0); SINCE = clock() - NOW; NOW = clock(); LIVE = live; if SINCE > 2.0 { SINCE = DT as real / 1000.0 }; if !GLIDE.seen { GLIDE = flow::Motion{} }; GLIDE.seen = false
 	HUSH = HUSH && gfx::mouse_released(1); ours := live && !HUSH; DOWN = ours && gfx::mouse_down(1); PRESS = ours && gfx::mouse_pressed(1); LIFT = ours && gfx::mouse_released(1)
 	if PRESS: FROM = mp; MOVED = false; SWIPED = false
 	if DOWN && (abs(mp.x - FROM.x) > 9.0 || abs(mp.y - FROM.y) > 9.0): MOVED = true
@@ -116,11 +117,12 @@ sharp(x const byte[:], size f32, strong bool) ui::Font:
 tall(size f32, strong bool = false) f32: ui::font_height(if strong { F.b[2] } else { F.r[2] }) * size / 14.0
 span(x const byte[:], size f32, strong bool = false) f32: f := sharp(x, size, strong); ink::wide(f, x) * tall(size, strong) / ui::font_height(f)
 put(x const byte[:], px f32, py f32, size f32, col ui::Color, strong bool = false):
+	if !(size > 0.0): return
 	f := sharp(x, size, strong); h := tall(size, strong); w := span(x, size, strong) + 3.0
 	ink::say(C, ui::rect(px, py, w, h), x, f, ui::rgba(0, 0, 0, 0), col, h)
 mid(x const byte[:], cx f32, cy f32, size f32, col ui::Color, strong bool = false): put(x, cx - span(x, size, strong) * 0.5, cy - tall(size, strong) * 0.5, size, col, strong)
 fitted(x const byte[:], cx f32, cy f32, size f32, room f32, col ui::Color, strong bool = false):
-	w := span(x, size, strong); mid(x, cx, cy, if w > room && w > 0.0 { size * room / w } else { size }, col, strong)
+	w := span(x, size, strong); mid(x, cx, cy, if w > room && w > 0.0 { size * max(1.0, room) / w } else { size }, col, strong)
 far(x const byte[:], rx f32, py f32, size f32, col ui::Color, strong bool = false): put(x, rx - span(x, size, strong), py, size, col, strong)
 shade(x const byte[:], px f32, py f32, size f32, col ui::Color, strong bool = false): put(x, px + 1.0, py + 1.0, size, ui::rgba(0, 0, 0, 204), strong); put(x, px, py, size, col, strong)
 para(x const byte[:], px f32, py f32, w f32, size f32, col ui::Color, middle bool = false, paint bool = true) f32:
@@ -155,6 +157,7 @@ scroll(id int, area ui::Rect, pos int&, limit int):
 	if PRESS && over: GRAB = id; AT0 = P.y; POS0 = pos; flow::grab(GLIDE, id, P.y, 0.0); MOVED = MOVED || GLIDE.caught
 	else if wheel != 0.0 && GLIDE.owner != id: flow::grab(GLIDE, id, P.y, 0.0)
 	if GLIDE.owner != id: return
+	GLIDE.seen = true
 	if GRAB == id && DOWN:
 		GLIDE.last = P.y; flow::track(GLIDE, P.y); if MOVED { flow::haul(spot, GLIDE, POS0 as f32, P.y - AT0, limit, still) }
 	else:
@@ -197,7 +200,7 @@ pick(r ui::Rect&, names const byte[:], lit int) int:
 	r.y += h + 10.0; r.h -= h + 10.0; got
 center(r ui::Rect, w f32, h f32) ui::Rect: ui::rect(r.x + (r.w - w) * 0.5, r.y + (r.h - h) * 0.5, w, h)
 snug(r ui::Rect, w f32, h f32) ui::Rect: ui::rect(floor(r.x + (r.w - w) * 0.5), floor(r.y + (r.h - h) * 0.5), w, h)
-paint(r ui::Rect, round f32, col u32, a int = 255): ui::fill_rect(C, r, round, mob_look::cola(col, a))
+paint(r ui::Rect, round f32, col u32, a int = 255): ui::fill_rect(C, r, max(0.0, round), mob_look::cola(col, a))
 drape(r ui::Rect, title const byte[:], sub const byte[:]):
 	th := tall(24.0, true); sh := if sub.len > 0 { tall(14.0) + 7.0 } else { 0.0 }; h := th + sh + 28.0; b := center(r, r.w, h); paint(b, 0.0, 0xFF000000 as u32, 178)
 	fitted(title, b.x + b.w * 0.5, b.y + 14.0 + th * 0.5, 24.0, b.w - 14.0, ui::rgb(255, 255, 255), true); if sub.len > 0 { fitted(sub, b.x + b.w * 0.5, b.y + h - 14.0 - tall(14.0) * 0.5, 14.0, b.w - 14.0, ui::rgb(255, 255, 255)) }

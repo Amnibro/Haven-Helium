@@ -52,6 +52,11 @@ ROOT Mv[>..] ~= []
 STEP ~= 0
 PICK Mv ~= Mv{}
 TOP ~= 0
+REPLY Mv[>..] ~= []
+SUB ~= 0
+BEST ~= 0
+LOW ~= 0
+HIGH ~= 0
 DUE real ~= 0.0
 PROMO Mv ~= Mv{}
 SHAPES Shape[>..] ~= []
@@ -181,12 +186,19 @@ undo():
 	if PAST.len == 0: return
 	load(PAST[PAST.len - 1][..]); PAST.pop(); if CPU && PAST.len > 0 && SIDE != MINE { load(PAST[PAST.len - 1][..]); PAST.pop() }
 	LF = -1; LT = -1; SEL = -1; ENDED = false; THINK = false; judge()
+ponder():
+	u := make(ROOT[STEP])
+	if SUB == 0: legal(REPLY); order(REPLY); BEST = 0 - SIDE * 500000000; LOW = if STEP > 0 && SIDE == -1 { TOP } else { -500000000 }; HIGH = if STEP > 0 && SIDE == 1 { 0 - TOP } else { 500000000 }
+	if REPLY.len == 0: BEST = if checked(SIDE) { 0 - SIDE * (100000 + DIFF) } else { 0 }
+	else: v := make(REPLY[SUB]); s := search(DIFF - 1, LOW, HIGH); unmake(v); if (s - BEST) * SIDE > 0 { BEST = s }; if SIDE == 1 { LOW = max(LOW, BEST) } else { HIGH = min(HIGH, BEST) }
+	SUB += 1; over := SUB >= REPLY.len || LOW >= HIGH; unmake(u); if !over: return
+	s := BEST * MINE * -1; if STEP == 0 || s > TOP { TOP = s; PICK = ROOT[STEP] }; SUB = 0; STEP += 1
 think():
 	if !CPU || OUT > 1 || SIDE == MINE: THINK = false; return
-	if !THINK: THINK = true; ROOT = copy(LEGAL); order(ROOT); STEP = 0; TOP = 0; DUE = play::NOW + 0.28; PICK = ROOT[0]; if DIFF == 0 { takes Mv[>..] ~= []; for m ROOT { if B[m.b] != 0 || (m.fl & 2) != 0 { takes.push(m) } } PICK = if takes.len > 0 && play::chance() < 0.7 { takes[play::roll(takes.len)] } else { ROOT[play::roll(ROOT.len)] }; STEP = ROOT.len }
+	if !THINK: THINK = true; ROOT = copy(LEGAL); order(ROOT); STEP = 0; SUB = 0; TOP = 0; DUE = play::NOW + 0.28; PICK = ROOT[0]; if DIFF == 0 { takes Mv[>..] ~= []; for m ROOT { if B[m.b] != 0 || (m.fl & 2) != 0 { takes.push(m) } } PICK = if takes.len > 0 && play::chance() < 0.7 { takes[play::roll(takes.len)] } else { ROOT[play::roll(ROOT.len)] }; STEP = ROOT.len }
 	if STEP >= ROOT.len: if play::NOW >= DUE { apply(PICK) } return
 	begun := clock()
-	while STEP < ROOT.len && clock() - begun < 0.005: u := make(ROOT[STEP]); s := search(DIFF, -500000000, 500000000) * MINE * -1; unmake(u); if STEP == 0 || s > TOP { TOP = s; PICK = ROOT[STEP] } STEP += 1
+	while STEP < ROOT.len && clock() - begun < 0.005: ponder()
 bend(p float2[>..]&, ax f32, ay f32, bx f32, by f32, cx f32, cy f32):
 	s := p[p.len - 1]
 	for i 1..9: k := i as f32 / 8.0; n := 1.0 - k; p.push(float2{n * n * n * s.x + 3.0 * n * n * k * ax + 3.0 * n * k * k * bx + k * k * k * cx, n * n * n * s.y + 3.0 * n * n * k * ay + 3.0 * n * k * k * by + k * k * k * cy})
@@ -244,7 +256,7 @@ frame(r ui::Rect):
 		cx := q.x + 10.0 + bw + 24.0 + i as f32 * 32.0; cy := q.y + h * 0.5; disc(cx, cy, 11.0, mob_look::col_opaque(LIGHT[i])); ui::fill_arc(play::C, cx, cy, 11.0, -0.7853982, 2.3561945, mob_look::col_opaque(DARK[i])); if i == LOOKS { ui::stroke_circle(play::C, ui::rect(cx - 13.0, cy - 13.0, 26.0, 26.0), 2.0, mob_look::col_opaque(mob_look::readable(0xFFFACC15 as u32, t.bg_primary))) }
 		if play::hit(ui::rect(cx - 16.0, cy - h * 0.5, 32.0, h)): LOOKS = i
 	if play::chip(ui::rect(q.x + q.w - 10.0 - lw, q.y, lw, h), lang::t("Letters"), LETTERS): LETTERS = !LETTERS
-	q.y += h + 10.0; q.h -= h + 10.0; s := floor(min(q.w - 10.0, q.h - 10.0) / 8.0); b := play::snug(q, s * 8.0, s * 8.0)
+	q.y += h + 10.0; q.h -= h + 10.0; s := max(1.0, floor(min(q.w - 10.0, q.h - 10.0) / 8.0)); b := play::snug(q, s * 8.0, s * 8.0)
 	if OUT < 2 && (!CPU || SIDE == MINE) && play::press(b):
 		vf := clamp(((play::P.x - b.x) / s) as int, 0, 7); vr := clamp(((play::P.y - b.y) / s) as int, 0, 7); sq := (if FLIP { vr } else { 7 - vr }) * 8 + (if FLIP { 7 - vf } else { vf }); go Mv ~= Mv{}; hits ~= 0
 		for m LEGAL: if SEL >= 0 && m.a == SEL && m.b == sq { go = m; hits += 1 }

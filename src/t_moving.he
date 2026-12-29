@@ -1,0 +1,54 @@
+use mob_play
+use mob_games
+use mob_utils
+use mob_webgame
+use mob_cookie
+use mob_hexes
+use mob_sudoku
+use mob_sol
+use mob_geo
+use mob_shippy
+use mob_chess
+use mob_checkers
+use mob_four
+use mob_blast
+use mob_gems
+use mob_twenty
+use mob_snake
+use mob_tetris
+use mob_sparks
+use math
+use os
+use gfx
+use ui
+BAD ~= 0
+FACES ui::Font[2] ~= [ui::Font{0}; 2]
+check(ok bool, what const byte[:]): print(if ok { "PASS " } else { "FAIL " }, what); if !ok { BAD += 1 }
+draw(c ui::Context):
+	if ui::begin(c, "Moving", ui::rect(0.0, 0.0, gfx::SW as f32, gfx::SH as f32), (ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
+		play::frame(c, play::Fonts{[FACES[0]; 7], [FACES[1]; 7], FACES[1], 1.0}, float2{gfx::MX, gfx::MY}, 17.0, true); games::frame(ui::rect(0.0, 0.0, gfx::SW as f32, gfx::SH as f32))
+	ui::end(c); ui::clear(c)
+visit(c ui::Context, id const byte[:]): games::start(id); draw(c); for i 7000 { if sudoku::AT < 0 { break } draw(c) } sparks::clear(1.0); draw(c)
+still(c ui::Context, id const byte[:]): visit(c, id); check(games::due() == games::NEVER, str(id, " rests until it is touched")[..])
+wait() real: games::due() - play::NOW
+main():
+	make_dir("/tmp/hvn-moving"); delete_file("/tmp/hvn-moving/games.txt"); play::begin("/tmp/hvn-moving"); utils::begin("/tmp/hvn-moving"); gfx::SW = 411; gfx::SH = 820; gfx::MX = -9.0; gfx::MY = -9.0; hexes::QUIET = true
+	atlas := ui::create_font_atlas(); for i 2 { FACES[i] = ui::add_default_font(atlas, [14.0 as f32, 18.0][i]) } ui::bake(atlas); c := ui::create_context(FACES[0]); webgame::LEG = 2
+	check(games::due() == games::NEVER, "a closed games screen asks for nothing"); games::show(0); draw(c); check(games::due() == games::NEVER, "the menu rests")
+	webgame::LEG = 0; check(abs(wait() - 0.14) < 0.001, "the menu looks for server games"); webgame::LEG = 2; play::GLIDE.owner = 777; play::GLIDE.speed = 400.0; check(wait() == 0.0, "a rolling list moves"); draw(c); draw(c); play::GLIDE.speed = 0.0
+	for id ["minesweeper", "checkers", "chess", "connect_four", "game_2048", "bejeweled", "color_blast", "reaction_race", "scribblepad", "calculator", "stopwatch", "quicknote"]: still(c, id)
+	for id ["idle_td", "geo_td", "snake", "tetris"]: visit(c, id); check(wait() == 0.0, str(id, " moves")[..]); play::LIVE = false; check(games::due() == games::NEVER, str(id, " waits while covered")[..])
+	visit(c, "snake"); snake::OVER = true; check(games::due() == games::NEVER, "a lost snake rests"); visit(c, "tetris"); tetris::OVER = true; check(games::due() == games::NEVER, "a lost tetris rests")
+	visit(c, "geo_td"); geo::PAUSE = true; geo::AUTO = false; check(games::due() == games::NEVER, "the upgrade choice rests"); visit(c, "shippy"); check(shippy::G.mode != 1 && abs(wait() - 0.07) < 0.001, "the harbor rolls slowly"); shippy::G.mode = 1; check(wait() == 0.0, "sailing moves")
+	visit(c, "geo_td"); geo::LV[2] = 8; geo::LV[10] = 8; geo::SHOTS.clear(); geo::OWED = 0; for i 700 { geo::volley() } check(geo::SHOTS.len > 370 && geo::SHOTS.len < 390 && geo::OWED > 600, "shots have a limit"); owed := geo::OWED; geo::SHOTS.clear(); geo::volley(); check(geo::OWED == 0 && geo::SHOTS.len == 17 && abs(geo::SHOTS[0].dmg - geo::power() * 0.74 * (1 + owed) as f32) < 1.0, "the next shot carries the strength of those held back")
+	visit(c, "stopwatch"); utils::SW_ON = true; check(wait() == 0.0, "a running stopwatch moves"); utils::TAB = 1; check(games::due() == games::NEVER, "the timer tab rests"); utils::SW_ON = false; utils::TAB = 0
+	visit(c, "chess"); chess::SIDE = 0 - chess::MINE; check(wait() == 0.0, "the phone thinks at chess"); visit(c, "checkers"); checkers::TURN = 0 - checkers::MINE; check(wait() == 0.0, "the phone thinks at checkers"); visit(c, "connect_four"); four::TURN = 2; check(wait() == 0.0, "the phone thinks at four")
+	visit(c, "color_blast"); blast::POP = 0.1; check(wait() == 0.0, "popping moves"); visit(c, "bejeweled"); gems::STEP = 1; check(wait() == 0.0, "falling gems move")
+	visit(c, "cookie_clicker"); check(wait() > 0.0 && wait() < 77.0, "the bakery waits for its next tick"); cookie::B.tapped = play::NOW; check(wait() == 0.0, "a tapped cookie moves")
+	visit(c, "reaction_race"); games::STATE = 1; games::GO = play::NOW + 2.0; check(wait() == 2.0, "the race waits for green"); games::STATE = 2; games::GO = play::NOW; check(wait() == 0.0, "green is quick")
+	visit(c, "hexsweeper"); check(wait() == 0.0, "hexes pop in"); sleep_ms(1700); draw(c); check(games::due() == games::NEVER, "hexsweeper rests until it is touched"); hexes::fresh(); hexes::tap(0, false); check(wait() == 0.0, "opening tiles move"); sleep_ms(777); draw(c); sleep_ms(777); draw(c); check(hexes::PHASE == 1 && wait() > 0.0 && wait() <= 1.0, "then only its clock ticks")
+	games::start("sudoku"); empty ~= true; for v sudoku::CUR { if v != 0 { empty = false } } check(empty && sudoku::AT >= 0 && wait() == 0.0, "a new sudoku is made in small steps"); visit(c, "sudoku"); same ~= true; for i 81 { if sudoku::CUR[i] != sudoku::PUZ[i] { same = false } } check(same && sudoku::AT < 0, "then it is dealt")
+	sudoku::save(); kept := copy(sudoku::PUZ[..]); sudoku::open(); check(sudoku::AT < 0 && kept[..] == sudoku::PUZ[..], "a saved sudoku opens at once")
+	for id ["sudoku", "solitaire"]: visit(c, id); had := if id == "sudoku" { sudoku::SPENT } else { sol::SPENT }; sleep_ms(700); draw(c); gone := (if id == "sudoku" { sudoku::SPENT } else { sol::SPENT }) - had; check(gone >= 0.7 && gone < 1.7, str(id, " counts real time")[..]); check(wait() > 0.0 && wait() <= 1.01, str(id, " redraws for its clock")[..])
+	games::PAGE = str("pool"); check(games::due() == games::NEVER, "a web game leaves the screen alone"); games::LAST = play::NOW; check(abs(wait() - 2.0) < 0.001, "its title returns"); games::PAGE.clear()
+	play::GLIDE.owner = 7; play::GLIDE.speed = 700.0; draw(c); draw(c); check(!(play::GLIDE.speed != 0.0), "a scroll left behind stops"); ui::destroy(c); print(if BAD == 0 { "ALL PASS" } else { "FAILURES" }); if BAD > 0 { exit(1) }

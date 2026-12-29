@@ -144,6 +144,7 @@ First public release of the Helium phone app. It replaces the Kotlin and Swift a
 
 ### Fixed
 
+- Haven stays open and quick on Android. Games and tools fit a short window and rest when nothing moves, and a web game or video that Android ends can be tapped again. Very large photos open with far less memory, long channels keep a steady size, and signing in no longer stops the screen. Files that are too large are refused with a message, and a moderator's warning opens in its own window.
 - A reply or thread message with a photo sends even when the connection drops while you pick the photo. It waits, shows "Waiting to send" and goes out once Haven is back online.
 - Photos upload in the background with a progress bar, and encrypting them no longer holds up the screen.
 - Switching servers keeps the transition up until the channels and messages of the new server are ready.
