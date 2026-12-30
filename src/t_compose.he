@@ -2,6 +2,7 @@ use core
 use mob_emojis
 use mob_compose
 use mob_match
+use mob_profile
 use os
 use net.sio
 FAIL ~= 0
@@ -77,10 +78,34 @@ main():
 	s.settings = str("{\"commands\":[\"/clear\",\"/about\"],\"slashCommands\":[{\"name\":\"zeta\"}],\"customCommands\":[{\"command\":\"zen\"}]}")
 	suggest::update(menu,s,"/",1,custom[..]); check(menu.rows.len == 8 && menu.rows[0].label[..] == "/about" && menu.rows[1].label[..] == "/clear","merged commands")
 	suggest::update(menu,s,"/Z",2,custom[..]); check(menu.rows.len == 2 && menu.rows[0].value[..] == "/zen ","custom commands")
+	for sample ["v9.5.x","On v9.5.8","@Malevolent_Q V9.5.0"]:
+		for stop sample.len-1..sample.len+1:
+			s.rev += 1; suggest::update(menu,s,sample[..stop],stop,custom[..]); check(menu.mark == 0 && menu.rows.len == 0 && !menu.pending,"a version stays plain while server data changes")
 	s.roles = str("[{\"name\":\"Staff\"}]"); s.allping = true
 	suggest::update(menu,s,"@",1,custom[..]); check(menu.rows.len == 7 && menu.rows[0].value[..] == "@everyone " && menu.rows[1].value[..] == "@here " && menu.rows[6].value[..] == "@Staff ","permission")
 	s.allping = false; s.rev += 1
 	suggest::update(menu,s,"@",1,custom[..]); check(menu.rows.len == 4,"permission changed")
+	s.chans[0].code = str("dm"); s.cur = str("dm"); s.rev += 1
+	suggest::update(menu,s,"@",1,custom[..]); check(menu.rows.len == 5 && menu.rows[4].label[..] == "Hidden DM","include the direct contact only in their own conversation")
+	s.cur = str("xy"); s.st = core::S_LIVE; s.ss[0].outq.clear(); s.asked = -7.0
+	suggest::update(menu,s,"@rob",4,custom[..])
+	check(find(s.ss[0].outq[..],"\"get-channel-members\",{\"code\":\"xy\"}") >= 0,"recover a missing channel roster on mention")
+	s.ss[0].outq.clear(); s.rev += 1; suggest::update(menu,s,"@robi",5,custom[..])
+	check(s.ss[0].outq.len == 0,"one roster request per mention")
+	card::account(s); card::KEYS.push(card::Nick{91,str("Robin")})
+	core::on_event(s,"channel-members","[{\"channelCode\":\"xy\",\"members\":[{\"id\":91,\"username\":\"Blue Bird\",\"loginName\":\"blue\",\"displayName\":\"Sky\"}]}]")
+	suggest::update(menu,s,"@robi",5,custom[..])
+	check(menu.rows.len == 1 && menu.rows[0].value[..] == "@blue " && menu.rows[0].label[..] == "Robin (@blue)","late roster resolves the visible nickname to the login")
+	suggest::update(menu,s,"hi @sky later",7,custom[..])
+	check(menu.start == 3 && menu.rows.len == 1 && menu.rows[0].value[..] == "@blue ","match channel display name at the caret")
+	suggest::update(menu,s,"@bird",5,custom[..]); check(menu.rows.len == 1 && menu.rows[0].value[..] == "@blue ","match original name with a nickname set")
+	check(s.ss[0].outq.len == 0,"use the loaded roster")
+	suggest::update(menu,s,"hi @rob later",7,custom[..],true)
+	check(menu.start == 3 && menu.rows.len == 1 && menu.rows[0].value[..] == "@blue ","thread mention uses the reply caret")
+	suggest::update(menu,s,"/h",2,custom[..],true); check(menu.rows.len == 0,"thread commands stay plain")
+	suggest::update(menu,s,"/h",2,custom[..]); check(menu.rows.len == 1 && menu.rows[0].value[..] == "/help ","same text in the main composer gets commands")
+	s.cur = str("dm"); s.mem.clear(); s.st = core::S_OFF
+	suggest::update(menu,s,"@rob",4,custom[..],true); check(menu.rows.len == 0 && s.ss[0].outq.len == 0,"no stale roster or offline fetch")
 	none byte[>..][>..] ~= []
 	pick ~= emojis::Picker{}; emojis::sections(pick,s.fav,none[..],none[..])
 	for rep 17:

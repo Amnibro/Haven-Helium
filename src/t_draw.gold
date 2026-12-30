@@ -8,6 +8,7 @@ use mob_look
 use mob_profile
 use mob_inbox
 use mob_push
+use mob_match
 use sec_vault
 use lang
 FAILS ~= 0
@@ -90,8 +91,29 @@ moving(m Mob&):
 	seat(m,false); tap(m,"other"); fresh(m); SERVERS[0].chans.clear(); drafts_load(m); online(); listed("test","moved"); turns(m,3); verify(kept(m,"moved")[..] == "see you at seven","closing the app right after the tap and a new code before the next start lose nothing")
 	fresh(m); SERVERS[0].chans.clear(); drafts_load(m); SERVERS[0].cur = str("test"); tap(m,"other","an old notification"); listed("test","moved"); turns(m,3); verify(SERVERS[0].cur[..] == "moved" && find(m.draft[..m.dl],"an old notification") >= 0 && !mob_inbox::waiting(),"a notification from before the change opens the channel with its words")
 	verify(ROOMS.len == 1,"one list for one account"); depart(m,0,true); verify(ROOMS.len == 0 && m.drafts.len == 0,"signing out forgets the list too"); SERVERS.clear(); GOING = Visit{}
+compose_paste(m Mob&):
+	seat(m,true); ANDROID = true; LOOKING = true; m.shkind = 0; SERVERS[0].chans[0].media_ok = true; SERVERS[0].mem.push(person(91,"blue","Blue Bird"))
+	setbuf(m.draft[..],m.dl,"original"); input_target(m); first := INPUT_SERIAL
+	verify(INPUT_TARGET.len > 0,"attachments have a chat destination")
+	m.shkind = 4; SERVERS[0].sparent = 77; SERVERS[0].smode = 3; chatdraft(m); input_target(m)
+	setbuf(m.tdraft[..],m.tdl,"go @bir later"); THREADCARET = 7
+	verify(!match_hints(m,SERVERS[0],m.tdraft[..m.tdl],THREADCARET,ui::EDIT_ACTIVE as int,false,true) && HINTS.rows.len == 1 && complete_hint(m,0,true),"select a thread member")
+	verify(m.tdraft[..m.tdl] == "go @blue later" && THREADCARET == 9 && THREADFOCUS && m.draft[..m.dl] == "original","a thread mention keeps the suffix and the main draft")
+	m.tdl = m.tdraft.len-1; for i m.tdl-2 { m.tdraft[i] = 'a' }; m.tdraft[m.tdl-2] = ' '; m.tdraft[m.tdl-1] = '@'; THREADCARET = m.tdl
+	match_hints(m,SERVERS[0],m.tdraft[..m.tdl],THREADCARET,ui::EDIT_ACTIVE as int,false,true)
+	verify(HINTS.rows.len > 0 && !complete_hint(m,0,true) && m.tdraft[m.tdl-1] == '@',"a full reply never receives a truncated username")
+	path := str(dir(),"/ime-photo"); req := str(dir(),"/clip-img-req"); pic := str(dir(),"/paste.png")
+	write_file(pic[..],"test"); write_file(path[..],str(first,"\n",pic)[..]); input_target(m)
+	verify(SERVERS[0].att.len == 0 && INPUT_SERIAL != first,"a late image never crosses into a thread")
+	pick_file(m,4,true); token byte[>..] ~= []; read_file(req[..],token); delete_file(req[..])
+	verify(token[..] == str(INPUT_SERIAL)[..] && !m.pick,"clipboard paste is tied to this thread and leaves the picker available")
+	write_file(path[..],str(token,"\n",pic)[..]); input_target(m); input_target(m)
+	n,k := core::staged(SERVERS[0],1); verify(n == 1 && SERVERS[0].att[k].parent == 77 && SERVERS[0].att[k].path[..] == pic[..],"a paste stages once in the selected thread")
+	m.note.clear(); write_file(path[..],str(token,"\n")[..]); input_target(m)
+	verify(m.note.len > 0 && SERVERS[0].att.len == 1,"unreadable clipboard gives feedback without another attachment")
+	delete_file(pic[..]); m.shkind = 0; ANDROID = false
 main():
 	m ~= Mob{}; build_fonts(m,ui::Context{0})
-	rows(m); pictures(m); bare_row(m); words(); quick(m); moving(m)
+	rows(m); pictures(m); bare_row(m); words(); quick(m); moving(m); compose_paste(m)
 	print(if FAILS == 0 { "PASS drawing and keeping" } else { "FAILED" }); exit(if FAILS == 0 { 0 } else { 1 })
 ```

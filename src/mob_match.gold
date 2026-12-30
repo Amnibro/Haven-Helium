@@ -1,12 +1,13 @@
 into mob_match.he
 lang he
 namespace suggest
-use std, text.case, text.utf, json
+use std, text.case, text.utf, json, os, net.sio
 ```he
 use core
 use mob_emojis
+use mob_profile
 struct Item { label byte[>..], value byte[>..], score int, glyph byte[>..] = [] }
-struct Menu { prefix byte[>..] = [], start int = 0, mark int = 0, rows Item[>..] = [], scroll f32 = 0.0, rev int = -1, custom int = -1, owner int = -1, base byte[>..] = [], pending bool = false }
+struct Menu { prefix byte[>..] = [], start int = 0, mark int = 0, rows Item[>..] = [], scroll f32 = 0.0, rev int = -1, custom int = -1, owner int = -1, base byte[>..] = [], room byte[>..] = [], thread bool = false, pending bool = false, requested bool = false, retry real = 0.0 }
 token(t const byte[:]) int, int:
 	if t.len == 0: return 0,0
 	i ~= t.len; size ~= 0; dot ~= false; plus ~= false; dash ~= false; wide ~= false; combining ~= false
@@ -48,7 +49,7 @@ offer(p Menu&, label const byte[:], value const byte[:], score int, glyph const 
 	if score < 0: return
 	pos ~= p.rows.len
 	for i p.rows.len:
-		if label == p.rows[i].label[..]: return
+		if label == p.rows[i].label[..] || p.mark == '@' && value == p.rows[i].value[..]: return
 		if pos == p.rows.len && (score < p.rows[i].score || p.mark == '/' && before(label,p.rows[i].label[..])): pos = i
 	if pos >= 8: return
 	if p.rows.len == 8: p.rows.pop()
@@ -79,25 +80,33 @@ channel(name const byte[:]) byte[>..]:
 		if sep: b.push('_'); sep = false
 		text::utf8_put(b,cp)
 	b.push(' '); b
-member(p Menu&, q const byte[:], login const byte[:], display const byte[:]):
+member(p Menu&, q const byte[:], login const byte[:], display const byte[:], name const byte[:] = "", nick const byte[:] = ""):
 	if login.len == 0: return
-	a := rank(q,login); b := rank(q,display); r := if a < 0 { b } else if b < 0 { a } else { min(a,b) }
+	r ~= rank(q,login)
+	for alias [display,name,nick]:
+		if alias.len == 0 || alias == login || r == 0: continue
+		v := rank(q,alias); if v >= 0 && (r < 0 || v < r): r = v
 	if r < 0: return
-	label := if display.len == 0 || login == display { str(login) } else { str(display," (@",login,")") }
+	shown := if nick.len > 0 { nick } else { display }
+	label := if shown.len == 0 || login == shown { str(login) } else { str(shown," (@",login,")") }
 	offer(p,label[..],str("@",login," ")[..],r+1)
+roster(p Menu&, q const byte[:], s core::Srv&, users const core::User[:]):
+	local := card::matches(s)
+	for i users.len:
+		let u .= users[i]
+		if core::blocked_user(s,u.id): continue
+		name := trim(u.name[..]); login := trim(u.login[..]); display := trim(u.display[..])
+		member(p,q,if login.len > 0 { login } else { name },if display.len > 0 { display } else { name },if display.len > 0 { name } else { "" },if local { card::nickname(u.id,"") } else { "" })
+refresh(p Menu&, s core::Srv&):
+	if p.mark != '@' || p.requested || s.mem.len > 0 || s.cur.len == 0 || s.st != core::S_LIVE || s.ss.len == 0: return
+	now := clock(); if now < p.retry || s.asked > 0.0 && now-s.asked < 3.0: return
+	net::sio_emit(s.ss[0],"get-channel-members",core::arg(s.cur[..],"")[..]); p.requested = true; p.retry = now+3.0
 people(p Menu&, q const byte[:], s core::Srv&):
 	if s.allping:
 		if starts_with("everyone",q): offer(p,"👥 everyone","@everyone ",0,"👥")
 		if starts_with("here",q): offer(p,"📍 here","@here ",0,"📍")
-	for i s.mem.len:
-		let u .= s.mem[i]
-		if !core::blocked_user(s,u.id): member(p,q,if u.login.len > 0 { u.login[..] } else { u.name[..] },u.name[..])
-	for i s.users.len:
-		let u .= s.users[i]
-		if core::blocked_user(s,u.id): continue
-		name := trim(u.name[..]); login := trim(u.login[..]); display := trim(u.display[..])
-		member(p,q,if login.len > 0 { login } else { name },if display.len > 0 { display } else { name })
-	ck := core::find_chan(s,s.cur[..])
+	roster(p,q,s,s.mem[..]); roster(p,q,s,s.users[..])
+	ck := if s.cur.len > 0 { core::find_chan(s,s.cur[..]) } else { -1 }
 	if ck >= 0 && s.chans[ck].dm && !s.chans[ck].group && s.chans[ck].name.len > 0: member(p,q,s.chans[ck].name[..],s.chans[ck].name[..])
 	step ~= 0
 	while step < 50 && step < s.msgs.len:
@@ -112,15 +121,18 @@ people(p Menu&, q const byte[:], s core::Srv&):
 icon(p Menu&, q const byte[:], name const byte[:], custom bool):
 	low := text::lower(name); pos := find(low[..],q)
 	if pos >= 0: offer(p,str(":",name,":",if custom { "  (custom)" } else { "" })[..],str(":",name,": ")[..],(if custom { 0 } else { 2 })+(if pos > 0 { 1 } else { 0 }))
-update(p Menu&, s core::Srv&, t const byte[:], caret int, custom const byte[>..][:]):
+update(p Menu&, s core::Srv&, t const byte[:], caret int, custom const byte[>..][:], thread bool = false):
 	end := clamp(caret,0,t.len); pre := t[..end]
-	if (p.rev == s.rev || p.mark == ':' || p.mark == 0 && p.rev >= 0) && p.owner == s.uid && p.custom == custom.len && p.prefix[..] == pre && p.base[..] == s.base[..]: return
-	p.prefix = str(pre); p.base = copy(s.base); p.owner = s.uid; p.rev = s.rev; p.custom = custom.len; p.rows.clear(); p.scroll = 0
-	kind, start := token(pre); p.mark = kind; p.start = start
+	same := p.owner == s.uid && p.base[..] == s.base[..] && p.room[..] == s.cur[..]
+	if same && p.thread == thread && (p.rev == s.rev || p.mark == ':' || p.mark == 0 && p.rev >= 0) && p.custom == custom.len && p.prefix[..] == pre: refresh(p,s); return
+	if !same: p.room = copy(s.cur); p.requested = false; p.retry = 0.0
+	p.thread = thread; p.prefix = str(pre); p.base = copy(s.base); p.owner = s.uid; p.rev = s.rev; p.custom = custom.len; p.rows.clear(); p.scroll = 0
+	mark, start := token(pre); kind := if thread && mark != '@' { 0 } else { mark }; if kind != '@' || p.start != start: p.requested = false
+	p.mark = kind; p.start = start
 	if kind == 0: return
 	q := text::lower(pre[start+1..])
 	if kind == '/': commands(p,q[..],s.settings[..])
-	else if kind == '@': people(p,q[..],s)
+	else if kind == '@': refresh(p,s); people(p,q[..],s)
 	else if kind == '#':
 		spaced := replace(q[..],"_"," ")
 		for i s.chans.len:
