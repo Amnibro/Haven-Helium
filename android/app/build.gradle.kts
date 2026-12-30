@@ -13,8 +13,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36
-        versionCode = (providers.gradleProperty("hv.code").orNull ?: "90506").toInt()
-        versionName = providers.gradleProperty("hv.ver").orNull ?: "9.5.5"
+        versionCode = (providers.gradleProperty("hv.code").orNull ?: "90507").toInt()
+        versionName = providers.gradleProperty("hv.ver").orNull ?: "9.5.7"
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "arm64-v8a").split(",") }
         googleClient?.let { c ->
             val project = google!!["project_info"] as Map<*, *>
@@ -58,7 +58,9 @@ val bridgeJar by tasks.registering(Jar::class) {
 }
 dependencies {
     implementation(files(bridgeJar))
-    implementation("com.google.firebase:firebase-messaging:24.1.0")
+    implementation("androidx.activity:activity:1.13.1")
+    implementation("androidx.fragment:fragment:1.9.2")
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("com.google.android.play:app-update:2.1.0")
-    implementation("com.google.android.gms:play-services-ads:25.4.0")
+    implementation("com.google.android.gms:play-services-ads:25.6.0")
 }

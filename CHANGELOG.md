@@ -1,5 +1,12 @@
 # Changelog
 
+## 9.5.7
+
+### Improved
+
+- Completed 100% translation coverage across all 2,562 interface strings in all 115 bundled language tables (112 selectable UI languages plus `es-419`, `fr-CA`, and `pt-BR` regional variants).
+- Upgraded bundled AndroidX (`activity` 1.13.1, `fragment` 1.9.2), Firebase Cloud Messaging (26.0.3), and Google Mobile Ads (25.6.0) SDKs, and re-aligned Android version codes (`9.5.7` / `90507`).
+
 ## 9.5.5
 
 ### Fixed
