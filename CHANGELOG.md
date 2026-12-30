@@ -1,5 +1,13 @@
 # Changelog
 
+## 9.5.2
+
+### Faster
+
+- Channels you opened recently show their messages the moment you tap them, then update from the server.
+- Messages stay on screen while Haven reconnects.
+- The open channel is asked for before unread checks when Haven connects.
+
 ## 9.5.1
 
 ### Fixed
