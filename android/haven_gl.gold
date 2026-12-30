@@ -1,0 +1,56 @@
+into haven_gl.he
+lang he
+namespace haven_gl
+use std, os, ffi, vec
+```he
+extern "libSDL3.so.0" {
+	create(w uint, name uint) uint = "SDL_CreateRenderer";
+	destroy(r uint) = "SDL_DestroyRenderer";
+	vsync(r uint, interval i32) bool = "SDL_SetRenderVSync";
+	texture(r uint, format u32, access i32, w i32, h i32) uint = "SDL_CreateTexture";
+	drop(t uint) = "SDL_DestroyTexture";
+	blend(t uint, mode u32) bool = "SDL_SetTextureBlendMode";
+	update(t uint, area uint, px uint, pitch i32) bool = "SDL_UpdateTexture";
+	ink(r uint, red f32, green f32, blue f32, alpha f32) bool = "SDL_SetRenderDrawColorFloat";
+	clear(r uint) bool = "SDL_RenderClear";
+	clip(r uint, rect uint) bool = "SDL_SetRenderClipRect";
+	geometry(r uint, t uint, v uint, n i32, idx uint, count i32) bool = "SDL_RenderGeometry";
+	flip(r uint) bool = "SDL_RenderPresent";
+}
+R uint ~= 0
+STAMP byte[>..] ~= []
+struct Point { x f32, y f32, r f32, g f32, b f32, a f32, u f32, v f32 }
+POINTS Point[>..] ~= []
+recover() bool:
+	root byte[>..] ~= []; version byte[>..] ~= []; prev byte[>..] ~= []
+	av := args()
+	for i 1..av.len: if av[i][..] == "--haven-dir" && i+1 < av.len { root = str(av[i+1]); break }
+	if root.len == 0: env("HN_DIR",root)
+	if root.len == 0 || !read_file(str(root,"/unpacked")[..],version) || version.len == 0: return false
+	STAMP = str(root,"/graphics-start")
+	if read_file(STAMP[..],prev) && prev[..] == version[..]: return true
+	write_file_atomic(STAMP[..],version[..]); false
+ready():
+	if STAMP.len > 0: delete_file(STAMP[..]); STAMP.clear()
+start(win uint) bool:
+	if win == 0: return false
+	R = create(win,ffi::ptr("opengles2\0"))
+	if R == 0: return false
+	vsync(R,1); print("Haven graphics: OpenGL ES"); true
+stop():
+	if R != 0: destroy(R); R = 0
+	POINTS.clear()
+make(w i32,h i32) uint:
+	t := texture(R,0x16762004,0,w,h)
+	if t != 0: blend(t,1)
+	t
+area(x int,y int,w int,h int) int4: int4{x as i32,y as i32,w as i32,h as i32}
+upload(t uint,x int,y int,w int,h int,px const byte[:]) bool:
+	if w <= 0 || h <= 0 || px.len != w*h*4: return false
+	rect := area(x,y,w,h); update(t,ffi::ptr(bytes_of(rect)),ffi::ptr(px),(w*4) as i32)
+begin(c float4) bool: clip(R,0) && ink(R,c.x,c.y,c.z,c.w) && clear(R)
+draw(t uint,x int,y int,w int,h int,idx const u32[:]) bool:
+	if POINTS.len == 0 || idx.len == 0: return true
+	rect := area(x,y,w,h)
+	clip(R,ffi::ptr(bytes_of(rect))) && geometry(R,t,ffi::ptr(bytes_of(POINTS[..])),POINTS.len as i32,ffi::ptr(bytes_of(idx)),idx.len as i32)
+```

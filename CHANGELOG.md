@@ -1,5 +1,12 @@
 # Changelog
 
+## 9.5.8
+
+### Fixed
+
+- Haven rebuilds damaged cached fonts at startup and falls back to a working font when it cannot load a typeface.
+- Android can open Haven with OpenGL ES when Vulkan initialization fails. If startup stops during graphics setup, the next launch tries OpenGL ES first.
+
 ## 9.5.7
 
 ### Improved

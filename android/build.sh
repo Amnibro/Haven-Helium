@@ -75,9 +75,11 @@ set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA ON CACHE BOOL "" FORCE)
-set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+set(SDL_RENDER ON CACHE BOOL "" FORCE)
+set(SDL_RENDER_GPU OFF CACHE BOOL "" FORCE)
+set(SDL_RENDER_VULKAN OFF CACHE BOOL "" FORCE)
 set(SDL_OPENGL OFF CACHE BOOL "" FORCE)
-set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
+set(SDL_OPENGLES ON CACHE BOOL "" FORCE)
 add_subdirectory("$SDL_DIR" pkg/SDL EXCLUDE_FROM_ALL)
 add_library(main SHARED "$B/src/haven.c")
 include(ExternalProject)
@@ -130,7 +132,7 @@ AAB="$D/app/build/outputs/bundle/$KIND/app-$KIND.aab"
 rm -f "$APK" "$AAB"
 TASKS=("assemble${KIND^}")
 [ "$KIND" = release ] && TASKS+=("bundleRelease")
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90507 -Phv.ver=9.5.7 "${TASKS[@]}")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90508 -Phv.ver=9.5.8 "${TASKS[@]}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"

@@ -605,16 +605,18 @@ font_base() byte[>..]:
 	if d.len > 0: return d
 	if ARG_DIR.len > 0: return str(ARG_DIR[..], "/fonts")
 	str("/mnt/data/ai/Communication/Haven/work/helium-app/HavenHelium/app/fonts")
+font_file(path const byte[:], t byte[>..]&) bool:
+	if read_file(path,t) && ui::plausible(t[..],0): return true
+	t.clear(); false
 load_ttf(m Mob&, name const byte[:]) int:
 	t byte[>..] ~= []; b := font_base()
-	if !read_file(str(b, "/", name)[..], t):
-		if !read_file(str("/usr/share/fonts/noto/", name)[..], t): return -1
+	if !font_file(str(b, "/", name)[..],t) && !font_file(str("/usr/share/fonts/noto/",name)[..],t): return -1
 	m.fkeep.push(t); m.fkeep.len - 1
 plain_face(m Mob&, src const byte[:], stamp const byte[:], k int) int:
 	f := str(dir(),"/face-",k,"-",stamp,".ttf"); t byte[>..] ~= []
-	if !read_file(f[..],t) || t.len < 777:
+	if !font_file(f[..],t) || t.len < 777:
 		t = still::face(src,[still::Axis{str("wght"),[400.0,500.0,600.0,700.0,400.0][k]},still::Axis{str("ital"),if k == 4 { 1.0 } else { 0.0 }},still::Axis{str("opsz"),17.0},still::Axis{str("wdth"),100.0}][..],SYS_RANGES[..])
-		if t.len < 777: return -1
+		if t.len < 777 || !ui::plausible(t[..],0): return -1
 		write_file_atomic(f[..],t[..])
 	m.fkeep.push(t); m.fkeep.len-1
 plain_faces(m Mob&) int[>..]:
@@ -623,7 +625,7 @@ plain_faces(m Mob&) int[>..]:
 	PLAINEM = if APPLE { 1.193 } else { 1.172 }
 	for i 2:
 		raw byte[>..] ~= []
-		if !read_file(str(root,if APPLE { if i == 0 { "/SFUI.ttf" } else { "/SFUIItalic.ttf" } } else if i == 0 { "/Roboto-Regular.ttf" } else { "/Roboto-Italic.ttf" })[..],raw): continue
+		if !font_file(str(root,if APPLE { if i == 0 { "/SFUI.ttf" } else { "/SFUIItalic.ttf" } } else if i == 0 { "/Roboto-Regular.ttf" } else { "/Roboto-Italic.ttf" })[..],raw): continue
 		stamp := str(raw.len,"-",(hash(raw[..min(raw.len,4096)]) & 0xFFFFFF) as! int); moving := still::varies(raw[..])
 		if i == 0 && moving:
 			was byte[>..] ~= []; note := str(dir(),"/face.txt"); read_file(note[..],was)
@@ -635,7 +637,7 @@ plain_faces(m Mob&) int[>..]:
 		else if moving: o[4] = plain_face(m,raw[..],stamp[..],4)
 		else if i == 0:
 			m.fkeep.push(raw); o[0] = m.fkeep.len-1
-			for k 1..4: b byte[>..] ~= []; if read_file(str(root,if k == 1 { "/Roboto-Medium.ttf" } else { "/Roboto-Bold.ttf" })[..],b) { m.fkeep.push(b); o[k] = m.fkeep.len-1 } else { o[k] = o[0] }
+			for k 1..4: b byte[>..] ~= []; if font_file(str(root,if k == 1 { "/Roboto-Medium.ttf" } else { "/Roboto-Bold.ttf" })[..],b) { m.fkeep.push(b); o[k] = m.fkeep.len-1 } else { o[k] = o[0] }
 		else: m.fkeep.push(raw); o[4] = m.fkeep.len-1
 	o
 add_font_ex(m Mob&, idx int, px f32, merge_fb bool, ascii_only bool) ui::Font:
@@ -657,7 +659,7 @@ build_fonts(m Mob&, c ui::Context):
 	sc := scale(m); fs := fscale(); rd := mob_look::LOOK.readable; ms := msz(); focus := mob_look::LOOK.layout[..] == "amniview"
 	old := m.atl; m.last_sc = sc; m.last_fs = fs; m.last_rd = rd; m.last_ms = ms; m.last_ip = str(mob_look::LOOK.icon_pack[..]); m.last_focus = focus; m.fkeep.clear(); m.fb_ttf.clear()
 	b := font_base()
-	if !read_file(str(b, "/DejaVuSans.ttf")[..], m.fb_ttf): read_file("/usr/share/fonts/TTF/DejaVuSans.ttf", m.fb_ttf)
+	if !font_file(str(b, "/DejaVuSans.ttf")[..],m.fb_ttf): font_file("/usr/share/fonts/TTF/DejaVuSans.ttf",m.fb_ttf)
 	pf := plain_faces(m); own := !rd && !focus && pf[0] >= 0; em := if rd { 1.24 } else if own { PLAINEM } else { 1.088 }
 	EM = em; md::LH = 14.0*em; PLAIN = [pf[0],pf[3],own as int]
 	ir := if own { pf[0] } else { load_ttf(m, if rd { "AtkinsonHyperlegible-Regular.ttf" } else { "Archivo-Regular.otf" }) }
@@ -10281,7 +10283,7 @@ NATIVE uint ~= 0
 WINKEY byte[>..] ~= []
 COVERED ~= false
 surface(first bool = false) bool:
-	if !ANDROID: return true
+	if !ANDROID || gfx::DEV == 0: return true
 	props u32 := win_props(gfx::WIN)
 	if props == 0 || !lock_props(props): return false
 	ptr uint := prop_ptr(props, ffi::ptr(WINKEY[..]), 0 as uint)
@@ -10409,7 +10411,7 @@ main():
 	if ANDROID || APPLE: core::CLIENT_AGENT = str("User-Agent: Haven-",if ANDROID { "Android" } else { "iOS" },"/",core::VERSION,"\r\n")
 	if IS_MOB: hosting::begin(dir()[..])
 	BORN = clock(); dbg::begin(dir()[..],ANDROID); report::begin(dir()[..],if APPLE { "ios" } else { "android" })
-	if ANDROID: WINKEY = zt("SDL.window.android.window"); surface(true)
+	if ANDROID: WINKEY = zt("SDL.window.android.window"); COVERED = true; surface(true)
 	settings::ANDROID = ANDROID; settings::ADS = door::ADS; if ANDROID { ads_sync() }
 	front := core::Srv{kdir:dir()}; mob_look::load_pref(front); access::SYS = envs("HN_REDUCED")[..] == "1"; access::load(dir()[..]); FS = readscale()
 	if ANDROID && file_exists(str(font_base(),"/words.zip")[..]): delete_file(str(font_base(),"/words.txt")[..])
