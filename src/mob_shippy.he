@@ -14,7 +14,12 @@ open(): G = Sail{}
 reset(h f32): G.y = h * 0.5; G.fall = 0.0; G.stacks.clear(); G.wait = 0.0; G.score = 0; G.won = false; G.fresh = false
 die(): G.mode = 2; G.won = play::best("shippy_best", G.score) || G.score > 0 && G.score >= play::num("shippy_best"); play::report("flappy", G.score)
 step(r ui::Rect, k f32):
-	s := min(play::DT / 16.6667, 3.0); G.fall += 0.35 * k * s; G.y += G.fall * s; G.wait += play::DT; gap := 160.0 * k; low := 80.0 * k; bird := 44.0 * k; bx := 80.0 * k
+	left ~= play::DT
+	while left > 0.0:
+		dt := min(left,16.6667); advance(r,k,dt); left -= dt
+		if G.mode == 2: break
+advance(r ui::Rect, k f32, dt f32):
+	s := dt / 16.6667; a := 0.35*k; G.y += (G.fall+a*(1.0+s)*0.5)*s; G.fall += a*s; G.wait += dt; gap := 160.0 * k; low := 80.0 * k; bird := 44.0 * k; bx := 80.0 * k
 	if G.wait >= 1500.0: G.wait -= 1500.0; top := low + play::chance() * max(0.0, r.h - gap - low * 2.0); G.stacks.push(Stack{r.w + 10.0, top, top + gap, false, play::roll(8)})
 	i ~= 0
 	while i < G.stacks.len:
@@ -33,12 +38,13 @@ frame(r ui::Rect):
 	c := play::C; k := max(0.07, r.h / 640.0)
 	if G.fresh: reset(r.h)
 	bq := ui::rect(r.x + r.w - 57.0, r.y + 12.0, 44.0, 44.0); can_b := G.mode == 0 || G.mode == 2
+	was_sailing := G.mode == 1
 	if can_b && play::press(bq): G.board = !G.board
 	else if G.board && play::press(r): G.board = false
 	else if !G.board && play::press(r):
 		if G.mode == 2: G.mode = 0; reset(r.h)
 		else: if G.mode == 0 { G.mode = 1; reset(r.h) } G.fall = -6.5 * k
-	if G.mode == 1 && play::LIVE: step(r, k)
+	if G.mode == 1 && play::LIVE && was_sailing: step(r, k)
 	play::hem(r); a := ui::rgb(10, 22, 40); b := ui::rgb(19, 39, 68); d := ui::rgb(26, 58, 92)
 	ui::fill_rect_multi_color(c, ui::rect(r.x, r.y, r.w, r.h * 0.6), a, a, b, b); ui::fill_rect_multi_color(c, ui::rect(r.x, r.y + r.h * 0.6, r.w, r.h * 0.4), b, b, d, d)
 	for i 40: ui::fill_rect(c, ui::rect(r.x + ((i * 137 + 50) % max(1, r.w as int)) as f32, r.y + ((i * 91 + 20) % max(1, (r.h * 0.5) as int)) as f32, 1.5, 1.5), 0.0, ui::rgba(255, 255, 255, 77))

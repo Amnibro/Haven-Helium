@@ -32,6 +32,11 @@ draw(c ui::Context, secret bool = false):
 	ui::end(c); ui::clear(c); gfx::EVS.clear()
 main():
 	entry::ANDROID = true
+	entry::PAN = entry::Pan{armed:true,y:100.0}
+	check(entry::pan(103.0,85.0,135.0) == 85.0 && !entry::PAN.on,"a tap does not scroll the text")
+	check(entry::pan(150.0,85.0,135.0) == 35.0 && entry::pan(173.0,35.0,135.0) == 12.0,"scroll text from the initial touch even after press cancellation")
+	check(entry::pan(210.0,12.0,135.0) == 0.0 && entry::pan(17.0,0.0,135.0) == 135.0,"text drag clamps at both ends")
+	entry::PAN = entry::Pan{}
 	c := ui::create(15.0)
 	put("go thsi"); draw(c)
 	check(BUF[..BL] == "go thsi","input reaches active field")
@@ -69,6 +74,7 @@ main():
 	entry::settle(false); put("are"); check(!echo("are",3),"next message starts without the old one")
 	put("🌷ü"); key(42); key(42); check(!echo("are",3),"keyboard copy follows erasing whole characters")
 	put(" you"); check(echo("are you",3) && entry::SEED[..] == "are","moving the caret asks for the words before it")
+	check(entry::TAIL[..] == " you","a spacebar swipe can move back through the remaining text")
 	entry::settle(false); check(!echo("are you",3) && echo("we are you",6) && entry::SEED[..] == "we are","text put in by the app reaches the keyboard")
 	entry::ROVED = 0.0; key(80); check(!echo("we are",0) || entry::ROVED > 0.0,"arrow keys hold the update back")
 	many byte[>..] ~= []
@@ -76,6 +82,7 @@ main():
 	check(echo(many[..],999) && entry::SEED.len == 699 && entry::SEED[0] == 32,"long text is cut on a whole character")
 	entry::settle(false); check(!echo(many[..],999),"tail of a long text is enough")
 	entry::unaim(); entry::settle(true); put("abcdefghij"); entry::heard(gfx::EVS[..]); gfx::EVS.clear(); check(entry::ECHO.len == 0,"password typing is never copied"); entry::settle(false)
+	check(entry::TAIL.len == 0 && entry::KNOWN_TAIL.len == 0,"no remaining text follows a field into password mode")
 	if args().len > 1:
 		raw byte[7] ~= [237,160,189,237,184,128,0]
 		gfx::text_events(ffi::ptr(raw[..]))

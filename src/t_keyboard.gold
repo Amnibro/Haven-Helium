@@ -15,6 +15,9 @@ HIDES ~= 0
 EYE ui::Rect ~= ui::Rect{0.0,0.0,0.0,0.0}
 PAGE byte[>..] ~= []
 CARD ~= false
+LONG ~= false
+SCROLL ~= 0
+CARET ~= 0
 check(ok bool, name const byte[:]):
 	print(if ok { "PASS " } else { "FAIL " },name," shows ",SHOWS," hides ",HIDES," active ",ACTIVE)
 	if !ok: exit(1)
@@ -22,6 +25,7 @@ finger(down bool, x f32, y f32):
 	e ~= gfx::Event{..}; e.kind = gfx::EVENT_MOUSE_BUTTON; e.button = 1; e.clicks = 1; e.down = down; e.x = x; e.y = y; gfx::EVS.push(e); gfx::MX = x; gfx::MY = y
 	if down { gfx::PBTN |= 2; gfx::BTN |= 2 } else { gfx::RBTN |= 2; gfx::BTN &= ~2 }
 frame(c ui::Context):
+	entry::capture(1.0,true,true)
 	was := ui::renderer.text_input
 	for i gfx::EVS.len: if gfx::EVS[i].button == 1 && entry::spared(float2{gfx::EVS[i].x,gfx::EVS[i].y},gfx::EVS[i].down) { gfx::EVS[i].button = 0 }
 	entry::begin(); ui::input_from_gfx(c)
@@ -30,7 +34,8 @@ frame(c ui::Context):
 	r := ui::rect(32.0,AWAY+438.0-(1070-area.w) as f32*0.37,416.0,52.0)
 	if ui::begin(c,PAGE[..],ui::rect(0.0,0.0,480.0,1120.0),(ui::WINDOW_NO_SCROLLBAR | ui::WINDOW_BACKGROUND) as int):
 		ui::layout_space_begin(c,ui::STATIC as int,1120.0,4); ui::layout_space_push(c,r)
-		entry::IDLE = CARD; ev := entry::edit(c,(ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int,BUF[..],BL,ui::FILTER_DEFAULT as int,true)
+		entry::IDLE = CARD; ev := entry::edit(c,(ui::EDIT_FIELD | ui::EDIT_SIG_ENTER) as int,BUF[..],BL,ui::FILTER_DEFAULT as int,!LONG,LONG)
+		if LONG: k := ui::ctx_get(c,"text"); let ed .= ui::CT[k].ws[ui::CT[k].current].ed; SCROLL = ed.sy as int; CARET = ed.cursor as int
 		entry::IDLE = false; if !CARD && entry::wakes(ev,gfx::mouse_released(1) && ui::inbox(gfx::MX,gfx::MY,r)): SHOWS += 1; ui::renderer.text_input = true
 		ACTIVE = ev & ui::EDIT_ACTIVE as int != 0
 		if ACTIVE: entry::HOME = r; if EYE.w > 0.0 { entry::KEEP.push(EYE) }
@@ -41,6 +46,10 @@ tap(c ui::Context, x f32, y f32, hold int):
 	finger(true,x,y); for _ 4: frame(c)
 	if hold > 0: sleep_ms(hold); frame(c); frame(c)
 	finger(false,x,y); for _ 5: frame(c)
+slide(c ui::Context, dy f32):
+	x := entry::HOME.x+17.0; y := entry::HOME.y+21.0; finger(true,x,y); frame(c)
+	e ~= gfx::Event{..}; e.kind = gfx::EVENT_MOUSE_MOTION; e.x = x; e.y = y+dy; gfx::MY = e.y; gfx::EVS.push(e); frame(c)
+	finger(false,x,y+dy); frame(c); frame(c)
 fresh() ui::Context:
 	PAGE = str("Login"); CARD = false; entry::KEEP.clear(); entry::HOME = ui::rect(0.0,0.0,0.0,0.0); BL = 0; UP = false; ACTIVE = false; SHOWS = 0; HIDES = 0; ui::renderer.text_input = false; ui::EDIT_SEEN = false; ui::TD = false; ui::TPEND = false; ui::HELD.clear(); gfx::BTN = 0; EYE = ui::rect(0.0,0.0,0.0,0.0)
 	c := ui::create(15.0); frame(c); c
@@ -68,6 +77,9 @@ main():
 	check(asks >= 0 && asks < joins && find(part[..],"call(\"@\",\"run\")") > 0,"a new keyboard link takes the waiting field settings before it opens")
 	taker := find(part[..],"method(\"take\")"); check(taker >= 0 && taker < link && find(part[taker..link],"put(kinds[i],\"I\")") > 0 && find(part[max(0,taker-77)..taker],"kinds := [\"input_type\",\"act\"]") >= 0,"it takes the kind of field along with the key")
 	live := ui::EDIT_ACTIVE as int
+	LONG = true; c = fresh(); tap(c,47.0,455.0,0); for i 35: BUF[i] = if i%2 == 0 { 'a' } else { '\n' }
+	BL = 35; frame(c); pos := CARET; slide(c,-77.0); check(SCROLL > 0 && CARET == pos && ACTIVE,"a raw touch scrolls a long message after the UI cancels the press")
+	slide(c,107.0); check(SCROLL == 0 && CARET == pos && ACTIVE,"a reverse swipe reaches the top without moving the caret"); ui::destroy(c)
 	check(entry::wakes(live,true) && entry::wakes(live,true,true,true),"slow press on the active field brings the keyboard back")
 	check(!entry::wakes(live,true,true) && !entry::wakes(0,true,true,true),"scroll past the active field leaves the keyboard alone")
 	entry::shifted(int4{0,0,480,1070}); check(entry::shifted(int4{0,0,480,684}) && !entry::shifted(int4{0,0,480,684}) && entry::shifted(int4{0,0,480,1070}),"keyboard opening and closing each count as one change")

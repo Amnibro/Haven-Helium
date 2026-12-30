@@ -176,8 +176,9 @@ origin(raw const byte[:]) byte[>..]:
 	h := find(n[..], "://") + 3; e := find(n[h..n.len], "/")
 	str(n[0..if e < 0 { n.len } else { h + e }])
 ease_out(p f32) f32: q := 1.0 - clamp(p, 0.0, 1.0); 1.0 - q * q * q
-calm() bool: mob_look::LOOK.reduce_motion || mob_look::LOOK.lite || mob_look::LOOK.skip_anims
-step_anim(cur f32&, want bool, dt f32, span f32): if calm() { cur = if want { 1.0 } else { 0.0 } } else { flow::ease(cur,want,dt,span) }
+still_ui() bool: mob_look::LOOK.reduce_motion || mob_look::LOOK.lite
+calm() bool: still_ui() || mob_look::LOOK.skip_anims
+step_anim(cur f32&, want bool, dt f32, span f32): if still_ui() { cur = if want { 1.0 } else { 0.0 } } else { flow::ease(cur,want,dt,span) }
 text_edge(f ui::Font, s const byte[:], mw f32) int:
 	lo ~= 0; hi ~= s.len
 	while lo < hi:
@@ -294,7 +295,7 @@ drawer_pull(m Mob&, x f32, w f32):
 	mp := mpos(); dx := mp.x-m.p_x0; down := gfx::mouse_down(1)
 	if SLAB.side == 0:
 		if !m.p_down || !down || m.tdrag || abs(dx) <= 7.0 || abs(dx) <= abs(mp.y-m.p_y0)*1.6: return
-		side := if m.dleft { if dx < 0.0 { 1 } else { 0 } } else if m.dright { if dx > 0.0 { 2 } else { 0 } } else if m.mdrag == 127 { 0 } else if m.p_x0 < x+52.0 && dx > 0.0 { 1 } else if m.p_x0 > x+w-52.0 && dx < 0.0 { 2 } else { 0 }
+		side := if m.dleft { if dx < 0.0 { 1 } else { 0 } } else if m.dright { if dx > 0.0 { 2 } else { 0 } } else if m.mdrag == 127 || m.ime_hit || GRAB.on || SLIDE.on || SCRUB { 0 } else { flow::drawer_zone(m.p_x0-x,w,dx) }
 		if side == 0: return
 		SLAB = Slab{side:side,from:ease_out(if side == 1 { m.dleft_p } else { m.dright_p }),x:m.p_x0+clamp(dx,-7.0,7.0)}; flow::grab(SLAB.run,side,mp.x,0.0)
 		m.p_down = false; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; GLIDE = flow::Motion{}; m.mvel = flow::Motion{}
@@ -722,7 +723,7 @@ tell_ime(how int, shy bool = false, moved bool = false):
 	if !ANDROID: return
 	slot ~= str("-")
 	if shy || moved || entry::STRAY:
-		IMESLOT = (IMESLOT+1)%7; slot = str("HAVEN_IME_",IMESLOT); ks := zt(slot[..]); vs := zt(str(mob_extra::url_enc(entry::SEED[..]),",",if shy || moved || entry::DEAF { str("%01") } else { mob_extra::url_enc(entry::ECHO[..]) })[..]); s_hint(ffi::ptr(ks[..]),ffi::ptr(vs[..])); entry::settle(shy)
+		IMESLOT = (IMESLOT+1)%7; slot = str("HAVEN_IME_",IMESLOT); ks := zt(slot[..]); vs := zt(str(mob_extra::url_enc(entry::SEED[..]),",",if shy || moved || entry::DEAF { str("%01") } else { mob_extra::url_enc(entry::ECHO[..]) },",",if shy { str("") } else { mob_extra::url_enc(entry::TAIL[..]) })[..]); s_hint(ffi::ptr(ks[..]),ffi::ptr(vs[..])); entry::settle(shy)
 	line := str(IMEAT,"\n",IMEGO,"\n",how,"\n",slot,"\n")
 	if how > 0 || line[..] != IMELINE[..]: IMELINE = line; write_file_atomic(str(dir(),"/ime-req")[..],IMELINE[..])
 start_ime(m Mob&, kind int, many bool = true, fresh bool = true, act int = -1):
@@ -1602,7 +1603,7 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	if !fixed && entry::wakes(ev,over && gfx::mouse_released(1),DID_DRAG,m.p_held && m.ime_hit): start_ime(m,ime_k,tall,ev & ui::EDIT_ACTIVATED != 0,go)
 	if ev & ui::EDIT_ACTIVE != 0 && (ime_k == 4 || ime_k == 5) && m.ime_cur == 9-ime_k: start_ime(m,ime_k,tall,true,go)
 	if !enter && !tall && !fixed && entry::USED && ev & ui::EDIT_ACTIVE != 0 && gfx::IME_TEXT.len == 0 && entry::entered(): HOPNEW = HOPS
-	if entry::PULL: m.p_down = false
+	if entry::PULL: m.p_down = false; DID_DRAG = true
 	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall,true,go)
 	if ANDROID && open && entry::STRAY && s_kbshown(gfx::WIN) && !gfx::mouse_down(1) && clock()-entry::ROVED > 0.21: tell_ime(2)
 	entry::unaim()
@@ -2078,6 +2079,7 @@ submit_body(m Mob&, s core::Srv&, body const byte[:], kind int, secs int) bool:
 	if gate > 0 && (!away || gate == 1): hold(m,s,body,kind,secs,0,gate); return false
 	ok := if thread { core::thread_say(s,body,secs,if media { -1 } else { 1 }) } else if secs > 0 || m.silent || media { core::say_to(s,body[quiet..],m.reply,m.silent || quiet > 0,secs,"",if media { -1 } else { 0 }) } else { core::say(s,body,m.reply,0) }
 	if !ok: return false
+	if !still_ui(): SENT_ID = -outbox::LAST; SENT_AT = flow::NOW
 	if !thread && !away && s.mid: core::present(s)
 	if thread:
 		THREADBURN = false; THREADSCROLL = THREADMAX
@@ -2384,7 +2386,7 @@ games_tend(m Mob&):
 	if play::TOLD.len > 0: toast(m,play::TOLD[..]); play::TOLD.clear()
 	if play::BUZZ || play::PULSE > 0: haptic(max(1,play::PULSE)); play::BUZZ = false; play::PULSE = 0
 	for one play::RESULTS:
-		if SERVERS.len == 0 || m.at >= SERVERS.len || !live_io(SERVERS[m.at]): continue
+		if m.at < 0 || m.at >= SERVERS.len || !live_io(SERVERS[m.at]): continue
 		let s .= SERVERS[m.at]
 		if one.game[..] != "flappy": net::sio_emit(s.ss[0],"submit-high-score",str("{\"game\":\"",one.game[..],"\",\"score\":",one.score,if one.meta.len > 0 { ",\"meta\":" } else { "" },one.meta[..],"}")[..])
 		net::sio_emit(s.ss[0],"get-high-scores",str("{\"game\":\"",one.game[..],"\"}")[..])
@@ -2416,7 +2418,8 @@ games_tick(m Mob&, foc bool):
 	if want != games::SENT[..] && live_io(s): games::SENT = str(want); net::sio_emit(s.ss[0],"set-game-activity",str("{\"game\":\"",want,"\"}")[..])
 games_draw(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, r ui::Rect):
 	clear := games_clear(m); asked := cookie::B.ask == 1; was := TAP_OK; live := clear && !asked
-	if HIGHS != s.rev: HIGHS = s.rev; games_tops(s)
+	if HIGHS.base[..] != s.base[..] || HIGHS.uid != s.uid || HIGHS.name[..] != s.me[..] || HIGHS.rows[..] != s.hsc[..]:
+		HIGHS = Scores{copy(s.base),s.uid,copy(s.me),copy(s.hsc)}; games_tops(s)
 	play::SPOT = PRESSED; play::frame(c,play::Fonts{F_PLAY,F_PLAYB,F_NUM,FS},mpos(),0.0,live); games::frame(r); TAP_OK = live
 	for box utils::BOXES:
 		if box.slot == 0: field_box(c,m,wx,wy,box.r.x,box.r.y,box.r.w,box.r.h,utils::NOTE,utils::NOTEL,lang::t("Jot ideas, links, lists…"),0,false,8.0,true)
@@ -2759,7 +2762,8 @@ splash_up() bool: door::veiled(FRONT.born,clock())
 gate_up(m Mob&) bool: !door::AGREED && m.mode < 2 && hosting::JOIN.len == 0 && envs("HN_DEMO")[..] != "1"
 front_up(m Mob&) bool: (FRONT.ask != 0 || FRONT.tour != 0) && !front_held() || gate_up(m) || splash_up()
 DATES_AT ~= -99.0
-HIGHS ~= -1
+struct Scores { base byte[>..] = [], uid int = -1, name byte[>..] = [], rows byte[>..] = [] }
+HIGHS Scores ~= Scores{}
 dates_ask():
 	tag := lang::code(); DATES_AT = clock(); delete_file(str(dir(),"/dates-res")[..]); tstamp::speak(""); b byte[>..] ~= []
 	if read_file(str(dir(),"/dates.txt")[..],b): cut := find(b[..],"\n"); if cut >= 0 && b[..cut] == tag[..] { tstamp::speak(b[cut+1..]) }
@@ -4461,7 +4465,7 @@ draw_autocomplete(c ui::Context, m Mob&, x f32, y f32, w f32) f32:
 	h
 swiping(m Mob&, x f32, w f32, dx f32, dy f32) bool:
 	way := mob_look::LOOK.swipe_dir[..]
-	m.sw_id > 0 && ((way == "left" && dx < -12.0) || (way == "right" && dx > 12.0)) && abs(dx) > abs(dy)*1.4 && m.p_x0 > x+44.0 && m.p_x0 < x+w-44.0
+	m.sw_id > 0 && ((way == "left" && dx < -12.0) || (way == "right" && dx > 12.0)) && abs(dx) > abs(dy)*1.4 && flow::drawer_zone(m.p_x0-x,w,dx) == 0
 swipe_fire(m Mob&, dx f32, w f32) bool:
 	m.tdrag = true; DID_DRAG = true; m.sw_dx = dx*mob_look::LOOK.swipe_res
 	if m.sw_fired || abs(m.sw_dx) < w*0.15: return false
@@ -4763,8 +4767,10 @@ bubble(c ui::Context, r ui::Rect, first bool, last bool, own bool, light bool) u
 badge(c ui::Context, x f32, y f32, h f32, text const byte[:], fill u32) f32:
 	w := wide(F_10,text)+10.0; r := ui::rect(x,y+(h-13.0*FS)*0.5,w,13.0*FS); ui::fill_rect(c,r,3.0,mob_look::cola(fill,217)); label_at(c,F_10,ui::rect(x+5.0,y+(h-ui::font_height(F_10))*0.5,w,ui::font_height(F_10)+2.0),text,fill,0xFFFFFFFF as u32); w+6.0
 short_time(at int) byte[>..]: if mob_look::LOOK.layout[..] == "amniview" && tstamp::floordiv(tstamp::localsecs(at),86400) == tstamp::floordiv(tstamp::localsecs(time() as int),86400) { clock12(at) } else { fmt_time(at) }
+SENT_ID ~= 0
+SENT_AT real ~= -1.0
 msg_row(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, x f32, w f32, y f32, h f32, cy f32, mh f32, room f32, hd bool, fl int, can bool, ground u32, side bool, spilled f32 = 0.0):
-	t := mob_look::theme(); g := fold_of(ms.tell > 0,hd,fl); mp := mpos(); spacing := lsp_mul(); top := cy+g.lead; base u32 ~= ground; BODYINK = 0; UNDER = ground; focus := mob_look::LOOK.layout[..] == "amniview"
+	t := mob_look::theme(); g := fold_of(ms.tell > 0,hd,fl); mp := mpos(); spacing := lsp_mul(); lift := if ms.mail == 1 && ms.id == SENT_ID && flow::NOW < SENT_AT+0.21 && !still_ui() { 17.0*(1.0-door::ease(flow::NOW,SENT_AT,0.21)) } else { 0.0 }; top := cy+g.lead+lift; base u32 ~= ground; BODYINK = 0; UNDER = ground; focus := mob_look::LOOK.layout[..] == "amniview"
 	if reader::ON && TAP_OK: reader::mark(c,ui::rect(x,top,w,mh-g.lead),reader::GROUP)
 	lx := x+(if side { 20.0 as f32 } else { left_in() }); if fl & 7 != 0: lead_draw(c,x,cy,w,fl,ms.at,ground,lx-x)
 	if ms.tell > 0:
@@ -5251,7 +5257,7 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	if can && !SLIDE.on && !SCRUB && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): m.mdrag = 1; m.my0 = m.p_y0; m.msc0 = m.msc; flow::grab(m.mvel,1,m.p_y0,h); DID_DRAG = DID_DRAG || m.mvel.caught; m.sw_dx = 0.0
 	if m.mdrag == 1 && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && mp.y != m.mvel.last):
 		dx := mp.x - m.p_x0; dy := mp.y - m.my0; m.mvel.last = mp.y; flow::track(m.mvel,mp.y)
-		if peel_home(m,s,x,w,dx,dy): m.mvel = flow::Motion{}
+		if peel_home(m,s,x,w,dx,dy) || m.p_down && !m.ime_hit && mob_look::LOOK.layout[..] != "amniview" && flow::drawer_intent(m.p_x0-x,w,dx,dy): m.mvel = flow::Motion{}
 		else if swiping(m,x,w,dx,dy):
 			m.mvel = flow::Motion{}
 			if swipe_fire(m,dx,w):
@@ -6313,7 +6319,7 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 			cy += 32.0; maxy += 32.0
 			if fld: ti = max(ti,branch.end)
 			continue
-		if braid && branch.depth > 0:
+		if braid:
 			dep := branch.depth; par := s.chans[branch.k].parent; tj ~= ti; box_h ~= 0.0 as f32
 			while tj < actions::TREE.len && actions::TREE[tj].k >= 0 && actions::TREE[tj].depth == dep && s.chans[actions::TREE[tj].k].parent == par:
 				let subc .= s.chans[actions::TREE[tj].k]; box_h += rh + (if !subc.dm { subc.vw.len as f32 * 28.0 } else { 0.0 }); tj += 1
@@ -6324,7 +6330,7 @@ draw_chan_tree(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, 
 			for q ti..tj:
 				let row_ch .= s.chans[actions::TREE[q].k]
 				if q > ti && cy >= y && cy <= y + h: ui::fill_rect(c,ui::rect(x+20.0+ind,cy,max(1.0,w-40.0-ind),1.0),0.0,mob_look::col_opaque(mob_look::mix(t.bg_hover,t.border,0.55)))
-				if cy+rh >= y && cy <= y+h: draw_chan_row(c,m,s,row_ch,x+ind,cy,w-ind,true,false,false,true)
+				if cy+rh >= y && cy <= y+h: draw_chan_row(c,m,s,row_ch,x+ind,cy,w-ind,dep > 0,false,false,true)
 				cy += rh; maxy += rh
 				draw_voice_users(c,m,s,row_ch,x,ind,y,w,h,cy,maxy,t.bg_hover)
 			cy += 4.0; maxy += 4.0; ti = tj; continue
@@ -6367,7 +6373,7 @@ strip_badges(c ui::Context, m Mob&, i int, sr ui::Rect):
 draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); sync_smeta(m); ep := ease_out(m.dleft_p); dw := min(280.0, w * 0.82); dx := x - dw * (1.0 - ep)
 	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, (150.0 * ep) as int))
-	if m.dleft && tapped(ui::rect(dx + dw, y, w - (dx + dw - x), h)): m.dleft = false; return
+	if m.dleft && tapped(ui::rect(dx + dw, y, w - (dx + dw - x), h)): m.dleft = false; TAP_OK = false
 	ui::fill_rect(c, ui::rect(dx, y, dw, h), 0.0, mob_look::col_opaque(t.bg_secondary))
 	ui::fill_rect(c, ui::rect(dx + dw - 1.0, y, 1.0, h), 0.0, mob_look::col_opaque(t.border))
 	if !srv_face(c,m,m.at,ui::rect(dx+16.0,y+21.0,28.0,28.0)): mob_icons::draw_haven_menu(c, dx + 30.0, y + 35.0, 26.0, t.accent)
@@ -6440,7 +6446,7 @@ draw_left_drawer(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32
 draw_right_drawer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32, w f32, h f32):
 	t := mob_look::theme(); ep := ease_out(m.dright_p); dw := min(260.0, w * 0.82); dx := x + w - dw * ep
 	ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, ui::rgba(0, 0, 0, (150.0 * ep) as int))
-	if m.dright && tapped(ui::rect(x, y, dx - x, h)): m.dright = false; return
+	if m.dright && tapped(ui::rect(x, y, dx - x, h)): m.dright = false; TAP_OK = false
 	ui::fill_rect(c, ui::rect(dx, y, dw, h), 0.0, mob_look::col_opaque(t.bg_secondary))
 	ui::fill_rect(c, ui::rect(dx, y, 1.0, h), 0.0, mob_look::col_opaque(t.border))
 	tw := dw * 0.5
@@ -10196,7 +10202,7 @@ restore_account(c ui::Context,m Mob&):
 		if !appguard::ENABLED && mob_look::LOOK.app_lock && mob_look::LOOK.lock_pin.len >= 4: m.ex.locked = true; m.ex.pin_in.clear(); m.ex.lock_err.clear()
 draw_main(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if SERVERS.len == 0: m.mode = 0; return
-	if m.at >= SERVERS.len: m.at = 0
+	if m.at < 0 || m.at >= SERVERS.len: m.at = 0
 	active := m.at; t := mob_look::theme()
 	chatdraft(m)
 	amni := mob_look::LOOK.layout[..] == "amniview"; wide := w >= 600.0
@@ -10529,7 +10535,7 @@ main():
 		media := live && core::in_call(SERVERS[m.at])
 		if !foc: GLIDE = flow::Motion{}; m.mvel = flow::Motion{}
 		if !foc || gfx::mouse_pressed(1): m.mdrag = 0
-		swiping := flow::alive(GLIDE) || (live && m.shkind == 0 && flow::alive(m.mvel)) || WARP.on || (m.shkind != 0 && m.sh_p < 1.0) || (m.shkind == 0 && m.sh_p > 0.0) || (m.dleft && m.dleft_p < 1.0) || (!m.dleft && m.dleft_p > 0.0) || (m.dright && m.dright_p < 1.0) || (!m.dright && m.dright_p > 0.0)
+		swiping := now < SENT_AT+0.21 || flow::alive(GLIDE) || (live && m.shkind == 0 && flow::alive(m.mvel)) || WARP.on || (m.shkind != 0 && m.sh_p < 1.0) || (m.shkind == 0 && m.sh_p > 0.0) || (m.dleft && m.dleft_p < 1.0) || (!m.dleft && m.dleft_p > 0.0) || (m.dright && m.dright_p < 1.0) || (!m.dright && m.dright_p > 0.0)
 		if entry::shifted(gfx::safe_area()) || AGAIN: AGAIN = false; awake = now+0.35
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
 		news := arrived || rev != seen_rev || awake > now; if attention || arrived || rev != seen_rev { awake = now + (if media && !attention { 0.027 } else { 0.35 }) }; stir(now,attention,news)
