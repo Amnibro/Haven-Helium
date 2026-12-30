@@ -2,6 +2,13 @@
 -dontoptimize
 -keep class com.havenapp.** { *; }
 -keep class org.libsdl.** { *; }
+-keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.firebase.** { *; }
+-keep class * extends com.google.firebase.messaging.FirebaseMessagingService { *; }
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.ListenableWorker { <init>(...); }
+-keep class * implements androidx.startup.Initializer { <init>(); *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keepclasseswithmembers class * { native <methods>; }
 -keepclassmembers enum * { public static **[] values(); public static ** valueOf(java.lang.String); }

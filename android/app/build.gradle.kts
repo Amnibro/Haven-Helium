@@ -13,7 +13,7 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36
-        versionCode = (providers.gradleProperty("hv.code").orNull ?: "90500").toInt()
+        versionCode = (providers.gradleProperty("hv.code").orNull ?: "90501").toInt()
         versionName = providers.gradleProperty("hv.ver").orNull ?: "9.5.0"
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "arm64-v8a").split(",") }
         googleClient?.let { c ->
@@ -27,7 +27,10 @@ android {
     buildFeatures { resValues = true }
     sourceSets { getByName("main") { java.srcDir(sdlJava) } }
     keys?.let { k -> signingConfigs { create("haven") { storeFile = file(System.getenv("HV_KEYS")).resolveSibling(file(k.getProperty("storeFile")).name); storePassword = k.getProperty("storePassword"); keyAlias = k.getProperty("keyAlias"); keyPassword = k.getProperty("keyPassword") } } }
-    buildTypes { release { signingConfig = signingConfigs.getByName(if (keys != null) "haven" else "debug"); isMinifyEnabled = true; proguardFiles("keep.pro") } }
+    buildTypes {
+        debug { resValue("string", "admob_app_id", "ca-app-pub-3940256099942544~3347511713") }
+        release { resValue("string", "admob_app_id", "ca-app-pub-8345487545441889~5414583241"); signingConfig = signingConfigs.getByName(if (keys != null) "haven" else "debug"); isMinifyEnabled = true; proguardFiles("keep.pro") }
+    }
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
@@ -57,4 +60,5 @@ dependencies {
     implementation(files(bridgeJar))
     implementation("com.google.firebase:firebase-messaging:24.1.0")
     implementation("com.google.android.play:app-update:2.1.0")
+    implementation("com.google.android.gms:play-services-ads:25.4.0")
 }

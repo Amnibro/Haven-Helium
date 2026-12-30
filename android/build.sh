@@ -10,9 +10,11 @@ C="${HV_BUILD:-$HOME/.cache/haven-helium-android}"
 G="${HV_SOURCES:-$HOME/.cache/haven-win-deps/src}"
 X="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 JOBS="${JOBS:-$(nproc)}"
-ABIS="${ABIS:-arm64-v8a x86_64}"
+ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
+HRT_SDL="${HRT_SDL:-/home/anmire/ai/amni-lang/helium-release/hc/hrt_sdl.h}"
 B="$C/arm64-95"
 mkdir -p "$B/src"
+(cd "$D" && "$HCN" build arm32_runtime.he -o "$B/arm32-runtime")
 (cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib")
 (cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
 (cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$C/host.c")
@@ -52,6 +54,14 @@ mkdir -p "$B/src" "$B/wrap" "$OUT"
 same "$C/arm64-95/src/haven.c" "$B/src/haven.c"
 same "$C/arm64-95/src/host.c" "$B/src/host.c"
 same "$HRT" "$B/src/hrt.h"
+SDL_DIR="$PKG/third_party/SDL"
+EXTRA_C="-DHR_ALIAS=1"
+if [ "$ABI" = armeabi-v7a ]; then
+	[ -d "$B/sdl32" ] || cp -r "$PKG/third_party/SDL" "$B/sdl32"
+	"$C/arm64-95/arm32-runtime" "$B/src" "$HRT_SDL" "$B/sdl32"
+	SDL_DIR="$B/sdl32"
+	EXTRA_C="-DHR_ALIAS=1 -fmax-type-align=1 -Wno-int-conversion"
+fi
 [ "$ABI" = arm64-v8a ] && DEPS="${ARM64_DEPS:-$C/arm64-deps/lib}" || { mkdir -p "$C/$ABI-deps"; parts > "$C/$ABI-deps.log" 2>&1; DEPS="$C/$ABI-deps/lib"; }
 cat > "$B/wrap/next.txt" <<EOW
 cmake_minimum_required(VERSION 3.20)
@@ -64,7 +74,7 @@ set(SDL_CAMERA ON CACHE BOOL "" FORCE)
 set(SDL_RENDER OFF CACHE BOOL "" FORCE)
 set(SDL_OPENGL OFF CACHE BOOL "" FORCE)
 set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
-add_subdirectory("$PKG/third_party/SDL" pkg/SDL EXCLUDE_FROM_ALL)
+add_subdirectory("$SDL_DIR" pkg/SDL EXCLUDE_FROM_ALL)
 add_library(main SHARED "$B/src/haven.c")
 include(ExternalProject)
 ExternalProject_Add(haven_vp8
@@ -76,7 +86,7 @@ ExternalProject_Add(haven_vp8
     INSTALL_COMMAND "")
 add_dependencies(main haven_vp8)
 target_include_directories(main PRIVATE "$B/src")
-target_compile_options(main PRIVATE -w ${OPT:--O2} -fwrapv -Dmain=SDL_main -DHR_ALIAS=1)
+target_compile_options(main PRIVATE -w ${OPT:--O2} -fwrapv -Dmain=SDL_main $([ "$ABI" = armeabi-v7a ] && echo -DHR_PROTO_libSDL3_so_0) $EXTRA_C)
 target_link_options(main PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(main PRIVATE SDL3::SDL3-static "-Wl,--start-group" "$DEPS/libharfbuzz.a" "$DEPS/libfreetype.a" "-Wl,-u,png_image_begin_read_from_memory" "$DEPS/libpng16.a" "-Wl,--end-group" "-Wl,--whole-archive" "$DEPS/libopus.a" "$DEPS/libspeexdsp.a" "$B/vp8/libvpx.a" "-Wl,--no-whole-archive" z android log m dl "-Wl,--no-as-needed" camera2ndk mediandk OpenSLES)
 set_target_properties(main PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$OUT")
@@ -84,7 +94,7 @@ add_library(hostdb OBJECT "$C/src/sqlite/sqlite3.c")
 target_compile_options(hostdb PRIVATE -w -O2 $(cat "$D/sqlite.flags"))
 add_executable(havenhost "$B/src/host.c")
 target_include_directories(havenhost PRIVATE "$B/src")
-target_compile_options(havenhost PRIVATE -w -O2 -fwrapv -fPIE -DHR_ALIAS=1)
+target_compile_options(havenhost PRIVATE -w -O2 -fwrapv -fPIE $EXTRA_C)
 target_link_options(havenhost PRIVATE -pie -Wl,-z,max-page-size=16384)
 target_link_libraries(havenhost PRIVATE hostdb z android log m dl)
 set_target_properties(havenhost PROPERTIES PREFIX "lib" SUFFIX ".so" RUNTIME_OUTPUT_DIRECTORY "$OUT")
@@ -98,6 +108,7 @@ cmake --build "$B/cmake" --target main havenhost -j"$JOBS" >> "$B/cmake.log" 2>&
 rm -rf "$D/app/src/main/jniLibs"
 for a in $ABIS; do case "$a" in
 arm64-v8a) native "$a" aarch64-linux-android26 arm64-android-gcc arm64-95;;
+armeabi-v7a) native "$a" armv7a-linux-androideabi26 armv7-android-gcc armv7-95;;
 x86_64) native "$a" x86_64-linux-android26 generic-gnu x86_64-95;;
 esac; done
 rm -rf "$D/app/src/main/assets/res/dist" "$D/app/src/main/assets/fonts/NotoColorEmoji.ttf"
@@ -111,8 +122,12 @@ cp -f "$ROOT/app/certs/"* "$D/app/src/main/assets/certs/" && rm -f "$D/app/src/m
 echo "sdk.dir=${ANDROID_HOME:-$HOME/Android/Sdk}" > "$D/local.properties"
 KIND="$([ -f "${HV_KEYS:-}" ] && echo release || echo debug)"
 APK="$D/app/build/outputs/apk/$KIND/app-$KIND.apk"
-rm -f "$APK"
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90500 -Phv.ver=9.5.0 "assemble${KIND^}")
+AAB="$D/app/build/outputs/bundle/$KIND/app-$KIND.aab"
+rm -f "$APK" "$AAB"
+TASKS=("assemble${KIND^}")
+[ "$KIND" = release ] && TASKS+=("bundleRelease")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90501 -Phv.ver=9.5.0 "${TASKS[@]}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"
+[ "$KIND" = release ] && echo "$AAB" || true

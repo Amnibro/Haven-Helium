@@ -1,0 +1,193 @@
+into arm32_runtime.he
+lang he
+use std, os
+```he
+use proc
+use os
+trade(t byte[>..]&, old const byte[:], new const byte[:], times int = 1):
+	o byte[>..] ~= []; at ~= 0; n ~= 0; k ~= find(t[..],old)
+	while k >= 0: o.append(t[at..k]); o.append(new); at = k+old.len; n += 1; k = find(t[at..],old); k = if k < 0 { -1 } else { at+k }
+	o.append(t[at..])
+	if n != times: print("ARM32 patch mismatch: ",n," of ",times," for ",old); exit(1)
+	t = o
+patch_hrt(t byte[>..]&):
+	trade(t,"#include <math.h>\n","#include <math.h>\n#ifdef HR_PROTO_libSDL3_so_0\n#include \"hrt_sdl.h\"\n#endif\n#if __SIZEOF_POINTER__ == 4\n#define HR_P32 1\n#else\n#define HR_P32 0\n#endif\n")
+	trade(t,"typedef struct { uint8_t *p; int64_t n; } hsl;\ntypedef struct { uint8_t *b; int64_t n; int64_t top; int64_t *fl; int64_t fln, flc; } hrv;","#if HR_P32\n#pragma pack(push, 1)\ntypedef struct { union { uint8_t *p; uint64_t _p; }; int64_t n; } hsl;\ntypedef struct { union { uint8_t *b; uint64_t _b; }; int64_t n; int64_t top; union { int64_t *fl; uint64_t _fl; }; int64_t fln, flc; } hrv;\n#pragma pack(pop)\n#else\ntypedef struct { uint8_t *p; int64_t n; } hsl;\ntypedef struct { uint8_t *b; int64_t n; int64_t top; int64_t *fl; int64_t fln, flc; } hrv;\n#endif")
+	trade(t,"#define HR_RSZ ((int64_t)3 << 26)","#if HR_P32\n#define HR_RSZ ((int64_t)1 << 27)\n#else\n#define HR_RSZ ((int64_t)3 << 26)\n#endif")
+	trade(t,"#define HR_ASZ ((int64_t)1 << 17)","#define HR_ASZ ((int64_t)1 << (HR_P32 ? 14 : 17))")
+	trade(t,"static void hr_bx(const uint32_t *b, int nl, int s, uint64_t *o) { unsigned __int128 r = 0; for (int k = nl - 1; k >= 0; k--) { int p = 32 * k - s; if (p >= 128 || p <= -32) continue; r |= p >= 0 ? (unsigned __int128)b[k] << p : (unsigned __int128)(b[k] >> -p); } o[0] = (uint64_t)r; o[1] = (uint64_t)(r >> 64); }","static inline uint64_t hr_mul128(uint64_t a, uint64_t b, uint64_t *hi) {\n#ifdef __SIZEOF_INT128__\n\tunsigned __int128 r = (unsigned __int128)a * b; *hi = (uint64_t)(r >> 64); return (uint64_t)r;\n#else\n\tuint64_t al = (uint32_t)a, ah = a >> 32, bl = (uint32_t)b, bh = b >> 32, p0 = al * bl, p1 = al * bh, p2 = ah * bl, m = (p0 >> 32) + (uint32_t)p1 + (uint32_t)p2; *hi = ah * bh + (p1 >> 32) + (p2 >> 32) + (m >> 32); return (m << 32) | (uint32_t)p0;\n#endif\n}\nstatic void hr_bx(const uint32_t *b, int nl, int s, uint64_t *o) { uint64_t lo = 0, hi = 0; for (int k = nl - 1; k >= 0; k--) { int p = 32 * k - s; uint64_t v = b[k]; if (p >= 128 || p <= -32) continue; if (p < 0) lo |= v >> -p; else if (p < 64) { lo |= v << p; if (p > 32) hi |= v >> (64 - p); } else hi |= v << (p - 64); } o[0] = lo; o[1] = hi; }")
+	trade(t,"static inline uint64_t hr_ms64(uint64_t m, const uint64_t *mul, int j) { unsigned __int128 b0 = (unsigned __int128)m * mul[0], b2 = (unsigned __int128)m * mul[1]; return (uint64_t)(((b0 >> 64) + b2) >> (j - 64)); }","static inline uint64_t hr_ms64(uint64_t m, const uint64_t *mul, int j) { uint64_t h0, h2, l2 = (hr_mul128(m, mul[0], &h0), hr_mul128(m, mul[1], &h2)), sl = l2 + h0; h2 += sl < l2; return j == 64 ? sl : (h2 << (128 - j)) | (sl >> (j - 64)); }")
+	trade(t,"static uint64_t hr_mulhi(uint64_t a, uint64_t b) { return (uint64_t)((unsigned __int128)a * b >> 64); }","static uint64_t hr_mulhi(uint64_t a, uint64_t b) { uint64_t hi; hr_mul128(a, b, &hi); return hi; }")
+	trade(t,"#define HR_CI2I(T, x, loc) ({ __typeof__(x) _hv = (x); T _hr = (T)_hv; if ((__int128)_hv != (__int128)_hr) hr_castf(loc); _hr; })","#ifdef __SIZEOF_INT128__\n#define HR_CI2I(T, x, loc) ({ __typeof__(x) _hv = (x); T _hr = (T)_hv; if ((__int128)_hv != (__int128)_hr) hr_castf(loc); _hr; })\n#else\n#define HR_CI2I(T, x, loc) ({ __typeof__(x) _hv = (x); T _hr = (T)_hv; if (_hv != (__typeof__(_hv))_hr || (_hv < 0) != (_hr < 0)) hr_castf(loc); _hr; })\n#endif")
+abi_header() byte[>..]:
+	o byte[>..] ~= []
+	o.append("#ifndef HR32_ABI_H\n#define HR32_ABI_H\n#include <sys/socket.h>\n#include <sys/poll.h>\n#include <sys/eventfd.h>\n#include <sys/inotify.h>\n#include <sys/wait.h>\n#include <sys/file.h>\n#include <signal.h>\n#include <spawn.h>\n#include <dlfcn.h>\n#include <malloc.h>\n#include <netdb.h>\n#include <ifaddrs.h>\n#include <time.h>\n#include <pthread.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include <string.h>\n")
+	o.append("extern char **environ;\nextern int hr_trim(void);\nextern int pipe2(int *, int);\n")
+	o.append("typedef struct { uint64_t s; uint64_t r; int k; } hr32_map;\nstatic pthread_mutex_t hr32_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic hr32_map *hr32_tb; static size_t hr32_tn, hr32_tc;\n")
+	o.append("static void hr32_put(void *s, void *r, int k) { pthread_mutex_lock(&hr32_mu); if (hr32_tn == hr32_tc) { hr32_tc = hr32_tc ? hr32_tc * 2 : 32; hr32_tb = realloc(hr32_tb, hr32_tc * sizeof *hr32_tb); } hr32_tb[hr32_tn++] = (hr32_map){ (uintptr_t)s, (uintptr_t)r, k }; pthread_mutex_unlock(&hr32_mu); }\n")
+	o.append("static void *hr32_pop(void *s, int k) { void *r = NULL; pthread_mutex_lock(&hr32_mu); for (size_t i = 0; i < hr32_tn; i++) if (hr32_tb[i].s == (uintptr_t)s && hr32_tb[i].k == k) { r = (void *)(uintptr_t)hr32_tb[i].r; hr32_tb[i] = hr32_tb[--hr32_tn]; break; } pthread_mutex_unlock(&hr32_mu); return r; }\n")
+	o.append("static uint64_t hr32_env_ptr; static uint64_t *hr32_env_arr;\n")
+	o.append("static uint64_t hr32_dlsym(uint64_t h, uint64_t n) { const char *nm = (const char *)(uintptr_t)n; if (!h && nm && !strcmp(nm, \"environ\")) { size_t c = 0; if (environ) while (environ[c]) c++; pthread_mutex_lock(&hr32_mu); hr32_env_arr = realloc(hr32_env_arr, (c + 1) * 8); for (size_t i = 0; i < c; i++) hr32_env_arr[i] = (uintptr_t)environ[i]; hr32_env_arr[c] = 0; hr32_env_ptr = (uintptr_t)hr32_env_arr; pthread_mutex_unlock(&hr32_mu); return (uintptr_t)&hr32_env_ptr; } return (uintptr_t)dlsym((void *)(uintptr_t)h, nm); }\n")
+	o.append("extern int posix_spawnp(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *, char *const[], char *const[]) __attribute__((weak));\n")
+	o.append("extern int posix_spawn_file_actions_init(posix_spawn_file_actions_t *) __attribute__((weak));\n")
+	o.append("extern int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *) __attribute__((weak));\n")
+	o.append("extern int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *, int) __attribute__((weak));\n")
+	o.append("extern int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *, int, int) __attribute__((weak));\n")
+	o.append("extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *, const char *) __attribute__((weak));\n")
+	o.append("static int32_t hr32_spawnp(uint64_t pidp, uint64_t file, uint64_t fa, uint64_t at, uint64_t av64, uint64_t ev64) { if (!posix_spawnp) return -1; const uint64_t *a6 = (const uint64_t *)(uintptr_t)av64, *e6 = (const uint64_t *)(uintptr_t)ev64; size_t na = 0, ne = 0; if (a6) while (a6[na]) na++; if (e6) while (e6[ne]) ne++; char **av = a6 ? calloc(na + 1, sizeof(char *)) : NULL, **ev = e6 ? calloc(ne + 1, sizeof(char *)) : NULL; for (size_t i = 0; i < na; i++) av[i] = (char *)(uintptr_t)a6[i]; for (size_t i = 0; i < ne; i++) ev[i] = (char *)(uintptr_t)e6[i]; pid_t p = 0; int rc = posix_spawnp(&p, (const char *)(uintptr_t)file, (const posix_spawn_file_actions_t *)(uintptr_t)fa, (const posix_spawnattr_t *)(uintptr_t)at, av, ev); if (pidp) *(int32_t *)(uintptr_t)pidp = (int32_t)p; free(av); free(ev); return rc; }\n")
+	o.append("static int32_t hr32_getaddrinfo(uint64_t h, uint64_t s, uint64_t h6, uint64_t r6) { struct addrinfo hi, *hp = NULL, *res = NULL; if (h6) { const uint8_t *b = (const uint8_t *)(uintptr_t)h6; memset(&hi, 0, sizeof hi); memcpy(&hi.ai_flags, b, 4); memcpy(&hi.ai_family, b + 4, 4); memcpy(&hi.ai_socktype, b + 8, 4); memcpy(&hi.ai_protocol, b + 12, 4); hp = &hi; } int rc = getaddrinfo((const char *)(uintptr_t)h, (const char *)(uintptr_t)s, hp, &res); if (rc != 0 || !res) { if (r6) *(uint64_t *)(uintptr_t)r6 = 0; return rc; } size_t n = 0; for (struct addrinfo *p = res; p; p = p->ai_next) n++; uint8_t *sh = calloc(n, 48); size_t i = 0; for (struct addrinfo *p = res; p; p = p->ai_next, i++) { uint8_t *d = sh + i * 48; memcpy(d + 4, &p->ai_family, 4); memcpy(d + 12, &p->ai_protocol, 4); uint32_t al = (uint32_t)p->ai_addrlen; memcpy(d + 16, &al, 4); uint64_t ap = (uintptr_t)p->ai_addr; memcpy(d + 24, &ap, 8); uint64_t nx = p->ai_next ? (uintptr_t)(sh + (i + 1) * 48) : 0; memcpy(d + 40, &nx, 8); } hr32_put(sh, res, 1); *(uint64_t *)(uintptr_t)r6 = (uintptr_t)sh; return 0; }\n")
+	o.append("static void hr32_freeaddrinfo(uint64_t p) { void *sh = (void *)(uintptr_t)p; if (!sh) return; struct addrinfo *r = hr32_pop(sh, 1); if (r) freeaddrinfo(r); free(sh); }\n")
+	o.append("static int32_t hr32_getifaddrs(uint64_t r6) { struct ifaddrs *res = NULL; int rc = getifaddrs(&res); if (rc != 0 || !res) { if (r6) *(uint64_t *)(uintptr_t)r6 = 0; return rc; } size_t n = 0; for (struct ifaddrs *p = res; p; p = p->ifa_next) n++; uint8_t *sh = calloc(n, 32); size_t i = 0; for (struct ifaddrs *p = res; p; p = p->ifa_next, i++) { uint8_t *d = sh + i * 32; uint64_t nx = p->ifa_next ? (uintptr_t)(sh + (i + 1) * 32) : 0, nm = (uintptr_t)p->ifa_name, ad = (uintptr_t)p->ifa_addr; memcpy(d, &nx, 8); memcpy(d + 8, &nm, 8); memcpy(d + 24, &ad, 8); } hr32_put(sh, res, 2); *(uint64_t *)(uintptr_t)r6 = (uintptr_t)sh; return 0; }\n")
+	o.append("static void hr32_freeifaddrs(uint64_t p) { void *sh = (void *)(uintptr_t)p; if (!sh) return; struct ifaddrs *r = hr32_pop(sh, 2); if (r) freeifaddrs(r); free(sh); }\n")
+	o.append("static uint64_t hr32_localtime_r(uint64_t tp, uint64_t op) { int64_t t6 = 0; memcpy(&t6, (const void *)(uintptr_t)tp, 8); time_t t = (time_t)t6; struct tm tm; memset(&tm, 0, sizeof tm); if (!localtime_r(&t, &tm)) return 0; uint8_t *d = (uint8_t *)(uintptr_t)op; memset(d, 0, 64); int64_t gm = (int64_t)tm.tm_gmtoff; memcpy(d + 40, &gm, 8); return op; }\n")
+	o.append("extern int png_image_begin_read_from_memory(void *, const void *, size_t) __attribute__((weak));\nextern int png_image_finish_read(void *, const void *, void *, int32_t, void *) __attribute__((weak));\nextern void png_image_free(void *) __attribute__((weak));\n")
+	o.append("static void hr32_png_in(uint8_t *im32, const uint8_t *im64) { memset(im32, 0, 96); uint64_t op = 0; memcpy(&op, im64, 8); uint32_t o3 = (uint32_t)(uintptr_t)op; memcpy(im32, &o3, 4); memcpy(im32 + 4, im64 + 8, 92); }\n")
+	o.append("static void hr32_png_out(uint8_t *im64, const uint8_t *im32) { uint32_t o3 = 0; memcpy(&o3, im32, 4); uint64_t op = (uintptr_t)o3; memcpy(im64, &op, 8); memcpy(im64 + 8, im32 + 4, 92); }\n")
+	o.append("static int32_t hr32_png_start(uint64_t im, uint64_t data, uint64_t sz) { if (!png_image_begin_read_from_memory) return -1; uint8_t i3[96]; hr32_png_in(i3, (const uint8_t *)(uintptr_t)im); int rc = png_image_begin_read_from_memory(i3, (const void *)(uintptr_t)data, (size_t)sz); hr32_png_out((uint8_t *)(uintptr_t)im, i3); return rc; }\n")
+	o.append("static int32_t hr32_png_end(uint64_t im, uint64_t bg, uint64_t out, int32_t st, uint64_t cm) { if (!png_image_finish_read) return -1; uint8_t i3[96]; hr32_png_in(i3, (const uint8_t *)(uintptr_t)im); int rc = png_image_finish_read(i3, (const void *)(uintptr_t)bg, (void *)(uintptr_t)out, st, (void *)(uintptr_t)cm); hr32_png_out((uint8_t *)(uintptr_t)im, i3); return rc; }\n")
+	o.append("static void hr32_png_free(uint64_t im) { if (!png_image_free) return; uint8_t i3[96]; hr32_png_in(i3, (const uint8_t *)(uintptr_t)im); png_image_free(i3); hr32_png_out((uint8_t *)(uintptr_t)im, i3); }\n")
+	o.append("extern void *vpx_codec_vp8_dx(void) __attribute__((weak));\nextern void *vpx_codec_vp8_cx(void) __attribute__((weak));\nextern int vpx_codec_dec_init_ver(void *, void *, const void *, long, int) __attribute__((weak));\nextern int vpx_codec_decode(void *, const uint8_t *, unsigned int, void *, long) __attribute__((weak));\nextern void *vpx_codec_get_frame(void *, void **) __attribute__((weak));\nextern int vpx_codec_destroy(void *) __attribute__((weak));\nextern int vpx_codec_enc_config_default(void *, void *, unsigned int) __attribute__((weak));\nextern int vpx_codec_enc_init_ver(void *, void *, const void *, long, int) __attribute__((weak));\nextern int vpx_codec_enc_config_set(void *, const void *) __attribute__((weak));\nextern int vpx_codec_control_(void *, int, ...) __attribute__((weak));\nextern void *vpx_img_wrap(void *, int, unsigned int, unsigned int, unsigned int, unsigned char *) __attribute__((weak));\nextern int vpx_codec_encode(void *, const void *, int64_t, unsigned long, long, unsigned long) __attribute__((weak));\nextern void *vpx_codec_get_cx_data(void *, void **) __attribute__((weak));\n")
+	o.append("static void hr32_cfg_in(uint8_t *c3, const uint8_t *c6) { memcpy(c3, c6, 76); uint64_t p = 0, z = 0; uint32_t p3, z3; memcpy(&p, c6 + 80, 8); memcpy(&z, c6 + 88, 8); p3 = (uint32_t)(uintptr_t)p; z3 = (uint32_t)z; memcpy(c3 + 76, &p3, 4); memcpy(c3 + 80, &z3, 4); memcpy(&p, c6 + 96, 8); memcpy(&z, c6 + 104, 8); p3 = (uint32_t)(uintptr_t)p; z3 = (uint32_t)z; memcpy(c3 + 84, &p3, 4); memcpy(c3 + 88, &z3, 4); memcpy(c3 + 92, c6 + 112, 392); }\n")
+	o.append("static void hr32_cfg_out(uint8_t *c6, const uint8_t *c3) { memset(c6, 0, 504); memcpy(c6, c3, 76); uint32_t p3 = 0, z3 = 0; uint64_t p, z; memcpy(&p3, c3 + 76, 4); memcpy(&z3, c3 + 80, 4); p = (uintptr_t)p3; z = z3; memcpy(c6 + 80, &p, 8); memcpy(c6 + 88, &z, 8); memcpy(&p3, c3 + 84, 4); memcpy(&z3, c3 + 88, 4); p = (uintptr_t)p3; z = z3; memcpy(c6 + 96, &p, 8); memcpy(c6 + 104, &z, 8); memcpy(c6 + 112, c3 + 92, 392); }\n")
+	o.append("static __thread uint8_t hr32_vimg[112]; static __thread uint8_t hr32_vpkt[144];\n")
+	o.append("static uint64_t hr32_vpx_frame(uint64_t ctx, uint64_t it) { if (!vpx_codec_get_frame) return 0; void *p = (void *)(uintptr_t)*(uint64_t *)(uintptr_t)it; void *r = vpx_codec_get_frame((void *)(uintptr_t)ctx, &p); *(uint64_t *)(uintptr_t)it = (uintptr_t)p; if (!r) return 0; const uint8_t *s = (const uint8_t *)r; memset(hr32_vimg, 0, sizeof hr32_vimg); memcpy(hr32_vimg, s, 48); for (int i = 0; i < 4; i++) { uint32_t q = 0; memcpy(&q, s + 48 + i * 4, 4); uint64_t q6 = (uintptr_t)q; memcpy(hr32_vimg + 48 + i * 8, &q6, 8); } memcpy(hr32_vimg + 80, s + 64, 16); return (uintptr_t)hr32_vimg; }\n")
+	o.append("static uint64_t hr32_vpx_pkt(uint64_t ctx, uint64_t it) { if (!vpx_codec_get_cx_data) return 0; void *p = (void *)(uintptr_t)*(uint64_t *)(uintptr_t)it; void *r = vpx_codec_get_cx_data((void *)(uintptr_t)ctx, &p); *(uint64_t *)(uintptr_t)it = (uintptr_t)p; if (!r) return 0; const uint8_t *s = (const uint8_t *)r; memset(hr32_vpkt, 0, sizeof hr32_vpkt); memcpy(hr32_vpkt, s, 4); uint32_t bp = 0, sz = 0; memcpy(&bp, s + 8, 4); memcpy(&sz, s + 12, 4); uint64_t b6 = (uintptr_t)bp, s6 = sz; memcpy(hr32_vpkt + 8, &b6, 8); memcpy(hr32_vpkt + 16, &s6, 8); return (uintptr_t)hr32_vpkt; }\n")
+	o.append("static int32_t hr32_vpx_def(uint64_t ic, uint64_t c6, uint32_t u) { if (!vpx_codec_enc_config_default) return -1; uint8_t c3[484]; memset(c3, 0, sizeof c3); int rc = vpx_codec_enc_config_default((void *)(uintptr_t)ic, c3, u); if (rc == 0) hr32_cfg_out((uint8_t *)(uintptr_t)c6, c3); return rc; }\n")
+	o.append("static int32_t hr32_vpx_einit(uint64_t ctx, uint64_t ic, uint64_t c6, int64_t fl, int32_t v) { if (!vpx_codec_enc_init_ver) return -1; uint8_t c3[484]; hr32_cfg_in(c3, (const uint8_t *)(uintptr_t)c6); return vpx_codec_enc_init_ver((void *)(uintptr_t)ctx, (void *)(uintptr_t)ic, c3, (long)fl, v); }\n")
+	o.append("static int32_t hr32_vpx_eset(uint64_t ctx, uint64_t c6) { if (!vpx_codec_enc_config_set) return -1; uint8_t c3[484]; hr32_cfg_in(c3, (const uint8_t *)(uintptr_t)c6); return vpx_codec_enc_config_set((void *)(uintptr_t)ctx, c3); }\n")
+	o.append("#ifdef HR_PROTO_libSDL3_so_0\nstatic bool (*hr32_ew_fn)(uint64_t, uint64_t);\nstatic bool hr32_ew_cb(void *ud, SDL_Event *ev) { return hr32_ew_fn ? hr32_ew_fn((uintptr_t)ud, (uintptr_t)ev) : true; }\nstatic bool hr32_event_watch(uint64_t fn, uint64_t ud) { hr32_ew_fn = (bool (*)(uint64_t, uint64_t))(uintptr_t)fn; return SDL_AddEventWatch(hr32_ew_cb, (void *)(uintptr_t)ud); }\n")
+	o.append("static uint64_t hr32_conv_surf(uint64_t s, uint32_t f) { SDL_Surface *r = SDL_ConvertSurface((SDL_Surface *)(uintptr_t)s, (SDL_PixelFormat)f); if (!r) return 0; uint8_t *sh = calloc(1, 32); memcpy(sh, r, 20); uint64_t px = (uintptr_t)r->pixels; memcpy(sh + 24, &px, 8); hr32_put(sh, r, 3); return (uintptr_t)sh; }\n")
+	o.append("static void hr32_free_surf(uint64_t s) { void *p = (void *)(uintptr_t)s; SDL_Surface *r = hr32_pop(p, 3); if (r) { SDL_DestroySurface(r); free(p); } else SDL_DestroySurface((SDL_Surface *)p); }\n")
+	o.append("static uint64_t hr32_cam_forms(uint32_t id, uint64_t cp) { int n = 0; SDL_CameraSpec **r = SDL_GetCameraSupportedFormats((SDL_CameraID)id, &n); if (cp) *(int *)(uintptr_t)cp = n; if (!r || n <= 0) return 0; uint64_t *sh = calloc((size_t)n, 8); for (int i = 0; i < n; i++) sh[i] = (uintptr_t)r[i]; hr32_put(sh, r, 4); return (uintptr_t)sh; }\n")
+	o.append("static void hr32_sdl_free(uint64_t p) { void *s = (void *)(uintptr_t)p; void *r = hr32_pop(s, 4); if (r) { SDL_free(r); free(s); } else SDL_free(s); }\n#endif\n")
+	o.append("extern int sqlite3_open_v2(const char *, void **, int, const char *) __attribute__((weak));\nextern int sqlite3_prepare_v2(void *, const char *, int, void **, const char **) __attribute__((weak));\nextern int sqlite3_bind_text(void *, int, const char *, int, void (*)(void *)) __attribute__((weak));\n")
+	o.append("static int32_t hr32_sql_open(uint64_t p, uint64_t *out, int32_t fl, uint64_t vfs) { if (!sqlite3_open_v2) return -1; void *db = NULL; int rc = sqlite3_open_v2((const char *)(uintptr_t)p, &db, fl, (const char *)(uintptr_t)vfs); if (out) *out = (uintptr_t)db; return rc; }\n")
+	o.append("static int32_t hr32_sql_prep(uint64_t db, hsl s, uint64_t *out, uint64_t tail) { if (!sqlite3_prepare_v2) return -1; void *st = NULL; const char *tl = NULL; int rc = sqlite3_prepare_v2((void *)(uintptr_t)db, (const char *)s.p, (int)s.n, &st, tail ? &tl : NULL); if (out) *out = (uintptr_t)st; if (tail) *(uint64_t *)(uintptr_t)tail = (uintptr_t)tl; return rc; }\n")
+	o.append("static int32_t hr32_sql_btxt(uint64_t st, int32_t i, hsl s, int64_t d) { return sqlite3_bind_text ? sqlite3_bind_text((void *)(uintptr_t)st, i, (const char *)s.p, (int)s.n, (void (*)(void *))(uintptr_t)d) : -1; }\n")
+	o.append("static int32_t hr32_fcntl(int32_t fd, int32_t cmd, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8) { (void)a3;(void)a4;(void)a5;(void)a6;(void)a7;(void)a8; return fcntl(fd, cmd, (int)a2); }\n")
+	o.append("static int32_t hr32_open(uint64_t p, int32_t fl, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8) { (void)a3;(void)a4;(void)a5;(void)a6;(void)a7;(void)a8; return open((const char *)(uintptr_t)p, fl, (mode_t)a2); }\n")
+	o.append("extern void *opus_encoder_create(int, int, int, int *) __attribute__((weak));\nextern void opus_encoder_destroy(void *) __attribute__((weak));\nextern int opus_encode_float(void *, const float *, int, unsigned char *, int) __attribute__((weak));\nextern void *opus_decoder_create(int, int, int *) __attribute__((weak));\nextern void opus_decoder_destroy(void *) __attribute__((weak));\nextern int opus_decode_float(void *, const unsigned char *, int, float *, int, int) __attribute__((weak));\nextern const char *opus_get_version_string(void) __attribute__((weak));\n")
+	o.append("extern void *speex_preprocess_state_init(int, int) __attribute__((weak));\nextern int speex_preprocess_ctl(void *, int, void *) __attribute__((weak));\nextern int speex_preprocess_run(void *, void *) __attribute__((weak));\nextern void speex_preprocess_state_destroy(void *) __attribute__((weak));\nextern void *speex_echo_state_init(int, int) __attribute__((weak));\nextern int speex_echo_ctl(void *, int, void *) __attribute__((weak));\nextern void speex_echo_playback(void *, const void *) __attribute__((weak));\nextern void speex_echo_capture(void *, const void *, void *) __attribute__((weak));\nextern void speex_echo_state_destroy(void *) __attribute__((weak));\n")
+	o.append("extern int sqlite3_close_v2(void *) __attribute__((weak));\nextern int sqlite3_step(void *) __attribute__((weak));\nextern int sqlite3_reset(void *) __attribute__((weak));\nextern int sqlite3_clear_bindings(void *) __attribute__((weak));\nextern int sqlite3_bind_int64(void *, int, int64_t) __attribute__((weak));\nextern int sqlite3_busy_timeout(void *, int) __attribute__((weak));\nextern int64_t sqlite3_changes64(void *) __attribute__((weak));\nextern int64_t sqlite3_last_insert_rowid(void *) __attribute__((weak));\nextern int sqlite3_column_count(void *) __attribute__((weak));\nextern int sqlite3_column_type(void *, int) __attribute__((weak));\nextern int64_t sqlite3_column_int64(void *, int) __attribute__((weak));\nextern double sqlite3_column_double(void *, int) __attribute__((weak));\nextern const unsigned char *sqlite3_column_text(void *, int) __attribute__((weak));\nextern int sqlite3_column_bytes(void *, int) __attribute__((weak));\nextern const char *sqlite3_column_name(void *, int) __attribute__((weak));\nextern const char *sqlite3_errmsg(void *) __attribute__((weak));\nextern int sqlite3_exec(void *, const char *, void *, void *, char **) __attribute__((weak));\n")
+	o.append("extern void ANativeWindow_acquire(void *) __attribute__((weak));\nextern void ANativeWindow_release(void *) __attribute__((weak));\nextern void SDL_SendScreenKeyboardHidden(void) __attribute__((weak));\nextern void SDL_SendScreenKeyboardShown(void) __attribute__((weak));\n")
+	o.append("#endif\n")
+	o
+split_args(a const byte[:]) byte[>..][>..]:
+	o byte[>..][>..] ~= []
+	if trim(a) == "void" || trim(a).len == 0: return o
+	for p split(a, ','): o.push(str(trim(p)))
+	o
+is_real64(sym const byte[:], i int) bool:
+	if sym == "eventfd_write" && i == 1: return true
+	if sym == "sqlite3_bind_int64" && i == 2: return true
+	if sym == "SDL_SetNumberProperty" && i == 2: return true
+	if sym == "SDL_CreateWindow" && i == 3: return true
+	if sym == "vpx_codec_encode" && i == 2: return true
+	false
+is_long_arg(sym const byte[:], i int) bool:
+	if (sym == "vpx_codec_dec_init_ver" || sym == "vpx_codec_enc_init_ver") && i == 3: return true
+	if sym == "vpx_codec_decode" && i == 4: return true
+	if sym == "vpx_codec_encode" && (i == 3 || i == 4 || i == 5): return true
+	false
+is_ret64(sym const byte[:]) bool:
+	sym == "SDL_GetTicksNS" || sym == "SDL_GetWindowFlags" || sym == "sqlite3_changes64" || sym == "sqlite3_column_int64" || sym == "sqlite3_last_insert_rowid"
+is_stub(sym const byte[:]) bool:
+	sym == "WSAGetLastError" || sym == "WSAPoll" || sym == "WSAStartup" || sym == "__error" || sym == "closesocket" || sym == "ioctlsocket" || sym == "SystemFunction036" || sym == "ACameraManager_create" || starts_with(sym, "ACamera") || starts_with(sym, "ACapture") || starts_with(sym, "AImage")
+thunk(id const byte[:], sym const byte[:], ret const byte[:], args_raw const byte[:]) byte[>..]:
+	av := split_args(args_raw); vd := ret == "void"; h byte[>..] ~= []; h.append(str("static ", ret, " hr_x", id, "(")[..])
+	if av.len == 0: h.append("void")
+	else: for i av.len: if i > 0 { h.append(", ") }; h.append(str(av[i], " a", i)[..])
+	h.append(") { ")
+	if is_stub(sym): h.append(if vd { "return; }" } else { "return 0; }" }); h.push(10); return h
+	if sym == "__errno_location": h.append("return (uint64_t)(uintptr_t)&errno; }\n"); return h
+	if sym == "hr_trim": h.append("return hr_trim(); }\n"); return h
+	if sym == "getaddrinfo": h.append("return hr32_getaddrinfo(a0, a1, a2, a3); }\n"); return h
+	if sym == "freeaddrinfo": h.append("hr32_freeaddrinfo(a0); }\n"); return h
+	if sym == "getifaddrs": h.append("return hr32_getifaddrs(a0); }\n"); return h
+	if sym == "freeifaddrs": h.append("hr32_freeifaddrs(a0); }\n"); return h
+	if sym == "localtime_r": h.append("return hr32_localtime_r(a0, a1); }\n"); return h
+	if sym == "dlsym": h.append("return hr32_dlsym(a0, a1); }\n"); return h
+	if sym == "posix_spawnp": h.append("return hr32_spawnp(a0, a1, a2, a3, a4, a5); }\n"); return h
+	if sym == "png_image_begin_read_from_memory": h.append("return hr32_png_start(a0, a1, a2); }\n"); return h
+	if sym == "png_image_finish_read": h.append("return hr32_png_end(a0, a1, a2, a3, a4); }\n"); return h
+	if sym == "png_image_free": h.append("hr32_png_free(a0); }\n"); return h
+	if sym == "vpx_codec_get_frame": h.append("return hr32_vpx_frame(a0, a1); }\n"); return h
+	if sym == "vpx_codec_get_cx_data": h.append("return hr32_vpx_pkt(a0, a1); }\n"); return h
+	if sym == "vpx_codec_enc_config_default": h.append("return hr32_vpx_def(a0, a1, a2); }\n"); return h
+	if sym == "vpx_codec_enc_init_ver": h.append("return hr32_vpx_einit(a0, a1, a2, a3, a4); }\n"); return h
+	if sym == "vpx_codec_enc_config_set": h.append("return hr32_vpx_eset(a0, a1); }\n"); return h
+	if sym == "SDL_AddEventWatch": h.append("return hr32_event_watch(a0, a1); }\n"); return h
+	if sym == "SDL_ConvertSurface": h.append("return hr32_conv_surf(a0, a1); }\n"); return h
+	if sym == "SDL_DestroySurface": h.append("hr32_free_surf(a0); }\n"); return h
+	if sym == "SDL_GetCameraSupportedFormats": h.append("return hr32_cam_forms(a0, a1); }\n"); return h
+	if sym == "SDL_free": h.append("hr32_sdl_free(a0); }\n"); return h
+	if sym == "sqlite3_open_v2": h.append("return hr32_sql_open(a0, a1, a2, a3); }\n"); return h
+	if sym == "sqlite3_prepare_v2": h.append("return hr32_sql_prep(a0, a1, a2, a3); }\n"); return h
+	if sym == "sqlite3_bind_text": h.append("return hr32_sql_btxt(a0, a1, a2, a3); }\n"); return h
+	if sym == "SDL_PutAudioStreamData": h.append("return SDL_PutAudioStreamData((void *)(uintptr_t)a0, a1.p, (int)a1.n); }\n"); return h
+	if sym == "fcntl": h.append("return hr32_fcntl(a0, a1, a2, a3, a4, a5, a6, a7, a8); }\n"); return h
+	if sym == "open" && av.len == 9: h.append("return hr32_open(a0, a1, a2, a3, a4, a5, a6, a7, a8); }\n"); return h
+	if sym == "signal": h.append("return (uint64_t)(uintptr_t)signal(a0, (void (*)(int))(uintptr_t)a1); }\n"); return h
+	weak_guard := sym == "posix_spawn_file_actions_init" || sym == "posix_spawn_file_actions_destroy" || sym == "posix_spawn_file_actions_addclose" || sym == "posix_spawn_file_actions_adddup2" || sym == "posix_spawn_file_actions_addchdir_np" || starts_with(sym, "opus_") || starts_with(sym, "speex_") || starts_with(sym, "vpx_") || starts_with(sym, "sqlite3_") || starts_with(sym, "ANativeWindow_") || starts_with(sym, "SDL_SendScreenKeyboard")
+	if weak_guard: h.append(str("if (!", sym, ") return", if vd { "; " } else { " 0; " })[..])
+	if !vd: h.append("return ")
+	if !vd && ret == "uint64_t" && !is_ret64(sym): h.append("(uint64_t)(uintptr_t)")
+	else if !vd && ret == "int64_t" && !is_ret64(sym): h.append("(int64_t)")
+	else if !vd: h.append(str("(", ret, ")")[..])
+	h.append(str(sym, "(")[..])
+	for i av.len:
+		if i > 0: h.append(", ")
+		tp := av[i][..]
+		if tp == "uint64_t" && is_real64(sym, i): h.append(str("a", i)[..])
+		else if tp == "uint64_t" && is_long_arg(sym, i): h.append(str("(unsigned long)a", i)[..])
+		else if tp == "int64_t" && is_real64(sym, i): h.append(str("a", i)[..])
+		else if tp == "int64_t" && is_long_arg(sym, i): h.append(str("(long)a", i)[..])
+		else if tp == "uint64_t": h.append(if sym == "read" || sym == "write" || sym == "readlink" || sym == "recv" || sym == "send" || sym == "recvfrom" || sym == "sendto" { if i == 2 { str("(size_t)a", i) } else { str("(void *)(uintptr_t)a", i) } } else if sym == "poll" && i == 1 { str("(nfds_t)a", i) } else { str("(void *)(uintptr_t)a", i) })
+		else if tp == "int64_t": h.append(str("(int)a", i)[..])
+		else if ends_with(tp, "*"): h.append(str("(void *)(uintptr_t)a", i)[..])
+		else: h.append(str("a", i)[..])
+	h.append(");\n}\n"); h
+find_dl(lines const byte[:][:], id const byte[:]) byte[>..], byte[>..]:
+	key := str("(*hr_dl", id, ")(")
+	for line lines:
+		if !starts_with(line, "static "): continue
+		k := find(line, key[..])
+		if k < 0: continue
+		rt := trim(line[7..k]); a0 := k + key.len; a1 := rfind(line, ");")
+		if a1 > a0: return str(rt), str(trim(line[a0..a1]))
+	return str("void"), str("void")
+patch_c(path const byte[:]):
+	raw byte[>..] ~= []
+	if !read_file(path, raw): print("Missing ", path); exit(1)
+	lines := split(raw[..], '\n'); out byte[>..] ~= []; inserted ~= false
+	for line lines:
+		if !inserted && starts_with(line, "static int64_t hr_dlmiss"):
+			inserted = true; out.append("#include \"arm32_abi.h\"\n")
+		if starts_with(line, "extern void hr_x") && find(line, "__asm__(HR_SYM(\"") >= 0:
+			pfx := "extern void hr_x"; id0 := pfx.len; id1 := find(line, "(void)"); s0 := find(line, "HR_SYM(\"") + 8; s1 := find(line[s0..], "\"))")
+			if id1 > id0 && s1 > 0:
+				id := line[id0..id1]; sym := line[s0..s0+s1]; ret, args_raw := find_dl(lines, id)
+				out.append(thunk(id, sym, ret[..], args_raw[..])[..]); continue
+		out.append(line); out.push(10)
+	if !write_file_atomic(path, out[..]): print("Write failed ", path); exit(1)
+main():
+	av := args()
+	if av.len != 4: print("Usage: arm32-runtime SRC_DIR HRT_SDL_H SDL_DST"); exit(2)
+	src := av[1][..]; sdl_h := av[2][..]; sdl_dst := av[3][..]
+	hrt byte[>..] ~= []
+	if !read_file(str(src, "/hrt.h")[..], hrt): exit(1)
+	patch_hrt(hrt)
+	if !write_file_atomic(str(src, "/hrt.h")[..], hrt[..]): exit(1)
+	sd byte[>..] ~= []
+	if !read_file(sdl_h, sd) || !write_file_atomic(str(src, "/hrt_sdl.h")[..], sd[..]): exit(1)
+	if !write_file_atomic(str(src, "/arm32_abi.h")[..], abi_header()[..]): exit(1)
+	for hdr ["SDL_gpu.h", "SDL_events.h"]:
+		hp := str(sdl_dst, "/include/SDL3/", hdr)
+		hb byte[>..] ~= []
+		if read_file(hp[..], hb) && find(hb[..], "_w;") < 0:
+			r := proc::capture_simple(["sed", "-E", "-i", "s/^([ \\t]+)((const )?[A-Za-z_0-9]+ ?(\\*|\\*[ *a-z]*[ *]))([a-z_0-9]+);/\\1union { \\2\\5; Uint64 \\5_w; };/; s/^([ \\t]+)size_t ([a-z_0-9]+);/\\1union { size_t \\2; Uint64 \\2_w; };/", hp[..]])
+			if !r.ok || r.code != 0: print("SDL header patch failed ", hdr); exit(1)
+	patch_c(str(src, "/haven.c")[..])
+	patch_c(str(src, "/host.c")[..])
+	print("PASS prepared ARM32 runtime sources")
+```
