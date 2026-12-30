@@ -132,7 +132,7 @@ AAB="$D/app/build/outputs/bundle/$KIND/app-$KIND.aab"
 rm -f "$APK" "$AAB"
 TASKS=("assemble${KIND^}")
 [ "$KIND" = release ] && TASKS+=("bundleRelease")
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90508 -Phv.ver=9.5.8 "${TASKS[@]}")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90509 -Phv.ver=9.5.9 "${TASKS[@]}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"

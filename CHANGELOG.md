@@ -1,5 +1,17 @@
 # Changelog
 
+## 9.5.9
+
+### Fixed
+
+- Android keeps the cursor and draft in sync when a keyboard switches between composing text and sending individual keys. You can move the cursor with a spacebar swipe and scroll long drafts.
+- Thread replies now offer @mentions. Suggestions match nicknames, display names and usernames, and retry a missing member list.
+- Android recognizes clipboard images even when their links lack a file extension. Pasted images stay with the chat or thread where you pasted them.
+- The side menu opens with a wider swipe. Parent channels line up with the rest of the list and sent messages animate again.
+- Smoothed out Shippy gameplay and fixed playback issues with embedded videos.
+- Android 11 and newer use software rendering for the host window after a native app crash. Galaxy XCover 5 uses it by default. Haven keeps its native renderer for the chat.
+- Widgets and the server picker decode large icons at a smaller resolution to save memory.
+
 ## 9.5.8
 
 ### Fixed
