@@ -1638,6 +1638,8 @@ post(s Srv&, code const byte[:], text const byte[:]) bool:
 	net::sio_emit(s.ss[0],"send-message",arg(code,str(",\"content\":",jq(if s.chans[k].dm { body[..] } else { text }))[..])[..])
 struct Ear { base byte[>..] = [], code byte[>..] = [], who byte[>..] = [], text byte[>..] = [], id int = 0, uid int = 0, dm bool = false, hook bool = false, asked bool = false, at real = 0.0 }
 EARS Ear[>..] ~= []
+struct Late { base byte[>..] = [], code byte[>..] = [], root int = 0, m Msg = Msg{}, mention bool = false, mine bool = false, again bool = false, at real = 0.0 }
+LATE Late[>..] ~= []
 ear(e const Ear&) Ear: Ear{base:copy(e.base),code:copy(e.code),who:copy(e.who),text:copy(e.text),id:e.id,uid:e.uid,dm:e.dm,hook:e.hook,asked:e.asked,at:e.at}
 open_ear(s Srv&, e Ear&) int:
 	if !e2e::is_enc(e.text[..]): return 1
@@ -2067,6 +2069,16 @@ feed_fill(s Srv&, d json::Doc&, n int):
 		if follow: activity::thread(s,s.feed.rows.len-1)
 		size += 1
 	inbox::arrange(s.feed); s.rev += 1
+	held := copy(LATE); LATE.clear(); ask ~= false
+	for one held:
+		if clock()-one.at > 28.0: continue
+		if one.base[..] != s.base[..] || one.code[..] != cd[..]: LATE.push(copy(one)); continue
+		row := inbox::locate(s.feed,cd[..],one.root); if row >= 0 && s.feed.rows[row].at >= one.m.at: if s.feed.rows[row].following && s.feed.rows[row].unread > 0 { alert(s,ch,one.m,one.mention,one.mine,one.root) }; continue
+		if !one.again: LATE.push(copy(one)); LATE[LATE.len-1].again = true; ask = true
+	if ask: feed_add(s,ch)
+feed_waits(s Srv&, code const byte[:]) bool:
+	for one s.feed.queue: if one.code[..] == code: return true
+	false
 topic_at(s Srv&, code const byte[:], id int) int: if s.smode != 3 || s.sparent != id || s.cur[..] != code { 0 } else if !s.away && s.see.deep == 2 && s.see.lag < 2 { 2 } else { 1 }
 feed_update(s Srv&, d json::Doc&, n int):
 	cd := gs(d,n,"channelCode"); id := gi(d,n,"parentId"); t := json::member(d,n,"thread")
@@ -2194,11 +2206,13 @@ alert(s Srv&, k int, m Msg&, mention bool, mine bool = false, root int = 0):
 	reply := mine || m.reply > 0 && m.rname[..] == s.me[..]
 	if choice == 1 && !mention && !reply: return
 	row := if root > 0 { inbox::locate(s.feed,code[..],root) } else { -1 }
-	kind := activity::kind(s.chans[k].dm,s.chans[k].group,mention,reply,root,row >= 0 && s.feed.rows[row].following)
+	stored, known := parse_int(if root > 0 && row < 0 { prefs::get(s,feed_key(code[..],root)[..],"-1")[..] } else { "-1" }); hid := m.burn > 0 || m.boom > 0
+	kind := activity::kind(s.chans[k].dm,s.chans[k].group,mention,reply,root,row >= 0 && s.feed.rows[row].following || known && stored > 0 && stored%2 == 1)
+	if kind == 0 && root > 0 && feed_valid(s,k) && (row < 0 || feed_waits(s,code[..])): LATE.push(Late{base:copy(s.base),code:copy(code),root:root,m:copy(m),mention:mention,mine:mine,at:clock(),..}); feed_add(s,k)
 	if kind == 0: return
 	kd := if direct { "mention" } else if reply { "reply" } else if s.chans[k].dm { "dm" } else if s.chans[k].notify[..] == "announcement" { "announce" } else { "message" }
 	s.cues.push(str(kd,"|",code,"|",m.uid))
-	n ~= notice::Note{kind:kind,code:copy(code),place:copy(s.chans[k].name),sender:copy(m.user),text:if m.sensitive { str("NSFW content hidden") } else { gist(m) },uid:m.uid,root:root,msg:m.id,sealed:e2e::is_enc(m.text[..]),when:m.at*1000,raw:if m.text.len > 0 { copy(m.text) } else { bots::summary(m.parts[..]) }}
+	n ~= notice::Note{kind:kind,code:copy(code),place:copy(s.chans[k].name),sender:copy(m.user),text:if m.sensitive { str("NSFW content hidden") } else if hid { str(lang::t("Sent a message")) } else { gist(m) },uid:m.uid,root:root,msg:m.id,sealed:e2e::is_enc(m.text[..]),when:m.at*1000,raw:if hid { str("🔥 Sent a self-destructing message") } else if m.text.len > 0 { copy(m.text) } else { bots::summary(m.parts[..]) }}
 	if kind == activity::MENTION: n.target = called(s,m.text[..])
 	if row >= 0: n.lead = copy(s.feed.rows[row].text)
 	s.alerts.push(n)

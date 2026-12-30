@@ -5,6 +5,7 @@ use sec_vault
 use core
 use os
 use json
+use net.sio
 BAD ~= 0
 ME byte[>..] ~= []
 W ~= mock::World{}
@@ -100,6 +101,44 @@ later():
 	fresh(); a = say("d1","hey"); live(a); away("off"); a = say("b1","ok",0,1,3); fcm(a); pass(50000); up(a); pass(2300000); b = say("b1","ok",0,0,3); up(b); edit(b,"yes"); away(""); mock::look(); check(is(a,1,1) && is(b,1,1),"and when the older one came by both routes")
 	fresh(); a = say("a1","hey"); fcm(a); away("off"); a = say("q1","@amber look",0,1); up(a); pass(2700); b = say("q1","ok"); pass(40000); edit(a,"ok"); fcm(b); edit(b,"well"); away(""); mock::look(); check(is(a,1,1),"a quiet message does not take the line of an edited one")
 	fresh(); away("off"); mine = say("a1","my post",0,0,1); a = say("a1","ok"); up(a); pass(300000); b = say("a1","ok",mine); up(b); away(""); mock::look(); check(is(a,1,1) && is(b,1,1),"a message and a first reply with the same words keep a line each")
+dial() bool:
+	line ~= sec_vault::sio_open(A[..],"{\"token\":\"t1\"}","",false); from := clock(); st ~= net::sio_pump(line)
+	while st != net::SIO_OPEN && st != net::SIO_ERR && clock()-from < 2.8: sleep(0.01); st = net::sio_pump(line)
+	net::sio_close(line); st == net::SIO_OPEN
+rest(): for q 7: if mock::DUE > 0 && mock::DUE-notice::now_ms() < 700000: pass(max(0,mock::DUE-notice::now_ms())+7); mock::look()
+once(ids const int[:]) bool:
+	fine ~= true; for id ids: fine = fine && is(id,1,1)
+	fine
+rooms(many int): for q many: W.rooms.push(mock::Room{str("c",q),str("chat",q),push::PLAIN,0,0})
+bursts():
+	for way 3:
+		fresh(); mock::put("limit","15"); ids int[>..] ~= []; many := [12,16,8][way]; for q many: ids.push(say("a1",str("line ",q)[..])); fcm(ids[q]); if way == 2 { up(ids[q]) }; pass([3000,3000,5000][way])
+		used := mock::joined(1); open := dial(); fine := once(ids[..]); print("     ",many," messages, ",if way == 2 { 2*many } else { many }," pushes: ",used," connections\n"); check(open && used <= 7 && fine,str("the app still connects after ",many," messages in a minute",if way == 2 { " that came by both routes" } else { "" })[..])
+		rest(); check(once(ids[..]) && mock::SOUNDS.len == many && find(mock::places()[..],"&bell=") < 0,"every line gets its number later without a sound"); seen("a1",W.next); pass(97000); mock::look(); check(mock::SHADE.len == 0,"and goes once it was read")
+	for chats [1,7]:
+		fresh(); rooms(chats); sync(); mock::attach(W,A[..]); away("",1200); batch mock::Parcel[>..] ~= []; ids int[>..] ~= []; for q 7: ids.push(say(str("c",q%chats)[..],str("word ",q)[..])); batch.push(wrap(ids[q]))
+		from := clock(); first ~= 0.0; for i batch.len: mock::ring(batch[i],push::GOOGLE); if i == 0: first = clock()-from
+		last := clock()-from; print("     7 pushes in ",chats," chats at once: first alert after ",(first*1000.0) as! int," ms, last after ",(last*1000.0) as! int," ms, ",mock::joined(1)," connections\n"); check(last < 2.7 && once(ids[..]),str("seven pushes that land together in ",chats,if chats > 1 { " chats" } else { " chat" }," all alert within the time of one question")[..])
+		away(""); rest(); check(once(ids[..]) && find(mock::places()[..],"&bell=") < 0,"and each has its number after the next contact")
+	for chats [1,4]:
+		for route [push::GOOGLE,push::UNIFIED]:
+			fresh(); rooms(chats); sync(); mock::attach(W,A[..]); mock::put("limit","15"); batch mock::Parcel[>..] ~= []; for q 14: batch.push(wrap(say(str("c",q%chats)[..],str("word ",q)[..])))
+			for q chats: seen(str("c",q)[..],W.next)
+			pass(9000); for p batch: mock::ring(p,route)
+			used := mock::joined(1); print("     14 read messages in ",chats," chats by ",if route == push::GOOGLE { "Google" } else { "UnifiedPush" },": ",used," connections, ",mock::SOUNDS.len," sounds\n"); check(mock::SOUNDS.len == 0 && used <= 7 && dial(),"fourteen pushes of messages that were read stay quiet and leave the server free"); rest(); check(mock::SOUNDS.len == 0 && mock::SHADE.len == 0,"and nothing of them comes later")
+	fresh(); mock::put("limit","1"); a := say("a1","one"); fcm(a); pass(2100); b := say("a1","two"); fcm(b); before := mock::joined(1); for q 7: pass(3000); fcm(say("a1",str("three ",q)[..]))
+	check(is(a,1,1) && is(b,1,1) && mock::SOUNDS.len == 9 && mock::joined(1) == before,"a server that says there are too many connections is left alone for a while"); mock::put("limit","15"); rest(); check(mock::SOUNDS.len == 9 && find(mock::places()[..],"&bell=") < 0,"and answers for all of them later")
+	fresh(); a = say("a1","ok"); seen("a1",a); b = say("b1","hey"); up(b); c := say("a1","ok"); up(c); rest(); check(is(a,0,0) && is(b,1,1) && is(c,1,1),"new words that were said and read before still alert in a burst")
+	for state ["off","dead"]:
+		fresh(); a = say("a1","my secret"); W.msgs[mock::msg_at(W,a)].fuse = true; sync(); live(a); away(state); pass(4000); fcm(a); check(is(a,1,1) && mock::SHADE.len == 1,str("the push of a self-destructing message is known as a copy while the server is ",state)[..]); check(find(mock::SHADE[0].text[..],"secret") < 0 && mock::SHADE[0].text[..].len > 0,"and its words are not shown"); away(""); pass(7000); rest(); check(is(a,1,1),"it keeps one line"); drop(a); pass(97000); mock::look(); check(is(a,1,0),"until it is gone")
+	fresh(); a = say("a1","my secret"); W.msgs[mock::msg_at(W,a)].fuse = true; sync(); away("off"); fcm(a); live(a); check(is(a,1,1) && mock::SHADE.len == 1,"the live copy of a self-destructing message knows the line of its push")
+	for route [push::GOOGLE,push::UNIFIED]:
+		for order 2:
+			fresh("4.26.4"); root := say("a1","a plan",0,0,3); mine := say("a1","my post",0,0,1); for q 30: say("a1",str("talk ",q)[..],0,0,1)
+			a = say("a1","ok",if order == 0 { root } else { mine }); pass(1000); b = say("a1","ok",if order == 0 { mine } else { root }); own := if order == 0 { b } else { a }; other := if order == 0 { a } else { b }; mock::ring(wrap(own),route); opened(root,W.next); pass(100000); mock::look(); check(is(own,1,1) && is(other,0,0),"the same answer in two threads alerts for the thread that is mine")
+	for version ["4.26.4","4.34.0"]:
+		fresh(version); root := say("a1","topic",0,0,1); a = say("a1","start",root); opened(root,a); pass(1000); b = say("a1","second",root); live(b); check(is(a,0,0) && is(b,1,1),str("the first live reply after a start alerts in a followed thread on ",version)[..]); c = say("a1","third",root); live(c); check(is(c,1,1),"and so does the next one")
+		other := say("a1","their topic",0,0,3); a = say("a1","not mine",other); live(a); check(is(a,0,0),"a reply in a thread that nobody follows stays quiet"); a = say("a1","fourth",root); opened(root,a); mock::attach(W,A[..]); live(a); check(is(a,0,0),"a reply that was read already stays quiet after a start")
 main() int:
 	all := args(); ME = str(all[0]); mock::HERE = if all.len > 2 && all[1] != "serve" { str(all[2]) } else { str("/tmp/hvn-home/ghost-test") }
 	if all.len > 3 && all[1] == "mock": mock::serve(mock::number(all[3])); return 0
@@ -182,6 +221,7 @@ main() int:
 		delete_file(str(mock::HERE,"/ringing")[..]); a = if version == "4.34.0" { say("d1","Missed call from milo") } else { 0 }; pass(100000); mock::look(); mock::look(); check(mock::SHADE.len == 1 && find(mock::places()[..],"&late=1") > 0 && mock::SOUNDS.len == 1,"a call nobody answered becomes a quiet missed call"); if a > 0: seen("d1",a); mock::look(); check(mock::SHADE.len == 0,"and goes once it was seen")
 	fresh(); a = say("d1","Missed call from milo"); seen("d1",a); mock::tell(push::arrive(mock::parcel("milo in #DM","Incoming call","d1")[..],A[..],mock::BASES)[..]); pass(3000); mock::look(); check(mock::SHADE.len == 0,"a call that was answered elsewhere leaves nothing")
 	fresh(); a = say("a1","ok"); seen("a1",a); b = say("a1","ok"); pb = wrap(b); edit(b,"changed"); mock::ring(pb,push::UNIFIED); check(is(b,1,1) && mock::rang(a) == 0,"an edited message alerts although the same words were read before")
+	bursts()
 	later()
 	fresh(); notice::flip(notice::CHANNEL); notice::flip(notice::CHANNEL); servers(two[..])
 	mock::put("stop","1"); sleep(0.1); run_command(str("rm -rf '",mock::HERE,"'")[..]); print(BAD," failed\n"); if BAD > 0 { 1 } else { 0 }

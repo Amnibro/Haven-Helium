@@ -7,7 +7,7 @@ use mob_threads
 use os
 use json
 use net.httpd
-struct Msg { id int = 0, room byte[>..] = [], root int = 0, uid int = 0, name byte[>..] = [], text byte[>..] = [], at int = 0, back int = 0, edited bool = false, gone bool = false, hush bool = false }
+struct Msg { id int = 0, room byte[>..] = [], root int = 0, uid int = 0, name byte[>..] = [], text byte[>..] = [], at int = 0, back int = 0, edited bool = false, gone bool = false, hush bool = false, fuse bool = false }
 struct Room { code byte[>..] = [], name byte[>..] = [], sort int = 0, mode int = 0, read int = 0 }
 struct Pos { root int = 0, read int = 0 }
 struct World { state byte[>..] = [], version byte[>..] = [], wait int = 0, skew int = 0, ahead int = 0, next int = 100, msgs Msg[>..] = [], rooms Room[>..] = [], roots Pos[>..] = [] }
@@ -36,7 +36,7 @@ save(w World&, n int):
 	o := str("set\t",w.state[..],"\t",w.version[..],"\t",w.wait,"\t",w.skew,"\t",w.ahead,"\n")
 	for r w.rooms: o.append(str("room\t",r.code[..],"\t",r.name[..],"\t",r.sort,"\t",r.mode,"\t",r.read,"\n")[..])
 	for p w.roots: o.append(str("pos\t",p.root,"\t",p.read,"\n")[..])
-	for m w.msgs: o.append(str("msg\t",m.id,"\t",m.room[..],"\t",m.root,"\t",m.uid,"\t",m.name[..],"\t",pack(m.text[..])[..],"\t",m.at,"\t",m.back,"\t",m.edited as int,m.gone as int,m.hush as int,"\n")[..])
+	for m w.msgs: o.append(str("msg\t",m.id,"\t",m.room[..],"\t",m.root,"\t",m.uid,"\t",m.name[..],"\t",pack(m.text[..])[..],"\t",m.at,"\t",m.back,"\t",m.edited as int,m.gone as int,m.hush as int,m.fuse as int,"\n")[..])
 	put(str("world-",n)[..],o[..])
 load(n int) World:
 	w ~= World{}; raw := file(str("world-",n)[..])
@@ -45,7 +45,7 @@ load(n int) World:
 		if b.len == 6 && b[0] == "set": w.state = str(b[1]); w.version = str(b[2]); w.wait = number(b[3]); w.skew = number(b[4]); w.ahead = number(b[5])
 		else if b.len == 6 && b[0] == "room": w.rooms.push(Room{str(b[1]),str(b[2]),number(b[3]),number(b[4]),number(b[5])})
 		else if b.len == 3 && b[0] == "pos": w.roots.push(Pos{number(b[1]),number(b[2])})
-		else if b.len == 10 && b[0] == "msg": w.msgs.push(Msg{number(b[1]),str(b[2]),number(b[3]),number(b[4]),str(b[5]),push::unb64u(b[6]),number(b[7]),number(b[8]),b[9][0] == '1',b[9][1] == '1',b[9][2] == '1'})
+		else if b.len == 10 && b[0] == "msg": w.msgs.push(Msg{number(b[1]),str(b[2]),number(b[3]),number(b[4]),str(b[5]),push::unb64u(b[6]),number(b[7]),number(b[8]),b[9][0] == '1',b[9][1] == '1',b[9][2] == '1',b[9][3] == '1'})
 	w
 level(w World&) int: push::ranked(w.version[..])
 room_at(w World&, code const byte[:]) int:
@@ -75,6 +75,7 @@ row(w World&, m Msg&, bare bool = false) byte[>..]:
 	o := str("{\"id\":",m.id,",\"user_id\":",m.uid,",\"username\":",push::jq(m.name[..])[..],",\"content\":",push::jq(m.text[..])[..],",\"created_at\":\"",iso(m.at)[..],"\""); if bare: o.append(str(",\"channel_code\":",push::jq(m.room[..])[..],"}")[..]); return o
 	if m.edited: o.append(str(",\"edited_at\":\"",iso(m.at+7000)[..],"\"")[..])
 	if m.hush: o.append(",\"silent\":true")
+	if m.fuse: o.append(str(",\"destruct_at\":\"",iso(m.at+86400000)[..],"\"")[..])
 	if starts_with(m.text[..],"Missed call from "): o.append(",\"system\":true")
 	if m.back > 0: o.append(str(",\"reply_to\":7,\"replyContext\":{\"id\":7,\"user_id\":",m.back,",\"username\":\"",if m.back == 1 { "amber" } else { "ivy" },"\",\"content\":\"before\"}")[..])
 	many, last, news := thread(w,m.id); k := room_at(w,m.room[..]); forum := w.rooms[k].sort == push::FORUM
@@ -106,7 +107,8 @@ threads(w World&, code const byte[:]) byte[>..]:
 	for m w.msgs:
 		if m.room[..] != code || m.root > 0 || m.gone: continue
 		many, last, news := thread(w,m.id); at := msg_at(w,last); if many == 0: continue
-		o.append(str(if first { "" } else { "," },"{\"id\":",m.id,",\"content\":",push::jq(m.text[..])[..],",\"created_at\":\"",iso(m.at)[..],"\",\"username\":",push::jq(m.name[..])[..],",\"user_id\":",m.uid,",\"reply_count\":",many,",\"last_reply_at\":\"",iso(w.msgs[at].at)[..],"\"",if level(w) >= 4025 { str(",\"new_count\":",news) } else { str("") },"}")[..]); first = false
+		tied ~= m.uid == 1 || pos_of(w,m.id) >= 0; for one w.msgs: tied = tied || one.root == m.id && one.uid == 1
+		o.append(str(if first { "" } else { "," },"{\"id\":",m.id,",\"content\":",push::jq(m.text[..])[..],",\"created_at\":\"",iso(m.at)[..],"\",\"username\":",push::jq(m.name[..])[..],",\"user_id\":",m.uid,",\"reply_count\":",many,",\"last_reply_at\":\"",iso(w.msgs[at].at)[..],"\"",if tied && level(w) >= 4025 { str(",\"new_count\":",news) } else { str("") },"}")[..]); first = false
 	str(o[..],"]}]")
 search(w World&, d json::Doc&, data int, times int[>..]&) byte[>..]:
 	now := notice::now_ms(); while times.len > 0 && now-times[0] > 10000: remove_at(times,0)
@@ -129,6 +131,10 @@ answer(w World&, n int, text const byte[:], ack bool, times int[>..]&) byte[>..]
 	if name == "get-thread-read-state" && ack && level(w) >= 4027: return reads(w,d,data)
 	if name == "get-sessions": return str("[\"sessions-list\",{\"sessions\":[{\"current\":true,\"since\":",clock_of(w),"}]}]")
 	if name == "get-channels" { channels(w) } else if name == "get-messages" { history(w,d,data) } else if name == "get-channel-threads" { threads(w,push::gs(d,data,"code")[..]) } else if name == "search-messages" { search(w,d,data,times) } else { str("") }
+joined(n int, now int = 0) int:
+	if now > 0: append_file(str(HERE,"/conn-",n)[..],str(now,"\n")[..])
+	from ~= 0; many ~= 0; log := file(str("conn-",n)[..]); for line split(log[..],'\n'): at := number(line); if at > 0: many = if now > 0 && at-from > 60000 { 1 } else { many+1 }; from = if many == 1 { at } else { from }
+	many
 serve(n int):
 	s ~= net::httpd_start("127.0.0.1",0); put(str("port-",n)[..],str(s.port)[..]); ev ~= net::HttpdEv{..}; queue Later[>..] ~= []; times int[>..] ~= []; since := clock()
 	while !file_exists(str(HERE,"/stop")[..]) && clock()-since < 1400.0:
@@ -139,7 +145,7 @@ serve(n int):
 			else if ev.kind == net::HD_REQUEST && w.state[..] == "off": net::httpd_respond(s,ev.conn,503,"","away")
 			else if ev.kind == net::HD_REQUEST && w.state[..] != "dead": if net::httpd_ws_accept(s,ev.conn,""): net::httpd_ws_send(s,ev.conn,"0{\"sid\":\"a\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":20000}",false)
 			if ev.kind != net::HD_MESSAGE: continue
-			if starts_with(ev.msg[..],"40"): net::httpd_ws_send(s,ev.conn,if w.state[..] == "deny" { "44{\"message\":\"Invalid token\"}" } else { "40{\"sid\":\"b\"}" },false); if w.state[..] != "deny": net::httpd_ws_send(s,ev.conn,str("42[\"session-info\",{\"version\":\"",w.version[..],"\"}]")[..],false)
+			if starts_with(ev.msg[..],"40"): cap := number(file("limit")[..]); full := joined(n,notice::now_ms()) > cap && cap > 0; net::httpd_ws_send(s,ev.conn,if full { "44{\"message\":\"Rate limited: too many connections\"}" } else if w.state[..] == "deny" { "44{\"message\":\"Invalid token\"}" } else { "40{\"sid\":\"b\"}" },false); if !full && w.state[..] != "deny": net::httpd_ws_send(s,ev.conn,str("42[\"session-info\",{\"version\":\"",w.version[..],"\"}]")[..],false)
 			else if starts_with(ev.msg[..],"42"):
 				at := find(ev.msg[..],"["); text := if at > 0 { answer(w,n,ev.msg[at..],at > 2,times) } else { str("") }; if text.len > 0: queue.push(Later{notice::now_ms()+w.wait,ev.conn,str(if at > 2 { str("43",ev.msg[2..at]) } else { str("42") },text[..])})
 				if text.len > 0 && find(ev.msg[..],"\"get-channels\"") > 0: queue.push(Later{notice::now_ms()+w.wait,ev.conn,str("42[\"dm-call-state\",{\"calls\":[",if file_exists(str(HERE,"/ringing")[..]) { str("{\"code\":\"",file("ringing"),"\",\"ringing\":true}") } else { str("") },"]}]")})
@@ -150,7 +156,7 @@ start(me const byte[:], n int) byte[>..]:
 	str("http://127.0.0.1:",trim(file(str("port-",n)[..])[..]))
 pushed(w World&, m Msg&) byte[>..], byte[>..]:
 	k := room_at(w,m.room[..]); head := str(m.name[..]," in #",if w.rooms[k].sort == push::DIRECT { "DM" } else { w.rooms[k].name[..] }); none := str(""); if m.uid == 1 || m.hush: return none, none
-	body := if starts_with(m.text[..],"{\"v\":") { str("Sent a message") } else { copy(m.text) }; if m.root == 0: return head, body
+	body := if m.fuse { str("🔥 Sent a self-destructing message") } else if starts_with(m.text[..],"{\"v\":") { str("Sent a message") } else { copy(m.text) }; if m.root == 0: return head, body
 	up := msg_at(w,m.root); first ~= true; for one w.msgs: if one.root == m.root && one.id < m.id: first = false
 	if first && level(w) >= 4026 && up >= 0 && w.msgs[up].uid == 1: return head, str("Started a thread on your message: ",body[..])
 	if m.back == 1 && level(w) >= 4030: return head, body
@@ -220,7 +226,8 @@ step(w World&):
 		notice::CLEARS.clear(); if wait.len == 0: return
 		if turn == 0 { look() } else { notice::AHEAD += 2200; w.ahead = notice::AHEAD }
 live(w World&, id int):
-	m := copy(w.msgs[msg_at(w,id)]); name, args := event(w,m); if m.root > 0 && find(args[..],"\"followerIds\":[1]") > 0 && inbox::locate(S.feed,m.room[..],m.root) < 0: S.feed.rows.push(inbox::Entry{code:copy(m.room),id:m.root,following:true,..})
-	core::on_event(S,name[..],args[..]); step(w)
+	m := copy(w.msgs[msg_at(w,id)]); name, args := event(w,m)
+	core::on_event(S,name[..],args[..]); asks ~= false; for one S.feed.queue { asks = asks || one.code[..] == m.room[..] }; if asks: list := threads(w,m.room[..]); core::on_event(S,"channel-threads",str("[",list["[\"channel-threads\",".len..])[..])
+	step(w)
 said(w World&, name const byte[:], code const byte[:], id int, root int = 0): core::on_event(S,name,str("[{\"channelCode\":",push::jq(code)[..],",\"messageId\":",id,",\"parentId\":",root,"}]")[..]); step(w)
-wipe(): run_command(str("cd '",HERE,"' && rm -rf owed alerts-* push-home.txt push-bye.txt push-miss push-down* push-slow* log-*")[..]); SHADE.clear(); SOUNDS.clear(); WHOSE.clear(); S.alerts.clear()
+wipe(): run_command(str("cd '",HERE,"' && rm -rf owed alerts-* push-home.txt push-bye.txt push-miss push-down* push-slow* push-turn* push-heard* log-* conn-* limit")[..]); SHADE.clear(); SOUNDS.clear(); WHOSE.clear(); S.alerts.clear()
