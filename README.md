@@ -105,6 +105,12 @@ Haven-Helium/
 - For iOS: macOS with Xcode 16+, `xcodegen`, and `arm64` static libraries.
 
 ### Android (`arm64-v8a` and `x86_64`, `16 KB` aligned)
+In builds with **Crash report**, press and hold the Haven launcher icon after an unexpected exit. Choose **Crash report** and review the text before tapping **Share report**. Keep the installation and app data intact. The report runs in a separate process with a software window and does not start SDL or connect to a chat server.
+
+Android 11 and newer can supply recent exit reasons. Android 12 and newer can also retain [native stack traces](https://developer.android.com/reference/android/app/ApplicationExitInfo#getTraceInputStream()). The report reads the crashing thread’s library names, relative program counters, symbols and build IDs from the [Android tombstone format](https://android.googlesource.com/platform/system/core/+/refs/heads/main/debuggerd/proto/tombstone.proto). It omits raw memory, file paths and exception messages. The installed version can differ from the failed build. Use the recorded startup marker or match the build ID to the archived native symbols before interpreting offsets.
+
+To test recovery on a disposable emulator, install the signed app, start Haven and simulate a crash in the app process. Open **Crash report** before relaunching the app. Verify that the report process starts independently, normal stops are omitted and the Android share sheet opens only after a tap. Repeat with no recorded failures and after an in-place update.
+
 ```bash
 HCN=/path/to/hcn HRT=/path/to/hrt.h ./android/build.sh
 ```

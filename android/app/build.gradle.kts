@@ -58,6 +58,7 @@ val bridgeJar by tasks.registering(Jar::class) {
 }
 dependencies {
     implementation(files(bridgeJar))
+    implementation("com.google.protobuf:protobuf-javalite:4.33.5")
     implementation("androidx.activity:activity:1.13.1")
     implementation("androidx.fragment:fragment:1.9.2")
     implementation("com.google.firebase:firebase-messaging:26.0.3")
