@@ -1,5 +1,15 @@
 # Changelog
 
+## 9.5.4
+
+### Faster
+
+- Pressing the Android system Back button or swiping Back now wakes the render loop directly through the native input queue instead of polling a temporary file, eliminating Back-navigation lag and making sheet and drawer dismissals immediate.
+
+### Improved
+
+- Completed 100% Simplified Chinese (`zh-CN`) and Traditional Chinese (`zh-TW`) coverage across all 2,562 interface strings.
+
 ## 9.5.3
 
 ### Faster
