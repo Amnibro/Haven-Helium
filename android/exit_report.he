@@ -1,0 +1,94 @@
+use proc
+use os
+APP := "com.havenapp.mobile"
+checked(t const byte[:], extra const byte[:] = "") bool:
+	if t.len == 0 || t.len > 175: return false
+	for c t: if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || find(extra,[c]) >= 0): return false
+	true
+number(t const byte[:]) bool:
+	if t.len == 0 || t.len > 15: return false
+	for c t: if c < '0' || c > '9': return false
+	true
+field(t const byte[:], key const byte[:]) byte[>..]:
+	at := find(t,key)
+	if at < 0: return str("")
+	begin := at+key.len; end ~= begin
+	while end < t.len && t[end] > 32 && t[end] != ',' && t[end] != ':' && t[end] != ')': end += 1
+	str(t[begin..end])
+readAdb(serial const byte[:], argv const byte[:][:]) byte[>..]:
+	cmd const byte[:][>..] ~= ["adb","-s",serial]
+	for word argv: cmd.push(word)
+	r := proc::capture_simple(cmd[..],17000)
+	if !r.ok || r.code != 0: return str("")
+	str(r.stdout[..])
+history(data const byte[:], out byte[>..]&) int:
+	count ~= 0; pid ~= str(""); stamp ~= str("")
+	for row split(data,'\n'):
+		s := trim(row)
+		if starts_with(s,"timestamp="):
+			pid = field(s," pid="); end := find(s," pid="); stamp = if end > 10 { str(s[10..end]) } else { str("") }; continue
+		if !starts_with(s,"process=com.havenapp.mobile ") || !number(pid[..]): continue
+		why := field(s," reason="); code := field(s," status="); n,ok := parse_int(why[..])
+		if !ok || !number(code[..]) || n == 8 || n == 10 || n == 11 || n == 15 || n == 16 || n == 1 && code[..] == "0": continue
+		kind := if n == 1 { "self exit" } else if n == 2 { "signal" } else if n == 3 { "low memory" } else if n == 4 { "Java crash" } else if n == 5 { "native crash" } else if n == 6 { "ANR" } else if n == 7 { "initialization failure" } else { "other exit" }
+		if checked(stamp[..],"- :."): out.append(str(stamp," ")[..])
+		out.append(str(kind,"  PID ",pid,"  reason ",why,"  status ",code,"\n")[..]); count += 1; pid.clear()
+		if count >= 7: break
+	count
+frames(data const byte[:], out byte[>..]&) int:
+	native ~= false; java ~= false; wantClass ~= false; used ~= 0; reports ~= 0; total ~= 0
+	for row split(data,'\n'):
+		s := trim(row)
+		if starts_with(s,"*** ***") || starts_with(s,"FATAL EXCEPTION") || starts_with(s,"---------") || starts_with(s,"Cmdline:"): native = false; java = false; wantClass = false
+		if starts_with(s,"pid: ") || starts_with(s,"Process: "):
+			native = starts_with(s,"pid: ") && ends_with(s,">>> com.havenapp.mobile <<<")
+			java = starts_with(s,"Process: com.havenapp.mobile, PID: "); wantClass = java
+			if !native && !java: continue
+			pid := field(s,if native { "pid: " } else { "PID: " })
+			if !number(pid[..]): native = false; java = false; wantClass = false; continue
+			reports += 1
+			if reports > 17: break
+			out.append(str("\n",if native { "Native" } else { "Java" }," stack  PID ",pid,"\n")[..]); used = 0; continue
+		if used >= 35 || !native && !java: continue
+		if java:
+			if wantClass || starts_with(s,"Caused by: "):
+				wantClass = false; name := field(s,if starts_with(s,"Caused by: ") { "Caused by: " } else { "" })
+				if checked(name[..],"._$") && find(name[..],".") > 0 && (ends_with(name[..],"Exception") || ends_with(name[..],"Error")): out.append(str(name,"\n")[..])
+			else if starts_with(s,"at "):
+				stop := find(s,"(")
+				if stop > 3 && checked(s[3..stop],"._$<>"): out.append(str("  ",s[3..stop],"\n")[..]); used += 1; total += 1
+			continue
+		if !starts_with(s,"#"): continue
+		f := split(s)
+		if f.len < 4 || !number(f[0][1..]) || f[1] != "pc" || !checked(f[2]) || f[2].len > 17: continue
+		_,good := parse_int(f[2],16)
+		if !good: continue
+		path := split(f[3],'/'); lib := path[path.len-1]
+		if !checked(lib,"._+-") || !(ends_with(lib,".so") || ends_with(lib,".oat") || ends_with(lib,".apk") || starts_with(lib,"linker")): continue
+		out.append(str(f[0]," ",lib," +0x",f[2])[..]); id := field(s,"(BuildId: ")
+		if checked(id[..]) && id.len <= 80: out.append(str(" build ",id)[..])
+		out.push('\n'); used += 1; total += 1
+	total
+selftest():
+	data := "timestamp=2026-12-30 18:01:01 pid=77 realUid=10303\nprocess=com.havenapp.mobile reason=5 (NATIVE) status=11\ntimestamp=2026-12-30 18:02:02 pid=78\nprocess=com.havenapp.mobile reason=10 (STOP) status=0\n"
+	raw := "pid: 45, tid: 47 >>> unrelated <<<\n#00 pc 0010 /data/libwrong.so\npid: 77, tid: 77 >>> com.havenapp.mobile <<<\n#00 pc 00ab /data/private/libmain.so (private text) (BuildId: 1122aabb)\nFATAL EXCEPTION: hidden\nProcess: com.havenapp.mobile, PID: 79\njava.lang.IllegalStateException: private text\n at com.havenapp.Test.load(Test.java:27)\nProcess: unrelated, PID: 80\n at wrong.hidden(Foo.java:10)\n"
+	out byte[>..] ~= []
+	if history(data,out) != 1 || frames(raw,out) != 2 || find(out[..],"libmain.so +0x00ab build 1122aabb") < 0 || find(out[..],"com.havenapp.Test.load") < 0 || find(out[..],"IllegalStateException") < 0: print("Missing expected crash details\n"); exit(1)
+	for secret ["private","wrong","hidden","/data","PID 78"]: if find(out[..],secret) >= 0: print("Unexpected data in report\n"); exit(1)
+	print("PASS crash reports and privacy filters\n")
+main():
+	av := args()
+	if av.len == 2 && av[1][..] == "--self-test": selftest(); return
+	if av.len != 2 || !checked(av[1],"._:-"): print("Usage: haven-exit-report DEVICE_SERIAL\nSelect the Android device listed by adb devices.\n"); exit(2)
+	serial := av[1]; pkg := readAdb(serial,["shell","dumpsys","package",APP])
+	if find(pkg[..],"Package [com.havenapp.mobile]") < 0: print("Haven unavailable. Check adb, device authorization and the selected serial.\n"); exit(1)
+	ver := field(pkg[..],"versionName="); sdk := readAdb(serial,["shell","getprop","ro.build.version.sdk"]); page := readAdb(serial,["shell","getconf","PAGESIZE"]); out ~= str("Haven Android exit report\n")
+	if checked(ver[..],"._-"): out.append(str("Installed ",ver,"\n")[..])
+	model := readAdb(serial,["shell","getprop","ro.product.model"])
+	if checked(trim(model[..])," ._+-()"): out.append(str("Model ",trim(model[..]),"\n")[..])
+	if number(trim(sdk[..])): out.append(str("Android API ",trim(sdk[..]),"\n")[..])
+	if number(trim(page[..])): out.append(str("Page bytes ",trim(page[..]),"\n")[..])
+	recent := readAdb(serial,["shell","dumpsys","activity","exit-info",APP]); logs := readAdb(serial,["logcat","-b","crash","-d","-v","raw","-t","2700"])
+	if history(recent[..],out) == 0: out.append("No matching exit record available.\n")
+	if frames(logs[..],out) == 0: out.append("No matching stack available. Run again immediately after Haven closes.\n")
+	print(out[..])

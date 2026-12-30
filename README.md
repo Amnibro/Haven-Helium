@@ -111,6 +111,8 @@ Android 11 and newer can supply recent exit reasons. Android 12 and newer can al
 
 To test recovery on a disposable emulator, install the signed app, start Haven and simulate a crash in the app process. Open **Crash report** before relaunching the app. Verify that the report process starts independently, normal stops are omitted and the Android share sheet opens only after a tap. Repeat with no recorded failures and after an in-place update.
 
+For existing Play installs, [the USB reader](android/exit_report.gold) also works without updating Haven. On Linux with Android Platform Tools available, build the reader with Gold and Helium. Run `haven-exit-report --self-test` to check the filters. On an already authorized device, run `adb devices` and then `haven-exit-report DEVICE_SERIAL` immediately after the crash. The reader checks Android’s exit history and recent crash buffer in memory. It prints Haven’s filtered report to standard output. Review it before sharing.
+
 ```bash
 HCN=/path/to/hcn HRT=/path/to/hrt.h ./android/build.sh
 ```
