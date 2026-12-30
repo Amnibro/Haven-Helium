@@ -4,6 +4,7 @@ use std, os, net.sio
 ```he
 use core
 use prefs
+use sec_vault
 FAIL ~= 0
 SEED ~= 1
 RUNS ~= 700
@@ -215,6 +216,13 @@ instant():
 		sever(w,s); draw(w,s); newest_id := post(w,1); drop(w,id); rejoin(w,s); rest(w,s,3); p := faults(w,s,false); if p.len > 0: print("left ",p[..min(p.len,300)])
 		check(p.len == 0 && held(s,newest_id) && !held(s,id),str("after a lost connection the page is right again, ",KINDS[kind])[..])
 		core::enter(s,"aa"); flow(w,s); s.held.clear(); core::enter(s,"bb"); check(s.msgs.len == 0,str("a channel never opened starts empty, ",KINDS[kind])[..]); rest(w,s,1)
+		if kind == 0:
+			key ~= str(""); for i 64: key.push("0123456789abcdef"[(i*7)%16])
+			sec_vault::set_key_hex(key[..]); s.base = str("http://127.0.0.1:7099"); s.token = str("t"); core::shelf_save(s); raw byte[>..] ~= []; sp := core::shelf_path(s)
+			check(read_file(sp[..],raw) && starts_with(raw[..],"enc1:"),"recent channels are sealed on disk")
+			cold ~= core::Srv{base:str("http://127.0.0.1:7099"),token:str("t"),uid:7,st:core::S_LIVE,chans:copy(s.chans),kdir:copy(DIR)}; cold.ss.push(net::sio_local())
+			core::enter(cold,"bb"); check(cold.msgs.len > 30,"a cold start shows sealed recent messages before the server answers")
+			core::leave(cold); check(!file_exists(sp[..]),"signing out wipes the sealed channel shelf")
 erased():
 	for v 10:
 		kind := v%5; w,s := start(kind,false,[30,230,30]); if v > 4: core::enter(s,"bb"); rest(w,s,1)

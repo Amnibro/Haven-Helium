@@ -1,5 +1,20 @@
 # Changelog
 
+## 9.5.3
+
+### Faster
+
+- Your active server connects right away on launch while your other servers connect one by one in the background, and custom emojis wait until you open that server.
+- Recent channel messages are sealed on your phone when Haven goes to the background, so your channels show their latest messages right away on your next start.
+- Scrolling through long chats fetches the next page well ahead of the edge and spreads off-screen text layout across frames so flicks stay smooth.
+- Thread lists and forum unread checks pace themselves within the server's request limit so large servers never flood or drop requests.
+
+### Fixed
+
+- Automatic push delivery now stays on Google Firebase when an installed UnifiedPush app such as ntfy is restricted from running in the background by Android battery settings, automatically re-registering your Google push token.
+- Graphics startup now keeps anisotropic texture filtering on phones that support it, safely turns off sampler anisotropy when falling back, and allows mobile Vulkan drivers without optional blend, cube-array, or sample-shading features.
+- Android activity recreation now relaunches cleanly in a fresh process instead of exiting, and color emoji fonts without bitmap tables no longer re-read from disk on misses.
+
 ## 9.5.2
 
 ### Faster

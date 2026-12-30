@@ -7,34 +7,49 @@ CELL ~= 32
 COLS := 20
 fit(sc f32): CELL = clamp((28.0*sc+0.5) as int,32,98)
 struct Atlas { tex gfx::Texture = gfx::Texture{0}, cps int[>..] = [], next int = 0, font byte[>..] = [], miss int[>..] = [], dir byte[>..] = [], path byte[>..] = [] }
-w2(b const byte[:], i int) int: (b[i] as int) * 256 + (b[i + 1] as int)
-w4(b const byte[:], i int) int: w2(b, i) * 65536 + w2(b, i + 2)
+w2(b const byte[:], i int) int: if i < 0 || i + 2 > b.len { -1 } else { (b[i] as int) * 256 + (b[i + 1] as int) }
+w4(b const byte[:], i int) int: hi := w2(b, i); lo := w2(b, i + 2); if hi < 0 || lo < 0 || hi >= 32768 { -1 } else { hi * 65536 + lo }
 table(b const byte[:], tag const byte[:]) int:
-	for k w2(b, 4):
-		if b[12 + k * 16..16 + k * 16] == tag: return w4(b, 20 + k * 16)
+	if b.len < 12 || b[..4] == "ttcf": return -1
+	n := w2(b, 4)
+	if n <= 0 || 12 + n * 16 > b.len: return -1
+	for k n:
+		if b[12 + k * 16..16 + k * 16] == tag:
+			off := w4(b, 20 + k * 16)
+			return if off >= 0 && off < b.len { off } else { -1 }
 	-1
 glyph(b const byte[:], cp int) int:
-	cm := table(b, "cmap")
-	if cm < 0: return 0
-	for k w2(b, cm + 2):
-		st := cm + w4(b, cm + 8 + k * 8)
+	cm := table(b, "cmap"); cnt := if cm < 0 { -1 } else { w2(b, cm + 2) }
+	if cm < 0 || cnt <= 0 || cm + 4 + cnt * 8 > b.len: return 0
+	for k cnt:
+		sub := w4(b, cm + 8 + k * 8)
+		if sub < 0: continue
+		st := cm + sub
 		if w2(b, st) != 12: continue
-		for g w4(b, st + 12):
-			o := st + 16 + g * 12
-			if cp >= w4(b, o) && cp <= w4(b, o + 4): return w4(b, o + 8) + cp - w4(b, o)
+		groups := w4(b, st + 12)
+		if groups <= 0 || st + 16 + groups * 12 > b.len: continue
+		for g groups:
+			o := st + 16 + g * 12; start := w4(b, o); last := w4(b, o + 4); base := w4(b, o + 8)
+			if start >= 0 && cp >= start && cp <= last && base >= 0: return base + cp - start
 	0
 png(b const byte[:], gid int, out byte[>..]&) bool:
-	lc := table(b, "CBLC"); dt := table(b, "CBDT")
-	if lc < 0 || dt < 0 || gid == 0: return false
-	for s w4(b, lc + 4):
-		bs := lc + 8 + s * 48; arr := lc + w4(b, bs)
-		for k w4(b, bs + 8):
-			first := w2(b, arr + k * 8)
-			if gid < first || gid > w2(b, arr + k * 8 + 2): continue
-			sub := arr + w4(b, arr + k * 8 + 4); fmt := w2(b, sub); img := w2(b, sub + 2); g := gid - first
+	lc := table(b, "CBLC"); dt := table(b, "CBDT"); sizes := if lc < 0 { -1 } else { w4(b, lc + 4) }
+	if lc < 0 || dt < 0 || gid <= 0 || sizes <= 0 || lc + 8 + sizes * 48 > b.len: return false
+	for s sizes:
+		bs := lc + 8 + s * 48; sub_off := w4(b, bs); sub_cnt := w4(b, bs + 8)
+		if sub_off < 0 || sub_cnt <= 0: continue
+		arr := lc + sub_off
+		if arr + sub_cnt * 8 > b.len: continue
+		for k sub_cnt:
+			first := w2(b, arr + k * 8); last := w2(b, arr + k * 8 + 2); isub := w4(b, arr + k * 8 + 4)
+			if first < 0 || gid < first || gid > last || isub < 0: continue
+			sub := arr + isub; fmt := w2(b, sub); img := w2(b, sub + 2); g := gid - first
 			o := if fmt == 1 { w4(b, sub + 8 + g * 4) } else if fmt == 3 { w2(b, sub + 8 + g * 2) } else { -1 }; skip := if img == 17 { 9 } else if img == 18 { 12 } else if img == 19 { 4 } else { -1 }
-			if o < 0 || skip < 0: return false
-			p := dt + w4(b, sub + 4) + o + skip; out.clear(); out.append(b[p..p + w4(b, p - 4)]); return true
+			img_off := w4(b, sub + 4)
+			if o < 0 || skip < 0 || img_off < 0: return false
+			p := dt + img_off + o + skip; plen := w4(b, p - 4)
+			if p < 4 || plen <= 0 || p + plen > b.len: return false
+			out.clear(); out.append(b[p..p + plen]); return true
 	false
 shrink(src const byte[:], sw int, sh int, dw int, dh int, out byte[>..]&):
 	out.clear(); out.resize(dw * dh * 4, 0)
@@ -52,8 +67,10 @@ slot_of(a Atlas&, cp int) int:
 		if a.cps[i] == cp: return i
 	-1
 make(a Atlas&, cp int, px byte[>..]&) bool:
+	if a.path.len == 0: return false
 	raw byte[>..] ~= []; dec byte[>..] ~= []
-	if a.font.len == 0 && !read_file(a.path[..], a.font): return false
+	if a.font.len == 0 && !read_file(a.path[..], a.font): a.path.clear(); return false
+	if table(a.font[..], "CBLC") < 0 || table(a.font[..], "CBDT") < 0: a.path.clear(); rest(a); return false
 	if !png(a.font[..], glyph(a.font[..], cp), raw): return false
 	w, h, ok := codec_png::decode(raw[..], dec)
 	if !ok || w < 1 || h < 1: return false

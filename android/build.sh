@@ -14,8 +14,10 @@ ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
 HRT_SDL="${HRT_SDL:-/home/anmire/ai/amni-lang/helium-release/hc/hrt_sdl.h}"
 B="$C/arm64-95"
 mkdir -p "$B/src"
+[ -d "$C/sdl-android" ] || cp -R "$PKG/third_party/SDL" "$C/sdl-android"
+cp -f "$PKG/third_party/SDL/src/gpu/vulkan/SDL_gpu_vulkan.c" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c"
 (cd "$D" && "$HCN" build arm32_runtime.he -o "$B/arm32-runtime")
-(cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib")
+(cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c")
 (cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
 (cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$C/host.c")
 slim() { awk 'NR==FNR{c[$1];next} /^static [^={]*\);$/&&match($0,/ f[0-9]+_[A-Za-z0-9_]+\(/){n=substr($0,RSTART+1,RLENGTH-2);sub(/^f[0-9]+_/,"",n);if(n in c)$0="__attribute__((minsize)) " $0} 1' "$1" "$2" > "$2.next" && mv -f "$2.next" "$2"; }
@@ -54,13 +56,14 @@ mkdir -p "$B/src" "$B/wrap" "$OUT"
 same "$C/arm64-95/src/haven.c" "$B/src/haven.c"
 same "$C/arm64-95/src/host.c" "$B/src/host.c"
 same "$HRT" "$B/src/hrt.h"
-SDL_DIR="$PKG/third_party/SDL"
-EXTRA_C="-DHR_ALIAS=1"
+SDL_DIR="$C/sdl-android"
+EXTRA_C="-DHR_ALIAS=1 -DHR_LOGCAT=1"
 if [ "$ABI" = armeabi-v7a ]; then
-	[ -d "$B/sdl32" ] || cp -r "$PKG/third_party/SDL" "$B/sdl32"
+	[ -d "$B/sdl32" ] || cp -r "$C/sdl-android" "$B/sdl32"
+	cp -f "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c" "$B/sdl32/src/gpu/vulkan/SDL_gpu_vulkan.c"
 	"$C/arm64-95/arm32-runtime" "$B/src" "$HRT_SDL" "$B/sdl32"
 	SDL_DIR="$B/sdl32"
-	EXTRA_C="-DHR_ALIAS=1 -fmax-type-align=1 -Wno-int-conversion"
+	EXTRA_C="-DHR_ALIAS=1 -DHR_LOGCAT=1 -fmax-type-align=1 -Wno-int-conversion"
 fi
 [ "$ABI" = arm64-v8a ] && DEPS="${ARM64_DEPS:-$C/arm64-deps/lib}" || { mkdir -p "$C/$ABI-deps"; parts > "$C/$ABI-deps.log" 2>&1; DEPS="$C/$ABI-deps/lib"; }
 cat > "$B/wrap/next.txt" <<EOW
@@ -126,7 +129,7 @@ AAB="$D/app/build/outputs/bundle/$KIND/app-$KIND.aab"
 rm -f "$APK" "$AAB"
 TASKS=("assemble${KIND^}")
 [ "$KIND" = release ] && TASKS+=("bundleRelease")
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90503 -Phv.ver=9.5.2 "${TASKS[@]}")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90504 -Phv.ver=9.5.3 "${TASKS[@]}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"

@@ -34,6 +34,7 @@ HINT byte[>..] ~= []
 SNOOZE int ~= 0
 NEVER ~= false
 APPS byte[>..][>..] ~= []
+READY ~= false
 TOKEN byte[>..] ~= []
 TURNED int ~= 0
 FACTS byte[>..][>..] ~= []
@@ -865,7 +866,7 @@ attended(base const byte[:]) bool:
 	raw byte[>..] ~= []; read_file(str(HOME,"/push-live.txt")[..],raw)
 	for one split(raw[..],'\n'): if one == base: return true
 	false
-active() bool: notice::VIA != 2 && APPS.len > 0
+active() bool: if notice::VIA == 1 { APPS.len > 0 } else if notice::VIA == 0 { READY } else { false }
 ask(verb const byte[:]) bool:
 	for i JOBS.len: if JOBS[i][..] == verb: return true
 	JOBS.push(str(verb)); true
@@ -901,9 +902,15 @@ pass(base const byte[:]) byte[>..]:
 refresh():
 	no := str(HOME,"/notice-denied")
 	if file_exists(no[..]): delete_file(no[..]); DENIED = true
-	APPS.clear(); raw byte[>..] ~= []; FACTS.clear(); read_file(str(HOME,"/push-facts.txt")[..],raw)
+	APPS.clear(); READY = false; rest byte[>..][>..] ~= []; raw byte[>..] ~= []; FACTS.clear(); read_file(str(HOME,"/push-facts.txt")[..],raw)
 	for line split(raw[..],'\n'): FACTS.push(str(line))
-	if FACTS.len > 0: for one split(FACTS[0][..],','): if one.len > 0: APPS.push(str(one))
+	if FACTS.len > 0:
+		for one split(FACTS[0][..],','):
+			if one.len == 0: continue
+			calm := one[0] == '!'; name := if calm { one[1..] } else { one }
+			if name.len == 0: continue
+			if !calm { READY = true; APPS.push(str(name)) } else { rest.push(str(name)) }
+		for x rest: APPS.push(x)
 	now := line_of("fcm-token.txt")
 	if now[..] != TOKEN[..]: if TOKEN.len > 0 { TURNED = notice::now_ms() }; TOKEN = now; DIRTY = true
 	for i POSTS.len: if POSTS[i].tag.len > 0: POSTS[i].place = line_of(str("up-ep-",POSTS[i].tag[..])[..])
@@ -915,7 +922,11 @@ settle(base const byte[:], line const byte[:], scope int):
 	if at < 0:
 		at = POSTS.len; POSTS.push(Post{base:notice::bare(base)}); save(); none Bye[>..] ~= []; parted(POSTS[at].base[..],none)
 		for q LEAVING.len: if LEAVING[LEAVING.len-1-q].base[..] == POSTS[at].base[..]: LEAVING[LEAVING.len-1-q].line.clear()
-	up := active(); want := if up { copy(POSTS[at].place) } else { copy(TOKEN) }
+	up := active()
+	if !up && POSTS[at].tag.len > 0:
+		if POSTS[at].place.len > 0: tell(base,"push-unsubscribe",str("{\"endpoint\":",jq(POSTS[at].place[..])[..],"}")[..])
+		retire(at); POSTS[at].sent.clear(); save()
+	want := if up { copy(POSTS[at].place) } else { copy(TOKEN) }
 	if up && POSTS[at].tag.len == 0: POSTS[at].tag = str(sec_vault::to_hex(crypto::random_bytes(14)[..])[..]); write_file_atomic(str(HOME,"/up-tok-",POSTS[at].tag[..])[..],POSTS[at].base[..]); save()
 	if want.len == 0:
 		word := if up { str("register\n",APPS[0][..],"\n",POSTS[at].tag[..]) } else { str("token\n") }
@@ -982,6 +993,7 @@ report(live bool, apple bool = false) byte[>..]:
 	now := notice::now_ms(); up := active(); o := str("Transport mode: ",notice::VIAS[notice::VIA]," → ",if apple { "APNs via Firebase" } else if up { "SELF-HOSTED (UnifiedPush)" } else { "Google FCM" },if apple { "" } else { "\nDistributors installed: " })
 	if APPS.len == 0 && !apple: o.append("(none — install ntfy for self-hosted push)")
 	for i APPS.len: o.append(str(if i > 0 { ", " } else { "" },APPS[i][..])[..])
+	if APPS.len > 0 && !READY && notice::VIA == 0 && !apple: o.append(" (battery-restricted — using Google FCM in Auto mode)")
 	o.push('\n')
 	if HOST.len > 0 && !apple: o.append(str("Server-recommended push host: ",HOST[..],if HINT.len > 0 { " — " } else { "" },HINT[..],"\n  (set this as your ntfy default server for fully self-hosted delivery)\n")[..])
 	if up: o.append(str("UP endpoints registered: ",places(),"\n")[..])
