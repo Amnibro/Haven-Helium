@@ -1,5 +1,12 @@
 # Changelog
 
+## 9.5.1
+
+### Fixed
+
+- Haven no longer closes at launch on phones whose graphics chip lacks optional features such as clip distance and depth clamping.
+- When a phone cannot run Haven at all, a message now gives the reason.
+
 ## 9.5.0
 
 First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.6.
