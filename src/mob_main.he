@@ -1718,7 +1718,7 @@ insert_token(m Mob&, token const byte[:]):
 	start := if CARET < 0 || CARET > m.dl { m.dl } else { CARET }
 	stop := if ACEND < 0 || ACEND > m.dl { start } else { ACEND }
 	at := entry::replace_range(m.draft[..],m.dl,min(start,stop),max(start,stop),token)
-	if at >= 0: CARET = at; ACEND = at; HINTS.pending = true
+	if at >= 0: CARET = at; ACEND = at; HINTS.pending = true; sync_ime(m,at)
 share_menu(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, stamp bool):
 	if m.shkind == 0: return
 	if (if stamp { LATER.owner[..] } else { SHAREDEST[..] }) != core::destination(s)[..]: m.shkind = 0; return
@@ -4422,6 +4422,13 @@ offer_focus(c ui::Context, m Mob&):
 		let d .= ui::CT[k].ws[ui::CT[k].current].ed
 		d.cursor = ui::ed_ulen(m.draft[..],0,clamp(CARET,0,m.dl)) as i32; d.sel_start = d.cursor; d.sel_end = d.cursor
 	HINTS.pending = false
+sync_ime(m Mob&, at int):
+	entry::aim(m.draft[..m.dl],ui::ed_ulen(m.draft[..],0,clamp(at,0,m.dl))); start_ime(m,0); entry::unaim()
+complete_hint(m Mob&, hit int) bool:
+	end := if HINTS.mark == '/' { m.dl } else { clamp(CARET,HINTS.start,m.dl) }
+	at := entry::replace_range(m.draft[..],m.dl,HINTS.start,end,HINTS.rows[hit].value[..])
+	if at < 0: return false
+	CARET = at; ACEND = at; HINTS.pending = true; HINTS.rows.clear(); HINTS.rev = -1; ACSHOW = false; sync_ime(m,at); true
 draw_autocomplete(c ui::Context, m Mob&, x f32, y f32, w f32) f32:
 	if !ACSHOW || HINTS.rows.len == 0: ACBOX = ui::Rect{..}; return 0.0
 	t := mob_look::theme(); fs := clamp(fscale(),1.0,1.5); rw := min(220.0*fs,w-14.0); rh := 48.0*fs
@@ -4446,10 +4453,7 @@ draw_autocomplete(c ui::Context, m Mob&, x f32, y f32, w f32) f32:
 		bh := h*h/(maxsc as f32+h)
 		ui::fill_rect(c,ui::rect(box.x+rw-5.0,box.y+(h-bh)*HINTS.scroll as f32/maxsc as f32,4.0,bh),1.0,mob_look::col_opaque(t.text_muted))
 	pop_clip(c,ui::rect(x,y,w,ACEDGE-y+57.0))
-	if hit >= 0:
-		end := if HINTS.mark == '/' { m.dl } else { clamp(CARET,HINTS.start,m.dl) }
-		at := entry::replace_range(m.draft[..],m.dl,HINTS.start,end,HINTS.rows[hit].value[..])
-		if at >= 0: CARET = at; HINTS.pending = true; HINTS.rows.clear(); HINTS.rev = -1; start_ime(m,0)
+	if hit >= 0: complete_hint(m,hit)
 	h
 swiping(m Mob&, x f32, w f32, dx f32, dy f32) bool:
 	way := mob_look::LOOK.swipe_dir[..]
@@ -6003,7 +6007,11 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 		if (if focus { ibtn(c,spot,0xE009,23.0,t.bg_tertiary,t.text_primary,22.0) } else { ibtn_clear(c,spot,0xE009,22.0,t.text_secondary) }): haptic(); key := tape_key(s); tape::begin(key[..])
 		return th
 	if ev & ui::EDIT_ACTIVE != 0: entry::KEEP.push(spot)
-	send_now := (ev & ui::EDIT_COMMITTED) != 0 && (!ACSHOW || HINTS.rows.len == 0) || ibtn(c,spot,11,20.0,t.accent,mob_look::on_accent(t),if focus { 22.0 } else { 9.0 })
+	if ACSHOW && HINTS.rows.len > 0:
+		tab_hit ~= false
+		for e gfx::EVS: if e.kind == gfx::EVENT_KEY && e.down && e.scancode == 43 { tab_hit = true }
+		if tab_hit || (ev & ui::EDIT_COMMITTED) != 0: complete_hint(m,0); return th
+	send_now := (ev & ui::EDIT_COMMITTED) != 0 || ibtn(c,spot,11,20.0,t.accent,mob_look::on_accent(t),if focus { 22.0 } else { 9.0 })
 	if send_now && WRITING: HINTS.pending = true
 	if send_now && (m.dl > 0 || files):
 		if s.cur.len == 0: toast(m, "Connect to a chat first"); return th
@@ -6015,7 +6023,7 @@ draw_composer(c ui::Context, m Mob&, s core::Srv&, wx f32, wy f32, x f32, y f32,
 			if arg.len == 0: m.dl = 0; CARET = -1; ACEND = -1; pick_date(m,s,LATER,1); return th
 			token := share::command(arg,time() as int)
 			if token.len == 0: toast(m,lang::t("Try /time 8pm, /time tomorrow 9am or /time +2h. End with R for a countdown.")); return th
-			setbuf(m.draft[..],m.dl,token[..]); CARET = m.dl; ACEND = CARET; HINTS.pending = true; return th
+			setbuf(m.draft[..],m.dl,token[..]); CARET = m.dl; ACEND = CARET; HINTS.pending = true; sync_ime(m,m.dl); return th
 		if raw.len > 0 || files:
 			me := core::find_user(s,s.uid)
 			sender := if me >= 0 && s.users[me].display.len > 0 { s.users[me].display[..] } else { s.me[..] }
@@ -10305,7 +10313,7 @@ ROUSED ~= 0
 BECAUSE byte[>..] ~= []
 ring(s uint, e uint) bool: wake::ring(s,wake::SCREEN); true
 doze(ms int, cap int):
-	WIRES.clear(); if ms > 31: for i SERVERS.len { core::wires(SERVERS[i],WIRES) }; wake::asked(WIRES)
+	WIRES.clear(); if ms > 0: for i SERVERS.len { core::wires(SERVERS[i],WIRES) }; wake::asked(WIRES)
 	n ~= wake::nap(ms,min(ms,cap))
 	while wake::more(n,gfx::stirred(false),WIRES[..]): continue
 	ROUSED = n.why; CHECKING = LAPSE && n.why == wake::TIME; LAPSE = false; if CHECKING { CHECKS += 1 }
@@ -10534,8 +10542,8 @@ main():
 		shows := SECONDS || CLOCKS || mob_fx::VISIBLE || toast_now(m).len > 0 || typing; still := (TAP_OK || over && play::LIVE) && live && !shows; quiet := now > awake+0.7 && !MOVING && m.busy == 0 && !tape::alive() && (!mob_fx::VISIBLE || CALM)
 		easy := maxf == 0 && foc && quiet && !shows && now > awake+2.1 && ease(m,now,true,false); if easy { REDRAW = if drawn < EASED { drawn+3.7 } else if still { min(drawn+28.0,max(drawn+3.7,now+tstamp::TURN-time())) } else { drawn+7.0 } }
 		if maxf == 0 && !flow::render(now-drawn,attention,animate || movie || flow::alive(GLIDE) || now <= awake,media,!foc,still,if easy { REDRAW-drawn } else { 0.0 }):
-			calm := if media { 7 } else if easy { span(m,now,if still { 217 } else { 70 },true) } else if !foc || quiet && !still { 70 } else if quiet { if now > awake+2.1 { 217 } else { 140 } } else { 14 }
-			rest(flow::nap(min(beat,now+77.0),drawn,clock(),calm,media),14,if still { 217 } else { 70 }); continue
+			calm := if media { 7 } else if easy { span(m,now,if still { 217 } else { 70 },true) } else if !foc || quiet && !still { 70 } else if quiet { if now > awake+2.1 { 217 } else { 140 } } else { 7 }
+			rest(flow::nap(min(beat,now+77.0),drawn,clock(),calm,media),7,if still { 217 } else { 70 }); continue
 		tstamp::dawn()
 		if ANDROID || APPLE: bar_tint()
 		if foc && !m.ex.locked && mob_look::step_rgb(min(77.0 as f32,((now-drawn)*1000.0) as f32)): mob_look::apply_ui(c)
@@ -10589,12 +10597,14 @@ main():
 		reader::send(c,gfx::SW as f32/sc,gfx::SH as f32/sc,sc,now)
 		ui::render(c, gfx::screen())
 		emo::rest(ink::EM)
-		if IS_MOB && foc && maxf == 0 && gfx::WIN != 0 && surface():
+		presented := IS_MOB && foc && maxf == 0 && gfx::WIN != 0 && surface()
+		if presented:
 			gfx::present(); gfx::submit()
 			if COVERED: COVERED = false; write_file_atomic(str(dir(),"/ready-req")[..],"1")
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		if ev.len > 0 && !(games::OPEN && games::PAGE.len > 0): awake = max(awake,clock()+0.1)
-		budget := if !foc { 40 } else if media { 7 } else if games::OPEN && games::PAGE.len > 0 { 40 } else if ev.len > 0 || swiping || gfx::mouse_down(1) || flow::alive(GLIDE) || now <= awake { if games::OPEN && games::GAME.len > 0 { max(17, games::pace_ms()) } else { 14 } } else if games::OPEN { games::pace_ms() } else { 31 }
+		active_motion := ev.len > 0 || swiping || gfx::mouse_down(1) || m.p_down || flow::alive(GLIDE) || now <= awake
+		budget := if !foc { 40 } else if games::OPEN && games::PAGE.len > 0 { 40 } else if active_motion { if games::OPEN && games::GAME.len > 0 { max(17, games::pace_ms()) } else if presented { 0 } else { 7 } } else if media { 7 } else if games::OPEN { games::pace_ms() } else { 31 }
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])

@@ -17,7 +17,8 @@ mkdir -p "$B/src"
 [ -d "$C/sdl-android" ] || cp -R "$PKG/third_party/SDL" "$C/sdl-android"
 cp -f "$PKG/third_party/SDL/src/gpu/vulkan/SDL_gpu_vulkan.c" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c"
 (cd "$D" && "$HCN" build arm32_runtime.he -o "$B/arm32-runtime")
-(cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c")
+(cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c" "$HRT" "$C/hrt-android.h")
+HRT="$C/hrt-android.h"
 (cd "$ROOT/src" && HC_LIB="$B/input-lib" "$HCN" build mob_main.he --c --static -o "$C/mob95.c")
 (cd "$ROOT/src" && "$HCN" build host_main.he --c --static -o "$C/host.c")
 slim() { awk 'NR==FNR{c[$1];next} /^static [^={]*\);$/&&match($0,/ f[0-9]+_[A-Za-z0-9_]+\(/){n=substr($0,RSTART+1,RLENGTH-2);sub(/^f[0-9]+_/,"",n);if(n in c)$0="__attribute__((minsize)) " $0} 1' "$1" "$2" > "$2.next" && mv -f "$2.next" "$2"; }
@@ -129,7 +130,7 @@ AAB="$D/app/build/outputs/bundle/$KIND/app-$KIND.aab"
 rm -f "$APK" "$AAB"
 TASKS=("assemble${KIND^}")
 [ "$KIND" = release ] && TASKS+=("bundleRelease")
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90505 -Phv.ver=9.5.4 "${TASKS[@]}")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90506 -Phv.ver=9.5.5 "${TASKS[@]}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"

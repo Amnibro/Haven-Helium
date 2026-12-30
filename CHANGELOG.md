@@ -1,5 +1,17 @@
 # Changelog
 
+## 9.5.5
+
+### Fixed
+
+- Built hardware and OS compatibility directly into the Helium runtime kernels: dynamic 16 KB/64 KB page-isolated array headers, `MAP_PRIVATE` and `MADV_DONTNEED` fallback when `memfd_create` is restricted, tiered `pthread` stack sizing on 64-bit and 32-bit ARM, thread-safe and CheckJNI-safe asset loading, per-thread collision-free atomic file writes (including long paths), FD-free `SYS_getrandom` entropy, variable-font table bounds guards, Vulkan swapchain usage/transform capability masking, SDL HID/sensor startup suppression, and startup error dialogs if window or screen creation fails.
+- Fixed `@` mention autofill on Android by refreshing suggestions when member lists arrive, including recent channel speakers and DM peers immediately, completing hints on tap/Tab/Enter, and atomically syncing the Android IME composing buffer before restarting input.
+
+### Faster
+
+- Messages now flush straight to the network socket on the exact tap frame before saving the outbox to disk, and active wake windows watch server sockets so server echoes return immediately.
+- Removed the 14 ms post-present sleep cap during touch, scrolling, flings, and animations, and requested the highest matching display refresh rate mode so 120 Hz phones scroll smoothly while still resting near zero idle CPU.
+
 ## 9.5.4
 
 ### Faster

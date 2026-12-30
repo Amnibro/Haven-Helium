@@ -1374,10 +1374,11 @@ mail_emit(s Srv&, i int, key const byte[:], now real):
 	b.append(outbox::MAILS[i].more[..]); s.cues.push(str("sent")); root := outbox::MAILS[i].root; s.owing += if order { 1 } else { 0 }
 	if s.demo.len > 0: outbox::drop(i)
 	else: outbox::sent(i,body[..],mail_top(s,key),now,if order { s.owing } else { 0 })
-	mail_keep(s,key)
 	if root > 0: net::sio_emit(s.ss[0],"send-thread-message",arg(code[..],str(",\"parentId\":",root,",\"parent_id\":",root,",\"messageId\":",root,",\"message_id\":",root,",\"threadId\":",root,",\"thread_id\":",root,",\"channelCode\":",jq(code[..]),b)[..])[..])
 	else: net::sio_emit(s.ss[0],"send-message",arg(code[..],b[..])[..])
 	if order: net::sio_emit(s.ss[0],"ping-check","")
+	if !s.ss[0].local: net::sio_pump(s.ss[0])
+	mail_keep(s,key)
 mail_gone(s Srv&, i int, id int = 0):
 	for f outbox::MAILS[i].files.len: lift::nudge(outbox::MAILS[i].files[f].ticket,true); discardpaste(s,outbox::MAILS[i].files[f].path[..])
 	outbox::drop(i,id); s.rev += 1
@@ -3250,7 +3251,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		if gs(d, n, "channelCode")[..] != s.cur[..]: return
 		seen User[>..] ~= []; c ~= kids(d, json::member(d, n, "users"))
 		while c >= 0: seen.push(presence_user(s,d,c)); c = d.nodes[c].next
-		faces(s,seen); s.users = seen; quiet(s); return
+		faces(s,seen); s.users = seen; s.rev += 1; quiet(s); return
 	if nm == "online-users-delta":
 		if gs(d, n, "channelCode")[..] != s.cur[..]: return
 		seen User[>..] ~= []; c ~= kids(d, json::member(d, n, "upsert")); r ~= kids(d, json::member(d, n, "remove"))
@@ -3263,7 +3264,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 			id, ok := json::as_i64(d, r); k := find_user(s, id)
 			if ok && k >= 0: remove_at(s.users, k)
 			r = d.nodes[r].next
-		quiet(s); return
+		s.rev += 1; quiet(s); return
 	if nm == "dm-call-ring" || nm == "dm-call-state":
 		item ~= if nm == "dm-call-ring" { n } else { kids(d, json::member(d, n, "calls")) }
 		while item >= 0:
@@ -3476,7 +3477,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		if ok && rival(t) && s.claim > 0 && s.sent.len > 0: s.clash = str(t); s.rev += 1; return
 		if ok && s.want.len > 0: s.denied = str(t)
 		if ok && !rebuff(s,t,returned(t)): note(s, t, true)
-VERSION := "9.5.4"
+VERSION := "9.5.5"
 CLIENT_AGENT byte[>..] ~= str("User-Agent: Haven/Native\r\n")
 link(s Srv&):
 	outbox::lost(mail_key(s)[..]); spy_shut(s); s.owing = 0; s.turn.kwait.clear(); s.turn.khad = -1; s.turn.knock.clear()
@@ -3839,7 +3840,7 @@ resume(s Srv&):
 	if s.pw == 3 || s.knew == 2: pw_store(s)
 	if s.knew == 1: key_send(s)
 pump(s Srv&) int:
-	r := tend(s); up_step(s); timers(s); pay(s,true); mail_step(s); mail_rows(s); r
+	r := tend(s); up_step(s); timers(s); pay(s,true); mail_step(s); mail_rows(s); if s.st == S_LIVE && s.ss.len > 0 && !s.ss[0].local { net::sio_pump(s.ss[0]) }; r
 tend(s Srv&) int:
 	if s.rings.len > 0: rings_step(s,clock())
 	if s.pager.waiting || s.pager.tagq >= 0: search_pump(s)
