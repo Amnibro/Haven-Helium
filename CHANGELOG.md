@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Shippy Container moves evenly on 90 and 120 Hz screens. The game now runs in fixed steps, and frames keep pace with the screen for the whole round.
+- Drew is back as the player in Shippy Container.
+- Shippy Container scores count again on Haven 4.32.1 and later, which check each round before saving its score. When a score cannot be saved, the game says so.
+
 ## 9.5.0
 
 First public release of the Helium phone app. It replaces the Kotlin and Swift apps and matches Haven mobile 9.4.5.

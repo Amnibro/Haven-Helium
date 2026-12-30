@@ -1,60 +1,99 @@
 into mob_shippy.he
 lang he
 namespace shippy
-use std, math, ui
+use std, math, gfx, ui, gfx.codec_png
 ```he
 use mob_look
 use mob_play
+use mob_rounds
 use lang
 PAINT u32[8] := [0xFFe74c3c as u32, 0xFF3498db as u32, 0xFF2ecc71 as u32, 0xFFf39c12 as u32, 0xFF9b59b6 as u32, 0xFF1abc9c as u32, 0xFFe67e22 as u32, 0xFFc0392b as u32]
-struct Stack { x f32 = 0.0, top f32 = 0.0, low f32 = 0.0, scored bool = false, hue int = 0 }
+DREW := embed_file("drew.png")
+W := 480.0
+H := 640.0
+TICK := 1000.0 / 60.0
+BIRD_X := 80.0
+BIRD := 44.0
+CRATES := 70.0
+GAP := 160.0
+SPEED := 2.5
+EDGE := 80.0
+struct Stack { x real = 0.0, top real = 0.0, low real = 0.0, scored bool = false, hue int = 0 }
 struct Rank { name byte[>..] = [], score int = 0 }
-struct Sail { mode int = 0, score int = 0, y f32 = 0.0, fall f32 = 0.0, wait f32 = 0.0, stacks Stack[>..] = [], won bool = false, fresh bool = true }
+struct Sim { dice int = 0, tick int = 0, score int = 0, dead bool = false, y real = 320.0, was real = 320.0, fall real = -6.5, stacks Stack[>..] = [] }
+struct Sail { mode int = 0, sim Sim = Sim{}, won bool = false, owed real = 0.0, seen real = 0.0, since real = 0.0, round byte[>..] = [], flaps int[>..] = [], last int = 0, legacy bool = false, kept bool = true }
 G Sail ~= Sail{}
 RANKS Rank[>..] ~= []
-open(): G = Sail{}
-reset(h f32): G.y = h * 0.5; G.fall = 0.0; G.stacks.clear(); G.wait = 0.0; G.score = 0; G.won = false; G.fresh = false
-die(): G.mode = 2; G.won = play::best("shippy_best", G.score) || G.score > 0 && G.score >= play::num("shippy_best"); play::report("flappy", G.score)
-step(r ui::Rect, k f32):
-	s := min(play::DT / 16.6667, 3.0); G.fall += 0.35 * k * s; G.y += G.fall * s; G.wait += play::DT; gap := 160.0 * k; low := 80.0 * k; bird := 44.0 * k; bx := 80.0 * k
-	if G.wait >= 1500.0: G.wait -= 1500.0; top := low + play::chance() * max(0.0, r.h - gap - low * 2.0); G.stacks.push(Stack{r.w + 10.0, top, top + gap, false, play::roll(8)})
-	i ~= 0
-	while i < G.stacks.len:
-		let p .= G.stacks[i]; p.x -= 2.5 * k * s
-		if !p.scored && p.x + 70.0 * k < bx: p.scored = true; G.score += 1
-		if p.x + 70.0 * k < -10.0: remove_at(G.stacks, i) else: i += 1
-	if G.y < 0.0 || G.y + bird > r.h - 40.0 * k: die(); return
-	for p G.stacks: if bx + bird - 4.0 > p.x && bx + 4.0 < p.x + 70.0 * k && (G.y + 4.0 < p.top || G.y + bird - 4.0 > p.low) { die(); return }
+FACE gfx::Texture ~= gfx::Texture{0}
+low32(v int) int: v & 0xFFFFFFFF
+times(a int, b int) int: low32((((a >> 16) * b & 0xFFFF) << 16) + (a & 0xFFFF) * b)
+roll(s Sim&) real:
+	s.dice = low32(s.dice + 0x6D2B79F5); a := s.dice; t ~= times(a ^ (a >> 15), a | 1)
+	t = t ^ low32(t + times(t ^ (t >> 7), t | 61)); (t ^ (t >> 14)) as real / 4294967296.0
+launch(seed int) Sim: Sim{dice: low32(seed)}
+flap(s Sim&): if !s.dead { s.fall = -6.5 }
+step(s Sim&):
+	if s.dead: return
+	s.tick += 1; s.was = s.y; s.fall += 0.35; s.y += s.fall
+	if s.tick % 90 == 0: top := EDGE + floor(roll(s) * (H - GAP - 2.0 * EDGE)); s.stacks.push(Stack{W + 10.0, top, top + GAP, false, floor(roll(s) * 8.0) as int})
+	for i s.stacks.len:
+		let p .= s.stacks[i]; p.x -= SPEED
+		if !p.scored && p.x + CRATES < BIRD_X: p.scored = true; s.score += 1
+	if s.stacks.len > 0 && s.stacks[0].x + CRATES < -10.0: remove_at(s.stacks, 0)
+	if s.y < 0.0 || s.y + BIRD > H - 40.0: s.dead = true; return
+	for p s.stacks: if BIRD_X + BIRD - 4.0 > p.x && BIRD_X + 4.0 < p.x + CRATES && (s.y + 4.0 < p.top || s.y + BIRD - 4.0 > p.low) { s.dead = true; return }
+open(): G = Sail{}; rounds::SENT = rounds::NONE
+playing() bool: G.mode == 1
+begin(): r := rounds::take(); G = Sail{mode: 1, sim: launch(if r.id.len > 0 { r.seed } else { play::roll(0x7FFFFF) }), seen: play::NOW, legacy: rounds::STATE == rounds::LEGACY}; G.round = copy(r.id); rounds::SENT = rounds::NONE
+die():
+	G.mode = 2; n := G.sim.score; G.won = play::best("shippy_best", n) || n > 0 && n >= play::num("shippy_best"); G.kept = n == 0 || G.legacy || G.round.len > 0
+	if n > 0 && G.round.len > 0: rounds::send(G.round[..], G.flaps[..], G.sim.tick) else if n > 0 && G.legacy: play::report("flappy", n)
+run():
+	G.owed += clamp((play::NOW - G.seen) * 1000.0, 0.0, 50.0); G.seen = play::NOW
+	while G.owed >= TICK && !G.sim.dead: G.owed -= TICK; step(G.sim)
+	if G.sim.dead: die()
+tap():
+	if G.mode == 0: G.mode = 3; G.since = play::NOW
+	else if G.mode == 2: open()
+	else if G.mode == 1: flap(G.sim); G.flaps.push(G.sim.tick - G.last); G.last = G.sim.tick
+drew(q ui::Rect):
+	if FACE.id == 0:
+		px byte[>..] ~= []; w, h, ok := codec_png::decode(DREW[..], px)
+		if ok: FACE = gfx::texture2d(w, h); gfx::update_texture(FACE, gfx::Region{x: 0, y: 0, w: w as i32, h: h as i32}, px[..])
+	if FACE.id != 0: ui::draw_image(play::C, q, ui::image_id(FACE.id), ui::rgb(255, 255, 255)) else: ui::fill_circle(play::C, q, ui::rgb(124, 92, 252))
 crate(x f32, y f32, w f32, h f32, hue int, k f32):
 	c := play::C; ui::fill_rect(c, ui::rect(x, y, w, h), 0.0, mob_look::col_opaque(PAINT[hue % 8])); ui::stroke_rect(c, ui::rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0), 0.0, 1.5, ui::rgba(0, 0, 0, 77)); rx ~= x + 8.0 * k
 	while rx < x + w - 4.0: ui::fill_rect(c, ui::rect(rx, y + 1.0, 1.0, h - 2.0), 0.0, ui::rgba(255, 255, 255, 38)); rx += 10.0 * k
 	ui::fill_rect(c, ui::rect(x, y, w, h * 0.3), 0.0, ui::rgba(255, 255, 255, 26))
 veil(r ui::Rect, title const byte[:], sub const byte[:]):
 	cx := r.x + r.w * 0.5; cy := r.y + r.h * 0.5 - (if G.mode == 0 { 130.0 } else { 0.0 }); ui::fill_rect(play::C, ui::rect(r.x, cy - 70.0, r.w, 130.0), 0.0, ui::rgba(0, 0, 0, 140)); play::fitted(title, cx, cy - 24.0, 28.0, r.w - 28.0, ui::rgb(255, 255, 255), true); play::mid(sub, cx, cy + 13.0, 16.0, ui::rgba(255, 255, 255, 153), true)
-frame(r ui::Rect):
-	c := play::C; k := r.h / 640.0
-	if G.fresh: reset(r.h)
-	if play::press(r):
-		if G.mode == 2: G.mode = 0; reset(r.h)
-		else: if G.mode == 0 { G.mode = 1; reset(r.h) } G.fall = -6.5 * k
-	if G.mode == 1: step(r, k)
+frame(area ui::Rect):
+	c := play::C; k := area.h / 640.0; wide := min(area.w, 480.0 * k); r := ui::rect(area.x + (area.w - wide) * 0.5, area.y, wide, area.h)
+	if play::press(area): tap()
+	if G.mode == 3 && (rounds::STATE != rounds::ASKING || play::NOW - G.since > 2.0): begin()
+	if G.mode == 1: run()
 	play::hem(r); a := ui::rgb(10, 22, 40); b := ui::rgb(19, 39, 68); d := ui::rgb(26, 58, 92)
 	ui::fill_rect_multi_color(c, ui::rect(r.x, r.y, r.w, r.h * 0.6), a, a, b, b); ui::fill_rect_multi_color(c, ui::rect(r.x, r.y + r.h * 0.6, r.w, r.h * 0.4), b, b, d, d)
 	for i 40: ui::fill_rect(c, ui::rect(r.x + ((i * 137 + 50) % max(1, r.w as int)) as f32, r.y + ((i * 91 + 20) % max(1, (r.h * 0.5) as int)) as f32, 1.5, 1.5), 0.0, ui::rgba(255, 255, 255, 77))
 	sea := r.y + r.h - 40.0 * k; ui::fill_rect(c, ui::rect(r.x, sea, r.w, 40.0 * k), 0.0, ui::rgba(30, 80, 140, 102)); wx ~= 0.0 as f32
 	while wx < r.w: ui::fill_rect(c, ui::rect(r.x + wx + (sin(play::NOW + wx as real * 0.1) * 5.0) as f32 * k, sea + 2.0, 20.0 * k, 2.0), 0.0, ui::rgba(60, 120, 180, 51)); wx += 30.0 * k
-	ch := 30.0 * k
-	for p G.stacks:
-		cy ~= p.top - ch; hue ~= p.hue
-		while cy >= -ch: crate(r.x + p.x, r.y + cy, 70.0 * k, ch - 2.0, hue, k); cy -= ch; hue += 1
-		cy = p.low; hue = p.hue + 3
-		while cy < r.h: crate(r.x + p.x, r.y + cy, 70.0 * k, ch - 2.0, hue, k); cy += ch; hue += 1
-	bs := 44.0 * k; bx := r.x + 80.0 * k; by := r.y + G.y; ui::fill_circle(c, ui::rect(bx, by, bs, bs), ui::rgb(124, 92, 252)); ui::fill_circle(c, ui::rect(bx + bs * 0.25, by + bs * 0.25, bs * 0.5, bs * 0.5), ui::rgb(255, 255, 255)); eye := bs / 9.0
-	for ex [0.42 as f32, 0.63 as f32]: ui::fill_circle(c, ui::rect(bx + bs * ex - eye, by + bs * 0.38 - eye, eye * 2.0, eye * 2.0), ui::rgb(85, 51, 204))
+	part := if G.mode == 1 { G.owed / TICK } else { 1.0 }; ch := 30.0 * k
+	for p G.sim.stacks:
+		px := r.x + (p.x + SPEED * (1.0 - part)) as f32 * k
+		if px > r.x + r.w: continue
+		cy ~= p.top as f32 * k - ch; hue ~= p.hue
+		while cy >= -ch: crate(px, r.y + cy, 70.0 * k, ch - 2.0, hue, k); cy -= ch; hue += 1
+		cy = p.low as f32 * k; hue = p.hue + 3
+		while cy < r.h: crate(px, r.y + cy, 70.0 * k, ch - 2.0, hue, k); cy += ch; hue += 1
+	bs := 44.0 * k; drew(ui::rect(r.x + 80.0 * k, r.y + (G.sim.was + (G.sim.y - G.sim.was) * part) as f32 * k, bs, bs))
 	cx := r.x + r.w * 0.5
-	if G.mode == 1: play::mid(str(G.score)[..], cx, r.y + 47.0, 36.0, ui::rgba(255, 255, 255, 230), true)
-	if G.mode == 0: veil(r, str("🚢 ", lang::t("Shippy Container"))[..], lang::t("Tap to start"))
-	if G.mode == 2: veil(r, str("Score: ", G.score)[..], lang::t("Tap to retry")); if G.won { play::mid("⭐ New Best! ⭐", cx, r.y + r.h * 0.5 + 38.0, 18.0, ui::rgb(255, 193, 7), true) } board(r)
+	if G.mode == 1: play::mid(str(G.sim.score)[..], cx, r.y + 47.0, 36.0, ui::rgba(255, 255, 255, 230), true)
+	if G.mode == 0 || G.mode == 3: veil(r, str("🚢 ", lang::t("Shippy Container"))[..], lang::t("Tap to start"))
+	if G.mode == 2:
+		veil(r, str("Score: ", G.sim.score)[..], lang::t("Tap to retry"))
+		if !G.kept || rounds::SENT == rounds::LOST: play::fitted(lang::t("This score could not be saved to the leaderboard"), cx, r.y + r.h * 0.5 + 38.0, 13.0, r.w - 28.0, ui::rgba(255, 255, 255, 200))
+		else if G.won: play::mid("⭐ New Best! ⭐", cx, r.y + r.h * 0.5 + 38.0, 18.0, ui::rgb(255, 193, 7), true)
+		board(r)
 	foot(r); play::unhem(ui::rect(0.0, 0.0, 4000.0, 4000.0))
 board(r ui::Rect):
 	n := min(5, RANKS.len); if n == 0: return
@@ -62,6 +101,6 @@ board(r ui::Rect):
 	for i n: rank := if i < 3 { str(medals[i]) } else { str(i + 1, ".") }; play::fitted(str(rank[..], " ", RANKS[i].name[..], " — ", RANKS[i].score)[..], cx, top + 20.0 * (i + 1) as f32 + 10.0, 12.0, r.w * 0.8 - 14.0, ui::rgb(255, 255, 255), true)
 foot(r ui::Rect):
 	line := lang::t("🇺🇸  Drew's shipment got hung up. Help him find his casual clothes from Albany."); bh := play::para(line, 0.0, 0.0, r.w - 44.0, 12.0, ui::rgb(255, 255, 255), true, false) + 20.0; by := r.y + r.h - 12.0 - bh; ty := by - 8.0 - play::tall(18.0, true)
-	play::shade(str("Score: ", G.score)[..], r.x + 12.0, ty, 18.0, ui::rgb(255, 255, 255), true); best := str("Best: ", play::num("shippy_best")); play::shade(best[..], r.x + r.w - 12.0 - play::span(best[..], 14.0), ty + 3.0, 14.0, ui::rgba(255, 255, 255, 204))
+	play::shade(str("Score: ", G.sim.score)[..], r.x + 12.0, ty, 18.0, ui::rgb(255, 255, 255), true); best := str("Best: ", play::num("shippy_best")); play::shade(best[..], r.x + r.w - 12.0 - play::span(best[..], 14.0), ty + 3.0, 14.0, ui::rgba(255, 255, 255, 204))
 	ui::fill_rect(play::C, ui::rect(r.x + 12.0, by, r.w - 24.0, bh), 0.0, ui::rgba(42, 42, 62, 153)); play::para(line, r.x + 22.0, by + 10.0, r.w - 44.0, 12.0, ui::rgba(255, 255, 255, 238), true)
 ```
