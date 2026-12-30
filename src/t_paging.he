@@ -193,6 +193,18 @@ ferry(w Back&, c int, n int, born int, step int = 1): for i n: w.tip += 1; w.pos
 blend(w Back&, from int, c int): for i w.posts.len: if w.posts[i].c == from { w.posts[i].c = c }; roster(w); cast(w,"messages-received",str("\"channelCode\":\"",room(c),"\",\"fromChannel\":\"",room(from),"\",\"messageIds\":[]")[..])
 reel(w Back&, s core::Srv&, n int): for i n: flow(w,s); draw(w,s); tick(w,s,1.0)
 gone(s core::Srv&, had const core::Msg[:]) byte[>..]: n ~= 0; for i had.len { n += if held(s,had[i].id) { 0 } else { 1 } }; if n > 0 { str(" lost ",n," of ",had.len) } else { str("") }
+sent(s core::Srv&, name const byte[:]) int:
+	n ~= 0; at ~= 0; key := str("[\"",name); while find(s.ss[0].outq[at..],key[..]) >= 0: n += 1; at += find(s.ss[0].outq[at..],key[..])+2
+	n
+thrifty():
+	s ~= core::Srv{uid:7,st:core::S_LIVE}; s.me = str("milo"); s.kdir = copy(DIR); s.retry = clock()+1000000.0; s.base = str("http://127.0.0.1:7077"); s.fresh = true; s.ss.push(net::sio_local())
+	l ~= str("[["); for i 140: l.append(str(if i > 0 { "," } else { "" },"{\"id\":",i+1,",\"code\":\"r",i,"\",\"name\":\"r",i,"\",\"channel_type\":\"",if i%2 == 0 { "forum" } else { "text" },"\",\"is_forum\":",1-i%2,",\"unreadCount\":3,\"latestMessageId\":",1000+i,"}")[..])
+	l.append("]]"); core::on_event(s,"channels-list",l[..]); boards ~= 0; for i s.chans.len: boards += if s.chans[i].forum { 1 } else { 0 }
+	asked := sent(s,"get-forum-unread"); start_all := sent(s,""); print("channels ",s.chans.len," boards ",boards," asked ",asked," sent ",start_all); check(s.chans.len == 140 && boards == 70,"a server with many channels loads"); check(asked > 0 && asked <= 8,"only recent forums are asked about at the start")
+	check(find(s.ss[0].outq[..],"enter-channel") >= 0 && find(s.ss[0].outq[..],"enter-channel") < find(s.ss[0].outq[..],"get-forum-unread"),"the open channel is asked for first"); newest_board := core::find_chan(s,"r138"); check(newest_board >= 0 && s.chans[newest_board].polled > 0.0,"the newest forum is one of them")
+	s.ss[0].outq.clear(); core::feed_begin(s,true); for i 200: core::feed_pump(s); for j s.feed.queue.len { s.feed.queue[j].until = 0.0 }
+	threads := sent(s,"get-channel-threads"); print("thread lists ",threads); check(threads > 0 && threads <= 42,"all threads asks only recent channels")
+	s.ss[0].outq.clear(); core::enter(s,"r2"); check(sent(s,"get-forum-unread") == 1,"an older forum is asked about when it is opened"); check(s.msgs.len == 0 && sent(s,"get-messages") >= 1,"and its topics are loaded then")
 instant():
 	for kind 5:
 		w,s := start(kind,false,[30,170,230]); core::enter(s,"bb"); rest(w,s,2); had := core::last_id(s); under := kin(w,1,20); core::enter(s,"aa"); rest(w,s,2)
@@ -279,6 +291,6 @@ figured(name const byte[:], other int) int: more byte[>..] ~= []; env(name,more)
 main():
 	env("HN_DIR",DIR); if DIR.len == 0 { print("FAIL HN_DIR is empty"); exit(1) }
 	RUNS = figured("HN_RUNS",RUNS); first := figured("HN_FROM",0)
-	instant(); late(); crossed(); broken(); patient(); absent(); mute(); returned(); erased(); blended(); imported(); bad ~= wander(first,first+RUNS)
+	thrifty(); instant(); late(); crossed(); broken(); patient(); absent(); mute(); returned(); erased(); blended(); imported(); bad ~= wander(first,first+RUNS)
 	for k [3843, 8988, 10934, 12528, 13458, 16323, 22473, 25521, 30948, 36558]: bad += wander(k,k+1)
 	stirred := wander(first,first+RUNS,true)+wander(24498,24499,true)+wander(74741,74742,true); check(stirred == 0,"the same while messages move between threads and channels"); print("runs ",RUNS," wrong ",bad," and ",stirred); deep := delve(first,first+RUNS/7+1); print("imports wrong ",deep); check(deep == 0,"imported messages of any number and date are reached after random reading"); check(bad == 0,"in random order every page lands where it belongs"); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)

@@ -7,8 +7,7 @@
 - Channels you opened recently show their messages the moment you tap them, then update from the server.
 - Messages stay on screen while Haven reconnects.
 - The open channel is asked for before unread checks when Haven connects.
-
-## 9.5.1
+- Haven asks the server only about the most recent channels and forums at startup and in the All threads list, so big servers no longer hit the request limit. Older ones load when you open them.
 
 ### Fixed
 

@@ -574,6 +574,7 @@ enter(s Srv&, code const byte[:], reconnect bool = false, at int = 0):
 	if listing: s.smode = 2; s.pin_wait = true
 	if k >= 0:
 		net::sio_emit(s.ss[0],"get-pinned-messages",a[..])
+		if s.chans[k].forum && s.chans[k].polled < 0.0: board_ask(s,k)
 		if feed_valid(s,k): feed_add(s,k)
 	if k >= 0 && (s.chans[k].voice || in_call(s)): net::sio_emit(s.ss[0], "request-voice-users", a[..])
 	if resume: s.see.lag = 2
@@ -1934,6 +1935,10 @@ scrub(list Msg[>..]&, uid int, cut int, line const byte[:], kept bool) bool:
 		if !kept: remove_at(list,i); continue
 		list[i].text = str(line); list[i].hw = 0.0
 	hit
+recent(s Srv&, k int, n int) bool:
+	ct ~= 0; if s.chans[k].code[..] == s.cur[..]: return true
+	for i s.chans.len: if i != k && s.chans[i].forum == s.chans[k].forum && s.chans[i].dm == s.chans[k].dm && (s.chans[i].latest > s.chans[k].latest || s.chans[i].latest == s.chans[k].latest && i < k): ct += 1
+	ct < n
 board_ask(s Srv&, k int):
 	if s.ss.len == 0 || k < 0: return
 	now := clock(); owe(s,0); busy := now-s.chans[k].asked < 7.0; due := s.chans[k].polled+(if s.see.bill.len > 17 { 2.1 } else { 0.0 }); s.chans[k].again = busy || now < due
@@ -2009,7 +2014,7 @@ feed_begin(s Srv&, all bool, reset bool = false):
 		i -= 1
 		if !feed_valid(s,find_chan(s,s.feed.rows[i].code[..])): remove_at(s.feed.rows,i)
 	for j s.chans.len:
-		if !feed_valid(s,j) || (!all && s.chans[j].code[..] != s.cur[..]): continue
+		if !feed_valid(s,j) || (if all { !recent(s,j,10) } else { s.chans[j].code[..] != s.cur[..] }): continue
 		feed_add(s,j)
 	s.rev += 1
 feed_pump(s Srv&):
@@ -2687,7 +2692,7 @@ refresh_channels(s Srv&, d json::Doc&, n int):
 		v.ment = min(v.unread,v.pings.len); if open || v.vague > 0 && v.unread > 0: asks.push(fresh.len)
 		fresh.push(v); c = d.nodes[c].next
 	s.chans = fresh; if s.chans.len > 0: strays(s.chans[..],s.dues); strays(s.chans[..],s.blank); strays(s.chans[..],s.unseen); keep(s,true)
-	s.see.stir = s.see.stir && (s.see.relist || s.list_due > 0.0); unseen_save(s); pay(s); for i asks.len: if i < 21 { probe(s,asks[i]) }
+	s.see.stir = s.see.stir && (s.see.relist || s.list_due > 0.0); unseen_save(s); pay(s); for i asks.len: if recent(s,asks[i],7) { probe(s,asks[i]) }
 	activity::tally(s)
 reply_ping(s Srv&):
 	on := if s.rp { 1 } else { 0 }
@@ -3043,7 +3048,7 @@ on_event(s Srv&, nm const byte[:], a const byte[:]):
 		k := find_chan(s, s.cur[..]); s.rev += 1
 		if k < 0 && s.cur.len > 0 && !s.fresh: s.gone = true
 		if k < 0 && s.chans.len > 0: lc := if s.cur.len == 0 && s.uid > 0 { prefs::get(s,"last_channel","") } else { str("") }; enter(s,s.chans[max(find_chan(s,lc[..]),0)].code[..])
-		for fi s.chans.len { if s.chans[fi].forum { board_ask(s,fi) } }
+		for fi s.chans.len { if s.chans[fi].forum && !(s.fresh && s.chans[fi].polled > 0.0) && recent(s,fi,7) { board_ask(s,fi) } }
 		if s.fresh && in_call(s): call_rejoin(s)
 		if k >= 0 && s.fresh: enter(s,s.chans[k].code[..],true)
 		repay(s)
