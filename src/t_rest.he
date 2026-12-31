@@ -24,6 +24,7 @@ deadlines():
 	s.token = str("t"); check(has(due(s,now)[..],1003.0),"a lost connection wakes for its next try")
 	s.st = core::S_LIVE; s.ss.push(net::sio_local()); s.ss[0].last = 990.0; s.ss[0].pi = 25.0; s.ss[0].pt = 20.0; s.pgs = 995.0; d := due(s,now)
 	check(has(d[..],1022.0),"push takes over a silent line in time"); check(has(d[..],1035.0),"a dead line is noticed in time"); check(has(d[..],1010.0),"the next line check"); check(!has(d[..],1003.0),"a live server does not wait for a retry")
+	s.away = true; da := due(s,now); check(!has(da[..],1010.0),"a background server skips 15s ping-check wakes"); s.away = false
 	check(wake::next(now,now,280,14000,d[..]) == 10000,"the nearest of them ends the sleep")
 	s.note = str("Saved"); s.noted = 1004.0; check(has(due(s,now)[..],1004.0),"a note leaves on time")
 	s.typers.push(core::Typer{until:1002.0}); check(has(due(s,now)[..],1002.0),"a typing mark leaves on time")
@@ -144,6 +145,17 @@ polled():
 	get := if starts_with(heard(a)[..],"GET ") { a } else { b }; post := if get == a { b } else { a }; if get == a { heard(b) }; reply(post,"ok"); reply(get,"40{\"sid\":\"b\"}"); n := spin(s,2.8,3)
 	check(s.ss[0].st == 3 && n <= 4,str("the connection stands after few passes: ",n)[..]); s.st = core::S_LIVE; net::sio_emit(s.ss[0],"probe","{}"); now := clock(); check(s.ss[0].outq.len > 0 && wake::next(now,now,280,14000,due(s,now)[..]) == 1,"words for the server leave at once"); net::sio_pump(s.ss[0]); check(s.ss[0].posting && s.ss[0].outq.len == 0,"in the next pass")
 	net::sio_close(s.ss[0]); net::close(door)
+parking():
+	home := net::Addr{ip:0x7F000001,port:0}; door := net::listen(home); port := net::local_port(door); fd := net::tcp_open("127.0.0.1",port)
+	s ~= core::Srv{base:str("https://example.invalid"),token:str("t"),uid:5}; s.st = core::S_LIVE; s.ss.push(net::Sio{st:3,last:clock()}); s.ss[0].w.c.fd = fd; s.ss[0].w.c.st = 6
+	check(watched(s).len == 1,"live background server watches its socket before parking")
+	s.call.push(rtc::Call{uid:5,code:str("vc"),on:true}); check(!core::park(s),"a call keeps its socket open"); s.call.clear()
+	check(core::park(s) && s.parked && s.st == core::S_OFF,"an idle background server parks cleanly")
+	check(watched(s).len == 0 && due(s,clock()).len == 0,"a parked server has zero watched sockets and zero timer deadlines")
+	core::pump(s); check(s.parked && s.st == core::S_OFF,"a parked server stays offline until resumed")
+	s.chans.push(core::Chan{code:str("c1")}); s.cur = str("c1"); core::say_to(s,"quick reply",0,false,0); core::pump(s); check(!s.parked,"queued mail automatically unparks a parked server"); core::mail_wipe(s); s.st = core::S_OFF; s.parked = true
+	core::hurry(s,false); check(!s.parked && s.retry == 0.0,"returning to foreground unparks at once")
+	net::close(door)
 main() int:
-	deadlines(); sockets(); reasons(); dropped(); labels(); searches(); names(); moved(); silence(); queue(); wander(); silent(); polled(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
+	deadlines(); sockets(); reasons(); dropped(); labels(); searches(); names(); moved(); silence(); queue(); wander(); silent(); polled(); parking(); print("TOTAL FAIL ",FAIL); if FAIL > 0: exit(1)
 	0

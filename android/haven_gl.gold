@@ -21,6 +21,7 @@ R uint ~= 0
 STAMP byte[>..] ~= []
 struct Point { x f32, y f32, r f32, g f32, b f32, a f32, u f32, v f32 }
 POINTS Point[>..] ~= []
+SUB u32[>..] ~= []
 recover() bool:
 	root byte[>..] ~= []; version byte[>..] ~= []; prev byte[>..] ~= []
 	av := args()
@@ -39,7 +40,7 @@ start(win uint) bool:
 	vsync(R,1); print("Haven graphics: OpenGL ES"); true
 stop():
 	if R != 0: destroy(R); R = 0
-	POINTS.clear()
+	POINTS.clear(); SUB.clear()
 make(w i32,h i32) uint:
 	t := texture(R,0x16762004,0,w,h)
 	if t != 0: blend(t,1)
@@ -52,5 +53,13 @@ begin(c float4) bool: clip(R,0) && ink(R,c.x,c.y,c.z,c.w) && clear(R)
 draw(t uint,x int,y int,w int,h int,idx const u32[:]) bool:
 	if POINTS.len == 0 || idx.len == 0: return true
 	rect := area(x,y,w,h)
-	clip(R,ffi::ptr(bytes_of(rect))) && geometry(R,t,ffi::ptr(bytes_of(POINTS[..])),POINTS.len as i32,ffi::ptr(bytes_of(idx)),idx.len as i32)
+	lo ~= idx[0]; hi ~= idx[0]
+	for v idx:
+		if v < lo { lo = v }
+		if v > hi { hi = v }
+	li := lo as int; n := hi as int - li + 1
+	if li == 0 && n == POINTS.len: return clip(R,ffi::ptr(bytes_of(rect))) && geometry(R,t,ffi::ptr(bytes_of(POINTS[..])),POINTS.len as i32,ffi::ptr(bytes_of(idx)),idx.len as i32)
+	SUB.clear()
+	for v idx: SUB.push(v - lo)
+	clip(R,ffi::ptr(bytes_of(rect))) && geometry(R,t,ffi::ptr(bytes_of(POINTS[li..li+n])),n as i32,ffi::ptr(bytes_of(SUB[..])),SUB.len as i32)
 ```

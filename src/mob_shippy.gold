@@ -25,6 +25,12 @@ struct Sail { mode int = 0, sim Sim = Sim{}, won bool = false, owed real = 0.0, 
 G Sail ~= Sail{}
 RANKS Rank[>..] ~= []
 FACE gfx::Texture ~= gfx::Texture{0}
+FOOT_W f32 ~= -1.0
+FOOT_H f32 ~= 0.0
+FOOT_T byte[>..] ~= []
+BEST_N ~= -1
+BEST_S byte[>..] ~= []
+BEST_W f32 ~= 0.0
 low32(v int) int: v & 0xFFFFFFFF
 times(a int, b int) int: low32((((a >> 16) * b & 0xFFFF) << 16) + (a & 0xFFFF) * b)
 roll(s Sim&) real:
@@ -42,11 +48,11 @@ step(s Sim&):
 	if s.stacks.len > 0 && s.stacks[0].x + CRATES < -10.0: remove_at(s.stacks, 0)
 	if s.y < 0.0 || s.y + BIRD > H - 40.0: s.dead = true; return
 	for p s.stacks: if BIRD_X + BIRD - 4.0 > p.x && BIRD_X + 4.0 < p.x + CRATES && (s.y + 4.0 < p.top || s.y + BIRD - 4.0 > p.low) { s.dead = true; return }
-open(): G = Sail{}; rounds::SENT = rounds::NONE
+open(): G = Sail{}; BEST_N = -1; rounds::SENT = rounds::NONE
 playing() bool: G.mode == 1
 begin(): r := rounds::take(); G = Sail{mode: 1, sim: launch(if r.id.len > 0 { r.seed } else { play::roll(0x7FFFFF) }), seen: play::NOW, legacy: rounds::STATE == rounds::LEGACY}; G.round = copy(r.id); rounds::SENT = rounds::NONE
 die():
-	G.mode = 2; n := G.sim.score; G.won = play::best("shippy_best", n) || n > 0 && n >= play::num("shippy_best"); G.kept = n == 0 || G.legacy || G.round.len > 0
+	G.mode = 2; n := G.sim.score; G.won = play::best("shippy_best", n) || n > 0 && n >= play::num("shippy_best"); BEST_N = -1; G.kept = n == 0 || G.legacy || G.round.len > 0
 	if n > 0 && G.round.len > 0: rounds::send(G.round[..], G.flaps[..], G.sim.tick) else if n > 0 && G.legacy: play::report("flappy", n)
 run():
 	G.owed += clamp((play::NOW - G.seen) * 1000.0, 0.0, 50.0); G.seen = play::NOW
@@ -106,7 +112,10 @@ board(r ui::Rect, full bool):
 	for i n: rank := if i < 3 { str(medals[i]) } else { str("#", i + 1) }; play::fitted(str(rank[..], " ", RANKS[i].name[..], " — ", RANKS[i].score)[..], cx, top + 22.0 * (i + 1) as f32 + 11.0, 12.0, card.w - 18.0, ui::rgb(255, 255, 255), true)
 	if full: play::mid(lang::t("Tap anywhere to close"), cx, card.y + card.h - 12.0, 11.0, ui::rgba(255, 255, 255, 150))
 foot(r ui::Rect):
-	line := lang::t("🇺🇸  Drew's shipment got hung up. Help him find his casual clothes from Albany."); bh := play::para(line, 0.0, 0.0, r.w - 44.0, 12.0, ui::rgb(255, 255, 255), true, false) + 20.0; by := r.y + r.h - 12.0 - bh; ty := by - 8.0 - play::tall(18.0, true)
-	play::shade(str("Score: ", G.sim.score)[..], r.x + 12.0, ty, 18.0, ui::rgb(255, 255, 255), true); best := str("Best: ", play::num("shippy_best")); play::shade(best[..], r.x + r.w - 12.0 - play::span(best[..], 14.0), ty + 3.0, 14.0, ui::rgba(255, 255, 255, 204))
+	line := lang::t("🇺🇸  Drew's shipment got hung up. Help him find his casual clothes from Albany.")
+	if r.w != FOOT_W || FOOT_T[..] != line: FOOT_W = r.w; FOOT_T = str(line); FOOT_H = play::para(line, 0.0, 0.0, r.w - 44.0, 12.0, ui::rgb(255, 255, 255), true, false) + 20.0
+	bh := FOOT_H; by := r.y + r.h - 12.0 - bh; ty := by - 8.0 - play::tall(18.0, true)
+	if BEST_N < 0: BEST_N = play::num("shippy_best"); BEST_S = str("Best: ", BEST_N); BEST_W = play::span(BEST_S[..], 14.0)
+	play::shade(str("Score: ", G.sim.score)[..], r.x + 12.0, ty, 18.0, ui::rgb(255, 255, 255), true); play::shade(BEST_S[..], r.x + r.w - 12.0 - BEST_W, ty + 3.0, 14.0, ui::rgba(255, 255, 255, 204))
 	ui::fill_rect(play::C, ui::rect(r.x + 12.0, by, r.w - 24.0, bh), 0.0, ui::rgba(42, 42, 62, 153)); play::para(line, r.x + 22.0, by + 10.0, r.w - 44.0, 12.0, ui::rgba(255, 255, 255, 238), true)
 ```
