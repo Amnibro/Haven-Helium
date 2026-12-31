@@ -18,7 +18,7 @@ Android builds the shared UI into `libmain.so`. A Helium program emits the Andro
 
 The [Linguist contribution guide](https://github.com/github-linguist/linguist/blob/main/CONTRIBUTING.md#adding-a-language) describes how GitHub adds languages to its registry. The repository declares its extensions in [.gitattributes](.gitattributes).
 
-No ads. The interface is drawn natively. A system web view opens only for inline YouTube, sign-up human checks, server game pages and EasyBot JavaScript. Google push delivery is optional next to UnifiedPush.
+The interface is drawn natively. A system web view opens only for inline YouTube, sign-up human checks, server game pages and EasyBot JavaScript. Google push delivery is optional next to UnifiedPush.
 
 ## Highlights
 
