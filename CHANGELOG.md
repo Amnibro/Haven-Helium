@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- On Android, pressing Back twice from a channel now puts Haven in the background in both layouts.
 - Haven opens on phones with a very large emoji font, such as the Nothing Phone (3). It closed about a second after launch while loading the font.
 - Shippy Container moves evenly on 90 and 120 Hz screens. The game now runs in fixed steps, and frames keep pace with the screen for the whole round.
 - Drew is back as the player in Shippy Container.
