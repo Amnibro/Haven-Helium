@@ -4,6 +4,7 @@ use gfx
 use ui
 use gfx.codec_png
 CELL ~= 32
+LARGEST := 100663296
 COLS := 20
 fit(sc f32): CELL = clamp((28.0*sc+0.5) as int,32,98)
 struct Atlas { tex gfx::Texture = gfx::Texture{0}, cps int[>..] = [], next int = 0, font byte[>..] = [], miss int[>..] = [], dir byte[>..] = [], path byte[>..] = [] }
@@ -66,10 +67,16 @@ slot_of(a Atlas&, cp int) int:
 	for i a.cps.len:
 		if a.cps[i] == cp: return i
 	-1
+bitmaps(path const byte[:]) bool:
+	head byte[>..] ~= []; past byte[>..] ~= []; found ~= 0
+	if !read_file_range(path,0,1024,head) || head.len < 12 || read_file_range(path,LARGEST,1,past) && past.len > 0: return false
+	for k min(w2(head[..],4),(head.len-12)/16):
+		if head[12+k*16..16+k*16] == "CBLC" || head[12+k*16..16+k*16] == "CBDT": found += 1
+	found == 2
 make(a Atlas&, cp int, px byte[>..]&) bool:
 	if a.path.len == 0: return false
 	raw byte[>..] ~= []; dec byte[>..] ~= []
-	if a.font.len == 0 && !read_file(a.path[..], a.font): a.path.clear(); return false
+	if a.font.len == 0 && (!bitmaps(a.path[..]) || !read_file(a.path[..], a.font)): a.path.clear(); return false
 	if table(a.font[..], "CBLC") < 0 || table(a.font[..], "CBDT") < 0: a.path.clear(); rest(a); return false
 	if !png(a.font[..], glyph(a.font[..], cp), raw): return false
 	w, h, ok := codec_png::decode(raw[..], dec)
