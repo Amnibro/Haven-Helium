@@ -1534,7 +1534,7 @@ inside(p float2, r ui::Rect) bool: p.x >= r.x && p.y >= r.y && p.x < r.x + r.w &
 touching(r ui::Rect) bool: inside(mpos(),r) && (!IS_MOB || gfx::mouse_down(1) && !DID_DRAG)
 haptic(ms int = 1): if IS_MOB { write_file_atomic(str(dir(), "/haptic-req")[..], str(ms)[..]) }
 edge(c ui::Context, r ui::Rect, ev int): t := mob_look::theme(); ui::stroke_rect(c,r,mob_look::rad(12.0),2.0,mob_look::col_opaque(if ev & ui::EDIT_ACTIVE != 0 { t.accent } else { t.border }))
-tapped(r ui::Rect) bool: able := TAP_OK && !covered(); reader::tap(r,able); able && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(), r) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
+tapped(r ui::Rect) bool: able := TAP_OK && !covered(); reader::tap(r,able); able && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(), r) && (!IS_MOB || inside(PRESSED, r)) && (!CLIP_ON || inside(mpos(), ui::rect(CLIP_X, CLIP_Y, CLIP_W, CLIP_H)))
 PRESSED float2 ~= float2{0.0, 0.0}
 BEYOND ~= false
 shut(f ui::Rect, r ui::Rect) bool: card := if r.x == LID.x && r.w == LID.w && abs(r.y+r.h-LID.y-LID.h) < 1.0 { LID } else { r }; BEYOND = if gfx::mouse_pressed(1) { !inside(PRESSED,card) } else { BEYOND }; tapped(f) && BEYOND && !inside(mpos(),card)
@@ -4640,7 +4640,7 @@ cal_row(c ui::Context, m Mob&, e cal::Ev&, x f32, y f32, w f32) f32:
 	h
 cal_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect):
 	cal::show(s,s.cur[..]); t := mob_look::theme(); bg u32 := t.bg_primary; mp := mpos(); over := TAP_OK && !m.dleft && !m.dright && m.shkind == 0 && inside(mp,f); open ~= 0; day ~= str(""); back := flow::FLIP > 0.0
-	if over && gfx::mouse_down(1) && peel_home(m,s,f.x,f.w,mp.x-m.p_x0,mp.y-m.p_y0): GLIDE = flow::Motion{}
+	if over && gfx::mouse_down(1) && (peel_home(m,s,f.x,f.w,mp.x-m.p_x0,mp.y-m.p_y0) || m.p_down && !m.ime_hit && mob_look::LOOK.layout[..] != "amniview" && flow::drawer_intent(m.p_x0-f.x,f.w,mp.x-m.p_x0,mp.y-m.p_y0)): GLIDE = flow::Motion{}
 	else: drag_scroll(m,170,f,cal::SC,max(0,ceil(cal::TALL-f.h) as int))
 	if gfx::mouse_down(1) || gfx::mouse_wheel() != 0.0: CALGOAL = -1.0
 	most := max(0,ceil(cal::TALL-f.h) as int)
@@ -5099,9 +5099,7 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 	if b.gallery: total += ((b.rows.len+1)/2) as f32*cell
 	else: for i b.rows.len: total += b.rows[i].h+8.0
 	maxsc := max(0,ceil(total-f.h) as int); mp := mpos(); over := TAP_OK && !m.dleft && !m.dright && m.shkind == 0 && inside(mp,f); dx := mp.x-m.p_x0; dy := mp.y-m.p_y0
-	if over && gfx::mouse_down(1) && peel_home(m,s,f.x,f.w,dx,dy): GLIDE = flow::Motion{}
-	else if over && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,f.x,f.w,dx,dy):
-		if swipe_fire(m,dx,f.w): topic_open(m,s,m.sw_id)
+	if over && gfx::mouse_down(1) && (peel_home(m,s,f.x,f.w,dx,dy) || m.p_down && !m.ime_hit && mob_look::LOOK.layout[..] != "amniview" && flow::drawer_intent(m.p_x0-f.x,f.w,dx,dy)): GLIDE = flow::Motion{}
 	else: drag_scroll(m,163,f,b.sc,maxsc)
 	if TAP_OK && gfx::mouse_released(1): m.sw_id = 0; m.sw_dx = 0.0
 	b.sc = clamp(b.sc,0,maxsc)
@@ -5128,8 +5126,6 @@ forum_page(c ui::Context, m Mob&, s core::Srv&, f ui::Rect, win ui::Rect, can bo
 		if !b.gallery: y += b.rows[i].h+8.0
 		if r.y > f.y+f.h || r.y+r.h < f.y: continue
 		if min(r.y+r.h,f.y+f.h)-max(r.y,f.y) >= min(r.h,f.h)*0.5: eyes.push(b.rows[i].id)
-		if over && gfx::mouse_pressed(1) && inside(mp,r): m.sw_id = b.rows[i].id
-		if m.sw_id == b.rows[i].id: r.x += m.sw_dx
 		if b.gallery: topic_tile(c,m,b.rows[i],r) else: topic_card(c,m,b.rows[i],r,true)
 		if tapped(r): go = b.rows[i].id
 		else if held(m,r): m.msgid = b.rows[i].id; open_sheet(m,1)
@@ -10801,6 +10797,7 @@ main():
 		input_frame(c,m)
 		mp0 := mpos()
 		for e gfx::events():
+			if e.kind == gfx::EVENT_FINGER_CANCEL: m.p_down = false; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.tdrag = false; DID_DRAG = true; SLAB = Slab{}; continue
 			if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != 1: continue
 			spot := flow::at(e.x,e.y,CUR_SC)
 			if e.down: back_touch(m,spot.x-sx,sw)

@@ -8,6 +8,7 @@
 
 - Cut background battery and CPU wake usage on Android by parking idle push-registered connections after 21 seconds, skipping background ping checks, backing off background token and loop timers, and pausing unfocused media, font, and accessibility polling while automatically unparking on foreground return or queued messages.
 - Preserved scroll momentum after quick swipes (including Lite mode) and exposed both Android login fields for password-manager autofill.
+- Fixed Android system edge-swipe gestures firing phantom taps when canceled (which opened forum threads and broke swipe-to-exit inside forums) and fixed right-swipes in forums and calendars to open the side menu cleanly.
 - Reduced per-frame work across Vulkan and OpenGL ES rendering by caching Shippy HUD layout, trimming OpenGL ES vertex uploads per draw call, drawing active games and swipes directly to compatible Vulkan surfaces, and adopting Helium runtime and UI rendering optimizations.
 
 ## 9.6.0
