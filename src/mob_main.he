@@ -2552,13 +2552,16 @@ back_action(m Mob&, device bool = false) bool:
 	if m.mode == 2 && mob_look::LOOK.layout[..] == "amniview" && m.at_chat && gfx::safe_area().z as f32 < 600.0*scale(m): m.at_chat = false; return !device
 	false
 LEAVEAT real ~= -9.0
+cancel_exit(m Mob&):
+	if LEAVEAT == m.noted: m.noted = 0.0
+	LEAVEAT = -9.0
+back_touch(m Mob&, x f32, width f32): if LEAVEAT > 0.0 && x > 37.0 && x < width-37.0: cancel_exit(m)
 back_press(m Mob&):
 	AGAIN = true; device := IS_MOB && !APPLE; drawer := m.dleft
-	if back_action(m,device) || !device: LEAVEAT = -9.0; return
-	now := clock()
-	if m.mode != 2 || now-LEAVEAT < 2.5: LEAVEAT = -9.0; write_file_atomic(str(dir(),"/bg-task")[..],"1"); return
+	if back_action(m,device) || !device: cancel_exit(m); return
+	if m.mode != 2 || clock() < LEAVEAT && m.noted == LEAVEAT: cancel_exit(m); write_file_atomic(str(dir(),"/bg-task")[..],"1"); return
 	if !drawer && mob_look::LOOK.layout[..] != "amniview": m.dleft = true
-	LEAVEAT = now; toast(m,lang::t("Press back again to exit"))
+	toast(m,lang::t("Press back again to exit")); LEAVEAT = m.noted
 saved_index(base const byte[:]) int:
 	u := serversync::norm(base)
 	for i SERVERS.len: if SERVERS[i].base[..] == base || u.len > 0 && serversync::norm(SERVERS[i].base[..])[..] == u[..]: return i
@@ -10734,7 +10737,8 @@ main():
 		rev := core::glow(SERVERS,m.at,if live { SERVERS[m.at].rev } else { -1 })
 		media := live && core::in_call(SERVERS[m.at])
 		if !foc: GLIDE = flow::Motion{}; m.mvel = flow::Motion{}
-		if !foc || gfx::mouse_pressed(1): m.mdrag = 0; LEAVEAT = -9.0
+		if !foc || gfx::mouse_pressed(1): m.mdrag = 0
+		if !foc && LEAVEAT > 0.0: cancel_exit(m)
 		swiping := now < SENT_AT+0.21 || flow::alive(GLIDE) || (live && m.shkind == 0 && flow::alive(m.mvel)) || WARP.on || (m.shkind != 0 && m.sh_p < 1.0) || (m.shkind == 0 && m.sh_p > 0.0) || (m.dleft && m.dleft_p < 1.0) || (!m.dleft && m.dleft_p > 0.0) || (m.dright && m.dright_p < 1.0) || (!m.dright && m.dright_p > 0.0)
 		if entry::shifted(gfx::safe_area()) || AGAIN: AGAIN = false; awake = now+0.35
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
@@ -10778,6 +10782,7 @@ main():
 		for e gfx::events():
 			if e.kind != gfx::EVENT_MOUSE_BUTTON || e.button != 1: continue
 			spot := flow::at(e.x,e.y,CUR_SC)
+			if e.down: back_touch(m,spot.x-sx,sw)
 			if e.down: m.p_down = true; m.p_at = clock(); flow::press(); m.sw_start = m.p_at; m.p_x0 = spot.x; m.p_y0 = spot.y; m.p_held = false; m.sw_fired = false; PRESSED = spot; BEYOND = false
 			else if flow::strays(spot.x-m.p_x0,spot.y-m.p_y0): DID_DRAG = true
 		if m.p_down && gfx::mouse_down(1): flow::wander(mp0.x-m.p_x0,mp0.y-m.p_y0)
