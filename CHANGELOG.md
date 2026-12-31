@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Haven opens on phones with a very large emoji font, such as the Nothing Phone (3). It closed about a second after launch while loading the font.
+
 ## 9.5.9
 
 ### Fixed
