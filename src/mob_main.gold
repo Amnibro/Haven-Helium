@@ -1158,6 +1158,13 @@ tidy(m Mob&, now real, away bool):
 	pressed := delete_file(str(dir(),"/trim")[..])
 	if !pressed && (GONE == 0.0 || now-GONE < 7.0): return
 	GONE = 0.0; TIDY = -1.0; i ~= m.pics.len
+	if ANDROID && gfx::DEV != 0 && NATIVE == 0:
+		gfx::submit()
+		if VEIL.old.id != 0: gfx::release(VEIL.old)
+		VEIL = Veil{}
+		scr := gfx::SCR; gfx::SCR = gfx::Texture{0}; gfx::release(scr)
+		gfx::release(ui::renderer.vertex_buffer); gfx::release(ui::renderer.index_buffer)
+		ui::renderer.vertex_buffer = gfx::Buffer{0}; ui::renderer.index_buffer = gfx::Buffer{0}; ui::renderer.vertex_capacity = 0; ui::renderer.index_capacity = 0
 	for k SERVERS.len: core::shelf_save(SERVERS[k])
 	while i > 0: i -= 1; if m.pics[i].used < m.fno-1 { forget_pic(m,i) }
 	c_trim(); c_mallopt(-101 as i32,0 as i32)
@@ -2874,10 +2881,10 @@ draw_toast(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 		look := str(" · ",lang::t("Review")); if m.at >= 0 && m.at < SERVERS.len && tn.len > look.len && tn[tn.len-look.len..] == look[..]: flags_open(m,SERVERS[m.at])
 		m.note.clear(); m.noted = 0.0
 		if m.at >= 0 && m.at < SERVERS.len: SERVERS[m.at].note.clear()
-struct Veil { old gfx::Texture = gfx::Texture{0}, page int = -9, w int = 0, h int = 0, at real = 0.0, span real = 0.0 }
+struct Veil { old gfx::Texture = gfx::Texture{0}, page int = -9, w int = 0, h int = 0, at real = 0.0, span real = 0.0, direct bool = false }
 VEIL Veil ~= Veil{}
 veil_turn(page int, now real) bool:
-	turn := page != VEIL.page; fade := turn && page >= 0 && VEIL.page >= 0 && !calm() && gfx::scrtex(VEIL.old,4,3,1,gfx::SW,gfx::SH)
+	turn := page != VEIL.page; fade := turn && !VEIL.direct && page >= 0 && VEIL.page >= 0 && !calm() && gfx::scrtex(VEIL.old,4,3,1,gfx::SW,gfx::SH)
 	if fade: shown := gfx::SCR; gfx::SCR = VEIL.old; VEIL.old = shown; VEIL.w = gfx::SW; VEIL.h = gfx::SH; VEIL.at = now; VEIL.span = if VEIL.page > 7 { 0.4 } else { 0.25 }
 	else if VEIL.old.id != 0 && (turn || now-VEIL.at >= VEIL.span || VEIL.w != gfx::SW || VEIL.h != gfx::SH): gfx::release(VEIL.old); VEIL.old = gfx::Texture{0}
 	VEIL.page = page
@@ -10495,6 +10502,7 @@ APPLE ~= false
 NATIVE uint ~= 0
 WINKEY byte[>..] ~= []
 COVERED ~= false
+fast_frame(foc bool, capture int, live bool, motion bool) bool: foc && capture == 0 && live && !COVERED && VEIL.old.id == 0 && games::PAGE.len == 0 && (games::OPEN || motion)
 surface(first bool = false) bool:
 	if !ANDROID || gfx::DEV == 0: return true
 	props u32 := win_props(gfx::WIN)
@@ -10507,7 +10515,7 @@ surface(first bool = false) bool:
 		NATIVE = ptr; COVERED = ptr != 0
 		if ptr != 0 && !first && !gfx::s_claim(gfx::DEV, gfx::WIN): win_drop(ptr); NATIVE = 0
 	unlock_props(props)
-	NATIVE != 0
+	NATIVE != 0 && (gfx::SCR.id != 0 || gfx::create_screen(gfx::SW,gfx::SH))
 WIRES int[>..] ~= []
 DUES real[>..] ~= []
 HOT ~= 0.0
@@ -10774,7 +10782,9 @@ main():
 		ad_h := if ANDROID && door::ADS && ADS_LIVE && !hide_ad { 52.0 as f32 } else { 0.0 as f32 }
 		sx := (if flow::FLIP > 0.0 { gfx::SW as f32-sa.x as f32-sa.z as f32 } else { sa.x as f32 }) / sc; sy := sa.y as f32 / sc; sw := sa.z as f32 / sc; sh := max(120.0, sa.w as f32 / sc - kb - ad_h)
 		ui::edges(ui::rect(sx,sy,sw,sh),ui::rect(0.0,0.0,gfx::SW as f32/sc,if kb > 0.0 { sy+sh } else { gfx::SH as f32/sc })); bg := mob_look::theme().bg_primary
-		gfx::begin_pass(gfx::screen(), gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
+		direct := ANDROID && gfx::DEV != 0 && fast_frame(foc,maxf,live && !m.ex.locked,swiping || m.p_down || gfx::mouse_down(1))
+		VEIL.direct = direct
+		gfx::begin_pass(if direct { gfx::Texture{0} } else { gfx::screen() }, gfx::Texture{0}, float4{(((bg >> 16) & 0xFF) as f32) / 255.0, (((bg >> 8) & 0xFF) as f32) / 255.0, ((bg & 0xFF) as f32) / 255.0, 1.0}); gfx::end_pass()
 		TAP_OK = flow::surface(m.shkind,m.sh_p,m.dleft,m.dright,max(m.dleft_p,m.dright_p),games::OPEN || ask::KIND != 0 || chan_up() || news_up() || trust_up() || front_up(m) || call_busy() || covered()) && !over_pop() && POP.grab < 0.0
 		reader::PEN = c; if gfx::mouse_pressed(1): m.ime_hit = false
 		hop_step()
