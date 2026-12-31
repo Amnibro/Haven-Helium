@@ -61,6 +61,7 @@ use mob_forum
 use mob_utils
 use mob_games
 use mob_webgame
+use mob_rounds
 use mob_play
 use mob_cookie
 use mob_shippy
@@ -2395,7 +2396,7 @@ games_tend(m Mob&):
 	for one play::RESULTS:
 		if m.at < 0 || m.at >= SERVERS.len || !live_io(SERVERS[m.at]): continue
 		let s .= SERVERS[m.at]
-		if one.game[..] != "flappy": net::sio_emit(s.ss[0],"submit-high-score",str("{\"game\":\"",one.game[..],"\",\"score\":",one.score,if one.meta.len > 0 { ",\"meta\":" } else { "" },one.meta[..],"}")[..])
+		if one.game[..] != "flappy" || rounds::STATE == rounds::LEGACY && games::PAGE.len == 0 && rounds::BASE[..] == s.base[..]: net::sio_emit(s.ss[0],"submit-high-score",str("{\"game\":\"",one.game[..],"\",\"score\":",one.score,if one.meta.len > 0 { ",\"meta\":" } else { "" },one.meta[..],"}")[..])
 		net::sio_emit(s.ss[0],"get-high-scores",str("{\"game\":\"",one.game[..],"\"}")[..])
 	play::RESULTS.clear()
 	for one play::WANTS:
@@ -2410,6 +2411,9 @@ games_tick(m Mob&, foc bool):
 	if m.at >= SERVERS.len || m.at < 0: return
 	let s .= SERVERS[m.at]
 	if games::OPEN: webgame::probe(s.base[..],if demo_run() { "" } else { s.token[..] })
+	if games::OPEN && games::GAME[..] == "shippy" && games::PAGE.len == 0: rounds::serve(s.base[..],if demo_run() { "" } else { s.token[..] })
+	sending := rounds::SENT == rounds::SENDING; rounds::pump()
+	if sending && rounds::SENT == rounds::SAVED && rounds::BASE[..] == s.base[..] && live_io(s): net::sio_emit(s.ss[0],"get-high-scores","{\"game\":\"flappy\"}")
 	if games::PAGE.len > 0 && webgame::BASE[..] != s.base[..]: games::stop()
 	if webgame::gone(dir()[..]) == 1:
 		if games::PAGE[..] == webgame::SHOWN[..]: games::stop(); toast(m,"Game closed. Tap it to try again.")
@@ -10633,7 +10637,7 @@ main():
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		if ev.len > 0 && !(games::OPEN && games::PAGE.len > 0): awake = max(awake,clock()+0.1)
 		active_motion := ev.len > 0 || swiping || gfx::mouse_down(1) || m.p_down || flow::alive(GLIDE) || now <= awake
-		budget := if !foc { 40 } else if games::OPEN && games::PAGE.len > 0 { 40 } else if active_motion { if games::OPEN && games::GAME.len > 0 { max(17, games::pace_ms()) } else if presented { 0 } else { 7 } } else if media { 7 } else if games::OPEN { games::pace_ms() } else { 31 }
+		budget := if !foc { 40 } else if games::OPEN && games::PAGE.len > 0 { 40 } else if games::OPEN && games::GAME[..] == "shippy" && shippy::playing() && play::LIVE { 5 } else if active_motion { if games::OPEN && games::GAME.len > 0 { max(17, games::pace_ms()) } else if presented { 0 } else { 7 } } else if media { 7 } else if games::OPEN { games::pace_ms() } else { 31 }
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])

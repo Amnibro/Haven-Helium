@@ -1,0 +1,48 @@
+namespace rounds
+use os
+use json
+use net.http
+use sec_vault
+use core
+struct Round { id byte[>..] = [], seed int = 0, at real = 0.0 }
+NONE := 0
+ASKING := 1
+READY := 2
+FAILED := 3
+LEGACY := 4
+SENDING := 1
+SAVED := 2
+LOST := 3
+BASE byte[>..] ~= []
+TOKEN byte[>..] ~= []
+STATE ~= 0
+SENT ~= 0
+SINCE real ~= 0.0
+NEXT Round ~= Round{}
+ASK net::Http[>..] ~= []
+SEND net::Http[>..] ~= []
+head() byte[>..]: str("Authorization: Bearer ", TOKEN, "\r\nContent-Type: application/json\r\n")
+fetch(): ASK.clear(); NEXT = Round{}; STATE = ASKING; SINCE = clock(); ASK.push(sec_vault::http_open("POST", str(BASE, "/api/high-scores/round")[..], head()[..], "{\"game\":\"flappy\"}"))
+read(body const byte[:], out Round&) bool:
+	d json::Doc ~= json::Doc{}; r, e := json::parse(body, d)
+	if r < 0 || !core::obj(d, r) || json::member(d, r, "seed") < 0: return false
+	out.id = core::gs(d, r, "round"); out.seed = core::gi(d, r, "seed"); out.at = clock(); out.id.len > 0
+serve(base const byte[:], token const byte[:]):
+	if BASE[..] != base || TOKEN[..] != token: BASE = str(base); TOKEN = str(token); ASK.clear(); NEXT = Round{}; STATE = NONE
+	if BASE.len == 0 || TOKEN.len == 0: return
+	if STATE == NONE || STATE == READY && clock() - NEXT.at > 3600.0 || STATE == FAILED && clock() - SINCE > 30.0: fetch()
+pump():
+	if ASK.len > 0:
+		got := net::http_pump(ASK[0])
+		if got != net::HTTP_PENDING || clock() - SINCE > 15.0:
+			fine := got == net::HTTP_DONE && ASK[0].status == 200 && read(ASK[0].body[..], NEXT)
+			STATE = if fine { READY } else if got == net::HTTP_DONE && ASK[0].status == 404 { LEGACY } else { FAILED }; ASK.clear()
+	if SEND.len > 0:
+		got := net::http_pump(SEND[0])
+		if got != net::HTTP_PENDING: SENT = if got == net::HTTP_DONE && SEND[0].status == 200 { SAVED } else { LOST }; SEND.clear()
+take() Round: r := copy(NEXT); NEXT = Round{}; if STATE == READY { STATE = NONE }; r
+body(id const byte[:], flaps const int[:], ticks int) byte[>..]:
+	o ~= str("{\"game\":\"flappy\",\"round\":", core::jq(id), ",\"flaps\":[")
+	for i flaps.len: o.append(str(if i > 0 { "," } else { "" }, flaps[i])[..])
+	o.append(str("],\"ticks\":", ticks, "}")[..]); o
+send(id const byte[:], flaps const int[:], ticks int): SENT = SENDING; SEND.clear(); SEND.push(sec_vault::http_open("POST", str(BASE, "/api/high-scores")[..], head()[..], body(id, flaps, ticks)[..]))
