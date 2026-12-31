@@ -14,10 +14,18 @@ main() int:
 	e := mob_inbox::parse("share\n0\n9\n/a\n",0.0); check(e.files.len == 1 && e.text.len == 0,"short list stops")
 	s core::Srv ~= core::Srv{}; s.base = str("http://x"); s.rev = 7
 	s.chans.push(core::Chan{id:1,name:str("general"),code:str("a"),pos:1}); s.chans.push(core::Chan{id:2,name:str("rules"),code:str("b"),pos:2,ro:true}); s.chans.push(core::Chan{id:3,name:str("words"),code:str("c"),pos:3,media_ok:false}); s.chans.push(core::Chan{name:str("milo"),code:str("d"),dm:true})
-	mob_inbox::HELD = a; check(mob_inbox::list(s,"Direct Messages",true),"somewhere to post")
-	check(mob_inbox::LINES.len == 5 && mob_inbox::LINES[0].k < 0 && mob_inbox::LINES[1].label[..] == "🔒 milo" && mob_inbox::LINES[1].ok,"direct messages first")
-	check(mob_inbox::LINES[2].ok && !mob_inbox::LINES[3].ok && !mob_inbox::LINES[4].ok,"read-only and text-only rooms greyed for files")
-	mob_inbox::HELD = b; mob_inbox::SEEN = -1; mob_inbox::list(s,"Direct Messages",false); check(mob_inbox::LINES[0].ok && mob_inbox::LINES[2].ok && mob_inbox::LINES[4].k == 3,"text allowed in text-only room, direct last")
+	s.chans.push(core::Chan{id:5,name:str("nested"),code:str("e"),parent:2,pos:1}); s.chans.push(core::Chan{id:6,name:str("notes"),code:str("f"),cat:str("Closed"),pos:9,ro:true})
+	mob_inbox::HELD = a; check(mob_inbox::open(s,true) && mob_inbox::TAB == 1,"direct messages tab first when they lead")
+	check(mob_inbox::LINES.len == 2 && mob_inbox::LINES[0].k == 0 && mob_inbox::LINES[1].k == 4 && mob_inbox::LINES[1].depth == 0,"only rooms that take files, a sub-channel of a hidden room moves out")
+	check(mob_inbox::PEOPLE.len == 2 && mob_inbox::PEOPLE[0].k < 0 && mob_inbox::PEOPLE[0].n == 1 && mob_inbox::PEOPLE[1].k == 3,"offline person under one heading")
+	check(mob_inbox::summary()[..] == "one.png +1","what is being shared")
+	s.users.push(core::User{id:9,name:str("milo"),on:true}); s.chans[3].peer = 9; s.chans[1].ro = false; s.rev += 1; mob_inbox::HELD = b
+	check(mob_inbox::open(s,false) && mob_inbox::TAB == 0 && mob_inbox::LINES.len == 4,"text goes to text-only rooms, a category with nothing open is left out")
+	deep ~= -1; for i mob_inbox::LINES.len: if mob_inbox::LINES[i].k == 4: deep = mob_inbox::LINES[i].depth
+	check(deep == 1 && mob_inbox::PEOPLE[0].label[..] == "Online" && mob_inbox::summary()[..] == "hi","nesting, presence and text")
+	mob_inbox::fold(1,"Online"); check(mob_inbox::shut(1,"Online") && !mob_inbox::shut(0,"Online"),"folds stay in their tab"); mob_inbox::fold(1,"Online"); check(!mob_inbox::shut(1,"Online"),"unfold")
+	for i s.chans.len: s.chans[i].ro = true
+	s.rev += 1; check(mob_inbox::open(s,false) && mob_inbox::TAB == 1,"opens on DMs when no channel can be used")
 	check(mob_inbox::joined("draft \n",mob_inbox::HELD.text[..])[..] == "draft\nhi" && mob_inbox::joined("  ",mob_inbox::HELD.text[..])[..] == "hi","text joins the draft")
 	mob_inbox::drop(); check(!mob_inbox::waiting(),"dropped")
 	print(BAD," failed\n"); if BAD > 0 { exit(1) }
