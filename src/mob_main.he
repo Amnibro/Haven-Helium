@@ -742,7 +742,7 @@ start_ime(m Mob&, kind int, many bool = true, fresh bool = true, act int = -1):
 AFTURN ~= 0
 af_emit(m Mob&, kind const byte[:], x f32, y f32, w f32, h f32):
 	if !IS_MOB: return
-	sc := scale(m); state := str(kind, "\n", max(0, ((if flow::FLIP > 0.0 { flow::FLIP - x - w } else { x }) * sc) as int), "\n", max(0, (y * sc) as int), "\n", max(1, (w * sc) as int), "\n", max(1, (h * sc) as int), "\n", if kind == "none" { 0 } else { AFTURN }, "\n")
+	sc := scale(m); state := str(kind, "\n", max(0, ((if flow::FLIP > 0.0 { flow::FLIP - x - w } else { x }) * sc) as int), "\n", max(0, (y * sc) as int), "\n", max(1, (w * sc) as int), "\n", max(1, (h * sc) as int), "\n", if kind == "none" { 0 } else { AFTURN }, "\n",max(0,((if flow::FLIP > 0.0 { flow::FLIP-x-w+50.0 } else { x })*sc) as int),"\n",max(0,((y+64.0)*sc) as int),"\n",max(1,((w-50.0)*sc) as int),"\n")
 	if m.af_last[..] != state[..]: m.af_last = state; write_file_atomic(str(dir(), "/af-state.txt")[..], m.af_last[..])
 b64dec(s const byte[:]) byte[>..]:
 	o byte[>..] ~= []; v ~= 0; b ~= 0
@@ -1544,13 +1544,13 @@ drag_scroll(m Mob&, id int, area ui::Rect, sc f32&, maxsc int, horizontal bool =
 	at := if horizontal { mp.x } else { mp.y }
 	over := TAP_OK && !settings::SLIDE && !SLIDE.on && !SCRUB && inside(mp,area) && (maxsc > 0 || id == CARD || !CARDON)
 	mw := if over { -gfx::mouse_wheel() * 47.0 } else { 0.0 }
-	sc = clamp(sc,0.0,maxsc as f32); span := if horizontal { area.w } else { area.h }; still := mob_look::LOOK.reduce_motion
+	sc = clamp(sc,0.0,maxsc as f32); span := if horizontal { area.w } else { area.h }; still := access::scroll_reduced()
 	if gfx::mouse_pressed(1) && over:
 		m.my0 = if horizontal { m.p_x0 } else { m.p_y0 }; m.mdrag = id; m.msc0 = sc; flow::grab(GLIDE,id,m.my0,span); DID_DRAG = DID_DRAG || GLIDE.caught
 	else if mw != 0.0 && GLIDE.owner != id: flow::grab(GLIDE,id,at,span)
 	if GLIDE.owner != id: return
 	GLIDE.seen = true
-	if m.mdrag == id && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && at != GLIDE.last):
+	if m.mdrag == id && (gfx::mouse_down(1) || gfx::mouse_released(1) && at != GLIDE.last):
 		dy := at - m.my0; GLIDE.last = at; flow::track(GLIDE,at)
 		if abs(dy) > 7.0 || m.tdrag || GLIDE.caught: m.tdrag = true; DID_DRAG = true; flow::haul(sc,GLIDE,m.msc0,dy,maxsc,still); sc += flow::snap(GLIDE.pull)
 		if gfx::mouse_down(1): return
@@ -3334,15 +3334,15 @@ draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	label_at(c,m.f_sm,ui::rect(pill.x+40.0,pill.y+(38.0-ui::font_height(m.f_sm))*0.5,pw-64.0,ui::font_height(m.f_sm)+3.0),shown[..],bg,t.text_muted); draw_emoji_sprite(c,m,"✏️",pill.x+pw-27.0,pill.y+12.0,14.0,bg,t.text_muted)
 	if tapped(pill): login_back(m)
 	if sec_vault::carried(base[..]) >= 0: yy += draw_wrap(c,m.f_sm,lang::t(sec_vault::OPENLY),fx,yy+49.0,fw,17.0*FS,bg,t.warning,true,true)+7.0
-	yy += 70.0; idle := m.busy == 0; if FILLED == 1 { FILLED = 0; ATEND = true }
+	yy += 70.0; login_top := yy; idle := m.busy == 0; if FILLED == 1 { FILLED = 0; ATEND = true }
 	uev := front_field(c,m,x,y,fx, yy, fw, 52.0, m.user[..], m.nl, lang::t("Username"), 3, false, 12.0); if uev & ui::EDIT_ACTIVE != 0 { seat = float2{1.0,yy} }; edge(c,ui::rect(fx,yy,fw,52.0),uev); yy += 64.0
 	if FILLED == 2: FILLED = 0; ATEND = true
 	ui::fill_rect(c,ui::rect(fx,yy,fw,52.0),mob_look::rad(12.0),mob_look::col_opaque(t.bg_tertiary)); pev := front_field(c,m,x,y,fx, yy, fw - 50.0, 52.0, m.pass[..], m.pl, lang::t("Password"), if m.showpw { 5 } else { 4 }, true, 12.0)
 	edge(c,ui::rect(fx,yy,fw,52.0),pev); eye := ui::rect(fx+fw-50.0,yy+2.0,48.0,48.0)
 	if pev & ui::EDIT_ACTIVE != 0: entry::KEEP.push(eye); seat = float2{2.0,yy}
 	if ibtn_clear(c,eye,if m.showpw { 13 } else { 14 },21.0,t.text_secondary): m.showpw = !m.showpw; m.ime_hit = true
-	yy += 68.0; hole := ui::rect(fx,seat.y,if seat.x == 1.0 { fw } else { fw-52.0 },52.0); AFTURN += if seat.x > 0.0 && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(),hole) { 1 } else { 0 }
-	if !gfx::mouse_down(1) && !gfx::mouse_released(1) { if gfx::IME_TEXT.len == 0 && (if seat.x == 1.0 { m.nl } else if seat.x == 2.0 { m.pl } else { 1 }) == 0 { af_emit(m,if seat.x == 1.0 { "user" } else { "pass" },hole.x,hole.y,hole.w,hole.h) } else { af_emit(m,"none",0.0,0.0,1.0,1.0) } }
+	yy += 68.0; hole := ui::rect(fx,seat.y,if seat.x == 1.0 { fw } else { fw-50.0 },52.0); AFTURN += if seat.x > 0.0 && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(),hole) { 1 } else { 0 }
+	if !gfx::mouse_down(1) && !gfx::mouse_released(1): if seat.x > 0.0 { af_emit(m,if seat.x == 1.0 { "user" } else { "pass" },fx,login_top,fw,52.0) } else { af_emit(m,"none",0.0,0.0,1.0,1.0) }
 	if FRONT.code:
 		yy += draw_wrap(c,m.f_sm,lang::t("This server requires a registration token"),fx,yy,fw,17.0*FS,bg,t.warning)+7.0
 		tev := front_field(c,m,x,y,fx, yy, fw, 52.0, m.regtok[..], m.rtl, lang::t("Registration token (if required)"), 3, true, 12.0); if tev & ui::EDIT_ACTIVE != 0 { seat = float2{3.0,yy} }; if tev & ui::EDIT_COMMITTED != 0 && idle { m.reg = true; login_submit(m) }; edge(c,ui::rect(fx,yy,fw,52.0),tev); yy += 68.0
@@ -4424,7 +4424,7 @@ draw_frag(c ui::Context, m Mob&, s core::Srv&, ms core::Msg&, disp const byte[:]
 	return false
 grid_drag(m Mob&, key int, area ui::Rect, sc f32&, most int):
 	mp := mpos(); over := TAP_OK && inside(mp,area) && (!CLIP_ON || inside(mp,ui::rect(CLIP_X,CLIP_Y,CLIP_W,CLIP_H)))
-	sc = clamp(sc,0.0,most as f32); still := mob_look::LOOK.reduce_motion
+	sc = clamp(sc,0.0,most as f32); still := access::scroll_reduced()
 	if over && gfx::mouse_pressed(1): GRAB = Grab{id:key,from:sc}; flow::grab(GLIDE,key,mp.x,area.w); m.sw_id = 0; DID_DRAG = DID_DRAG || GLIDE.caught
 	if GLIDE.owner != key: return
 	GLIDE.seen = true
@@ -5334,9 +5334,9 @@ draw_msgs(c ui::Context, m Mob&, s core::Srv&, x f32, y f32, w f32, h f32, wx f3
 	ROWS.lastmax = maxsc; m.msc = clamp(m.msc,0.0,maxsc as f32)
 	s.roll.low = !held && !s.mid && m.msc >= maxsc-90 && mob_look::LOOK.auto_scroll[..] != "manual"
 	glance(m,s,m.msc >= maxsc-20,flow::follow(mob_look::LOOK.auto_scroll[..],maxsc,m.msc as int))
-	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0; still := mob_look::LOOK.reduce_motion
+	mp := mpos(); area := ui::rect(x, y, w, h); can := TAP_OK && !m.dleft && !m.dright && m.shkind == 0; still := access::scroll_reduced()
 	if can && !SLIDE.on && !SCRUB && gfx::mouse_pressed(1) && inside(float2{m.p_x0,m.p_y0}, area): m.mdrag = 1; m.my0 = m.p_y0; m.msc0 = m.msc; flow::grab(m.mvel,1,m.p_y0,h); DID_DRAG = DID_DRAG || m.mvel.caught; m.sw_dx = 0.0
-	if m.mdrag == 1 && (gfx::mouse_down(1) || DID_DRAG && gfx::mouse_released(1) && mp.y != m.mvel.last):
+	if m.mdrag == 1 && (gfx::mouse_down(1) || gfx::mouse_released(1) && mp.y != m.mvel.last):
 		dx := mp.x - m.p_x0; dy := mp.y - m.my0; m.mvel.last = mp.y; flow::track(m.mvel,mp.y)
 		if peel_home(m,s,x,w,dx,dy) || m.p_down && !m.ime_hit && mob_look::LOOK.layout[..] != "amniview" && flow::drawer_intent(m.p_x0-x,w,dx,dy): m.mvel = flow::Motion{}
 		else if swiping(m,x,w,dx,dy):
@@ -10819,7 +10819,7 @@ main():
 		if shot.len > 0 && m.fno == maxf - 2: gfx::save_png(gfx::screen(), shot[..])
 		if ev.len > 0 && !(games::OPEN && games::PAGE.len > 0): awake = max(awake,clock()+0.1)
 		active_motion := ev.len > 0 || swiping || gfx::mouse_down(1) || m.p_down || flow::alive(GLIDE) || now <= awake
-		budget := if !foc { 40 } else if games::OPEN && games::PAGE.len > 0 { 40 } else if games::OPEN && games::GAME[..] == "shippy" && shippy::playing() && play::LIVE { 5 } else if active_motion { if games::OPEN && games::GAME.len > 0 { max(17, games::pace_ms()) } else if presented { 0 } else { 7 } } else if media { 7 } else if games::OPEN { games::pace_ms() } else { 31 }
+		budget := if !foc { 40 } else if games::OPEN { games::pace_ms(presented,active_motion) } else if active_motion { if presented { 0 } else { 7 } } else if media { 7 } else { 31 }
 		delay := budget - ((clock() - now) * 1000.0) as int
 		if delay > 0: sleep_ms(delay)
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
