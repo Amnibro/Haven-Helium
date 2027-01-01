@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 9.6.3
+
+### Fixed
+
+- Fixed Android microphone capture silently dying in private and voice calls when communication audio routing activates or switches between phone speaker, earpiece, wired headsets, and Bluetooth earbuds by recovering AAudio recording streams on disconnect instead of terminating the recording device.
+- Configured Android voice calls to use the `VOICE_COMMUNICATION` AAudio input preset with universal 16-bit PCM capture and automatic native sample-rate fallback across phone microphones and Bluetooth headsets, while preserving connected earbuds on call join and resetting stale output device selections.
+- Removed a duplicate `a=ssrc: msid:` SDP line in WebRTC offers and answers and added a capture-stall recovery check in `rtc`.
+
 ## 9.6.2
 
 ### Fixed

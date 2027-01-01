@@ -16,6 +16,7 @@ B="$C/arm64-95"
 mkdir -p "$B/src"
 [ -d "$C/sdl-android" ] || cp -R "$PKG/third_party/SDL" "$C/sdl-android"
 cp -f "$PKG/third_party/SDL/src/gpu/vulkan/SDL_gpu_vulkan.c" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c"
+cp -f "$PKG/third_party/SDL/src/audio/aaudio/SDL_aaudio.c" "$C/sdl-android/src/audio/aaudio/SDL_aaudio.c"
 (cd "$D" && "$HCN" build arm32_runtime.he -o "$B/arm32-runtime")
 (cd "$D" && "$HCN" build input_runtime.he -o "$B/input-runtime" && "$B/input-runtime" "${HC_LIB:-$(dirname "$HRT")/lib}" "$B/input-lib" "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c" "$HRT" "$C/hrt-android.h")
 HRT="$C/hrt-android.h"
@@ -62,6 +63,7 @@ EXTRA_C="-DHR_ALIAS=1 -DHR_LOGCAT=1"
 if [ "$ABI" = armeabi-v7a ]; then
 	[ -d "$B/sdl32" ] || cp -r "$C/sdl-android" "$B/sdl32"
 	cp -f "$C/sdl-android/src/gpu/vulkan/SDL_gpu_vulkan.c" "$B/sdl32/src/gpu/vulkan/SDL_gpu_vulkan.c"
+	cp -f "$C/sdl-android/src/audio/aaudio/SDL_aaudio.c" "$B/sdl32/src/audio/aaudio/SDL_aaudio.c"
 	"$C/arm64-95/arm32-runtime" "$B/src" "$HRT_SDL" "$B/sdl32"
 	SDL_DIR="$B/sdl32"
 	EXTRA_C="-DHR_ALIAS=1 -DHR_LOGCAT=1 -fmax-type-align=1 -Wno-int-conversion"
@@ -132,7 +134,7 @@ AAB="$D/app/build/outputs/bundle/$KIND/app-$KIND.aab"
 rm -f "$APK" "$AAB"
 TASKS=("assemble${KIND^}")
 [ "$KIND" = release ] && TASKS+=("bundleRelease")
-(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90602 -Phv.ver=9.6.2 "${TASKS[@]}")
+(cd "$D" && sh ./gradlew -q --no-daemon -Pabis="${ABIS// /,}" -Phv.code=90603 -Phv.ver=9.6.3 "${TASKS[@]}")
 BT="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/* | sort -V | tail -1)"
 "$BT/zipalign" -c -P 16 4 "$APK"
 echo "$APK"

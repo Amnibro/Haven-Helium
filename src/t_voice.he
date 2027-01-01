@@ -1,0 +1,65 @@
+use rtc
+use mic
+use os
+use math
+use json
+check(ok bool, name const byte[:]):
+	print(if ok { "PASS " } else { "FAIL " },name)
+	if !ok: exit(1)
+gs(d json::Doc&, n int, k const byte[:]) byte[>..]:
+	o byte[>..] ~= []; s, ok := json::as_string(d,json::member(d,n,k)); if ok { o.append(s) }; o
+sdp_of(ev const byte[:]) byte[>..]:
+	d := json::Doc{}; r, bad := json::parse(ev,d)
+	if bad.len > 0: return str("")
+	k ~= json::member(d,r,"offer"); if k < 0 { k = json::member(d,r,"answer") }
+	if k < 0 { str("") } else { gs(d,k,"sdp") }
+count_sub(h const byte[:], n const byte[:]) int:
+	c ~= 0; at ~= 0
+	while at < h.len:
+		k := find(h[at..],n)
+		if k < 0: break
+		c += 1; at += k+n.len
+	c
+pump(a rtc::Call&, b rtc::Call&, offer_sdp byte[>..]&):
+	i ~= 0
+	while i+1 < a.sig.len:
+		ev := a.sig[i][..]; body := a.sig[i+1][..]; d := json::Doc{}; r, bad := json::parse(body,d)
+		if bad.len == 0 && ev == "voice-offer": s := sdp_of(body); offer_sdp = copy(s); rtc::on_offer(b,1,s[..],"o1")
+		else if bad.len == 0 && ev == "voice-answer": s := sdp_of(body); rtc::on_answer(b,2,s[..])
+		else if bad.len == 0 && ev == "voice-ice-candidate": c := json::member(d,r,"candidate"); if c >= 0 { ln := gs(d,c,"candidate"); rtc::on_cand(b,1,ln[..]) }
+		i += 2
+	a.sig.clear()
+voice_pass(bt bool) int:
+	ch := mic::Chain{}; mic::start(ch,true); ch.mode = 1; ch.sens = 10; z f32[>..] ~= []; z.resize(960,0.0); sent ~= 0
+	for fr 77:
+		pcm f32[>..] ~= []; pcm.resize(960,0.0)
+		for i 960:
+			t := ((fr*960+i) as real)/48000.0; env := 0.5+0.5*sin(6.283185307179586*3.0*t); f0 := 175.0+35.0*sin(6.283185307179586*2.0*t)
+			s := sin(6.283185307179586*f0*t)+0.5*sin(6.283185307179586*2.0*f0*t)+0.25*sin(6.283185307179586*3.0*f0*t)
+			pcm[i] = ((if bt { 0.02 } else { 0.04 })*env*s) as f32
+		mic::clean(ch,pcm,z[..]); mic::gate(ch,pcm,(fr as real)*0.02)
+		if ch.gain > 0.001: sent += 1
+	mic::stop(ch); sent
+main():
+	a := rtc::Call{}; b := rtc::Call{}; a.lip = 0x7f000001; b.lip = 0x7f000001; a.quiet = true; b.quiet = true; a.sens = 10; b.sens = 10; offer byte[>..] ~= []
+	t0 := clock(); z f32[>..] ~= []; z.resize(960,0.0); rtc::join(a,"dm-voice-test",t0); rtc::join(b,"dm-voice-test",t0); a.sig.clear(); b.sig.clear(); rtc::offer_to(a,2)
+	for step 97:
+		sleep_ms(12); now := clock(); pump(a,b,offer); pump(b,a,offer); rtc::step(a,now); rtc::step(b,now)
+		if a.peers.len > 0 && a.peers[0].tx.len > 0:
+			pcm f32[>..] ~= []; pcm.resize(960,0.0)
+			for i 960:
+				t := ((step*960+i) as real)/48000.0; env := 0.5+0.5*sin(6.283185307179586*3.0*t); f0 := 175.0+35.0*sin(6.283185307179586*2.0*t)
+				pcm[i] = (0.07*env*(sin(6.283185307179586*f0*t)+0.5*sin(6.283185307179586*2.0*f0*t)+0.25*sin(6.283185307179586*3.0*f0*t))) as f32
+			mic::clean(a.ch,pcm,z[..]); rtc::frame(a,pcm[..])
+	check(offer.len > 0 && count_sub(offer[..]," msid:") == 1 && find(offer[..],"msid:haven mic") < 0,"SDP emits single RFC 8830 msid per SSRC")
+	check(a.txn > 20 && b.peers.len == 1 && b.peers[0].rxn > 15 && b.peers[0].rxe > 10.0,"2-peer WebRTC voice loopback delivers audio")
+	rtc::leave(a); rtc::leave(b)
+	check(voice_pass(false) > 40 && voice_pass(true) > 40,"mic chain passes fullband and Bluetooth SCO speech at sens 10")
+	ir byte[>..] ~= []; read_file("../android/input_runtime.he",ir); if ir.len == 0 { read_file("android/input_runtime.he",ir) }
+	check(find(ir[..],"AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION") > 0 && find(ir[..],"RecoverAAudioDevice(device)") > 0 && find(ir[..],"AAUDIO_FORMAT_PCM_I16") > 0,"input_runtime patches AAudio recording recovery and voice preset")
+	sh byte[>..] ~= []; read_file("../android/build.sh",sh); if sh.len == 0 { read_file("android/build.sh",sh) }
+	check(count_sub(sh[..],"SDL_aaudio.c") >= 4,"build.sh stages patched SDL_aaudio.c for all ABIs including armeabi-v7a")
+	br byte[>..] ~= []; read_file("../android/bridge/android.he",br); if br.len == 0 { read_file("android/bridge/android.he",br) }
+	check(find(br[..],"[26, 7, 22, 3, 4, 27]") > 0 && find(br[..],"method(\"voiceRoute\", \"Z\")") > 0,"Android bridge prefers earbuds on default route and resets stale output")
+	mb byte[>..] ~= []; read_file("mob_main.he",mb); if mb.len == 0 { read_file("src/mob_main.he",mb) }
+	check(find(mb[..],"SDL_ANDROID_AAUDIO_INPUT_PRESET") > 0,"mob_main configures AAudio VOICE_COMMUNICATION preset on call join")
