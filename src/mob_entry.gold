@@ -29,6 +29,7 @@ edge(v const byte[:], at int, prev bool) int:
 		if j >= at: return if prev { i } else { j }
 		i = j
 	i
+ime_edge(v const byte[:], at int, back bool) int: if at <= 0 { 0 } else if at >= v.len { v.len } else if !back { edge(v,at,false) } else if edge(v,at,false) == at { at } else { edge(v,at,true) }
 replace_range(buf byte[:], bl int&, lo int, hi int, add const byte[:]) int:
 	n := prefix(add,buf.len - 1 - bl + hi - lo)
 	if n == 0 && add.len != 0: return -1
@@ -66,13 +67,13 @@ ordered(d ui::Ed&, buf byte[:], bl int&, ev const gfx::Event[:], filter int, pas
 		lo ~= min(cursor,anchor); hi ~= max(cursor,anchor)
 		add byte[>..] ~= []
 		if e.kind == gfx::EVENT_TEXT:
-			i -= 1
+			gfx::IME_START = 0; gfx::IME_LEN = 0; i -= 1
 			while i < ev.len && ev[i].kind == gfx::EVENT_TEXT:
 				cp := ev[i].codepoint as int; i += 1
 				if cp >= 32 && cp != 127 && ui::fbase(filter,cp): text::utf8_put(add,cp)
 			if add.len == 0: continue
 		else if e.kind == gfx::EVENT_KEY && e.down:
-			sc := e.scancode as int
+			gfx::IME_START = 0; gfx::IME_LEN = 0; sc := e.scancode as int
 			if cmd && e.keycode == 'a': anchor = 0; cursor = bl; changed = true; continue
 			if cmd && (e.keycode == 'c' || e.keycode == 'x'):
 				if lo == hi || hide: continue
@@ -335,8 +336,8 @@ edit(c ui::Context, fl int, buf byte[:], bl int&, filter int, hide bool = false,
 		let inp .= u.inp
 		inp.tl = 0
 		for key [ui::KEY_ENTER,ui::KEY_DEL,ui::KEY_BACKSPACE,ui::KEY_LEFT,ui::KEY_RIGHT,ui::KEY_TEXT_SELECT_ALL,ui::KEY_PASTE,ui::KEY_COPY,ui::KEY_CUT]: inp.keys[key].clicked = 0
-		if clip.len > 0: copy_selection(u,clip[..])
 		if DID == 4: d.cursor = max(d.sel_start,d.sel_end); d.sel_start = d.cursor; d.sel_end = d.cursor; BAR = false
+		if clip.len > 0: copy_selection(u,clip[..])
 		if changed || DID == 5: BAR = false
 	b ~= ui::Rect{0.0, 0.0, 0.0, 0.0}; state := ui::widget_into(c,b)
 	let u .= ui::CT[k]
@@ -361,8 +362,8 @@ edit(c ui::Context, fl int, buf byte[:], bl int&, filter int, hide bool = false,
 	lines := if multi { FLOW.lines[..] } else { lone[..] }
 	let d .= u.ws[wi].ed
 	if mine != active: ret |= if active { ui::EDIT_ACTIVATED as int } else { ui::EDIT_DEACTIVATED as int }
-	if active && !mine: d.active = 1; d.name = id; d.sx = 0; d.sy = 0; BAR = false; HOLD = 0
-	else if mine && !active: d.active = 0
+	if active && !mine: d.active = 1; d.name = id; d.sx = 0; d.sy = 0; BAR = false; HOLD = 0; gfx::IME_START = 0; gfx::IME_LEN = 0
+	else if mine && !active: d.active = 0; gfx::IME_START = 0; gfx::IME_LEN = 0
 	ret |= if active { ui::EDIT_ACTIVE as int } else { ui::EDIT_INACTIVE as int }
 	total := lines.len as f32*rh; ih := max(rh,b.h-(if multi { 9.0 } else { 0.0 })); deep := multi && total > ih+1.0
 	sx ~= if active { d.sx as f32 } else { 0.0 }; sy ~= if active { d.sy as f32 } else { 0.0 }
@@ -391,6 +392,7 @@ edit(c ui::Context, fl int, buf byte[:], bl int&, filter int, hide bool = false,
 		if PAN.armed: sy = pan(AT.y,sy,total-ih)
 		if PAN.armed && PAN.on: PULL = true; BAR = false; LASTTAP = 0.0
 		else if hit || drag || pull || HOLD != 0:
+			gfx::IME_START = 0; gfx::IME_LEN = 0
 			q := if pull || HOLD != 0 { float2{AT.x,if pull { AT.y-rh*0.5-7.0 } else { AT.y }} } else { u.inp.pos }
 			r := clamp(((q.y-top+sy)/max(1.0 as f32,rh)) as! int,0,lines.len-1)
 			at := seek(f,view,lines[r],r+1 < lines.len && lines[r+1].a == lines[r].b,q.x-b.x-PADX+sx)
@@ -424,13 +426,23 @@ edit(c ui::Context, fl int, buf byte[:], bl int&, filter int, hide bool = false,
 	st ~= u.st.edit; fg := if active { st.text_active } else { st.text_normal }; hue := if TINT.a > 0 { TINT } else { st.selected_hover }
 	ui::draw_item(u,wi,b,if active { st.active } else { st.normal },st.rounding,st.border,st.border_color,st.color_factor)
 	old := ui::cbget(u,wi).clip; ui::push_scissor_b(u,wi,ui::unify(old,b.x+3.0,b.y,b.x+b.w-3.0,b.y+b.h))
-	lo := min(cur,anc); hi := max(cur,anc); ox := b.x+PADX-sx
+	lo := min(cur,anc); hi := max(cur,anc); plo ~= 0; phi ~= 0; preview := active && lo == hi && gfx::IME_TEXT.len == 0 && gfx::IME_START != gfx::IME_LEN
+	if preview:
+		ulen := ui::ed_ulen(buf,0,bl); pa := clamp(d.cursor as int+gfx::IME_START,0,ulen); pb := clamp(d.cursor as int+gfx::IME_LEN,0,ulen); p0 := min(pa,pb); p1 := max(pa,pb)
+		plo = if hide { min(p0*3,view.len) } else { ime_edge(view,offset(view,p0),true) }
+		phi = if hide { min(p1*3,view.len) } else { ime_edge(view,offset(view,p1),false) }
+		pe := if gfx::IME_START < 0 { plo } else { phi }; pr := row_of(lines,pe); px := span(f,view,lines[pr].a,pe); py := pr as f32*rh
+		sx = if px < sx { max(0.0 as f32,px-iw*0.25) } else if px > sx+iw { px-iw*0.75 } else { sx }
+		sy = if py < sy { py } else if py+rh > sy+ih { py+rh-ih } else { sy }
+		sx = if multi { 0.0 } else { clamp(sx,0.0,max(0.0 as f32,span(f,view,0,view.len)-iw)) }; sy = if deep { clamp(sy,0.0,total-ih) } else { 0.0 }
+		d.sx = (sx as! int) as u32; d.sy = (sy as! int) as u32; sx = d.sx as f32; sy = d.sy as f32
+	hlo := if lo < hi { lo } else { plo }; hhi := if lo < hi { hi } else { phi }; ox := b.x+PADX-sx
 	GRIP = if active && !rom { Grip{on: true, sel: lo != hi, hide: hide, fixed: fixed, full: lo == 0 && hi == view.len, empty: view.len == 0, rh: rh, box: b} } else { GRIP }
 	for i lines.len:
 		l := lines[i]; y := top+i as f32*rh-sy
 		if y+rh < b.y || y > b.y+b.h: continue
-		if active && lo < hi && lo < l.b+1 && hi > l.a:
-			x0 := span(f,view,l.a,max(lo,l.a)); x1 := span(f,view,l.a,min(hi,l.b))+(if hi > l.b { 5.0 } else { 0.0 })
+		if active && hlo < hhi && hlo < l.b+1 && hhi > l.a:
+			x0 := span(f,view,l.a,max(hlo,l.a)); x1 := span(f,view,l.a,min(hhi,l.b))+(if hhi > l.b { 5.0 } else { 0.0 })
 			ui::fill_rect_b(u,wi,ui::Rect{ox+x0,y,x1-x0,rh},0.0,ui::Color{hue.r,hue.g,hue.b,97})
 		j ~= l.a; from ~= l.a; x ~= ox
 		while j < l.b:
@@ -441,7 +453,7 @@ edit(c ui::Context, fl int, buf byte[:], bl int&, filter int, hide bool = false,
 			if j > from: seg := ui::text_width(f,view[from..j]); ui::draw_text_b(u,wi,ui::Rect{x,y,seg+9.0,rh},view[from..j],u.font,ui::Color{0,0,0,0},fg); x += seg
 			ICONS.push(Icon{j,j+n,x,y,fh}); x += fh; j += n; from = j
 		if from < l.b: ui::draw_text_b(u,wi,ui::Rect{x,y,ui::text_width(f,view[from..l.b])+9.0,rh},view[from..l.b],u.font,ui::Color{0,0,0,0},fg)
-	if active && lo == hi && !fixed: ui::fill_rect_b(u,wi,ui::Rect{ox+cx-1.0,top+cy-sy,2.0,rh},0.0,if TINT.a > 0 { ui::Color{TINT.r,TINT.g,TINT.b,255} } else { st.cursor_normal })
+	if active && hlo == hhi && !fixed: ui::fill_rect_b(u,wi,ui::Rect{ox+cx-1.0,top+cy-sy,2.0,rh},0.0,if TINT.a > 0 { ui::Color{TINT.r,TINT.g,TINT.b,255} } else { st.cursor_normal })
 	ui::push_scissor_b(u,wi,old)
 	if active:
 		ra := row_of(lines,lo); rb := row_of(lines,hi)

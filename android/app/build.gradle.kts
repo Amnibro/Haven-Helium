@@ -13,8 +13,8 @@ android {
         applicationId = appId
         minSdk = 26
         targetSdk = 36
-        versionCode = (providers.gradleProperty("hv.code").orNull ?: "90601").toInt()
-        versionName = providers.gradleProperty("hv.ver").orNull ?: "9.6.1"
+        versionCode = (providers.gradleProperty("hv.code").orNull ?: "90602").toInt()
+        versionName = providers.gradleProperty("hv.ver").orNull ?: "9.6.2"
         ndk { abiFilters += (providers.gradleProperty("abis").orNull ?: "arm64-v8a").split(",") }
         googleClient?.let { c ->
             val project = google!!["project_info"] as Map<*, *>

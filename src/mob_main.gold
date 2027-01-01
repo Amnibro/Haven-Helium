@@ -327,7 +327,7 @@ hexagon(cx f32, cy f32, r f32, turn f32) float2[>..]:
 switch_srv(m Mob&, i int):
 	if i < 0 || i >= SERVERS.len || i == m.at: return
 	if m.at >= 0 && m.at < SERVERS.len: hangup(m, SERVERS[m.at])
-	identity::reset(); friends::clear(); NESTED = false; THREADBURN = false; TIMER = Expiry{}; settings::OPEN = false; privacy::reset(); m.mvel = flow::Motion{}; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.p_tap_id = 0; m.at = i
+	identity::reset(); friends::clear(); NESTED = false; THREADBURN = false; THPULL = flow::Pull{}; THTOP = false; TIMER = Expiry{}; settings::OPEN = false; privacy::reset(); m.mvel = flow::Motion{}; m.mdrag = 0; m.sw_id = 0; m.sw_dx = 0.0; m.p_tap_id = 0; m.at = i
 	if m.mode == 2 && SERVERS[i].token.len > 0: save_srv(m)
 	if m.mode == 2 && SERVERS[i].token.len == 0 && SERVERS[i].st != core::S_LOGIN: login_reset(m, SERVERS[i].base[..]); m.mode = 1
 	tape::halt(); tape::stop(); m.restored = false; m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; m.dleft = false; m.dright = false; m.cfor = -1
@@ -1670,7 +1670,7 @@ field_box(c ui::Context, m Mob&, wx f32, wy f32, fx f32, fy f32, fw f32, fh f32,
 	if !enter && !tall && !fixed && entry::USED && ev & ui::EDIT_ACTIVE != 0 && gfx::IME_TEXT.len == 0 && entry::entered(): HOPNEW = HOPS
 	if entry::PULL: m.p_down = false; DID_DRAG = true
 	if entry::USED && ev & ui::EDIT_ACTIVE != 0 && (entry::DID == 3 || entry::DID == 5): start_ime(m,ime_k,tall,true,go)
-	if ANDROID && open && entry::STRAY && s_kbshown(gfx::WIN) && !gfx::mouse_down(1) && clock()-entry::ROVED > 0.21: tell_ime(2)
+	if ANDROID && open && entry::STRAY && gfx::IME_START == gfx::IME_LEN && s_kbshown(gfx::WIN) && !gfx::mouse_down(1) && clock()-entry::ROVED > 0.21: tell_ime(2)
 	entry::unaim()
 	if pushed: ui::style_pop_font(c)
 	for icon entry::ICONS:
@@ -1859,10 +1859,12 @@ open_sheet(m Mob&, k int):
 	if k == 15: access::SLIDER = -1; access::ABOUT = false
 	if k == 9: m.tcat = 0
 	if k == 12: identity::load(SERVERS[m.at]); settings::start(); m.shkind = 0; m.sh_p = 0.0; m.sh_vis = 0; m.dleft_p = 0.0; m.dleft = false; m.mvel = flow::Motion{}; return
-	m.mvel = flow::Motion{}; m.mdrag = 0; m.shkind = k; m.ssc = 0; m.asc = 0
+	m.mvel = flow::Motion{}; m.mdrag = 0; m.shkind = k; m.ssc = 0; m.asc = 0; THPULL = flow::Pull{}; THTOP = false
 LASTTHREAD ~= -1
 THREADMAX ~= 0
 THREADSCROLL f32 ~= 0.0
+THPULL flow::Pull ~= flow::Pull{}
+THTOP ~= false
 THREADCARET ~= -1
 NESTED ~= false
 ACT core::Msg ~= core::Msg{}
@@ -2124,7 +2126,7 @@ swipe_thread(m Mob&, s core::Srv&, ms core::Msg&) bool:
 	if mob_look::LOOK.swipe_mode[..] != "thread" || k < 0 || s.chans[k].dm || s.chans[k].enc || ms.tell > 0 || ms.id <= 0 || s.sparent > 0 || !live_io(s): return false
 	core::thread(s,ms.id); open_sheet(m,4); true
 thread_back(m Mob&):
-	NESTED = false; m.shkind = 4; m.sh_vis = 4; m.sh_p = 1.0; m.ssc = 0; GLIDE = flow::Motion{}
+	NESTED = false; m.shkind = 4; m.sh_vis = 4; m.sh_p = 1.0; m.ssc = 0; GLIDE = flow::Motion{}; THPULL = flow::Pull{}; THTOP = false
 timed(m Mob&, s core::Srv&, body const byte[:], kind int):
 	TIMER = Expiry{owner:core::destination(s),body:str(body),kind:kind,reply:m.reply,focus:true}
 	open_sheet(m,42)
@@ -2215,9 +2217,19 @@ thread_height(m Mob&, s core::Srv&, order const int[:], j int, room f32) f32:
 	hd := thread_head(s,order,j); fl := thread_flags(s,order,j)
 	if order[j] < 0 { msg_height(m,ROOT,room,true,fl) } else { msg_height(m,s.side[order[j]],room,hd,fl) }
 thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32):
-	t := mob_look::theme(); w := frame.w; h := frame.h; x := frame.x; y := frame.y; box := ui::rect(x,y,w,h)
+	t := mob_look::theme(); w := frame.w; h := frame.h; x := frame.x; mp := mpos()
+	if TAP_OK && gfx::mouse_pressed(1): THTOP = !inside(float2{m.p_x0,m.p_y0},ACBOX) && (inside(float2{m.p_x0,m.p_y0},ui::rect(x,frame.y,w,111.0)) || (inside(float2{m.p_x0,m.p_y0},ui::rect(x,frame.y+111.0,w,max(1.0,h-190.0))) && THREADSCROLL <= 0.5))
+	if TAP_OK && m.p_down && gfx::mouse_down(1) && !THPULL.on && THTOP && !m.ime_hit && m.sw_dx == 0.0 && flow::pull_intent(mp.x-m.p_x0,mp.y-m.p_y0):
+		THPULL = flow::Pull{on:true,y:0.0,from:m.p_y0+7.0}; flow::grab(THPULL.run,4,mp.y,h)
+		m.p_down = false; m.mdrag = 0; m.tdrag = false; m.sw_id = 0; m.sw_dx = 0.0; GLIDE = flow::Motion{}; DID_DRAG = true
+	if flow::pull_drop(THPULL,h,TAP_OK && gfx::mouse_down(1),TAP_OK && gfx::mouse_released(1),mp.y,m.dt_ms): stop_ime(true); thread_close(m,s); return
+	if THPULL.on: DID_DRAG = true
+	if !gfx::mouse_down(1) && !gfx::mouse_released(1): THTOP = false
+	y := frame.y+THPULL.y; box := ui::rect(x,y,w,h)
 	if shut(frame,box): thread_close(m,s); return
-	ui::fill_rect(c,frame,0.0,mob_look::cola(0,131)); ui::fill_rect(c,box,23.0,mob_look::col_opaque(t.bg_tertiary))
+	dim := (131.0*(1.0-clamp(THPULL.y/max(1.0,h),0.0,1.0))) as int
+	ui::fill_rect(c,frame,0.0,mob_look::cola(0,dim)); ui::fill_rect(c,box,23.0,mob_look::col_opaque(t.bg_tertiary))
+	ui::fill_rect(c,ui::rect(x+(w-39.0)*0.5,y+9.0,39.0,4.0),2.0,mob_look::cola(t.text_muted,117))
 	label_at(c,m.f_sb,ui::rect(x+16.0,y+29.0,w-154.0,29.0),lang::t("Thread"),t.bg_tertiary,t.text_primary)
 	if hbtn(c,m,ui::rect(x+w-111.0,y+17.0,97.0,47.0),lang::t("Context"),t.bg_tertiary,t.accent,5.0,true): core::jump(s,s.sparent); thread_close(m,s); return
 	root := root_ready(s)
@@ -2240,7 +2252,8 @@ thread_page(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect, wx f32, wy f32)
 	if tapped(ui::rect(x,y+57.0,w,34.0)): THREADSCROLL = 0
 	down := maxsc-THREADSCROLL > 120; arrow := ui::rect(x+w-57.0,area.y+area.h-57.0,40.0,40.0)
 	can := TAP_OK && inside(mpos(),area) && !(down && inside(mpos(),hit_r(arrow)))
-	if enabled && TAP_OK && m.sw_id > 0 && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,x,w,mpos().x-m.p_x0,mpos().y-m.p_y0):
+	if THPULL.on: m.sw_id = 0; m.sw_dx = 0.0
+	else if enabled && TAP_OK && m.sw_id > 0 && gfx::mouse_down(1) && (m.sw_dx != 0.0 || !m.tdrag) && swiping(m,x,w,mpos().x-m.p_x0,mpos().y-m.p_y0):
 		if swipe_fire(m,mpos().x-m.p_x0,w):
 			quote := mob_look::LOOK.swipe_mode[..] == "quote"
 			if m.sw_id == ROOT.id: answer(m,s,ROOT,quote)
@@ -2357,7 +2370,7 @@ pin_sheet(c ui::Context, m Mob&, s core::Srv&, frame ui::Rect):
 	else if jump > 0: PINOPEN = jump; PINOWNER = core::destination(s); m.ssc = 0
 thread_close(m Mob&, s core::Srv&):
 	s.smode = 0; s.sparent = 0; s.closed = false; s.side.clear(); s.rootmsg.clear(); s.rev += 1
-	m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; NESTED = false; GLIDE = flow::Motion{}
+	m.shkind = 0; m.sh_vis = 0; m.sh_p = 0.0; NESTED = false; GLIDE = flow::Motion{}; THPULL = flow::Pull{}; THTOP = false
 thread_list(m Mob&, s core::Srv&):
 	if !live_io(s): toast(m,"Connect to a server first"); return
 	thread_close(m,s); ch := core::find_chan(s,s.cur[..]); core::feed_begin(s,ch < 0 || s.chans[ch].dm,true); open_sheet(m,4)
@@ -3351,7 +3364,7 @@ draw_login(c ui::Context, m Mob&, x f32, y f32, w f32, h f32):
 	if pev & ui::EDIT_ACTIVE != 0: entry::KEEP.push(eye); seat = float2{2.0,yy}
 	if ibtn_clear(c,eye,if m.showpw { 13 } else { 14 },21.0,t.text_secondary): m.showpw = !m.showpw; m.ime_hit = true
 	yy += 68.0; hole := ui::rect(fx,seat.y,if seat.x == 1.0 { fw } else { fw-50.0 },52.0); AFTURN += if seat.x > 0.0 && !DID_DRAG && gfx::mouse_released(1) && inside(mpos(),hole) { 1 } else { 0 }
-	if !gfx::mouse_down(1) && !gfx::mouse_released(1): if seat.x > 0.0 { af_emit(m,if seat.x == 1.0 { "user" } else { "pass" },fx,login_top,fw,52.0) } else { af_emit(m,"none",0.0,0.0,1.0,1.0) }
+	if !gfx::mouse_down(1): if seat.x > 0.0 { af_emit(m,if seat.x == 1.0 { "user" } else { "pass" },fx,login_top,fw,52.0) } else { af_emit(m,"none",0.0,0.0,1.0,1.0) }
 	if FRONT.code:
 		yy += draw_wrap(c,m.f_sm,lang::t("This server requires a registration token"),fx,yy,fw,17.0*FS,bg,t.warning)+7.0
 		tev := front_field(c,m,x,y,fx, yy, fw, 52.0, m.regtok[..], m.rtl, lang::t("Registration token (if required)"), 3, true, 12.0); if tev & ui::EDIT_ACTIVE != 0 { seat = float2{3.0,yy} }; if tev & ui::EDIT_COMMITTED != 0 && idle { m.reg = true; login_submit(m) }; edge(c,ui::rect(fx,yy,fw,52.0),tev); yy += 68.0
@@ -10750,7 +10763,7 @@ main():
 		if !foc: GLIDE = flow::Motion{}; m.mvel = flow::Motion{}
 		if !foc || gfx::mouse_pressed(1): m.mdrag = 0
 		if !foc && LEAVEAT > 0.0: cancel_exit(m)
-		swiping := now < SENT_AT+0.21 || flow::alive(GLIDE) || (live && m.shkind == 0 && flow::alive(m.mvel)) || WARP.on || (m.shkind != 0 && m.sh_p < 1.0) || (m.shkind == 0 && m.sh_p > 0.0) || (m.dleft && m.dleft_p < 1.0) || (!m.dleft && m.dleft_p > 0.0) || (m.dright && m.dright_p < 1.0) || (!m.dright && m.dright_p > 0.0)
+		swiping := now < SENT_AT+0.21 || flow::alive(GLIDE) || (live && m.shkind == 0 && flow::alive(m.mvel)) || WARP.on || THPULL.on || THPULL.y > 0.0 || (m.shkind != 0 && m.sh_p < 1.0) || (m.shkind == 0 && m.sh_p > 0.0) || (m.dleft && m.dleft_p < 1.0) || (!m.dleft && m.dleft_p > 0.0) || (m.dright && m.dright_p < 1.0) || (!m.dright && m.dright_p > 0.0)
 		if entry::shifted(gfx::safe_area()) || AGAIN: AGAIN = false; awake = now+0.35
 		attention := ALBUM.at > 0.0 || ev.len > 0 || gfx::mouse_down(1) || m.p_down || swiping || m.mode != seen_mode || m.at != seen_at || foc != seen_focus
 		news := arrived || rev != seen_rev || awake > now; if attention || arrived || rev != seen_rev { awake = now + (if media && !attention { 0.027 } else { 0.35 }) }; stir(now,attention,news)

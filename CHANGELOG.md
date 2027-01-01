@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 9.6.2
+
+### Fixed
+
+- Added swipe-down to close threads from the thread header or top of the thread list, with a grab handle and smooth drag-to-dismiss motion.
+- Added live text-selection highlighting while using Android keyboard swipe-backspace gestures, with accurate deletion on release.
+- Fixed Android password managers not triggering autofill on sign-in fields by hosting virtual username and password autofill views directly on the active input view.
+
 ## 9.6.1
 
 ### Fixed
